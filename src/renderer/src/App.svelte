@@ -1,0 +1,445 @@
+<script>
+  import { onMount } from 'svelte'
+  import {
+    ChevronDown,
+    Search,
+    Minus,
+    Square,
+    Copy,
+    X,
+    FolderCheck,
+    Trash2,
+    Menu,
+    Home,
+    FolderOpen,
+    Plus
+  } from 'lucide-svelte'
+  import TemplateIcon from '$lib/components/TemplateIcon.svelte'
+  import CreateWorkspaceModal from '$lib/components/CreateWorkspaceModal.svelte'
+  import WorkspaceGraphView from '$lib/components/WorkspaceGraphView.svelte'
+
+  const TEMPLATES = [
+    {
+      id: 'backend-engineer',
+      title: 'Backend Engineer',
+      description: 'Arsitektur server, perancangan API, dan sistem basis data terdistribusi.'
+    },
+    {
+      id: 'devops',
+      title: 'DevOps',
+      description: 'Otomasi pipeline CI/CD, orkestrasi kontainer, dan observabilitas infrastruktur.'
+    },
+    {
+      id: 'quantitative-developer',
+      title: 'Quantitative Developer',
+      description: 'Pemodelan matematis, struktur data algoritmik, dan komputasi latensi rendah.'
+    },
+    {
+      id: 'ai-engineer',
+      title: 'AI Engineer',
+      description: 'Rekayasa sistem cerdas, evaluasi model pembelajaran mesin, dan orkestrasi agen.'
+    }
+  ]
+
+  let isTemplateExpanded = $state(true)
+  let searchQuery = $state('')
+  let isMaximized = $state(false)
+
+  let recentWorkspaces = $state([])
+
+  // 'home' | 'create-workspace' | 'workspace'
+  let activeView = $state('home')
+  let activeWorkspace = $state(null)
+  let isAppMenuOpen = $state(false)
+
+  let selectedTemplateForCreate = $state(null)
+  let activeNotification = $state(null)
+
+  let filteredWorkspaces = $derived(
+    recentWorkspaces.filter((ws) => {
+      const q = searchQuery.trim().toLowerCase()
+      if (!q) return true
+      return (
+        ws.name.toLowerCase().includes(q) ||
+        ws.path.toLowerCase().includes(q)
+      )
+    })
+  )
+
+  function showNotification(title, subtitle) {
+    activeNotification = { title, subtitle }
+    setTimeout(() => {
+      if (activeNotification?.title === title) {
+        activeNotification = null
+      }
+    }, 5000)
+  }
+
+  function enterWorkspaceGraphView(workspaceObj) {
+    if (!workspaceObj) return
+    activeWorkspace = workspaceObj
+    activeView = 'workspace'
+    isAppMenuOpen = false
+  }
+
+  function openNewWorkspaceView(template = null) {
+    selectedTemplateForCreate = template
+    activeView = 'create-workspace'
+    isAppMenuOpen = false
+  }
+
+  async function handleOpenExistingFolder() {
+    isAppMenuOpen = false
+    try {
+      const res = await window.api?.workspace?.openDialog()
+      if (res && res.workspace) {
+        recentWorkspaces = res.recent || recentWorkspaces
+        enterWorkspaceGraphView(res.workspace)
+      }
+    } catch (err) {
+      showNotification('Gagal membuka folder', err?.message || 'Terjadi kesalahan.')
+    }
+  }
+
+  async function handleSelectWorkspaceItem(ws) {
+    if (!ws?.path) return
+    try {
+      const res = await window.api?.workspace?.openPath(ws.path)
+      if (res && res.workspace) {
+        recentWorkspaces = res.recent || recentWorkspaces
+        enterWorkspaceGraphView(res.workspace)
+      }
+    } catch (err) {
+      showNotification('Gagal membuka workspace', err?.message || 'Direktori tidak dapat diakses.')
+    }
+  }
+
+  async function handleRemoveRecent(e, wsPath) {
+    e.stopPropagation()
+    try {
+      const updated = await window.api?.workspace?.removeRecent(wsPath)
+      if (Array.isArray(updated)) {
+        recentWorkspaces = updated
+      } else {
+        recentWorkspaces = recentWorkspaces.filter((w) => w.path !== wsPath)
+      }
+    } catch {
+      recentWorkspaces = recentWorkspaces.filter((w) => w.path !== wsPath)
+    }
+  }
+
+  function handleWorkspaceCreated(result) {
+    if (result?.recent) {
+      recentWorkspaces = result.recent
+    }
+    if (result?.workspace) {
+      enterWorkspaceGraphView(result.workspace)
+    }
+  }
+
+  onMount(async () => {
+    try {
+      const recent = await window.api?.workspace?.listRecent()
+      if (Array.isArray(recent)) {
+        recentWorkspaces = recent
+      }
+    } catch {
+      // Fallback bila di luar Electron
+    }
+
+    try {
+      isMaximized = (await window.api?.window?.isMaximized()) || false
+      window.api?.window?.onMaximizedChanged((val) => {
+        isMaximized = val
+      })
+    } catch {
+      // Abaikan bila bukan di Electron
+    }
+  })
+</script>
+
+<div class="h-screen w-screen flex flex-col bg-[var(--bg-primary)] text-[var(--text-primary)] font-sans select-none">
+  <!-- Top Window Bar: Flush to top-right corner (Fitts's Law overshoot friendly) -->
+  <header
+    class="h-8 w-full flex items-stretch justify-between pl-2.5 pr-0 titlebar-drag shrink-0 {activeView ===
+    'workspace'
+      ? 'bg-[var(--bg-secondary)] border-b border-[var(--border-color)]'
+      : ''}"
+  >
+    <!-- Left Section: Hamburger Menu & Nama Workspace saat di halaman Graph View (sesuai graph.png) -->
+    <div class="flex items-center gap-2 titlebar-no-drag relative">
+      {#if activeView === 'workspace' && activeWorkspace}
+        <button
+          type="button"
+          onclick={() => (isAppMenuOpen = !isAppMenuOpen)}
+          class="w-6 h-6 rounded flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+          aria-label="Menu Workspace"
+          title="Menu Workspace"
+        >
+          <Menu class="w-3.5 h-3.5 stroke-[2]" />
+        </button>
+
+        <span class="text-xs font-mono font-medium text-[var(--text-primary)] truncate max-w-[320px]">
+          {activeWorkspace.name}
+        </span>
+
+        {#if activeWorkspace.templateName}
+          <span class="text-[10px] font-sans font-medium px-1.5 py-0.5 rounded bg-[var(--accent-blue)]/15 text-[var(--accent-blue)]">
+            {activeWorkspace.templateName}
+          </span>
+        {/if}
+
+        {#if isAppMenuOpen}
+          <!-- svelte-ignore a11y_click_events_have_key_events -->
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          <div
+            onclick={() => (isAppMenuOpen = false)}
+            class="fixed inset-0 z-40"
+          ></div>
+          <div
+            class="absolute left-0 top-full mt-1 w-56 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] py-1.5 shadow-2xl z-50"
+          >
+            <button
+              type="button"
+              onclick={() => {
+                isAppMenuOpen = false
+                activeView = 'home'
+              }}
+              class="w-full px-3 py-1.5 text-left text-xs font-sans flex items-center gap-2 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+            >
+              <Home class="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+              <span>Kembali ke Daftar Workspace</span>
+            </button>
+            <button
+              type="button"
+              onclick={() => openNewWorkspaceView(null)}
+              class="w-full px-3 py-1.5 text-left text-xs font-sans flex items-center gap-2 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+            >
+              <Plus class="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+              <span>Workspace Baru...</span>
+            </button>
+            <button
+              type="button"
+              onclick={handleOpenExistingFolder}
+              class="w-full px-3 py-1.5 text-left text-xs font-sans flex items-center gap-2 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+            >
+              <FolderOpen class="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+              <span>Buka Workspace Lain...</span>
+            </button>
+          </div>
+        {/if}
+      {/if}
+    </div>
+
+    <div class="flex items-stretch titlebar-no-drag">
+      <!-- Minimize -->
+      <button
+        type="button"
+        onclick={() => window.api?.window?.minimize()}
+        class="w-11 h-full flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+        aria-label="Minimize"
+      >
+        <Minus class="w-3.5 h-3.5 stroke-[1.8]" />
+      </button>
+
+      <!-- Maximize / Restore -->
+      <button
+        type="button"
+        onclick={() => window.api?.window?.maximize()}
+        class="w-11 h-full flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+        aria-label="Maximize"
+      >
+        {#if isMaximized}
+          <Copy class="w-3 h-3 stroke-[1.8] rotate-90" />
+        {:else}
+          <Square class="w-3 h-3 stroke-[1.8]" />
+        {/if}
+      </button>
+
+      <!-- Close (Flush right & top edge for cursor overshoot) -->
+      <button
+        type="button"
+        onclick={() => window.api?.window?.close()}
+        class="w-11 h-full flex items-center justify-center text-[var(--text-secondary)] hover:bg-[#E06C75] hover:text-white transition-colors"
+        aria-label="Close"
+      >
+        <X class="w-4 h-4 stroke-[1.8]" />
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Content Area -->
+  {#if activeView === 'workspace' && activeWorkspace}
+    <main class="flex-1 overflow-hidden flex">
+      <WorkspaceGraphView
+        workspace={activeWorkspace}
+        onNotify={showNotification}
+      />
+    </main>
+  {:else}
+    <main class="flex-1 overflow-y-auto px-10 py-8 flex flex-col items-center">
+      {#if activeView === 'create-workspace'}
+        <CreateWorkspaceModal
+          initialTemplate={selectedTemplateForCreate}
+          onBack={() => (activeView = activeWorkspace ? 'workspace' : 'home')}
+          onCreated={handleWorkspaceCreated}
+        />
+      {:else}
+        <div class="w-full max-w-[920px] flex flex-col">
+          <!-- Collapsible "Jelajahi Template" Section -->
+          <div class="mb-4">
+            <button
+              type="button"
+              onclick={() => (isTemplateExpanded = !isTemplateExpanded)}
+              class="group inline-flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors focus:outline-none"
+            >
+              <ChevronDown
+                class="w-4 h-4 transition-transform duration-200 {isTemplateExpanded
+                  ? 'rotate-0'
+                  : '-rotate-90'}"
+              />
+              <span class="text-sm font-medium text-[var(--text-primary)]">Jelajahi Template</span>
+            </button>
+          </div>
+
+          {#if isTemplateExpanded}
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-10">
+              {#each TEMPLATES as tpl (tpl.id)}
+                <button
+                  type="button"
+                  onclick={() => openNewWorkspaceView(tpl)}
+                  class="group text-left rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] hover:border-[var(--accent-blue)]/60 p-4 flex flex-col justify-between transition-all duration-150 focus:outline-none focus:ring-1 focus:ring-[var(--accent-blue)]"
+                >
+                  <!-- Skeleton Box Placeholder for Template Illustration -->
+                  <div class="mb-4">
+                    <TemplateIcon type={tpl.id} />
+                  </div>
+
+                  <!-- Card Text Content (Sans Serif) -->
+                  <div>
+                    <h2 class="text-sm font-medium text-[var(--text-primary)] group-hover:text-[var(--accent-blue)] transition-colors mb-1">
+                      {tpl.title}
+                    </h2>
+                    <p class="text-xs leading-relaxed text-[var(--text-secondary)] line-clamp-2">
+                      {tpl.description}
+                    </p>
+                  </div>
+                </button>
+              {/each}
+            </div>
+          {/if}
+
+          <!-- Search Bar & Workspace Actions Row -->
+          <div class="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 mb-5">
+            <!-- Cari Workspace -->
+            <div class="relative w-full sm:max-w-[440px]">
+              <Search
+                class="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+              />
+              <input
+                type="text"
+                bind:value={searchQuery}
+                placeholder="Cari Workspace"
+                class="w-full pl-9 pr-3.5 py-2 text-xs font-sans rounded-lg border border-[var(--border-color)] bg-[var(--bg-secondary)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)] transition-colors"
+              />
+            </div>
+
+            <!-- Tombol Aksi: Workspace Baru & Buka -->
+            <div class="flex items-center gap-2.5 self-end sm:self-auto">
+              <button
+                type="button"
+                onclick={() => openNewWorkspaceView(null)}
+                class="px-4 py-2 text-xs font-sans font-medium rounded-lg bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 transition-opacity"
+              >
+                Workspace Baru
+              </button>
+
+              <button
+                type="button"
+                onclick={handleOpenExistingFolder}
+                class="px-4 py-2 text-xs font-sans font-medium rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+              >
+                Buka
+              </button>
+            </div>
+          </div>
+
+          <!-- Recent Workspaces List (Tanpa Garis Perbatasan / Divider) -->
+          <div class="flex flex-col space-y-1">
+            {#if recentWorkspaces.length === 0}
+              <div class="py-10 text-center text-xs font-sans text-[var(--text-muted)]">
+                Workspace Kosong
+              </div>
+            {:else if filteredWorkspaces.length === 0}
+              <div class="py-10 text-center text-xs font-sans text-[var(--text-muted)]">
+                Tidak ada workspace yang cocok dengan pencarian "{searchQuery}".
+              </div>
+            {:else}
+              {#each filteredWorkspaces as ws (ws.path)}
+                <div
+                  role="button"
+                  tabindex="0"
+                  onclick={() => handleSelectWorkspaceItem(ws)}
+                  onkeydown={(e) => e.key === 'Enter' && handleSelectWorkspaceItem(ws)}
+                  class="group flex items-center justify-between py-2.5 px-3 -mx-3 rounded-lg hover:bg-[var(--bg-surface)] cursor-pointer transition-colors"
+                >
+                  <div class="flex flex-col min-w-0">
+                    <div class="flex items-center gap-2">
+                      <span class="font-sans text-sm font-medium text-[var(--text-primary)] group-hover:text-[var(--accent-blue)] transition-colors truncate">
+                        {ws.name}
+                      </span>
+                      {#if ws.templateName}
+                        <span class="text-[11px] font-sans font-medium px-2 py-0.5 rounded bg-[var(--accent-blue)]/15 text-[var(--accent-blue)]">
+                          {ws.templateName}
+                        </span>
+                      {/if}
+                    </div>
+                    <!-- Hanya path yang menggunakan font monospace -->
+                    <span class="font-mono text-xs text-[var(--text-secondary)] mt-0.5 truncate">
+                      {ws.path}
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onclick={(e) => handleRemoveRecent(e, ws.path)}
+                    class="opacity-0 group-hover:opacity-100 p-1.5 rounded-md text-[var(--text-muted)] hover:text-[#E06C75] hover:bg-[var(--bg-hover)] transition-all shrink-0"
+                    title="Hapus dari daftar riwayat"
+                    aria-label="Hapus dari daftar riwayat"
+                  >
+                    <Trash2 class="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              {/each}
+            {/if}
+          </div>
+        </div>
+      {/if}
+    </main>
+  {/if}
+
+  <!-- Toast Notification -->
+  {#if activeNotification}
+    <div
+      class="fixed bottom-5 right-5 z-40 max-w-md rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)] px-4 py-3 shadow-xl flex items-start gap-3 font-sans"
+    >
+      <FolderCheck class="w-4 h-4 text-[var(--accent-green)] shrink-0 mt-0.5" />
+      <div class="flex-1 min-w-0">
+        <p class="text-xs font-medium text-[var(--text-primary)]">
+          {activeNotification.title}
+        </p>
+        <p class="text-[11px] font-mono text-[var(--text-secondary)] break-all mt-0.5">
+          {activeNotification.subtitle}
+        </p>
+      </div>
+      <button
+        type="button"
+        onclick={() => (activeNotification = null)}
+        class="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+        aria-label="Tutup notifikasi"
+      >
+        <X class="w-3.5 h-3.5" />
+      </button>
+    </div>
+  {/if}
+</div>
