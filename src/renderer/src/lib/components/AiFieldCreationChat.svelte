@@ -1,5 +1,6 @@
 <script>
-  import { tick } from 'svelte'
+  import { onMount, tick } from 'svelte'
+  import MarkdownIt from 'markdown-it'
   import {
     Sparkles,
     ChevronDown,
@@ -8,20 +9,56 @@
     ArrowUpRight,
     Loader2,
     CheckCircle2,
+    AlertCircle,
     Layers,
-    CornerDownLeft
+    CornerDownLeft,
+    Settings,
+    RotateCcw,
+    Link2,
+    FolderOpen,
+    X
   } from 'lucide-svelte'
 
+  const md = new MarkdownIt({
+    html: false,
+    linkify: true,
+    breaks: true
+  })
+
+  // Pastikan tautan eksternal terbuka dengan target _blank agar ditangani shell.openExternal
+  const defaultLinkOpen =
+    md.renderer.rules.link_open ||
+    ((tokens, idx, options, _env, self) => self.renderToken(tokens, idx, options))
+
+  md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
+    const targetIdx = tokens[idx].attrIndex('target')
+    if (targetIdx < 0) tokens[idx].attrPush(['target', '_blank'])
+    else tokens[idx].attrs[targetIdx][1] = '_blank'
+
+    const relIdx = tokens[idx].attrIndex('rel')
+    if (relIdx < 0) tokens[idx].attrPush(['rel', 'noopener noreferrer'])
+    else tokens[idx].attrs[relIdx][1] = 'noopener noreferrer'
+
+    return defaultLinkOpen(tokens, idx, options, env, self)
+  }
+
+  function renderMarkdown(text) {
+    if (!text) return ''
+    return md.render(String(text))
+  }
+
   let {
-    initialPrompt = '',
+    workspacePath = '',
     backLabel = 'Kembali ke Graf',
     selectedModel = $bindable('Gemini 3.8 Flash'),
     selectedThinking = $bindable('Medium'),
     aiModels = [],
     thinkingLevels = ['Low', 'Medium', 'High'],
-    isSubmitting = false,
+    onRefreshModels = () => {},
     onBackToGraph = () => {},
-    onConfirmCreateField = async () => {}
+    onOpenAiSettings = () => {},
+    onWorkspaceDataUpdated = () => {},
+    onOpenTopicPage = () => {}
   } = $props()
 
   let chatScrollContainer = $state(null)
@@ -30,455 +67,335 @@
   let isModelDropdownOpen = $state(false)
   let isThinkingDropdownOpen = $state(false)
 
-  // Sesi percakapan pembuatan bidang atau asisten topik dengan AI
-  let chatMode = $state('create-field') // 'create-field' | 'topic-assistant'
-  let messages = $state([])
-  let activeQuestion = $state(null)
-  let sessionStage = $state('idle') // 'idle' | 'analyzing' | 'question' | 'probing' | 'plan-ready' | 'topic-chat'
-  let targetFieldName = $state('')
-  let preferences = $state({
-    focusArea: '',
-    priorLevel: ''
-  })
-  let probingProgress = $state({
-    current: 0,
-    total: 3,
-    answers: []
-  })
-  let proposedSyllabus = $state(null)
+  // State thread persisten yang tersinkronisasi dengan proses utama Electron
+  let activeThread = $state(null)
+  let isLoadingThread = $state(false)
+  let isThinking = $state(false)
+  let isConfirmingPlan = $state(false)
+  let inFlightSteps = $state([])
+  let optimisticUserMsg = $state(null)
+  let activeError = $state(null)
+  let isLinkedFromCreation = $state(false)
 
-  function extractCleanFieldName(rawPrompt) {
-    const cleaned = (rawPrompt || '')
-      .trim()
-      .replace(/^(saya\s+ingin\s+belajar|belajar|buat\s+bidang|pelajari|topik)\s+/i, '')
-      .trim()
-    if (!cleaned) return 'Rekayasa Perangkat Lunak'
-    return cleaned.charAt(0).toUpperCase() + cleaned.slice(1)
+  let messages = $derived(Array.isArray(activeThread?.uiMessages) ? activeThread.uiMessages : [])
+  let pendingQuestion = $derived(!isThinking ? activeThread?.pendingQuestion || null : null)
+  let linkedTopicName = $derived(activeThread?.topicName || null)
+  let displayTitle = $derived(
+    linkedTopicName || activeThread?.proposedPlan?.fieldName || activeThread?.title || ''
+  )
+  let isBusy = $derived(isLoadingThread || isThinking || isConfirmingPlan)
+
+  function getMasteryBadgeClass(mastery) {
+    const m = String(mastery || '').toUpperCase()
+    if (m === 'MAHIR') return 'text-[var(--accent-green)] border-[var(--accent-green)]/30 bg-[var(--accent-green)]/10'
+    if (m === 'MENENGAH') return 'text-[var(--accent-yellow)] border-[var(--accent-yellow)]/30 bg-[var(--accent-yellow)]/10'
+    if (m === 'PEMULA') return 'text-[var(--accent-blue)] border-[var(--accent-blue)]/30 bg-[var(--accent-blue)]/10'
+    return 'text-[var(--text-secondary)] border-[var(--border-color)] bg-[var(--bg-surface)]'
   }
 
-  function buildClarificationQuestion(fieldName) {
-    const lower = fieldName.toLowerCase()
-    if (
-      lower.includes('algoritma') ||
-      lower.includes('struktur data') ||
-      lower.includes('pemrograman') ||
-      lower.includes('backend') ||
-      lower.includes('sistem')
-    ) {
-      return {
-        id: 'pref-lang',
-        kind: 'preference',
-        badge: 'Preferensi Teknis',
-        prompt: `Apa bahasa pemrograman atau ekosistem utama yang ingin kamu gunakan saat mempelajari ${fieldName}?`,
-        allowCustom: true,
-        customPlaceholder: 'Tulis pilihan custom..',
-        options: [
-          {
-            key: 'A',
-            title: 'Go / Rust (Sistem & Backend Berkinerja Tinggi)',
-            description: 'Fokus pada konkurensi, manajemen memori eksplisit, dan layanan mikro latensi rendah.'
-          },
-          {
-            key: 'B',
-            title: 'C / C++ (Fundamental Tingkat Rendah & Komputasi)',
-            description: 'Fokus pada efisiensi perangkat keras, pointer, struktur memori, dan optimasi kompilator.'
-          },
-          {
-            key: 'C',
-            title: 'Python / TypeScript (Aplikasi Modern & Prototyping Cepat)',
-            description: 'Fokus pada abstraksi bersih, arsitektur aplikasi skala produksi, dan pengujian otomatis.'
-          }
-        ]
-      }
-    }
-
-    return {
-      id: 'pref-focus',
-      kind: 'preference',
-      badge: 'Pendekatan Belajar',
-      prompt: `Bagaimana fokus pendekatan yang kamu inginkan untuk mengaitkan ${fieldName} dengan Software Engineering?`,
-      allowCustom: true,
-      customPlaceholder: 'Tulis pilihan custom..',
-      options: [
-        {
-          key: 'A',
-          title: 'Fondasi Teoretis & Arsitektur Sistem',
-          description: 'Memahami prinsip dasar setara kurikulum perguruan tinggi beserta analisis trade-off desain.'
-        },
-        {
-          key: 'B',
-          title: 'Implementasi Praktis & Studi Kasus Produksi',
-          description: 'Langsung menghubungkan konsep inti dengan penulisan kode, debugging, dan reliabilitas sistem.'
-        },
-        {
-          key: 'C',
-          title: 'Keseimbangan Teori, Eksperimen Kode & Proyek',
-          description: 'Kombinasi eksplorasi literatur teknis, latihan terarah, dan perancangan komponen perangkat lunak.'
-        }
-      ]
-    }
-  }
-
-  function buildProbingQuestions(fieldName) {
-    return [
-      {
-        id: 'probe-1',
-        kind: 'probing',
-        stepIndex: 1,
-        totalSteps: 3,
-        badge: 'Pemetaan Pemahaman Awal · 1/3',
-        prompt: `Sejauh mana pengalamanmu saat ini terkait konsep dasar pada bidang ${fieldName}?`,
-        allowCustom: true,
-        customPlaceholder: 'Tulis penjelasan singkat pengalamanmu..',
-        options: [
-          {
-            key: 'A',
-            title: 'Baru Memulai dari Nol',
-            description: 'Belum pernah mempelajari secara formal dan membutuhkan pemetaan fondasi dari konsep paling dasar.'
-          },
-          {
-            key: 'B',
-            title: 'Memahami Konsep Dasar, Perlu Pendalaman',
-            description: 'Sudah mengenal istilah utamanya namun ingin memperkuat pemahaman cara kerja internal dan arsitekturnya.'
-          },
-          {
-            key: 'C',
-            title: 'Sudah Pernah Mengimplementasikan',
-            description: 'Pernah menggunakan dalam proyek dan ingin fokus pada optimasi, edge-cases, serta skala sistem.'
-          }
-        ]
-      },
-      {
-        id: 'probe-2',
-        kind: 'probing',
-        stepIndex: 2,
-        totalSteps: 3,
-        badge: 'Pemetaan Pemahaman Awal · 2/3',
-        prompt: `Dalam konteks Software Engineering, ketika sebuah komponen pada ${fieldName} mengalami bottleneck performa, pendekatan analisis mana yang paling kamu pahami?`,
-        allowCustom: false,
-        showIDontKnow: true,
-        options: [
-          {
-            key: 'A',
-            title: 'Kompleksitas Algoritmik & Struktur Data (Time/Space Complexity)',
-            description: 'Menganalisis pertumbuhan operasi asimtotik, lokalitas cache memori, dan struktur indeks.'
-          },
-          {
-            key: 'B',
-            title: 'Observabilitas, Profiling & Konkurensi I/O',
-            description: 'Mengukur latensi, throughput, kontensi lock/thread, serta utilisasi sumber daya sistem.'
-          },
-          {
-            key: 'C',
-            title: 'Dekomposisi Modular & Isolasi Batas Layanan',
-            description: 'Memisahkan tanggung jawab komponen, caching lapisan data, dan komunikasi asinkron.'
-          }
-        ]
-      },
-      {
-        id: 'probe-3',
-        kind: 'probing',
-        stepIndex: 3,
-        totalSteps: 3,
-        badge: 'Pemetaan Pemahaman Awal · 3/3',
-        prompt: `Apa target pencapaian utama yang ingin kamu kuasai setelah menyelesaikan rangkaian node catatan pada bidang ${fieldName}?`,
-        allowCustom: true,
-        customPlaceholder: 'Tulis target belajar spesifikmu..',
-        options: [
-          {
-            key: 'A',
-            title: 'Mampu Merancang & Menjelaskan Arsitektur Secara Mendalam',
-            description: 'Kuat dalam penalaran konsep, pembuktian teknis, serta pengambilan keputusan rekayasa.'
-          },
-          {
-            key: 'B',
-            title: 'Mampu Membangun Implementasi Fungsional dari Dasar',
-            description: 'Kuat dalam menerjemahkan spesifikasi teknis menjadi kode yang bersih, teruji, dan efisien.'
-          },
-          {
-            key: 'C',
-            title: 'Siap Menghadapi Evaluasi Teknis & Studi Kasus Kompleks',
-            description: 'Menguasai penyelesaian soal analisis, debugging skenario nyata, dan perancangan sistem.'
-          }
-        ]
-      }
-    ]
-  }
-
-  function generateProposedSyllabus(fieldName, focusChoice, levelChoice) {
-    return {
-      fieldName,
-      seConnection: `Mengintegrasikan prinsip ${fieldName} ke dalam perancangan, keandalan, dan efisiensi perangkat lunak modern.`,
-      focusSummary: focusChoice || 'Keseimbangan Teori & Implementasi Software Engineering',
-      baselineSummary: levelChoice || 'Pemetaan bertahap dari fondasi hingga arsitektur tingkat lanjut',
-      modules: [
-        {
-          title: `Konsep Inti & Fondasi ${fieldName}`,
-          level: 'Fondasi',
-          description: 'Prinsip dasar, model abstraksi, serta terminologi formal setara kurikulum perguruan tinggi.'
-        },
-        {
-          title: `Arsitektur, Mekanisme Internal & Pola Desain`,
-          level: 'Inti',
-          description: 'Cara kerja sistem di balik layar, struktur data pendukung, serta analisis trade-off teknis.'
-        },
-        {
-          title: `Implementasi & Rekayasa dalam Software Engineering`,
-          level: 'Terapan',
-          description: 'Penerapan langsung pada kode produksi, pengujian keandalan, dan penanganan kasus batas.'
-        },
-        {
-          title: `Optimasi Performa & Evaluasi Studi Kasus`,
-          level: 'Lanjutan',
-          description: 'Pengukuran efisiensi, pencarian bottleneck, dan penyelesaian masalah rekayasa skala nyata.'
-        }
-      ]
-    }
-  }
-
-  async function scrollToBottom() {
+  async function scrollToBottom(smooth = true) {
     await tick()
     if (chatScrollContainer) {
       chatScrollContainer.scrollTo({
         top: chatScrollContainer.scrollHeight,
-        behavior: 'smooth'
+        behavior: smooth ? 'smooth' : 'auto'
       })
     }
   }
 
-  export function startFieldSession(promptText) {
-    const cleanPrompt = (promptText || '').trim()
-    if (!cleanPrompt) return
+  function applyAiResponse(res, fallbackErrorText) {
+    optimisticUserMsg = null
+    inFlightSteps = []
 
-    chatMode = 'create-field'
-    const fieldName = extractCleanFieldName(cleanPrompt)
-    targetFieldName = fieldName
-    customAnswerInput = ''
-    followUpInput = ''
-    probingProgress = { current: 0, total: 3, answers: [] }
-    proposedSyllabus = null
+    if (res?.thread) {
+      activeThread = res.thread
+    }
 
-    messages = [
-      {
-        id: `user-${Date.now()}`,
-        role: 'user',
-        text: cleanPrompt
-      },
-      {
-        id: `ai-init-${Date.now() + 1}`,
-        role: 'assistant',
-        steps: [
-          { label: 'Menjelajahi web...', status: 'done' },
-          { label: 'Membuat rencana pembelajaran...', status: 'done' }
-        ],
-        text: `Saya telah memetakan keterkaitan antara **${fieldName}** dengan *Software Engineering*. Sebelum menyusun struktur topik dan node catatan awal, mari sesuaikan preferensi dan titik awal pemahamanmu.`
+    if (res?.ok === false) {
+      activeError = res.error || {
+        code: 'AI_ERROR',
+        provider: selectedModel,
+        message: fallbackErrorText || 'Gagal memproses permintaan AI.',
+        needsSettings: false
       }
-    ]
+    } else {
+      activeError = null
+    }
 
-    activeQuestion = buildClarificationQuestion(fieldName)
-    sessionStage = 'question'
+    if (res?.workspaceUpdated && res?.workspaceData) {
+      onWorkspaceDataUpdated({
+        workspaceData: res.workspaceData,
+        linkedTopic: res.linkedTopic || res.thread?.topicName || null,
+        notifyTitle: res.linkedTopic
+          ? `Topik "${res.linkedTopic}" diperbarui`
+          : 'Workspace diperbarui oleh AI',
+        notifySubtitle: res.linkedTopic
+          ? 'Graf pengetahuan dan pohon folder telah disinkronkan.'
+          : 'Perubahan catatan telah disimpan ke workspace.'
+      })
+    }
+
     scrollToBottom()
   }
 
-  export function openTopicSession(fieldName, fieldNodes = []) {
-    const cleanName = (fieldName || '').trim()
-    if (!cleanName) return
+  export async function startNewFieldThread(promptText) {
+    const cleanPrompt = String(promptText || '').trim()
+    if (!cleanPrompt || !workspacePath) return
 
-    chatMode = 'topic-assistant'
-    targetFieldName = cleanName
+    activeError = null
+    inFlightSteps = []
+    optimisticUserMsg = null
     customAnswerInput = ''
     followUpInput = ''
-    activeQuestion = null
-    proposedSyllabus = null
-    sessionStage = 'topic-chat'
+    isLinkedFromCreation = false
+    isLoadingThread = true
 
-    messages = [
-      {
-        id: `ai-topic-welcome-${Date.now()}`,
-        role: 'assistant',
-        steps: [
-          { label: `Membaca konteks ${fieldNodes.length} catatan pada topik ${cleanName}...`, status: 'done' }
-        ],
-        text: `Selamat datang di ruang diskusi AI untuk topik **${cleanName}**. Kamu dapat meminta rekomendasi sumber bacaan, menanyakan konsep yang belum dipahami, atau meminta saran pendalaman materi untuk node catatanmu.`
+    try {
+      const created = await window.api?.ai?.createThread({
+        workspacePath,
+        model: selectedModel,
+        thinkingLevel: selectedThinking,
+        initialTitle: cleanPrompt.slice(0, 64)
+      })
+      activeThread = created
+    } catch (err) {
+      activeError = {
+        code: 'THREAD_CREATE_ERROR',
+        provider: '',
+        message: err?.message || 'Gagal menginisialisasi sesi percakapan baru.',
+        needsSettings: false
       }
-    ]
+      isLoadingThread = false
+      return
+    } finally {
+      isLoadingThread = false
+    }
 
-    scrollToBottom()
+    await dispatchUserMessage(cleanPrompt)
+  }
+
+  export async function openLinkedTopicThread(topicName, fieldNodes = []) {
+    const cleanName = String(topicName || '').trim()
+    if (!cleanName || !workspacePath) return
+
+    activeError = null
+    inFlightSteps = []
+    optimisticUserMsg = null
+    customAnswerInput = ''
+    followUpInput = ''
+    isLoadingThread = true
+
+    try {
+      const res = await window.api?.ai?.getTopicThread({
+        workspacePath,
+        topicName: cleanName,
+        model: selectedModel,
+        thinkingLevel: selectedThinking,
+        fieldNodes
+      })
+      if (res?.thread) {
+        activeThread = res.thread
+        isLinkedFromCreation = Boolean(res.isLinkedFromCreation)
+      }
+    } catch (err) {
+      activeError = {
+        code: 'THREAD_LOAD_ERROR',
+        provider: '',
+        message: err?.message || `Gagal memuat riwayat percakapan untuk topik "${cleanName}".`,
+        needsSettings: false
+      }
+    } finally {
+      isLoadingThread = false
+      await scrollToBottom(false)
+    }
+  }
+
+  async function dispatchUserMessage(cleanText) {
+    if (!cleanText || !workspacePath || isBusy) return
+
+    activeError = null
+    inFlightSteps = []
+    isThinking = true
+
+    const lastExisting = messages[messages.length - 1]
+    const alreadyDisplayed = lastExisting && lastExisting.role === 'user' && lastExisting.text === cleanText
+    if (!alreadyDisplayed) {
+      optimisticUserMsg = {
+        id: `optimistic-${Date.now()}`,
+        role: 'user',
+        text: cleanText
+      }
+    }
+    await scrollToBottom()
+
+    try {
+      const res = await window.api?.ai?.sendMessage({
+        workspacePath,
+        threadId: activeThread?.id || null,
+        topicName: activeThread?.topicName || null,
+        messageText: cleanText,
+        model: selectedModel,
+        thinkingLevel: selectedThinking
+      })
+      applyAiResponse(res, 'Tidak dapat memproses pesan ke layanan AI.')
+    } catch (err) {
+      optimisticUserMsg = null
+      inFlightSteps = []
+      activeError = {
+        code: 'IPC_ERROR',
+        provider: selectedModel,
+        message: err?.message || 'Terjadi kendala saat menghubungi layanan AI.',
+        needsSettings: true,
+        retryPayload: { type: 'message', text: cleanText }
+      }
+    } finally {
+      isThinking = false
+      await scrollToBottom()
+    }
+  }
+
+  async function submitQuestionResponse(answerText, answerKey, toolCallIdOverride = null) {
+    const currentQ = activeThread?.pendingQuestion
+    const targetToolCallId = toolCallIdOverride || currentQ?.toolCallId
+    if (!activeThread?.id || !answerText || isBusy) return
+
+    activeError = null
+    inFlightSteps = []
+    isThinking = true
+    optimisticUserMsg = {
+      id: `optimistic-ans-${Date.now()}`,
+      role: 'user',
+      badge: currentQ?.badge || 'Jawaban',
+      text: answerText
+    }
+    await scrollToBottom()
+
+    try {
+      const res = await window.api?.ai?.answerQuestion({
+        workspacePath,
+        threadId: activeThread.id,
+        toolCallId: targetToolCallId,
+        answerText,
+        answerKey,
+        model: selectedModel,
+        thinkingLevel: selectedThinking
+      })
+      applyAiResponse(res, 'Tidak dapat memproses jawaban ke layanan AI.')
+    } catch (err) {
+      optimisticUserMsg = null
+      inFlightSteps = []
+      activeError = {
+        code: 'IPC_ERROR',
+        provider: selectedModel,
+        message: err?.message || 'Terjadi kendala saat mengirim jawaban ke layanan AI.',
+        needsSettings: true,
+        retryPayload: {
+          type: 'answer',
+          toolCallId: targetToolCallId,
+          answerText,
+          answerKey
+        }
+      }
+    } finally {
+      isThinking = false
+      await scrollToBottom()
+    }
   }
 
   function handleSelectOption(option) {
-    if (!activeQuestion) return
-    submitQuestionResponse(`${option.title}`, option.key)
+    if (!pendingQuestion || isBusy) return
+    const label = option.description
+      ? `${option.key}. ${option.title}`
+      : `${option.key}. ${option.title}`
+    submitQuestionResponse(label, option.key)
   }
 
   function handleSelectIDontKnow() {
-    if (!activeQuestion) return
-    submitQuestionResponse('Saya belum tahu / lewati bagian ini', 'idontknow')
+    if (!pendingQuestion || isBusy) return
+    submitQuestionResponse('Saya belum tahu bagian ini', 'idontknow')
   }
 
   function handleCustomAnswerSubmit(e) {
     e?.preventDefault()
     const clean = customAnswerInput.trim()
-    if (!clean || !activeQuestion) return
+    if (!clean || !pendingQuestion || isBusy) return
     customAnswerInput = ''
     submitQuestionResponse(clean, 'custom')
   }
 
-  function submitQuestionResponse(answerText, answerKey) {
-    const currentQ = activeQuestion
-    if (!currentQ) return
-
-    messages = [
-      ...messages,
-      {
-        id: `user-ans-${Date.now()}`,
-        role: 'user',
-        badge: currentQ.badge,
-        text: answerText
-      }
-    ]
-
-    const probingQuestions = buildProbingQuestions(targetFieldName)
-
-    if (currentQ.kind === 'preference') {
-      preferences.focusArea = answerText
-      const firstProbe = probingQuestions[0]
-      messages = [
-        ...messages,
-        {
-          id: `ai-probe-intro-${Date.now() + 1}`,
-          role: 'assistant',
-          steps: [
-            { label: 'Menyesuaikan cakupan bahasa & fokus teknis...', status: 'done' },
-            { label: 'Menyiapkan pertanyaan pemetaan kemampuan awal...', status: 'done' }
-          ],
-          text: `Preferensi dicatat. Sekarang saya akan mengajukan **${probingQuestions.length} pertanyaan singkat** untuk memetakan pemahaman dasar dan mengidentifikasi bagian yang perlu diperkuat.`
-        }
-      ]
-      activeQuestion = firstProbe
-      sessionStage = 'probing'
-      scrollToBottom()
-      return
-    }
-
-    // Jika sedang di tahap probing
-    const nextAnswers = [
-      ...probingProgress.answers,
-      { questionId: currentQ.id, answerText, answerKey }
-    ]
-    probingProgress.answers = nextAnswers
-    if (currentQ.stepIndex === 1) {
-      preferences.priorLevel = answerText
-    }
-
-    const nextIdx = currentQ.stepIndex
-    if (nextIdx < probingQuestions.length) {
-      activeQuestion = probingQuestions[nextIdx]
-      sessionStage = 'probing'
-      scrollToBottom()
-      return
-    }
-
-    // Selesai probing -> tampilkan rencana kurikulum bidang
-    activeQuestion = null
-    const syllabus = generateProposedSyllabus(
-      targetFieldName,
-      preferences.focusArea,
-      preferences.priorLevel
-    )
-    proposedSyllabus = syllabus
-    sessionStage = 'plan-ready'
-
-    messages = [
-      ...messages,
-      {
-        id: `ai-plan-${Date.now() + 1}`,
-        role: 'assistant',
-        steps: [
-          { label: 'Menganalisis hasil pemetaan kemampuan awal...', status: 'done' },
-          { label: 'Menyusun silabus & struktur klaster node catatan...', status: 'done' }
-        ],
-        text: `Berdasarkan jawabanmu, berikut rancangan struktur bidang **${targetFieldName}** yang siap ditambahkan ke Graph View Workspace kamu. Kamu dapat meminta revisi melalui kolom chat di bawah atau langsung mengonfirmasi pembuatan bidang.`,
-        syllabus
-      }
-    ]
-    scrollToBottom()
-  }
-
-  function handleFollowUpSubmit(e) {
+  async function handleFollowUpSubmit(e) {
     e?.preventDefault()
     const clean = followUpInput.trim()
-    if (!clean) return
+    if (!clean || isBusy) return
     followUpInput = ''
 
-    if (messages.length === 0) {
-      startFieldSession(clean)
+    if (!activeThread) {
+      await startNewFieldThread(clean)
       return
     }
 
-    messages = [
-      ...messages,
-      {
-        id: `user-msg-${Date.now()}`,
-        role: 'user',
-        text: clean
-      }
-    ]
+    await dispatchUserMessage(clean)
+  }
 
-    if (chatMode === 'topic-assistant') {
-      messages = [
-        ...messages,
-        {
-          id: `ai-topic-reply-${Date.now() + 1}`,
-          role: 'assistant',
-          steps: [{ label: `Menganalisis pertanyaan untuk topik ${targetFieldName}...`, status: 'done' }],
-          text: `Permintaan terkait **${targetFieldName}** (*"${clean}"*) telah diterima. Integrasi inferensi penuh ke model **${selectedModel}** (${selectedThinking}) siap dihubungkan pada tahap pengembangan layanan AI berikutnya.`
-        }
-      ]
-    } else if (sessionStage === 'plan-ready' && proposedSyllabus) {
-      const updatedSyllabus = {
-        ...proposedSyllabus,
-        focusSummary: `${proposedSyllabus.focusSummary} · Revisi: ${clean}`
+  async function handleConfirmTopicPlan(fieldNameOverride = '') {
+    if (!activeThread?.id || !workspacePath || isBusy) return
+
+    activeError = null
+    isConfirmingPlan = true
+    try {
+      const res = await window.api?.ai?.confirmTopicPlan({
+        workspacePath,
+        threadId: activeThread.id,
+        fieldNameOverride,
+        model: selectedModel,
+        thinkingLevel: selectedThinking
+      })
+      if (res?.thread) {
+        activeThread = res.thread
       }
-      proposedSyllabus = updatedSyllabus
-      messages = [
-        ...messages,
-        {
-          id: `ai-rev-${Date.now() + 1}`,
-          role: 'assistant',
-          steps: [{ label: 'Memperbarui rencana pembelajaran sesuai masukan...', status: 'done' }],
-          text: `Rencana pembelajaran untuk **${targetFieldName}** telah disesuaikan dengan catatan tambahan: *"${clean}"*.`,
-          syllabus: updatedSyllabus
-        }
-      ]
-    } else {
-      messages = [
-        ...messages,
-        {
-          id: `ai-reply-${Date.now() + 1}`,
-          role: 'assistant',
-          steps: [{ label: 'Memproses konteks tambahan...', status: 'done' }],
-          text: `Konteks tambahan *"${clean}"* telah dicatat untuk bidang **${targetFieldName || 'baru'}**. Silakan lanjutkan memilih opsi di bawah atau konfirmasi pembuatan bidang.`
-        }
-      ]
+      if (res?.workspaceData) {
+        onWorkspaceDataUpdated({
+          workspaceData: res.workspaceData,
+          linkedTopic: res.createdField,
+          notifyTitle: `Bidang "${res.createdField}" dibuat`,
+          notifySubtitle: 'Topik ditambahkan ke Graph View dan tersambung dengan thread chat ini.'
+        })
+      }
+      await scrollToBottom()
+    } catch (err) {
+      activeError = {
+        code: 'CONFIRM_ERROR',
+        provider: '',
+        message: err?.message || 'Gagal membuat bidang dari rencana pembelajaran.',
+        needsSettings: false
+      }
+    } finally {
+      isConfirmingPlan = false
     }
-
-    scrollToBottom()
   }
 
-  async function handleFinalizeField() {
-    if (!targetFieldName || isSubmitting) return
-    await onConfirmCreateField({
-      fieldName: targetFieldName,
-      model: selectedModel,
-      thinkingLevel: selectedThinking,
-      syllabus: proposedSyllabus
+  async function handleRetry() {
+    const payload = activeError?.retryPayload
+    if (!payload || isBusy) return
+    activeError = null
+    if (payload.type === 'answer') {
+      await submitQuestionResponse(payload.answerText, payload.answerKey, payload.toolCallId)
+    } else if (payload.type === 'message' && payload.text) {
+      await dispatchUserMessage(payload.text)
+    }
+  }
+
+  onMount(() => {
+    const unsubProgress = window.api?.ai?.onProgress?.((payload) => {
+      if (!payload) return
+      if (activeThread?.id && payload.threadId === activeThread.id) {
+        inFlightSteps = Array.isArray(payload.steps) ? payload.steps : []
+        scrollToBottom()
+      }
     })
-  }
 
-  $effect(() => {
-    if (initialPrompt && messages.length === 0) {
-      startFieldSession(initialPrompt)
+    return () => {
+      unsubProgress?.()
     }
   })
 </script>
@@ -494,45 +411,62 @@
 >
   <!-- Top Sub-Header Bar -->
   <div
-    class="h-10 px-4 border-b border-[var(--border-color)] bg-[var(--bg-secondary)]/60 flex items-center justify-between shrink-0 select-none"
+    class="h-10 px-4 border-b border-[var(--border-color)] bg-[var(--bg-secondary)]/60 flex items-center justify-between gap-3 shrink-0 select-none"
   >
     <div class="flex items-center gap-2.5 min-w-0">
       <button
         type="button"
         onclick={onBackToGraph}
-        class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-sans font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+        class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-sans font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors shrink-0"
       >
         <ArrowLeft class="w-3.5 h-3.5" />
         <span>{backLabel}</span>
       </button>
 
-      <div class="h-3.5 w-[1px] bg-[var(--border-color)]"></div>
+      <div class="h-3.5 w-[1px] bg-[var(--border-color)] shrink-0"></div>
 
       <div class="flex items-center gap-2 min-w-0">
         <Sparkles class="w-3.5 h-3.5 text-[var(--accent-blue)] shrink-0" />
         <span class="text-xs font-sans font-medium text-[var(--text-primary)] truncate">
-          {chatMode === 'topic-assistant' ? 'Diskusi Topik dengan AI' : 'Pembuatan Bidang dengan AI'}
+          {linkedTopicName ? 'Chat AI Topik' : 'Pembuatan Bidang dengan AI'}
         </span>
-        {#if targetFieldName}
+        {#if displayTitle}
           <span
-            class="text-[11px] font-mono px-2 py-0.5 rounded bg-[var(--accent-blue)]/15 text-[var(--accent-blue)] truncate max-w-[260px]"
+            class="text-[11px] font-mono px-2 py-0.5 rounded bg-[var(--accent-blue)]/15 text-[var(--accent-blue)] truncate max-w-[240px]"
           >
-            {targetFieldName}
+            {displayTitle}
+          </span>
+        {/if}
+        {#if linkedTopicName && isLinkedFromCreation}
+          <span
+            class="hidden sm:inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded bg-[var(--accent-green)]/12 text-[var(--accent-green)] border border-[var(--accent-green)]/25 shrink-0"
+            title="Riwayat percakapan ini tersambung langsung dari sesi pembentukan topik"
+          >
+            <Link2 class="w-3 h-3" />
+            <span>Tersambung</span>
           </span>
         {/if}
       </div>
     </div>
 
-    <div class="flex items-center gap-2">
-      {#if chatMode === 'create-field' && targetFieldName && sessionStage !== 'plan-ready'}
+    <div class="flex items-center gap-2 shrink-0">
+      {#if linkedTopicName}
         <button
           type="button"
-          onclick={handleFinalizeField}
-          disabled={isSubmitting}
-          class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-sans font-medium border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--accent-blue)]/50 transition-colors"
-          title="Langsung buat bidang dengan konfigurasi standar"
+          onclick={() => onOpenTopicPage(linkedTopicName)}
+          class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-sans font-medium border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:border-[var(--accent-blue)]/60 hover:text-[var(--accent-blue)] transition-colors"
         >
-          <span>Lewati & Buat Bidang</span>
+          <FolderOpen class="w-3.5 h-3.5" />
+          <span>Halaman Topik</span>
+        </button>
+      {:else if activeThread?.proposedPlan?.fieldName}
+        <button
+          type="button"
+          onclick={() => handleConfirmTopicPlan(activeThread.proposedPlan.fieldName)}
+          disabled={isBusy}
+          class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 disabled:opacity-50 transition-opacity"
+        >
+          <span>{isConfirmingPlan ? 'Membuat Bidang...' : 'Buat Bidang di Graf'}</span>
           <ArrowUpRight class="w-3 h-3" />
         </button>
       {/if}
@@ -544,204 +478,385 @@
     bind:this={chatScrollContainer}
     class="flex-1 overflow-y-auto px-6 py-6"
   >
-    <div class="max-w-[680px] mx-auto flex flex-col gap-5">
-      {#each messages as msg (msg.id)}
-        {#if msg.role === 'user'}
-          <!-- User Prompt Bubble -->
+    <div class="max-w-[700px] mx-auto flex flex-col gap-5">
+      {#if isLoadingThread}
+        <div class="py-12 flex items-center justify-center gap-2.5 text-xs font-mono text-[var(--text-secondary)]">
+          <Loader2 class="w-4 h-4 text-[var(--accent-blue)] animate-spin" />
+          <span>Memuat riwayat percakapan...</span>
+        </div>
+      {:else}
+        {#each messages as msg (msg.id)}
+          {#if msg.role === 'user'}
+            <!-- User Prompt Bubble -->
+            <div class="flex flex-col items-end">
+              {#if msg.badge}
+                <span class="text-[10px] font-mono text-[var(--text-muted)] mb-1 px-1">
+                  {msg.badge}
+                </span>
+              {/if}
+              <div
+                class="max-w-[82%] min-w-[180px] rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] px-4 py-2.5 text-xs font-mono text-[var(--text-primary)] shadow-sm leading-relaxed whitespace-pre-wrap"
+              >
+                {msg.text}
+              </div>
+            </div>
+          {:else}
+            <!-- AI Assistant Response & Tool Activity Steps -->
+            <div class="flex flex-col items-start gap-2.5">
+              {#if Array.isArray(msg.steps) && msg.steps.length > 0}
+                <div class="flex flex-col gap-1.5 pl-1">
+                  {#each msg.steps as step, sIdx (step.id || sIdx)}
+                    <div class="flex items-center gap-2 text-xs font-mono text-[var(--text-secondary)]">
+                      {#if step.status === 'loading'}
+                        <Loader2 class="w-3.5 h-3.5 text-[var(--accent-blue)] animate-spin shrink-0" />
+                      {:else if step.status === 'error'}
+                        <AlertCircle class="w-3.5 h-3.5 text-[var(--accent-yellow)] shrink-0" />
+                      {:else}
+                        <CheckCircle2 class="w-3.5 h-3.5 text-[var(--accent-green)] shrink-0" />
+                      {/if}
+                      <span>{step.label}</span>
+                      {#if step.detail}
+                        <span class="text-[10px] text-[var(--text-muted)]">· {step.detail}</span>
+                      {/if}
+                    </div>
+                  {/each}
+                </div>
+              {/if}
+
+              {#if msg.text}
+                <div
+                  class="ai-markdown w-full rounded-xl border border-[var(--border-color)]/70 bg-[var(--bg-secondary)]/70 px-4 py-3 text-xs font-sans text-[var(--text-primary)] leading-relaxed"
+                >
+                  {@html renderMarkdown(msg.text)}
+                </div>
+              {/if}
+
+              <!-- Rencana Pembelajaran / Silabus Card dari function call propose_topic_plan -->
+              {#if msg.syllabus}
+                <div
+                  class="w-full rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-4 shadow-lg flex flex-col gap-3.5"
+                >
+                  <div class="flex items-start justify-between gap-3 border-b border-[var(--border-color)]/70 pb-3">
+                    <div>
+                      <div class="flex items-center gap-2">
+                        <Layers class="w-4 h-4 text-[var(--accent-blue)] shrink-0" />
+                        <h3 class="text-sm font-sans font-semibold text-[var(--text-primary)]">
+                          Rencana Bidang: {msg.syllabus.fieldName}
+                        </h3>
+                      </div>
+                      {#if msg.syllabus.seConnection}
+                        <p class="text-xs text-[var(--text-secondary)] mt-1 leading-relaxed">
+                          {msg.syllabus.seConnection}
+                        </p>
+                      {/if}
+                    </div>
+                    {#if linkedTopicName}
+                      <span
+                        class="text-[10px] font-mono px-2 py-0.5 rounded bg-[var(--accent-green)]/15 text-[var(--accent-green)] border border-[var(--accent-green)]/30 shrink-0"
+                      >
+                        Sudah Dibuat
+                      </span>
+                    {:else}
+                      <span
+                        class="text-[10px] font-mono px-2 py-0.5 rounded bg-[var(--accent-blue)]/15 text-[var(--accent-blue)] border border-[var(--accent-blue)]/30 shrink-0"
+                      >
+                        Siap Dikonfirmasi
+                      </span>
+                    {/if}
+                  </div>
+
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                    <div class="rounded-lg bg-[var(--bg-secondary)]/80 border border-[var(--border-color)]/60 px-3 py-2">
+                      <span class="text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)] block">
+                        Fokus & Preferensi
+                      </span>
+                      <span class="text-[var(--text-primary)] font-medium mt-0.5 block leading-snug">
+                        {msg.syllabus.focusSummary || 'Keseimbangan Teori & Implementasi SE'}
+                      </span>
+                    </div>
+                    <div class="rounded-lg bg-[var(--bg-secondary)]/80 border border-[var(--border-color)]/60 px-3 py-2">
+                      <span class="text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)] block">
+                        Pemetaan Pemahaman Awal
+                      </span>
+                      <span class="text-[var(--text-primary)] font-medium mt-0.5 block leading-snug">
+                        {msg.syllabus.baselineSummary || 'Pemetaan bertahap dari fondasi hingga lanjutan'}
+                      </span>
+                    </div>
+                  </div>
+
+                  {#if Array.isArray(msg.syllabus.modules) && msg.syllabus.modules.length > 0}
+                    <div class="space-y-2">
+                      <div class="text-[11px] font-mono text-[var(--text-secondary)]">
+                        Klaster Node Catatan Awal ({msg.syllabus.modules.length} node):
+                      </div>
+                      <div class="grid grid-cols-1 gap-2">
+                        {#each msg.syllabus.modules as mod, mIdx (mIdx)}
+                          <div
+                            class="rounded-lg border border-[var(--border-color)]/70 bg-[var(--bg-primary)]/70 px-3.5 py-2.5 flex items-start justify-between gap-3"
+                          >
+                            <div class="min-w-0">
+                              <div class="flex items-center gap-2 flex-wrap">
+                                <span class="text-[11px] font-mono text-[var(--accent-blue)]">
+                                  {String(mIdx + 1).padStart(2, '0')}
+                                </span>
+                                <span class="text-xs font-sans font-medium text-[var(--text-primary)]">
+                                  {mod.title}
+                                </span>
+                              </div>
+                              {#if mod.description}
+                                <p class="text-[11px] text-[var(--text-secondary)] mt-0.5 leading-relaxed">
+                                  {mod.description}
+                                </p>
+                              {/if}
+                            </div>
+                            <div class="flex flex-col items-end gap-1 shrink-0">
+                              {#if mod.level}
+                                <span
+                                  class="text-[10px] font-mono px-2 py-0.5 rounded bg-[var(--bg-surface)] text-[var(--text-secondary)] border border-[var(--border-color)]"
+                                >
+                                  {mod.level}
+                                </span>
+                              {/if}
+                              {#if mod.mastery}
+                                <span
+                                  class="text-[9px] font-mono px-1.5 py-0.5 rounded border {getMasteryBadgeClass(mod.mastery)}"
+                                >
+                                  {mod.mastery}
+                                </span>
+                              {/if}
+                            </div>
+                          </div>
+                        {/each}
+                      </div>
+                    </div>
+                  {/if}
+
+                  <div class="pt-1 flex items-center justify-end gap-2.5">
+                    {#if linkedTopicName}
+                      <button
+                        type="button"
+                        onclick={() => onOpenTopicPage(linkedTopicName)}
+                        class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-sans font-medium border border-[var(--accent-blue)]/50 bg-[var(--accent-blue)]/10 text-[var(--accent-blue)] hover:bg-[var(--accent-blue)]/20 transition-colors"
+                      >
+                        <FolderOpen class="w-3.5 h-3.5" />
+                        <span>Buka Halaman Topik</span>
+                      </button>
+                    {:else}
+                      <button
+                        type="button"
+                        onclick={() => handleConfirmTopicPlan(msg.syllabus.fieldName)}
+                        disabled={isBusy}
+                        class="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 disabled:opacity-50 transition-opacity shadow-sm"
+                      >
+                        <span>{isConfirmingPlan ? 'Membuat Bidang...' : 'Konfirmasi & Buat Bidang di Graf'}</span>
+                        <ArrowUpRight class="w-3.5 h-3.5" />
+                      </button>
+                    {/if}
+                  </div>
+                </div>
+              {/if}
+
+              <!-- Banner Konfirmasi saat Topik Berhasil Dibuat & Ditautkan -->
+              {#if msg.createdTopicName}
+                <div
+                  class="w-full rounded-xl border border-[var(--accent-green)]/35 bg-[var(--accent-green)]/10 px-4 py-2.5 flex items-center justify-between gap-3"
+                >
+                  <div class="flex items-center gap-2 text-xs font-sans text-[var(--text-primary)] min-w-0">
+                    <CheckCircle2 class="w-4 h-4 text-[var(--accent-green)] shrink-0" />
+                    <span class="truncate">
+                      Topik <strong class="font-semibold">{msg.createdTopicName}</strong> tersambung dengan thread percakapan ini.
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onclick={() => onOpenTopicPage(msg.createdTopicName)}
+                    class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-sans font-medium bg-[var(--accent-green)] text-[#21252B] hover:opacity-90 transition-opacity shrink-0"
+                  >
+                    <span>Buka Topik</span>
+                    <ArrowUpRight class="w-3 h-3" />
+                  </button>
+                </div>
+              {/if}
+            </div>
+          {/if}
+        {/each}
+
+        <!-- Optimistic User Message (ditampilkan segera sebelum IPC selesai) -->
+        {#if optimisticUserMsg}
           <div class="flex flex-col items-end">
-            {#if msg.badge}
+            {#if optimisticUserMsg.badge}
               <span class="text-[10px] font-mono text-[var(--text-muted)] mb-1 px-1">
-                {msg.badge}
+                {optimisticUserMsg.badge}
               </span>
             {/if}
             <div
-              class="max-w-[82%] min-w-[220px] rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] px-4 py-2.5 text-xs font-mono text-[var(--text-primary)] shadow-sm leading-relaxed"
+              class="max-w-[82%] min-w-[180px] rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] px-4 py-2.5 text-xs font-mono text-[var(--text-primary)] shadow-sm leading-relaxed whitespace-pre-wrap"
             >
-              {msg.text}
+              {optimisticUserMsg.text}
             </div>
           </div>
-        {:else}
-          <!-- AI Assistant Response & Reasoning Activity Steps -->
-          <div class="flex flex-col items-start gap-2.5">
-            {#if Array.isArray(msg.steps) && msg.steps.length > 0}
-              <div class="flex flex-col gap-1.5 pl-1">
-                {#each msg.steps as step, sIdx (sIdx)}
-                  <div class="flex items-center gap-2 text-xs font-mono text-[var(--text-secondary)]">
-                    {#if step.status === 'loading'}
-                      <Loader2 class="w-3.5 h-3.5 text-[var(--accent-blue)] animate-spin shrink-0" />
-                    {:else}
-                      <CheckCircle2 class="w-3.5 h-3.5 text-[var(--accent-green)] shrink-0" />
-                    {/if}
-                    <span>{step.label}</span>
-                  </div>
-                {/each}
-              </div>
-            {/if}
+        {/if}
 
-            {#if msg.text}
-              <div
-                class="w-full rounded-xl border border-[var(--border-color)]/70 bg-[var(--bg-secondary)]/70 px-4 py-3 text-xs font-sans text-[var(--text-primary)] leading-relaxed"
-              >
-                {@html msg.text
-                  .replace(/\*\*(.+?)\*\*/g, '<strong class="font-semibold text-[var(--text-primary)]">$1</strong>')
-                  .replace(/\*(.+?)\*/g, '<em class="italic text-[var(--accent-blue)]">$1</em>')}
-              </div>
-            {/if}
-
-            <!-- Rencana Pembelajaran / Silabus Card saat tahap Probing selesai -->
-            {#if msg.syllabus}
-              <div
-                class="w-full rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-4 shadow-lg flex flex-col gap-3.5"
-              >
-                <div class="flex items-start justify-between gap-3 border-b border-[var(--border-color)]/70 pb-3">
-                  <div>
-                    <div class="flex items-center gap-2">
-                      <Layers class="w-4 h-4 text-[var(--accent-blue)]" />
-                      <h3 class="text-sm font-sans font-semibold text-[var(--text-primary)]">
-                        Rencana Bidang: {msg.syllabus.fieldName}
-                      </h3>
-                    </div>
-                    <p class="text-xs text-[var(--text-secondary)] mt-1 leading-relaxed">
-                      {msg.syllabus.seConnection}
-                    </p>
-                  </div>
-                  <span
-                    class="text-[10px] font-mono px-2 py-0.5 rounded bg-[var(--accent-green)]/15 text-[var(--accent-green)] border border-[var(--accent-green)]/30 shrink-0"
-                  >
-                    Siap Dibuat
-                  </span>
+        <!-- Live Activity Steps & Function Calling Indicator -->
+        {#if isThinking}
+          <div class="flex flex-col items-start gap-1.5 pl-1">
+            {#if inFlightSteps.length > 0}
+              {#each inFlightSteps as step (step.id)}
+                <div class="flex items-center gap-2 text-xs font-mono text-[var(--text-secondary)]">
+                  {#if step.status === 'loading'}
+                    <Loader2 class="w-3.5 h-3.5 text-[var(--accent-blue)] animate-spin shrink-0" />
+                  {:else if step.status === 'error'}
+                    <AlertCircle class="w-3.5 h-3.5 text-[var(--accent-yellow)] shrink-0" />
+                  {:else}
+                    <CheckCircle2 class="w-3.5 h-3.5 text-[var(--accent-green)] shrink-0" />
+                  {/if}
+                  <span>{step.label}</span>
+                  {#if step.detail}
+                    <span class="text-[10px] text-[var(--text-muted)]">· {step.detail}</span>
+                  {/if}
                 </div>
-
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                  <div class="rounded-lg bg-[var(--bg-secondary)]/80 border border-[var(--border-color)]/60 px-3 py-2">
-                    <span class="text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)] block">
-                      Fokus & Preferensi
-                    </span>
-                    <span class="text-[var(--text-primary)] font-medium mt-0.5 block">
-                      {msg.syllabus.focusSummary}
-                    </span>
-                  </div>
-                  <div class="rounded-lg bg-[var(--bg-secondary)]/80 border border-[var(--border-color)]/60 px-3 py-2">
-                    <span class="text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)] block">
-                      Titik Awal Pembelajaran
-                    </span>
-                    <span class="text-[var(--text-primary)] font-medium mt-0.5 block">
-                      {msg.syllabus.baselineSummary}
-                    </span>
-                  </div>
-                </div>
-
-                <div class="space-y-2">
-                  <div class="text-[11px] font-mono text-[var(--text-secondary)]">
-                    Klaster Node Catatan Awal yang Akan Disiapkan:
-                  </div>
-                  <div class="grid grid-cols-1 gap-2">
-                    {#each msg.syllabus.modules as mod, mIdx (mIdx)}
-                      <div
-                        class="rounded-lg border border-[var(--border-color)]/70 bg-[var(--bg-primary)]/70 px-3.5 py-2.5 flex items-start justify-between gap-3"
-                      >
-                        <div class="min-w-0">
-                          <div class="flex items-center gap-2">
-                            <span class="text-[11px] font-mono text-[var(--accent-blue)]">
-                              0{mIdx + 1}
-                            </span>
-                            <span class="text-xs font-sans font-medium text-[var(--text-primary)]">
-                              {mod.title}
-                            </span>
-                          </div>
-                          <p class="text-[11px] text-[var(--text-secondary)] mt-0.5 leading-relaxed">
-                            {mod.description}
-                          </p>
-                        </div>
-                        <span
-                          class="text-[10px] font-mono px-2 py-0.5 rounded bg-[var(--bg-surface)] text-[var(--text-secondary)] border border-[var(--border-color)] shrink-0"
-                        >
-                          {mod.level}
-                        </span>
-                      </div>
-                    {/each}
-                  </div>
-                </div>
-
-                <div class="pt-1 flex items-center justify-end gap-2.5">
-                  <button
-                    type="button"
-                    onclick={handleFinalizeField}
-                    disabled={isSubmitting}
-                    class="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 disabled:opacity-50 transition-opacity shadow-sm"
-                  >
-                    <span>{isSubmitting ? 'Membuat Bidang...' : 'Konfirmasi & Buat Bidang di Graf'}</span>
-                    <ArrowUpRight class="w-3.5 h-3.5" />
-                  </button>
-                </div>
+              {/each}
+            {:else}
+              <div class="flex items-center gap-2 text-xs font-mono text-[var(--text-secondary)]">
+                <Loader2 class="w-3.5 h-3.5 text-[var(--accent-blue)] animate-spin shrink-0" />
+                <span>Memproses dengan {selectedModel}...</span>
               </div>
             {/if}
           </div>
         {/if}
-      {/each}
+      {/if}
     </div>
   </div>
 
   <!-- Bottom Interactive Area -->
-  <div class="w-full max-w-[680px] mx-auto px-6 pb-5 pt-2 shrink-0 select-none">
-    {#if activeQuestion}
-      <!-- Interactive Question / Probing Card -->
+  <div class="w-full max-w-[700px] mx-auto px-6 pb-5 pt-2 shrink-0 select-none flex flex-col gap-2.5">
+    <!-- Transparent Error Banner (Zero-Fallback Policy) -->
+    {#if activeError}
+      <div
+        role="alert"
+        class="rounded-xl border border-[var(--accent-red)]/45 bg-[var(--accent-red)]/10 px-4 py-3 flex flex-col gap-2.5 shadow-lg select-text"
+      >
+        <div class="flex items-start justify-between gap-3">
+          <div class="flex items-start gap-2.5 min-w-0">
+            <AlertCircle class="w-4 h-4 text-[var(--accent-red)] shrink-0 mt-0.5" />
+            <div class="min-w-0">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="text-xs font-sans font-semibold text-[var(--text-primary)]">
+                  {activeError.isRateLimit
+                    ? 'Batas Penggunaan AI Tercapai'
+                    : activeError.needsSettings
+                      ? 'Konfigurasi Layanan AI Diperlukan'
+                      : 'Layanan AI Tidak Dapat Merespons'}
+                </span>
+                {#if activeError.provider}
+                  <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--bg-surface)] text-[var(--text-secondary)]">
+                    {activeError.provider}
+                  </span>
+                {/if}
+              </div>
+              <p class="text-xs font-sans text-[var(--text-secondary)] mt-1 leading-relaxed">
+                {activeError.message}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onclick={() => (activeError = null)}
+            class="text-[var(--text-muted)] hover:text-[var(--text-primary)] p-0.5 rounded transition-colors shrink-0"
+            aria-label="Tutup pesan galat"
+          >
+            <X class="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        <div class="flex items-center gap-2 pl-6">
+          {#if activeError.needsSettings}
+            <button
+              type="button"
+              onclick={onOpenAiSettings}
+              class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 transition-opacity"
+            >
+              <Settings class="w-3.5 h-3.5" />
+              <span>Buka Setelan AI</span>
+            </button>
+          {/if}
+          {#if activeError.retryPayload}
+            <button
+              type="button"
+              onclick={handleRetry}
+              disabled={isBusy}
+              class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-sans font-medium border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50 transition-colors"
+            >
+              <RotateCcw class="w-3.5 h-3.5" />
+              <span>Coba Lagi</span>
+            </button>
+          {/if}
+        </div>
+      </div>
+    {/if}
+
+    {#if pendingQuestion}
+      <!-- Interactive Question / Probing Card dari function call ask_user_question -->
       <div
         class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)]/95 backdrop-blur-md p-4 shadow-2xl flex flex-col gap-2.5"
       >
-        <div class="flex items-center justify-between gap-2 mb-0.5">
+        <div class="flex items-start justify-between gap-2 mb-0.5">
           <span class="text-xs font-mono font-medium text-[var(--text-primary)] leading-snug">
-            {activeQuestion.prompt}
+            {pendingQuestion.prompt}
           </span>
-          {#if activeQuestion.badge}
+          {#if pendingQuestion.badge}
             <span
               class="text-[10px] font-mono px-2 py-0.5 rounded bg-[var(--accent-blue)]/15 text-[var(--accent-blue)] shrink-0"
             >
-              {activeQuestion.badge}
+              {pendingQuestion.badge}
             </span>
           {/if}
         </div>
 
-        <!-- Daftar Opsi A / B / C -->
-        <div class="flex flex-col gap-2">
-          {#each activeQuestion.options as opt (opt.key)}
-            <button
-              type="button"
-              onclick={() => handleSelectOption(opt)}
-              class="group w-full text-left rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] hover:border-[var(--accent-blue)]/60 px-3.5 py-2.5 transition-all flex items-start gap-3 focus:outline-none focus:border-[var(--accent-blue)]"
-            >
-              <span
-                class="w-5 h-5 rounded text-[11px] font-mono font-semibold flex items-center justify-center bg-[var(--bg-secondary)] text-[var(--text-secondary)] group-hover:bg-[var(--accent-blue)] group-hover:text-[#21252B] transition-colors shrink-0 mt-0.5"
+        <!-- Daftar Opsi A / B / C / D -->
+        {#if Array.isArray(pendingQuestion.options) && pendingQuestion.options.length > 0}
+          <div class="flex flex-col gap-2">
+            {#each pendingQuestion.options as opt (opt.key)}
+              <button
+                type="button"
+                onclick={() => handleSelectOption(opt)}
+                disabled={isBusy}
+                class="group w-full text-left rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] hover:border-[var(--accent-blue)]/60 px-3.5 py-2.5 transition-all flex items-start gap-3 focus:outline-none focus:border-[var(--accent-blue)] disabled:opacity-50"
               >
-                {opt.key}
-              </span>
-              <div class="min-w-0 flex-1">
-                <div class="text-xs font-mono font-medium text-[var(--text-primary)] group-hover:text-[var(--accent-blue)] transition-colors">
-                  {opt.title}
-                </div>
-                {#if opt.description}
-                  <div class="text-[11px] font-sans text-[var(--text-secondary)] mt-0.5 leading-snug">
-                    {opt.description}
+                <span
+                  class="w-5 h-5 rounded text-[11px] font-mono font-semibold flex items-center justify-center bg-[var(--bg-secondary)] text-[var(--text-secondary)] group-hover:bg-[var(--accent-blue)] group-hover:text-[#21252B] transition-colors shrink-0 mt-0.5"
+                >
+                  {opt.key}
+                </span>
+                <div class="min-w-0 flex-1">
+                  <div class="text-xs font-mono font-medium text-[var(--text-primary)] group-hover:text-[var(--accent-blue)] transition-colors">
+                    {opt.title}
                   </div>
-                {/if}
-              </div>
-            </button>
-          {/each}
+                  {#if opt.description}
+                    <div class="text-[11px] font-sans text-[var(--text-secondary)] mt-0.5 leading-snug">
+                      {opt.description}
+                    </div>
+                  {/if}
+                </div>
+              </button>
+            {/each}
 
-          {#if activeQuestion.showIDontKnow}
-            <button
-              type="button"
-              onclick={handleSelectIDontKnow}
-              class="w-full text-left rounded-lg border border-dashed border-[var(--border-color)] bg-transparent hover:bg-[var(--bg-surface)]/60 px-3.5 py-2 transition-colors flex items-center justify-between text-xs font-mono text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-            >
-              <span>Saya belum tahu bagian ini</span>
-              <span class="text-[10px] font-sans text-[var(--text-muted)]">Identifikasi sebagai fokus dasar</span>
-            </button>
-          {/if}
-        </div>
+            {#if pendingQuestion.showIDontKnow}
+              <button
+                type="button"
+                onclick={handleSelectIDontKnow}
+                disabled={isBusy}
+                class="w-full text-left rounded-lg border border-dashed border-[var(--border-color)] bg-transparent hover:bg-[var(--bg-surface)]/60 px-3.5 py-2 transition-colors flex items-center justify-between text-xs font-mono text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-50"
+              >
+                <span>Saya belum tahu bagian ini</span>
+                <span class="text-[10px] font-sans text-[var(--text-muted)]">Identifikasi sebagai fokus dasar</span>
+              </button>
+            {/if}
+          </div>
+        {/if}
 
         <!-- Input "Tulis pilihan custom.." -->
-        {#if activeQuestion.allowCustom}
+        {#if pendingQuestion.allowCustom}
           <form onsubmit={handleCustomAnswerSubmit} class="mt-0.5">
             <div
               class="h-10 flex items-center gap-2 rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] px-3.5 focus-within:border-[var(--accent-blue)] transition-colors"
@@ -749,13 +864,15 @@
               <input
                 type="text"
                 bind:value={customAnswerInput}
-                placeholder={activeQuestion.customPlaceholder || 'Tulis pilihan custom..'}
+                disabled={isBusy}
+                placeholder={pendingQuestion.customPlaceholder || 'Tulis pilihan custom..'}
                 class="flex-1 bg-transparent text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none"
               />
               {#if customAnswerInput.trim()}
                 <button
                   type="submit"
-                  class="inline-flex items-center gap-1 px-2.5 h-6 rounded text-[11px] font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 transition-opacity shrink-0"
+                  disabled={isBusy}
+                  class="inline-flex items-center gap-1 px-2.5 h-6 rounded text-[11px] font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 disabled:opacity-50 transition-opacity shrink-0"
                 >
                   <span>Kirim</span>
                   <CornerDownLeft class="w-3 h-3" />
@@ -766,7 +883,7 @@
         {/if}
       </div>
     {:else}
-      <!-- Bottom Input Bar (tinggi tetap h-11 baik saat kosong maupun ada teks) -->
+      <!-- Bottom Input Bar (tinggi konsisten h-11 baik saat kosong maupun ada teks) -->
       <form onsubmit={handleFollowUpSubmit}>
         <div
           class="h-11 flex items-center gap-2.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)]/95 backdrop-blur-md px-4 shadow-2xl focus-within:border-[var(--accent-blue)] transition-colors"
@@ -775,18 +892,18 @@
           <input
             type="text"
             bind:value={followUpInput}
-            disabled={isSubmitting}
-            placeholder={chatMode === 'topic-assistant'
-              ? `Tanyakan tentang ${targetFieldName} atau minta saran materi...`
-              : sessionStage === 'plan-ready'
-                ? 'Tulis revisi rencana belajar atau pertanyaan tambahan...'
+            disabled={isBusy}
+            placeholder={linkedTopicName
+              ? `Lanjutkan diskusi tentang ${linkedTopicName}...`
+              : activeThread?.proposedPlan
+                ? 'Tulis revisi rencana belajar atau ketik konfirmasi...'
                 : 'Buat Bidang yang ingin dipelajari'}
             class="flex-1 bg-transparent text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none"
           />
           {#if followUpInput.trim()}
             <button
               type="submit"
-              disabled={isSubmitting}
+              disabled={isBusy}
               class="inline-flex items-center gap-1 px-2.5 h-7 rounded-md text-xs font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 disabled:opacity-50 transition-opacity shrink-0"
             >
               <span>Kirim</span>
@@ -798,7 +915,7 @@
     {/if}
 
     <!-- Baris Bawah Kanan: Pilihan Model AI (cukup nama model saja) & Level Thinking -->
-    <div class="flex items-center justify-end gap-4 mt-1.5 px-1.5 text-xs font-mono text-[var(--text-secondary)]">
+    <div class="flex items-center justify-end gap-4 px-1.5 text-xs font-mono text-[var(--text-secondary)]">
       <!-- Selector Model AI -->
       <div
         class="relative"
@@ -807,8 +924,10 @@
         <button
           type="button"
           onclick={() => {
-            isModelDropdownOpen = !isModelDropdownOpen
+            const nextOpen = !isModelDropdownOpen
+            isModelDropdownOpen = nextOpen
             isThinkingDropdownOpen = false
+            if (nextOpen) onRefreshModels()
           }}
           class="inline-flex items-center gap-1 hover:text-[var(--text-primary)] transition-colors focus:outline-none"
         >
@@ -818,7 +937,7 @@
 
         {#if isModelDropdownOpen}
           <div
-            class="absolute right-0 bottom-full mb-2 w-52 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] py-1.5 shadow-2xl z-50"
+            class="absolute right-0 bottom-full mb-2 w-56 max-h-64 overflow-y-auto rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] py-1.5 shadow-2xl z-50"
           >
             <div class="px-3 py-1 text-[10px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)]">
               Pilih Model AI
@@ -835,9 +954,9 @@
                   ? 'text-[var(--accent-blue)] font-medium'
                   : 'text-[var(--text-primary)]'}"
               >
-                <span>{modelName}</span>
+                <span class="truncate pr-2" title={modelName}>{modelName}</span>
                 {#if selectedModel === modelName}
-                  <Check class="w-3.5 h-3.5 text-[var(--accent-blue)]" />
+                  <Check class="w-3.5 h-3.5 text-[var(--accent-blue)] shrink-0" />
                 {/if}
               </button>
             {/each}
@@ -893,3 +1012,78 @@
     </div>
   </div>
 </div>
+
+<style>
+  .ai-markdown :global(p) {
+    margin: 0 0 0.5rem 0;
+  }
+  .ai-markdown :global(p:last-child) {
+    margin-bottom: 0;
+  }
+  .ai-markdown :global(h1),
+  .ai-markdown :global(h2),
+  .ai-markdown :global(h3) {
+    font-weight: 600;
+    color: var(--text-primary);
+    margin: 0.75rem 0 0.35rem 0;
+    line-height: 1.35;
+  }
+  .ai-markdown :global(h1:first-child),
+  .ai-markdown :global(h2:first-child),
+  .ai-markdown :global(h3:first-child) {
+    margin-top: 0;
+  }
+  .ai-markdown :global(ul),
+  .ai-markdown :global(ol) {
+    margin: 0.35rem 0 0.5rem 1.25rem;
+    padding: 0;
+  }
+  .ai-markdown :global(ul) {
+    list-style-type: disc;
+  }
+  .ai-markdown :global(ol) {
+    list-style-type: decimal;
+  }
+  .ai-markdown :global(li) {
+    margin-bottom: 0.25rem;
+  }
+  .ai-markdown :global(strong) {
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+  .ai-markdown :global(em) {
+    font-style: italic;
+    color: var(--accent-blue);
+  }
+  .ai-markdown :global(code) {
+    font-family: var(--font-mono);
+    font-size: 0.92em;
+    padding: 0.1rem 0.35rem;
+    border-radius: 0.25rem;
+    background: var(--bg-primary);
+    border: 1px solid var(--border-color);
+    color: var(--accent-blue);
+  }
+  .ai-markdown :global(pre) {
+    margin: 0.5rem 0;
+    padding: 0.75rem;
+    border-radius: 0.5rem;
+    background: var(--bg-primary);
+    border: 1px solid var(--border-color);
+    overflow-x: auto;
+  }
+  .ai-markdown :global(pre code) {
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: var(--text-primary);
+  }
+  .ai-markdown :global(a) {
+    color: var(--accent-blue);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .ai-markdown :global(a:hover) {
+    opacity: 0.85;
+  }
+</style>

@@ -384,7 +384,7 @@
         workspace={activeWorkspace}
         {appSettings}
         onNotify={showNotification}
-        onOpenSettings={() => openSettingsWindow('general')}
+        onOpenSettings={(tab = 'general') => openSettingsWindow(tab)}
       />
     </main>
   {:else}

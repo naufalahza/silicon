@@ -35,13 +35,16 @@
     onOpenSettings = () => {}
   } = $props()
 
-  const AI_MODELS = [
+  const DEFAULT_CLOUD_MODELS = [
+    'Gemini 4 Neon',
+    'Gemini 4 Argon',
+    'Gemini 4 Hydrogen',
     'Gemini 3.8 Flash',
-    'Gemini 2.5 Pro',
-    'Claude 3.7 Sonnet',
-    'GPT-4o',
-    'Ollama (Llama 3.3)'
+    'Claude Opus 5.5',
+    'Claude Sonnet 5.5'
   ]
+
+  let availableModels = $state([...DEFAULT_CLOUD_MODELS])
 
   const THINKING_LEVELS = ['Low', 'Medium', 'High']
 
@@ -83,7 +86,6 @@
   // Mode tampilan tengah: 'graph' | 'topic' | 'ai-chat'
   let activeMainPane = $state('graph')
   let chatReturnPane = $state('graph')
-  let activeChatInitialPrompt = $state('')
   let aiChatRef = $state(null)
 
   // Floating AI Prompt Bar State (Buat Bidang yang ingin dipelajari)
@@ -415,6 +417,17 @@
       })
   }
 
+  async function refreshAvailableModels() {
+    try {
+      const res = await window.api?.ai?.listModels()
+      if (Array.isArray(res?.models) && res.models.length > 0) {
+        availableModels = res.models
+      }
+    } catch {
+      // Pertahankan daftar default bila di luar Electron
+    }
+  }
+
   async function loadWorkspaceGraph() {
     if (!workspace?.path) return
     isLoading = true
@@ -563,22 +576,37 @@
 
     isModelDropdownOpen = false
     isThinkingDropdownOpen = false
-    activeChatInitialPrompt = clean
     fieldPromptText = ''
     chatReturnPane = 'graph'
     activeMainPane = 'ai-chat'
     await tick()
-    aiChatRef?.startFieldSession?.(clean)
+    aiChatRef?.startNewFieldThread?.(clean)
   }
 
-  // Membuka Chat AI kontekstual dari halaman Topik
+  // Membuka Chat AI kontekstual dari halaman Topik (tersambung dengan thread pembentukan topik)
   async function handleOpenTopicAiChat(fieldName) {
     const nodesInField = rawNodes.filter((n) => n.field === fieldName)
-    activeChatInitialPrompt = ''
     chatReturnPane = 'topic'
     activeMainPane = 'ai-chat'
     await tick()
-    aiChatRef?.openTopicSession?.(fieldName, nodesInField)
+    aiChatRef?.openLinkedTopicThread?.(fieldName, nodesInField)
+  }
+
+  // Sinkronisasi Graph View & File Tree ketika AI membuat bidang/catatan melalui function calling atau konfirmasi
+  function handleAiWorkspaceDataUpdated({ workspaceData, linkedTopic, notifyTitle, notifySubtitle } = {}) {
+    if (workspaceData) {
+      fileTree = workspaceData.fileTree || fileTree
+      fields = workspaceData.fields || fields
+      rawNodes = workspaceData.nodes || rawNodes
+      rawLinks = workspaceData.links || rawLinks
+      initOrUpdateForceSimulation(rawNodes, rawLinks, fields)
+    }
+    if (linkedTopic) {
+      selectedFieldName = linkedTopic
+    }
+    if (notifyTitle) {
+      onNotify(notifyTitle, notifySubtitle || '')
+    }
   }
 
   // Membuat node catatan baru dari halaman Topik
@@ -604,39 +632,6 @@
       onNotify('Gagal membuat catatan', err?.message || 'Terjadi kesalahan saat menyimpan catatan.')
     } finally {
       isCreatingNote = false
-    }
-  }
-
-  // Konfirmasi pembuatan bidang dari sesi AI Chat ke Graph View
-  async function handleConfirmCreateFieldFromChat(payload) {
-    const cleanFieldName = (payload?.fieldName || '').trim()
-    if (!cleanFieldName || isCreatingField) return
-
-    isCreatingField = true
-    try {
-      const res = await window.api?.workspace?.createField({
-        workspacePath: workspace.path,
-        fieldName: cleanFieldName,
-        model: payload?.model || selectedModel,
-        thinkingLevel: payload?.thinkingLevel || selectedThinking
-      })
-      if (res) {
-        fileTree = res.fileTree || fileTree
-        fields = res.fields || fields
-        rawNodes = res.nodes || rawNodes
-        rawLinks = res.links || rawLinks
-        initOrUpdateForceSimulation(rawNodes, rawLinks, fields)
-        activeMainPane = 'graph'
-        selectedFieldName = res.createdField
-        onNotify(
-          `Bidang "${res.createdField}" ditambahkan ke Graph View`,
-          `Dikonfigurasi dengan ${payload?.model || selectedModel} (${payload?.thinkingLevel || selectedThinking})`
-        )
-      }
-    } catch (err) {
-      onNotify('Gagal membuat bidang', err?.message || 'Terjadi kesalahan.')
-    } finally {
-      isCreatingField = false
     }
   }
 
@@ -667,6 +662,7 @@
     }
 
     loadWorkspaceGraph()
+    refreshAvailableModels()
   })
 
   onDestroy(() => {
@@ -688,6 +684,7 @@
     if (appSettings?.ai) {
       selectedModel = appSettings.ai.defaultModel || selectedModel
       selectedThinking = appSettings.ai.defaultThinkingLevel || selectedThinking
+      refreshAvailableModels()
     }
   })
 
@@ -764,7 +761,7 @@
       <div class="relative w-full flex justify-center">
         <button
           type="button"
-          onclick={onOpenSettings}
+          onclick={() => onOpenSettings('general')}
           onmouseenter={() => (hoveredRailId = 'settings')}
           onmouseleave={() => {
             if (hoveredRailId === 'settings') hoveredRailId = null
@@ -934,15 +931,17 @@
   {#if activeMainPane === 'ai-chat'}
     <AiFieldCreationChat
       bind:this={aiChatRef}
-      initialPrompt={activeChatInitialPrompt}
+      workspacePath={workspace?.path || ''}
       backLabel={chatReturnPane === 'topic' ? 'Kembali ke Topik' : 'Kembali ke Graf'}
       bind:selectedModel
       bind:selectedThinking
-      aiModels={AI_MODELS}
+      aiModels={availableModels}
       thinkingLevels={THINKING_LEVELS}
-      isSubmitting={isCreatingField}
+      onRefreshModels={refreshAvailableModels}
       onBackToGraph={() => (activeMainPane = chatReturnPane)}
-      onConfirmCreateField={handleConfirmCreateFieldFromChat}
+      onOpenAiSettings={() => onOpenSettings('ai')}
+      onWorkspaceDataUpdated={handleAiWorkspaceDataUpdated}
+      onOpenTopicPage={(topicName) => openTopicPage(topicName)}
     />
   {/if}
 
@@ -1212,8 +1211,10 @@
             <button
               type="button"
               onclick={() => {
-                isModelDropdownOpen = !isModelDropdownOpen
+                const nextOpen = !isModelDropdownOpen
+                isModelDropdownOpen = nextOpen
                 isThinkingDropdownOpen = false
+                if (nextOpen) refreshAvailableModels()
               }}
               class="inline-flex items-center gap-1 hover:text-[var(--text-primary)] transition-colors focus:outline-none"
             >
@@ -1223,12 +1224,12 @@
 
             {#if isModelDropdownOpen}
               <div
-                class="absolute right-0 bottom-full mb-2 w-52 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] py-1.5 shadow-2xl z-50"
+                class="absolute right-0 bottom-full mb-2 w-56 max-h-64 overflow-y-auto rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] py-1.5 shadow-2xl z-50"
               >
                 <div class="px-3 py-1 text-[10px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                   Pilih Model AI
                 </div>
-                {#each AI_MODELS as modelName (modelName)}
+                {#each availableModels as modelName (modelName)}
                   <button
                     type="button"
                     onclick={() => {
@@ -1240,9 +1241,9 @@
                       ? 'text-[var(--accent-blue)] font-medium'
                       : 'text-[var(--text-primary)]'}"
                   >
-                    <span>{modelName}</span>
+                    <span class="truncate pr-2" title={modelName}>{modelName}</span>
                     {#if selectedModel === modelName}
-                      <Check class="w-3.5 h-3.5 text-[var(--accent-blue)]" />
+                      <Check class="w-3.5 h-3.5 text-[var(--accent-blue)] shrink-0" />
                     {/if}
                   </button>
                 {/each}

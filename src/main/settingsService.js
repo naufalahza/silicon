@@ -24,13 +24,13 @@ export const DEFAULT_APP_SETTINGS = {
     usageWarningThreshold: 80,
     aspectModels: {
       teaching: { model: 'Gemini 3.8 Flash', thinkingLevel: 'Medium' },
-      research: { model: 'Gemini 2.5 Pro', thinkingLevel: 'High' },
-      coding: { model: 'Claude 3.7 Sonnet', thinkingLevel: 'Medium' },
-      evaluation: { model: 'Gemini 3.8 Flash', thinkingLevel: 'Medium' }
+      research: { model: 'Gemini 4 Neon', thinkingLevel: 'High' },
+      coding: { model: 'Claude Sonnet 5.5', thinkingLevel: 'Medium' },
+      evaluation: { model: 'Gemini 4 Hydrogen', thinkingLevel: 'Medium' }
     },
     providers: {
       google: { enabled: true, defaultModel: 'Gemini 3.8 Flash' },
-      anthropic: { enabled: false, defaultModel: 'Claude 3.7 Sonnet' },
+      anthropic: { enabled: false, defaultModel: 'Claude Sonnet 5.5' },
       openai: { enabled: false, defaultModel: 'GPT-4o' },
       ollama: { enabled: false, baseUrl: 'http://localhost:11434', defaultModel: 'llama3.3' },
       llamaCpp: { enabled: false, baseUrl: 'http://localhost:8080', defaultModel: 'local-model' }
@@ -163,6 +163,13 @@ function decryptStoredEntry(entry) {
   } catch {
     return ''
   }
+}
+
+export async function getProviderApiKey(providerId) {
+  const allowed = ['google', 'anthropic', 'openai']
+  if (!allowed.includes(providerId)) return ''
+  const store = await readRawCredentialsStore()
+  return decryptStoredEntry(store[providerId]).trim()
 }
 
 export async function getProviderCredentialStatuses() {

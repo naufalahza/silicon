@@ -42,15 +42,13 @@
     { id: 'atom-one-light', label: 'Atom One Light' }
   ]
 
-  const ALL_MODELS = [
+  const BASE_CLOUD_MODELS = [
+    'Gemini 4 Neon',
+    'Gemini 4 Argon',
+    'Gemini 4 Hydrogen',
     'Gemini 3.8 Flash',
-    'Gemini 2.5 Pro',
-    'Claude 3.7 Sonnet',
-    'Claude 3.5 Haiku',
-    'GPT-4o',
-    'GPT-4.1',
-    'Ollama (Lokal)',
-    'llama.cpp (Lokal)'
+    'Claude Opus 5.5',
+    'Claude Sonnet 5.5'
   ]
 
   const THINKING_LEVELS = ['Low', 'Medium', 'High']
@@ -86,16 +84,16 @@
     {
       id: 'google',
       name: 'Google',
-      subtitle: 'Gemini Flash & Gemini Pro',
+      subtitle: 'Gemini 4 & Gemini 3.8 Flash',
       placeholder: 'AIza...',
-      models: ['Gemini 3.8 Flash', 'Gemini 2.5 Pro', 'Gemini 2.0 Flash']
+      models: ['Gemini 4 Neon', 'Gemini 4 Argon', 'Gemini 4 Hydrogen', 'Gemini 3.8 Flash']
     },
     {
       id: 'anthropic',
       name: 'Anthropic',
-      subtitle: 'Claude Sonnet & Claude Haiku',
+      subtitle: 'Claude Opus 5.5 & Claude Sonnet 5.5',
       placeholder: 'sk-ant-...',
-      models: ['Claude 3.7 Sonnet', 'Claude 3.5 Sonnet', 'Claude 3.5 Haiku']
+      models: ['Claude Opus 5.5', 'Claude Sonnet 5.5']
     },
     {
       id: 'openai',
@@ -159,13 +157,13 @@
         usageWarningThreshold: 80,
         aspectModels: {
           teaching: { model: 'Gemini 3.8 Flash', thinkingLevel: 'Medium' },
-          research: { model: 'Gemini 2.5 Pro', thinkingLevel: 'High' },
-          coding: { model: 'Claude 3.7 Sonnet', thinkingLevel: 'Medium' },
-          evaluation: { model: 'Gemini 3.8 Flash', thinkingLevel: 'Medium' }
+          research: { model: 'Gemini 4 Neon', thinkingLevel: 'High' },
+          coding: { model: 'Claude Sonnet 5.5', thinkingLevel: 'Medium' },
+          evaluation: { model: 'Gemini 4 Hydrogen', thinkingLevel: 'Medium' }
         },
         providers: {
           google: { enabled: true, defaultModel: 'Gemini 3.8 Flash' },
-          anthropic: { enabled: false, defaultModel: 'Claude 3.7 Sonnet' },
+          anthropic: { enabled: false, defaultModel: 'Claude Sonnet 5.5' },
           openai: { enabled: false, defaultModel: 'GPT-4o' },
           ollama: { enabled: false, baseUrl: 'http://localhost:11434', defaultModel: 'llama3.3' },
           llamaCpp: { enabled: false, baseUrl: 'http://localhost:8080', defaultModel: 'local-model' }
@@ -198,6 +196,29 @@
   let localTestStatus = $state({
     ollama: { testing: false, result: null },
     llamaCpp: { testing: false, result: null }
+  })
+  let detectedLocalModels = $state([])
+
+  let availableModels = $derived.by(() => {
+    const merged = [...BASE_CLOUD_MODELS]
+    const seen = new Set(merged.map((m) => m.toLowerCase()))
+    const appendIfNew = (name) => {
+      const clean = String(name || '').trim()
+      if (!clean) return
+      const key = clean.toLowerCase()
+      if (!seen.has(key)) {
+        seen.add(key)
+        merged.push(clean)
+      }
+    }
+    for (const lm of detectedLocalModels) appendIfNew(lm)
+    appendIfNew(settings?.ai?.defaultModel)
+    if (settings?.ai?.aspectModels) {
+      for (const cfg of Object.values(settings.ai.aspectModels)) {
+        appendIfNew(cfg?.model)
+      }
+    }
+    return merged
   })
 
   // Skills state
@@ -359,6 +380,14 @@
         workspaceDescInput = ''
         workspaceTemplateName = ''
       }
+      try {
+        const detected = await window.api?.ai?.listModels()
+        if (Array.isArray(detected?.localModels)) {
+          detectedLocalModels = detected.localModels.map((m) => m.name)
+        }
+      } catch {
+        // Abaikan bila server lokal tidak aktif
+      }
       savedSnapshot = buildSnapshotString()
     } catch (err) {
       showApplyFeedback('error', err?.message || 'Tidak dapat memuat setelan.')
@@ -489,8 +518,12 @@
         baseUrl
       })
       localTestStatus[providerId] = { testing: false, result: res }
-      if (res?.ok && res.models?.length > 0 && !settings.ai.providers[providerId].defaultModel) {
-        settings.ai.providers[providerId].defaultModel = res.models[0]
+      if (res?.ok && res.models?.length > 0) {
+        if (!settings.ai.providers[providerId].defaultModel) {
+          settings.ai.providers[providerId].defaultModel = res.models[0]
+        }
+        const mergedLocal = Array.from(new Set([...detectedLocalModels, ...res.models]))
+        detectedLocalModels = mergedLocal
       }
     } catch (err) {
       localTestStatus[providerId] = {
@@ -616,6 +649,9 @@
         unsubContext = window.api?.settings?.onContextChanged((ctx) => {
           const nextPath = ctx?.workspacePath || ''
           const nextName = ctx?.workspaceName || ''
+          if (ctx?.tab && ['general', 'appearance', 'ai'].includes(ctx.tab)) {
+            activeTab = ctx.tab
+          }
           if (nextPath !== workspacePath || nextName !== workspaceDisplayName) {
             workspacePath = nextPath
             workspaceDisplayName = nextName
@@ -1227,7 +1263,7 @@
                         bind:value={settings.ai.defaultModel}
                         class="px-2.5 py-1.5 text-xs rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)]"
                       >
-                        {#each ALL_MODELS as m}
+                        {#each availableModels as m}
                           <option value={m}>{m}</option>
                         {/each}
                       </select>
@@ -1270,7 +1306,7 @@
                               aria-label={`Model untuk ${aspect.label}`}
                               class="px-2 py-1 text-[11px] rounded-md border border-[var(--border-color)] bg-[var(--bg-secondary)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)]"
                             >
-                              {#each ALL_MODELS as m}
+                              {#each availableModels as m}
                                 <option value={m}>{m}</option>
                               {/each}
                             </select>

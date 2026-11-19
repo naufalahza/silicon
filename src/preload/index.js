@@ -48,6 +48,20 @@ const api = {
     createField: (payload) => ipcRenderer.invoke('workspace:create-field', payload),
     createNote: (payload) => ipcRenderer.invoke('workspace:create-note', payload),
     readNote: (filePath) => ipcRenderer.invoke('workspace:read-note', filePath)
+  },
+  ai: {
+    listModels: () => ipcRenderer.invoke('ai:list-models'),
+    createThread: (payload) => ipcRenderer.invoke('ai:create-thread', payload),
+    getTopicThread: (payload) => ipcRenderer.invoke('ai:get-topic-thread', payload),
+    getThread: (payload) => ipcRenderer.invoke('ai:get-thread', payload),
+    sendMessage: (payload) => ipcRenderer.invoke('ai:send-message', payload),
+    answerQuestion: (payload) => ipcRenderer.invoke('ai:answer-question', payload),
+    confirmTopicPlan: (payload) => ipcRenderer.invoke('ai:confirm-topic-plan', payload),
+    onProgress: (callback) => {
+      const listener = (_event, payload) => callback(payload)
+      ipcRenderer.on('ai:chat-progress', listener)
+      return () => ipcRenderer.removeListener('ai:chat-progress', listener)
+    }
   }
 }
 

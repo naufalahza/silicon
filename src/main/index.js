@@ -13,6 +13,15 @@ import {
   toggleWorkspaceSkill,
   deleteWorkspaceSkill
 } from './settingsService.js'
+import {
+  createTopicCreationThread,
+  getOrCreateTopicThread,
+  readThread,
+  sendChatMessage,
+  answerPendingQuestion,
+  confirmAndLinkTopicFromThread,
+  detectAvailableModels
+} from './aiChatService.js'
 
 let mainWindow = null
 let settingsWindow = null
@@ -1039,7 +1048,8 @@ async function openSettingsWindow(options = {}) {
     settingsWindow.focus()
     settingsWindow.webContents.send('settings:context-changed', {
       workspacePath: workspacePath || null,
-      workspaceName: workspaceName || null
+      workspaceName: workspaceName || null,
+      tab
     })
     return { opened: true, reused: true }
   }
@@ -1327,10 +1337,13 @@ app.whenReady().then(() => {
     }
   })
 
-  // Membuat Field (Bidang Ilmu) baru beserta klaster node awalnya (FR-02-04)
-  ipcMain.handle('workspace:create-field', async (_event, payload) => {
-    const { workspacePath, fieldName, model = 'Gemini 3.8 Flash', thinkingLevel = 'Medium' } =
-      payload || {}
+  async function createFieldWithNotesInWorkspace({
+    workspacePath,
+    fieldName,
+    model = 'Gemini 3.8 Flash',
+    thinkingLevel = 'Medium',
+    notes = []
+  }) {
     if (!workspacePath || !fieldName || !fieldName.trim()) {
       throw new Error('Nama bidang yang ingin dipelajari wajib diisi.')
     }
@@ -1355,7 +1368,32 @@ app.whenReady().then(() => {
     }
     await fs.writeFile(settingsPath, JSON.stringify(settings, null, 2), 'utf-8')
 
-    await seedFieldStarterNotes(workspacePath, cleanField)
+    const fieldDir = join(workspacePath, 'notes', cleanField)
+    await fs.mkdir(fieldDir, { recursive: true })
+
+    let createdNotesCount = 0
+    const validNotes = Array.isArray(notes) ? notes.filter((n) => n && n.title && String(n.title).trim()) : []
+    if (validNotes.length > 0) {
+      for (const note of validNotes) {
+        const cleanTitle = String(note.title).trim()
+        const fileName = `${sanitizeFileName(cleanTitle)}.md`
+        const filePath = join(fieldDir, fileName)
+        const content = serializeNoteMarkdown({
+          title: cleanTitle,
+          field: cleanField,
+          mastery: note.mastery || 'PEMULA',
+          links: Array.isArray(note.links) ? note.links : [],
+          summary:
+            note.summary ||
+            `Panduan eksplorasi mandiri untuk konsep **${cleanTitle}** pada bidang *${cleanField}*.`
+        })
+        await fs.writeFile(filePath, content, 'utf-8')
+        createdNotesCount += 1
+      }
+    } else {
+      await seedFieldStarterNotes(workspacePath, cleanField)
+      createdNotesCount = await countMarkdownFilesRecursive(fieldDir)
+    }
 
     const [fileTree, graphData] = await Promise.all([
       readWorkspaceFileTree(workspacePath),
@@ -1363,21 +1401,20 @@ app.whenReady().then(() => {
     ])
     return {
       createdField: cleanField,
+      createdNotesCount,
       fileTree,
       ...graphData
     }
-  })
+  }
 
-  // Membuat Node Catatan Markdown baru di dalam Workspace
-  ipcMain.handle('workspace:create-note', async (_event, payload) => {
-    const {
-      workspacePath,
-      title,
-      field = null,
-      mastery = 'PEMULA',
-      links = [],
-      summary = ''
-    } = payload || {}
+  async function createNoteInWorkspace({
+    workspacePath,
+    title,
+    field = null,
+    mastery = 'PEMULA',
+    links = [],
+    summary = ''
+  }) {
     if (!workspacePath || !title || !title.trim()) {
       throw new Error('Judul catatan wajib diisi.')
     }
@@ -1409,6 +1446,95 @@ app.whenReady().then(() => {
       fileTree,
       ...graphData
     }
+  }
+
+  const aiWorkspaceCallbacks = {
+    createFieldWithNotes: createFieldWithNotesInWorkspace,
+    createNote: createNoteInWorkspace
+  }
+
+  // Membuat Field (Bidang Ilmu) baru beserta klaster node awalnya (FR-02-04)
+  ipcMain.handle('workspace:create-field', async (_event, payload) => {
+    return await createFieldWithNotesInWorkspace(payload || {})
+  })
+
+  // Membuat Node Catatan Markdown baru di dalam Workspace
+  ipcMain.handle('workspace:create-note', async (_event, payload) => {
+    return await createNoteInWorkspace(payload || {})
+  })
+
+  // AI Topic Creation & Topic-Linked Chat IPC
+  ipcMain.handle('ai:list-models', async () => {
+    return await detectAvailableModels()
+  })
+
+  ipcMain.handle('ai:create-thread', async (_event, payload) => {
+    const { workspacePath, model, thinkingLevel, initialTitle } = payload || {}
+    return await createTopicCreationThread(workspacePath, { model, thinkingLevel, initialTitle })
+  })
+
+  ipcMain.handle('ai:get-topic-thread', async (_event, payload) => {
+    const { workspacePath, topicName, model, thinkingLevel, fieldNodes } = payload || {}
+    return await getOrCreateTopicThread(workspacePath, topicName, {
+      model,
+      thinkingLevel,
+      fieldNodes
+    })
+  })
+
+  ipcMain.handle('ai:get-thread', async (_event, payload) => {
+    const { workspacePath, threadId } = payload || {}
+    return await readThread(workspacePath, threadId)
+  })
+
+  ipcMain.handle('ai:send-message', async (event, payload) => {
+    const { workspacePath, threadId, topicName, messageText, model, thinkingLevel } = payload || {}
+    return await sendChatMessage({
+      workspacePath,
+      threadId,
+      topicName,
+      messageText,
+      model,
+      thinkingLevel,
+      workspaceCallbacks: aiWorkspaceCallbacks,
+      onProgress: (progressPayload) => {
+        if (!event.sender.isDestroyed()) {
+          event.sender.send('ai:chat-progress', progressPayload)
+        }
+      }
+    })
+  })
+
+  ipcMain.handle('ai:answer-question', async (event, payload) => {
+    const { workspacePath, threadId, toolCallId, answerText, answerKey, model, thinkingLevel } =
+      payload || {}
+    return await answerPendingQuestion({
+      workspacePath,
+      threadId,
+      toolCallId,
+      answerText,
+      answerKey,
+      model,
+      thinkingLevel,
+      workspaceCallbacks: aiWorkspaceCallbacks,
+      onProgress: (progressPayload) => {
+        if (!event.sender.isDestroyed()) {
+          event.sender.send('ai:chat-progress', progressPayload)
+        }
+      }
+    })
+  })
+
+  ipcMain.handle('ai:confirm-topic-plan', async (_event, payload) => {
+    const { workspacePath, threadId, fieldNameOverride, model, thinkingLevel } = payload || {}
+    return await confirmAndLinkTopicFromThread({
+      workspacePath,
+      threadId,
+      fieldNameOverride,
+      model,
+      thinkingLevel,
+      workspaceCallbacks: aiWorkspaceCallbacks
+    })
   })
 
   // Membaca isi file catatan Markdown

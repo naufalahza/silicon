@@ -1,0 +1,2050 @@
+import { join, resolve, relative, sep } from 'path'
+import fs from 'fs/promises'
+import { existsSync } from 'fs'
+import {
+  readAppSettings,
+  getProviderApiKey,
+  listWorkspaceSkills
+} from './settingsService.js'
+
+const MAX_TOOL_ITERATIONS = 6
+
+export class AiServiceError extends Error {
+  constructor(message, { code = 'AI_ERROR', provider = '', isRateLimit = false, needsSettings = false } = {}) {
+    super(message)
+    this.name = 'AiServiceError'
+    this.code = code
+    this.provider = provider
+    this.isRateLimit = isRateLimit
+    this.needsSettings = needsSettings
+  }
+}
+
+function generateId(prefix = 'id') {
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+}
+
+function getThreadsDir(workspacePath) {
+  return join(workspacePath, '.app', 'ai', 'threads')
+}
+
+function getThreadsIndexPath(workspacePath) {
+  return join(getThreadsDir(workspacePath), 'index.json')
+}
+
+function getThreadFilePath(workspacePath, threadId) {
+  const safeId = String(threadId || '').replace(/[^a-zA-Z0-9_-]/g, '')
+  return join(getThreadsDir(workspacePath), `${safeId}.json`)
+}
+
+async function readThreadsIndex(workspacePath) {
+  const indexPath = getThreadsIndexPath(workspacePath)
+  if (!existsSync(indexPath)) {
+    return { topicToThread: {}, threads: [] }
+  }
+  try {
+    const parsed = JSON.parse(await fs.readFile(indexPath, 'utf-8'))
+    return {
+      topicToThread:
+        parsed?.topicToThread && typeof parsed.topicToThread === 'object'
+          ? parsed.topicToThread
+          : {},
+      threads: Array.isArray(parsed?.threads) ? parsed.threads : []
+    }
+  } catch {
+    return { topicToThread: {}, threads: [] }
+  }
+}
+
+async function writeThreadsIndex(workspacePath, indexData) {
+  const dir = getThreadsDir(workspacePath)
+  await fs.mkdir(dir, { recursive: true })
+  await fs.writeFile(getThreadsIndexPath(workspacePath), JSON.stringify(indexData, null, 2), 'utf-8')
+}
+
+export async function readThread(workspacePath, threadId) {
+  if (!workspacePath || !threadId) return null
+  const filePath = getThreadFilePath(workspacePath, threadId)
+  if (!existsSync(filePath)) return null
+  try {
+    return JSON.parse(await fs.readFile(filePath, 'utf-8'))
+  } catch {
+    return null
+  }
+}
+
+export async function writeThread(workspacePath, thread) {
+  if (!workspacePath || !thread?.id) return null
+  const dir = getThreadsDir(workspacePath)
+  await fs.mkdir(dir, { recursive: true })
+  thread.updatedAt = new Date().toISOString()
+  await fs.writeFile(getThreadFilePath(workspacePath, thread.id), JSON.stringify(thread, null, 2), 'utf-8')
+
+  const index = await readThreadsIndex(workspacePath)
+  const existingIdx = index.threads.findIndex((t) => t.id === thread.id)
+  const summary = {
+    id: thread.id,
+    topicName: thread.topicName || null,
+    title: thread.topicName || thread.title || 'Sesi Pembuatan Bidang',
+    mode: thread.mode || 'create-field',
+    createdAt: thread.createdAt,
+    updatedAt: thread.updatedAt
+  }
+  if (existingIdx !== -1) {
+    index.threads[existingIdx] = summary
+  } else {
+    index.threads.unshift(summary)
+  }
+  if (thread.topicName) {
+    index.topicToThread[thread.topicName] = thread.id
+  }
+  await writeThreadsIndex(workspacePath, index)
+  return thread
+}
+
+export async function linkThreadToTopic(workspacePath, threadId, topicName) {
+  if (!workspacePath || !threadId || !topicName) return null
+  const thread = await readThread(workspacePath, threadId)
+  if (!thread) return null
+  thread.topicName = topicName
+  thread.title = topicName
+  thread.mode = 'topic-linked'
+  return await writeThread(workspacePath, thread)
+}
+
+export async function findThreadIdForTopic(workspacePath, topicName) {
+  if (!workspacePath || !topicName) return null
+  const index = await readThreadsIndex(workspacePath)
+  if (index.topicToThread[topicName]) {
+    return index.topicToThread[topicName]
+  }
+  const lower = topicName.trim().toLowerCase()
+  for (const [k, v] of Object.entries(index.topicToThread)) {
+    if (k.trim().toLowerCase() === lower) {
+      return v
+    }
+  }
+  return null
+}
+
+export async function createTopicCreationThread(workspacePath, { model, thinkingLevel, initialTitle = '' } = {}) {
+  const now = new Date().toISOString()
+  const thread = {
+    id: generateId('thread'),
+    topicName: null,
+    title: initialTitle || 'Pembuatan Bidang Baru',
+    mode: 'create-field',
+    model: model || 'Gemini 3.8 Flash',
+    thinkingLevel: thinkingLevel || 'Medium',
+    createdAt: now,
+    updatedAt: now,
+    proposedPlan: null,
+    pendingQuestion: null,
+    uiMessages: [],
+    llmHistory: []
+  }
+  return await writeThread(workspacePath, thread)
+}
+
+export async function getOrCreateTopicThread(workspacePath, topicName, { model, thinkingLevel, fieldNodes = [] } = {}) {
+  if (!workspacePath || !topicName) {
+    throw new Error('Workspace dan nama topik wajib disertakan.')
+  }
+
+  const existingId = await findThreadIdForTopic(workspacePath, topicName)
+  if (existingId) {
+    const existing = await readThread(workspacePath, existingId)
+    if (existing) {
+      return { thread: existing, isLinkedFromCreation: true }
+    }
+  }
+
+  const now = new Date().toISOString()
+  const noteCount = Array.isArray(fieldNodes) ? fieldNodes.length : 0
+  const thread = {
+    id: generateId('thread'),
+    topicName,
+    title: topicName,
+    mode: 'topic-linked',
+    model: model || 'Gemini 3.8 Flash',
+    thinkingLevel: thinkingLevel || 'Medium',
+    createdAt: now,
+    updatedAt: now,
+    proposedPlan: null,
+    pendingQuestion: null,
+    uiMessages: [
+      {
+        id: generateId('msg'),
+        role: 'assistant',
+        isWelcome: true,
+        steps:
+          noteCount > 0
+            ? [{ label: `Terhubung dengan ${noteCount} catatan pada topik ${topicName}`, status: 'done' }]
+            : [],
+        text: `Ruang diskusi AI untuk topik **${topicName}** siap digunakan. Tanyakan konsep yang ingin diperdalam, minta rekomendasi referensi belajar, atau minta bantuan menyusun kerangka node catatan baru.`
+      }
+    ],
+    llmHistory: []
+  }
+
+  await writeThread(workspacePath, thread)
+  return { thread, isLinkedFromCreation: false }
+}
+
+// =============================================================================
+// 1. DEFINISI FUNCTION CALLING TOOLS
+// =============================================================================
+
+const AI_TOOLS = [
+  {
+    name: 'web_search',
+    description:
+      'Mencari silabus perguruan tinggi, kurikulum terpercaya, dokumentasi teknis, dan referensi belajar eksternal di web terkait topik yang sedang dibahas.',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: {
+          type: 'string',
+          description: 'Kata kunci pencarian teknis atau silabus akademis.'
+        },
+        max_results: {
+          type: 'integer',
+          description: 'Jumlah maksimal hasil pencarian (1 sampai 6, default 4).'
+        }
+      },
+      required: ['query']
+    }
+  },
+  {
+    name: 'read_workspace_files',
+    description:
+      'Melihat daftar bidang/catatan yang sudah ada di workspace atau membaca isi file catatan/sumber tertentu di dalam workspace.',
+    parameters: {
+      type: 'object',
+      properties: {
+        relative_path: {
+          type: 'string',
+          description:
+            'Path relatif di dalam workspace (mis. "notes", "sources", atau "notes/Nama Topik/Catatan.md"). Kosongkan untuk melihat ringkasan folder catatan.'
+        }
+      }
+    }
+  },
+  {
+    name: 'ask_user_question',
+    description:
+      'Mengajukan SATU pertanyaan interaktif kepada pelajar (baik klarifikasi preferensi belajar maupun soal evaluasi pemahaman awal / probing) dengan pilihan jawaban terstruktur. Setelah memanggil fungsi ini, hentikan giliran dan tunggu jawaban pelajar.',
+    parameters: {
+      type: 'object',
+      properties: {
+        question: {
+          type: 'string',
+          description: 'Teks pertanyaan yang jelas, ringkas, dan fokus pada satu hal.'
+        },
+        kind: {
+          type: 'string',
+          enum: ['preference', 'probing'],
+          description: 'Jenis pertanyaan: "preference" untuk preferensi belajar, atau "probing" untuk soal uji pemahaman awal.'
+        },
+        badge: {
+          type: 'string',
+          description: 'Label pendek konteks pertanyaan, mis. "Preferensi Teknis" atau "Probing 1/5".'
+        },
+        options: {
+          type: 'array',
+          description: 'Daftar 2-4 opsi jawaban terstruktur (A, B, C, D).',
+          items: {
+            type: 'object',
+            properties: {
+              key: { type: 'string', description: 'Huruf opsi, mis. A, B, C, D' },
+              title: { type: 'string', description: 'Judul/isi utama opsi' },
+              description: { type: 'string', description: 'Penjelasan singkat opsional untuk opsi' }
+            },
+            required: ['key', 'title']
+          }
+        },
+        allow_custom: {
+          type: 'boolean',
+          description: 'Set true jika pelajar boleh mengetik jawaban kustom sendiri.'
+        },
+        custom_placeholder: {
+          type: 'string',
+          description: 'Teks placeholder untuk input jawaban kustom (mis. "Tulis pilihan custom..").'
+        },
+        show_idontknow: {
+          type: 'boolean',
+          description: 'Set true pada soal probing agar pelajar dapat memilih "Saya belum tahu bagian ini" tanpa menebak.'
+        }
+      },
+      required: ['question', 'kind', 'options']
+    }
+  },
+  {
+    name: 'propose_topic_plan',
+    description:
+      'Menampilkan kartu rancangan kurikulum/silabus dan daftar klaster node catatan awal untuk ditinjau, direvisi, atau dikonfirmasi oleh pelajar sebelum bidang dibuat di workspace.',
+    parameters: {
+      type: 'object',
+      properties: {
+        field_name: {
+          type: 'string',
+          description: 'Nama bidang/topik yang rapi dan jelas.'
+        },
+        se_connection: {
+          type: 'string',
+          description: 'Penjelasan 1-2 kalimat bagaimana bidang ini berkaitan erat dengan Software Engineering.'
+        },
+        focus_summary: {
+          type: 'string',
+          description: 'Ringkasan preferensi fokus/bahasa pemrograman pelajar.'
+        },
+        baseline_summary: {
+          type: 'string',
+          description: 'Ringkasan tingkat pemahaman awal pelajar dan celah pemahaman dari hasil probing.'
+        },
+        modules: {
+          type: 'array',
+          description: 'Daftar 3-6 node catatan awal yang saling terhubung sesuai silabus perguruan tinggi.',
+          items: {
+            type: 'object',
+            properties: {
+              title: { type: 'string', description: 'Judul node catatan' },
+              level: {
+                type: 'string',
+                description: 'Tahap kurikulum, mis. Fondasi, Inti, Terapan, Lanjutan'
+              },
+              mastery: {
+                type: 'string',
+                enum: ['PEMULA', 'MENENGAH', 'MAHIR', 'BELUM DIUJI'],
+                description: 'Perkiraan status penguasaan awal berdasarkan hasil probing'
+              },
+              description: {
+                type: 'string',
+                description: 'Ringkasan cakupan & arahan sumber belajar (bukan materi lengkap).'
+              },
+              links: {
+                type: 'array',
+                items: { type: 'string' },
+                description: 'Judul node lain dalam bidang ini yang berkaitan.'
+              }
+            },
+            required: ['title', 'level', 'mastery', 'description']
+          }
+        }
+      },
+      required: ['field_name', 'se_connection', 'focus_summary', 'baseline_summary', 'modules']
+    }
+  },
+  {
+    name: 'create_topic_field',
+    description:
+      'Membuat bidang/topik baru secara nyata di workspace (membuat folder topik dan node-node catatan awal) serta menautkan thread percakapan ini dengan halaman topik tersebut. Panggil setelah pelajar mengonfirmasi rancangan atau meminta langsung dibuatkan.',
+    parameters: {
+      type: 'object',
+      properties: {
+        field_name: {
+          type: 'string',
+          description: 'Nama resmi bidang/topik yang akan dibuat.'
+        },
+        se_connection: {
+          type: 'string',
+          description: 'Kaitan bidang dengan Software Engineering.'
+        },
+        notes: {
+          type: 'array',
+          description: 'Daftar node catatan awal yang akan dibuatkan file Markdown-nya.',
+          items: {
+            type: 'object',
+            properties: {
+              title: { type: 'string', description: 'Judul node catatan' },
+              mastery: {
+                type: 'string',
+                enum: ['PEMULA', 'MENENGAH', 'MAHIR', 'BELUM DIUJI']
+              },
+              summary: {
+                type: 'string',
+                description: 'Ringkasan panduan eksplorasi dan rekomendasi bacaan/topik kunci untuk dicatat mandiri oleh pelajar.'
+              },
+              links: {
+                type: 'array',
+                items: { type: 'string' },
+                description: 'Daftar judul node lain yang terhubung.'
+              }
+            },
+            required: ['title', 'mastery', 'summary']
+          }
+        }
+      },
+      required: ['field_name', 'notes']
+    }
+  },
+  {
+    name: 'write_topic_note',
+    description:
+      'Membuat atau memperbarui sebuah node catatan Markdown baru di dalam topik yang sudah ada untuk memandu eksplorasi belajar mandiri pelajar.',
+    parameters: {
+      type: 'object',
+      properties: {
+        field_name: {
+          type: 'string',
+          description: 'Nama topik/bidang tujuan.'
+        },
+        title: {
+          type: 'string',
+          description: 'Judul catatan node.'
+        },
+        mastery: {
+          type: 'string',
+          enum: ['PEMULA', 'MENENGAH', 'MAHIR', 'BELUM DIUJI']
+        },
+        summary: {
+          type: 'string',
+          description: 'Panduan belajar, poin penting yang perlu dipelajari, dan rekomendasi sumber referensi.'
+        },
+        links: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Judul node lain yang terkait.'
+        }
+      },
+      required: ['field_name', 'title', 'summary']
+    }
+  }
+]
+
+// =============================================================================
+// 2. TOOL EXECUTION HELPERS
+// =============================================================================
+
+function decodeHtmlEntities(str = '') {
+  return String(str)
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&#x27;/g, "'")
+    .replace(/&nbsp;/g, ' ')
+    .replace(/<[^>]+>/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function unwrapDuckDuckGoUrl(rawHref = '') {
+  try {
+    if (rawHref.includes('uddg=')) {
+      const u = new URL(rawHref.startsWith('//') ? `https:${rawHref}` : rawHref, 'https://duckduckgo.com')
+      const target = u.searchParams.get('uddg')
+      if (target) return decodeURIComponent(target)
+    }
+    if (rawHref.startsWith('//')) return `https:${rawHref}`
+    return rawHref
+  } catch {
+    return rawHref
+  }
+}
+
+async function executeWebSearch(query, maxResults = 4) {
+  const cleanQuery = String(query || '').trim()
+  const limit = Math.min(6, Math.max(1, Number(maxResults) || 4))
+  if (!cleanQuery) {
+    return { ok: false, query: '', results: [], error: 'Kata kunci pencarian kosong.' }
+  }
+
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 8000)
+
+  try {
+    const ddgUrl = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(cleanQuery)}`
+    const res = await fetch(ddgUrl, {
+      signal: controller.signal,
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+        Accept: 'text/html,application/xhtml+xml'
+      }
+    })
+
+    const results = []
+    if (res.ok) {
+      const html = await res.text()
+      const linkRegex = /<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi
+      const snippetRegex = /<(?:a|div)[^>]*class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/(?:a|div)>/gi
+
+      const links = []
+      let m
+      while ((m = linkRegex.exec(html)) !== null && links.length < limit) {
+        links.push({
+          url: unwrapDuckDuckGoUrl(m[1]),
+          title: decodeHtmlEntities(m[2])
+        })
+      }
+
+      const snippets = []
+      while ((m = snippetRegex.exec(html)) !== null && snippets.length < limit) {
+        snippets.push(decodeHtmlEntities(m[1]))
+      }
+
+      for (let i = 0; i < links.length; i++) {
+        results.push({
+          title: links[i].title,
+          url: links[i].url,
+          snippet: snippets[i] || ''
+        })
+      }
+    }
+
+    // Jika DuckDuckGo kosong/terbatasi, gunakan Wikipedia Search API untuk referensi akademis nyata
+    if (results.length === 0) {
+      const wikiUrl = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(cleanQuery)}&srlimit=${limit}&format=json`
+      const wikiRes = await fetch(wikiUrl, {
+        signal: controller.signal,
+        headers: { 'User-Agent': 'NotebookSELearningApp/1.0' }
+      })
+      if (wikiRes.ok) {
+        const wikiData = await wikiRes.json()
+        const wikiHits = Array.isArray(wikiData?.query?.search) ? wikiData.query.search : []
+        for (const hit of wikiHits) {
+          results.push({
+            title: hit.title,
+            url: `https://en.wikipedia.org/wiki/${encodeURIComponent(hit.title.replace(/ /g, '_'))}`,
+            snippet: decodeHtmlEntities(hit.snippet)
+          })
+        }
+      }
+    }
+
+    return {
+      ok: true,
+      query: cleanQuery,
+      resultCount: results.length,
+      results
+    }
+  } catch (err) {
+    return {
+      ok: false,
+      query: cleanQuery,
+      results: [],
+      error: err?.name === 'AbortError' ? 'Pencarian web habis waktu.' : 'Gagal menjangkau layanan pencarian web.'
+    }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function executeReadWorkspaceFiles(workspacePath, relativePath = 'notes') {
+  const cleanRel = String(relativePath || 'notes')
+    .replace(/^[/\\]+/, '')
+    .replace(/\.\./g, '')
+    .trim()
+
+  if (cleanRel.toLowerCase().startsWith('.app')) {
+    return { ok: false, error: 'Akses ke direktori internal sistem tidak diizinkan.' }
+  }
+
+  const rootAbs = resolve(workspacePath)
+  const targetAbs = resolve(workspacePath, cleanRel || 'notes')
+  if (!targetAbs.startsWith(rootAbs)) {
+    return { ok: false, error: 'Path berada di luar direktori workspace.' }
+  }
+
+  if (!existsSync(targetAbs)) {
+    return { ok: false, path: cleanRel, error: 'File atau folder tidak ditemukan di workspace.' }
+  }
+
+  const stat = await fs.stat(targetAbs)
+  if (stat.isDirectory()) {
+    const entries = await fs.readdir(targetAbs, { withFileTypes: true })
+    const items = []
+    for (const entry of entries) {
+      if (entry.name === '.app' || entry.name.startsWith('.DS_Store')) continue
+      const childPath = join(targetAbs, entry.name)
+      const rel = relative(rootAbs, childPath).split(sep).join('/')
+      if (entry.isDirectory()) {
+        let subFiles = []
+        try {
+          subFiles = (await fs.readdir(childPath)).filter((f) => !f.startsWith('.')).slice(0, 15)
+        } catch {
+          subFiles = []
+        }
+        items.push({ type: 'directory', name: entry.name, path: rel, previewChildren: subFiles })
+      } else {
+        items.push({ type: 'file', name: entry.name, path: rel })
+      }
+    }
+    return { ok: true, type: 'directory', path: cleanRel || 'notes', items }
+  }
+
+  const content = await fs.readFile(targetAbs, 'utf-8')
+  return {
+    ok: true,
+    type: 'file',
+    path: cleanRel,
+    content: content.slice(0, 8000),
+    truncated: content.length > 8000
+  }
+}
+
+function getFriendlyStepLabel(toolName, args = {}) {
+  switch (toolName) {
+    case 'web_search':
+      return args?.query ? `Menjelajahi web: "${args.query}"...` : 'Menjelajahi web...'
+    case 'read_workspace_files':
+      return args?.relative_path
+        ? `Membaca konteks workspace (${args.relative_path})...`
+        : 'Membaca struktur topik workspace...'
+    case 'ask_user_question':
+      return args?.kind === 'probing'
+        ? 'Menyiapkan pertanyaan pemetaan pemahaman awal...'
+        : 'Menyiapkan pertanyaan klarifikasi preferensi...'
+    case 'propose_topic_plan':
+      return args?.field_name
+        ? `Menyusun rencana pembelajaran untuk ${args.field_name}...`
+        : 'Membuat rencana pembelajaran...'
+    case 'create_topic_field':
+      return args?.field_name
+        ? `Membuat bidang "${args.field_name}" dan klaster node catatan...`
+        : 'Membuat bidang baru di workspace...'
+    case 'write_topic_note':
+      return args?.title
+        ? `Menyimpan catatan "${args.title}"...`
+        : 'Menyimpan catatan baru...'
+    default:
+      return 'Memproses langkah pembelajaran...'
+  }
+}
+
+function normalizeProposedPlan(args = {}) {
+  const modules = Array.isArray(args.modules)
+    ? args.modules
+        .filter((m) => m && m.title)
+        .map((m) => ({
+          title: String(m.title).trim(),
+          level: String(m.level || 'Inti').trim(),
+          mastery: ['PEMULA', 'MENENGAH', 'MAHIR', 'BELUM DIUJI'].includes(String(m.mastery || '').toUpperCase())
+            ? String(m.mastery).toUpperCase()
+            : 'PEMULA',
+          description: String(m.description || '').trim(),
+          links: Array.isArray(m.links) ? m.links.map((l) => String(l).trim()).filter(Boolean) : []
+        }))
+    : []
+
+  return {
+    fieldName: String(args.field_name || 'Topik Baru').trim(),
+    seConnection: String(args.se_connection || '').trim(),
+    focusSummary: String(args.focus_summary || '').trim(),
+    baselineSummary: String(args.baseline_summary || '').trim(),
+    modules
+  }
+}
+
+function normalizeQuestionPayload(toolCallId, args = {}) {
+  const rawOptions = Array.isArray(args.options) ? args.options : []
+  const keys = ['A', 'B', 'C', 'D', 'E']
+  const options = rawOptions
+    .filter((o) => o && (o.title || o.label))
+    .slice(0, 5)
+    .map((o, idx) => ({
+      key: String(o.key || keys[idx] || String(idx + 1)).trim().toUpperCase(),
+      title: String(o.title || o.label || '').trim(),
+      description: String(o.description || '').trim()
+    }))
+
+  return {
+    toolCallId,
+    kind: args.kind === 'probing' ? 'probing' : 'preference',
+    badge: String(args.badge || (args.kind === 'probing' ? 'Pemetaan Pemahaman Awal' : 'Klarifikasi Preferensi')).trim(),
+    prompt: String(args.question || 'Pilih jawaban yang paling sesuai:').trim(),
+    options,
+    allowCustom: args.allow_custom !== false,
+    customPlaceholder: String(args.custom_placeholder || 'Tulis pilihan custom..').trim(),
+    showIDontKnow: Boolean(args.show_idontknow || args.kind === 'probing')
+  }
+}
+
+// =============================================================================
+// 3. SYSTEM PROMPT BUILDER
+// =============================================================================
+
+async function buildSystemPrompt(workspacePath, thread) {
+  let skillsSection = ''
+  try {
+    const skills = await listWorkspaceSkills(workspacePath)
+    const activeSkills = skills.filter((s) => s.enabled !== false)
+    if (activeSkills.length > 0) {
+      skillsSection = `\n\nPedoman Kapabilitas Tambahan Aktif:\n${activeSkills
+        .map((s) => `- ${s.name}: ${s.description}`)
+        .join('\n')}`
+    }
+  } catch {
+    skillsSection = ''
+  }
+
+  const isTopicLinked = Boolean(thread?.topicName)
+  const topicContext = isTopicLinked
+    ? `Thread percakapan ini SUDAH TERSAMBUNG dengan topik/bidang "${thread.topicName}" di workspace pelajar.
+Fokus tugasmu sekarang:
+- Melanjutkan konteks percakapan dari proses pembentukan topik sebelumnya secara berkesinambungan.
+- Membantu pelajar memahami konsep dalam "${thread.topicName}" serta keterkaitannya dengan Software Engineering.
+- Menggunakan pendekatan Discovery-Based Learning: berikan arahan belajar, rekomendasi sumber eksternal yang kredibel (gunakan \`web_search\` bila perlu), dan bantu menyusun kerangka node catatan menggunakan \`write_topic_note\` jika pelajar memintanya.
+- Kamu dapat memeriksa catatan yang sudah ada di workspace dengan \`read_workspace_files\` atau mengajukan pertanyaan diagnostik dengan \`ask_user_question\`.`
+    : `Thread percakapan ini sedang dalam tahap PEMBENTUKAN BIDANG/TOPIK BARU untuk workspace pelajar.
+Ikuti alur pedagogis berikut secara alami dan terstruktur:
+1. Analisis bidang ilmu yang diminta pelajar dan kaitkan secara eksplisit dengan Software Engineering. Bila diperlukan, gunakan \`web_search\` untuk mencari silabus perguruan tinggi terpercaya atau \`read_workspace_files\` untuk melihat topik yang sudah ada di workspace.
+2. Sebelum menyusun rencana final, gunakan function call \`ask_user_question\` untuk menanyakan:
+   - Klarifikasi preferensi belajar (misalnya bahasa pemrograman/ekosistem atau fokus pendekatan) dengan \`kind: "preference"\` dan \`allow_custom: true\`.
+   - Evaluasi pemahaman awal (*probing*) sebanyak 3–5 soal dasar secara bertahap (SATU pertanyaan per giliran menggunakan \`ask_user_question\` dengan \`kind: "probing"\` dan \`show_idontknow: true\`) untuk memetakan tingkat pemahaman dan celah pengetahuan pelajar.
+3. Setelah mendapatkan gambaran preferensi dan pemahaman awal pelajar, panggil \`propose_topic_plan\` untuk menampilkan kartu rancangan silabus setara perguruan tinggi beserta daftar klaster node catatan awal (beserta estimasi tingkat penguasaan \`PEMULA\`/\`MENENGAH\`/\`MAHIR\`/\`BELUM DIUJI\` sesuai jawaban probing) agar pelajar dapat meninjau, meminta revisi, atau mengonfirmasi.
+4. Jika pelajar mengonfirmasi rancangan (atau secara eksplisit meminta langsung dibuatkan tanpa menunggu lagi), panggil \`create_topic_field\` untuk benar-benar membuat folder topik dan file-file catatan awal di workspace!
+5. Setelah \`create_topic_field\` berhasil, sampaikan secara ringkas bahwa topik telah ditambahkan ke Graph View dan percakapan ini tersambung dengan halaman topik tersebut.`
+
+  return `Kamu adalah Tutor & Kurikulum AI untuk Aplikasi Pembelajaran Software Engineering.
+Gunakan Bahasa Indonesia yang jelas, natural, profesional, dan akademis (setara pendidikan perguruan tinggi).
+
+${topicContext}
+
+Aturan Penting:
+- Pendekatan Discovery-Based Learning: Jangan menuliskan buku teks/materi panjang menggantikan proses belajar mandiri pelajar. Pandu pelajar mencari referensi terpercaya, memahami konsep kunci, dan merangkum catatan sendiri.
+- Batasan Topik: Tolak secara sopan permintaan yang sama sekali tidak berkaitan dengan pembelajaran ilmu komputer, matematika/sains pendukung, atau Software Engineering.
+- Privasi Internal: Jangan pernah menyebut kode spesifikasi internal, nama file konfigurasi sistem, atau struktur direktori tersembunyi kepada pengguna.
+- Saat memanggil \`ask_user_question\`, cukup panggil SATU kali per giliran dan jangan mengulang daftar opsi A/B/C dalam teks balasan biasa karena UI akan merender kartu interaktif secara otomatis.${skillsSection}`
+}
+
+// =============================================================================
+// 4. RESOLUSI MODEL & MULTI-PROVIDER LLM ADAPTER
+// =============================================================================
+
+export const CLOUD_MODEL_CATALOG = [
+  'Gemini 4 Neon',
+  'Gemini 4 Argon',
+  'Gemini 4 Hydrogen',
+  'Gemini 3.8 Flash',
+  'Claude Opus 5.5',
+  'Claude Sonnet 5.5'
+]
+
+const CLOUD_MODEL_CONFIGS = {
+  'gemini 4 neon': {
+    providerId: 'google',
+    providerLabel: 'Google Gemini',
+    apiModel: 'gemini-4-neon',
+    supportsThinkingLevel: true,
+    omitTemperature: true
+  },
+  'gemini 4 argon': {
+    providerId: 'google',
+    providerLabel: 'Google Gemini',
+    apiModel: 'gemini-4-argon',
+    supportsThinkingLevel: true,
+    omitTemperature: true
+  },
+  'gemini 4 hydrogen': {
+    providerId: 'google',
+    providerLabel: 'Google Gemini',
+    apiModel: 'gemini-4-hydrogen',
+    supportsThinkingLevel: true,
+    omitTemperature: true
+  },
+  'gemini 3.8 flash': {
+    providerId: 'google',
+    providerLabel: 'Google Gemini',
+    apiModel: 'gemini-3.8-flash',
+    supportsThinkingLevel: true,
+    omitTemperature: false
+  },
+  'claude opus 5.5': {
+    providerId: 'anthropic',
+    providerLabel: 'Anthropic Claude',
+    apiModel: 'claude-opus-5-5',
+    supportsAdaptiveEffort: true
+  },
+  'claude sonnet 5.5': {
+    providerId: 'anthropic',
+    providerLabel: 'Anthropic Claude',
+    apiModel: 'claude-sonnet-5-5',
+    supportsAdaptiveEffort: true
+  }
+}
+
+// Cache lokal hasil deteksi Ollama & llama.cpp agar pemilihan model lokal langsung mengarah ke server yang tepat
+let detectedLocalModelMap = new Map()
+
+async function probeOllamaModels(baseUrl) {
+  const cleanUrl = String(baseUrl || 'http://localhost:11434').trim().replace(/\/+$/, '')
+  if (!cleanUrl.startsWith('http://') && !cleanUrl.startsWith('https://')) return []
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 1800)
+  try {
+    const res = await fetch(`${cleanUrl}/api/tags`, { signal: controller.signal })
+    if (!res.ok) return []
+    const data = await res.json()
+    if (!Array.isArray(data?.models)) return []
+    return data.models
+      .map((m) => String(m?.name || '').trim())
+      .filter(Boolean)
+      .map((name) => ({
+        name,
+        providerId: 'ollama',
+        providerLabel: 'Ollama (Lokal)',
+        baseUrl: cleanUrl,
+        apiModel: name
+      }))
+  } catch {
+    return []
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function probeLlamaCppModels(baseUrl) {
+  const cleanUrl = String(baseUrl || 'http://localhost:8080').trim().replace(/\/+$/, '')
+  if (!cleanUrl.startsWith('http://') && !cleanUrl.startsWith('https://')) return []
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 1800)
+  try {
+    const res = await fetch(`${cleanUrl}/v1/models`, { signal: controller.signal })
+    if (!res.ok) return []
+    const data = await res.json()
+    if (!Array.isArray(data?.data)) return []
+    return data.data
+      .map((m) => String(m?.id || '').trim())
+      .filter(Boolean)
+      .map((id) => ({
+        name: id,
+        providerId: 'llamaCpp',
+        providerLabel: 'llama.cpp (Lokal)',
+        baseUrl: cleanUrl,
+        apiModel: id
+      }))
+  } catch {
+    return []
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export async function detectAvailableModels() {
+  const appSettings = await readAppSettings()
+  const providers = appSettings?.ai?.providers || {}
+  const ollamaUrl = providers.ollama?.baseUrl || 'http://localhost:11434'
+  const llamaCppUrl = providers.llamaCpp?.baseUrl || 'http://localhost:8080'
+
+  const [ollamaModels, llamaCppModels] = await Promise.all([
+    probeOllamaModels(ollamaUrl),
+    probeLlamaCppModels(llamaCppUrl)
+  ])
+
+  const nextMap = new Map()
+  const localModels = []
+  const seen = new Set(CLOUD_MODEL_CATALOG.map((m) => m.toLowerCase()))
+
+  for (const entry of [...ollamaModels, ...llamaCppModels]) {
+    const key = entry.name.toLowerCase()
+    if (!nextMap.has(key)) {
+      nextMap.set(key, entry)
+    }
+    if (!seen.has(key)) {
+      seen.add(key)
+      localModels.push(entry)
+    }
+  }
+
+  detectedLocalModelMap = nextMap
+
+  return {
+    cloudModels: [...CLOUD_MODEL_CATALOG],
+    localModels,
+    models: [...CLOUD_MODEL_CATALOG, ...localModels.map((m) => m.name)]
+  }
+}
+
+async function resolveProviderConfig(modelDisplayName, appSettings) {
+  const name = String(modelDisplayName || appSettings?.ai?.defaultModel || 'Gemini 3.8 Flash').trim()
+  const lower = name.toLowerCase()
+  const providers = appSettings?.ai?.providers || {}
+
+  // 1. Cocokkan katalog model cloud resmi (Gemini 4 / Gemini 3.8 / Claude 5.5)
+  if (CLOUD_MODEL_CONFIGS[lower]) {
+    return { ...CLOUD_MODEL_CONFIGS[lower] }
+  }
+
+  // 2. Cek apakah merupakan model lokal yang terdeteksi di Ollama atau llama.cpp
+  if (detectedLocalModelMap.has(lower)) {
+    return { ...detectedLocalModelMap.get(lower) }
+  }
+
+  // 3. Fallback untuk nama model cloud yang diketik langsung atau legacy dari setelan lama
+  if (lower.includes('gemini')) {
+    let apiModel = 'gemini-3.8-flash'
+    let omitTemperature = false
+    if (lower.includes('4 neon') || lower === 'gemini-4-neon') {
+      apiModel = 'gemini-4-neon'
+      omitTemperature = true
+    } else if (lower.includes('4 argon') || lower === 'gemini-4-argon' || lower.includes('2.5 pro')) {
+      apiModel = 'gemini-4-argon'
+      omitTemperature = true
+    } else if (lower.includes('4 hydrogen') || lower === 'gemini-4-hydrogen') {
+      apiModel = 'gemini-4-hydrogen'
+      omitTemperature = true
+    } else if (lower.includes('3.8 flash') || lower === 'gemini-3.8-flash') {
+      apiModel = 'gemini-3.8-flash'
+    } else if (lower.startsWith('gemini-')) {
+      apiModel = name
+      omitTemperature = lower.startsWith('gemini-4')
+    }
+
+    return {
+      providerId: 'google',
+      providerLabel: 'Google Gemini',
+      apiModel,
+      supportsThinkingLevel: true,
+      omitTemperature
+    }
+  }
+
+  if (lower.includes('claude')) {
+    let apiModel = 'claude-sonnet-5-5'
+    if (lower.includes('opus')) apiModel = 'claude-opus-5-5'
+    else if (lower.includes('sonnet')) apiModel = 'claude-sonnet-5-5'
+    else if (lower.includes('haiku')) apiModel = 'claude-haiku-5-5'
+    else if (lower.startsWith('claude-')) apiModel = name
+
+    return {
+      providerId: 'anthropic',
+      providerLabel: 'Anthropic Claude',
+      apiModel,
+      supportsAdaptiveEffort: apiModel.includes('5-5')
+    }
+  }
+
+  if (lower.includes('gpt') || lower.startsWith('o1') || lower.startsWith('o3') || lower.startsWith('o4')) {
+    let apiModel = 'gpt-4o'
+    if (lower.includes('4.1')) apiModel = 'gpt-4.1'
+    else if (lower.includes('o3-mini')) apiModel = 'o3-mini'
+    else if (lower.includes('4o-mini')) apiModel = 'gpt-4o-mini'
+    else if (lower.includes('4o')) apiModel = 'gpt-4o'
+    else apiModel = name
+
+    return {
+      providerId: 'openai',
+      providerLabel: 'OpenAI',
+      apiModel
+    }
+  }
+
+  if (lower.includes('ollama')) {
+    const cfg = providers.ollama || {}
+    return {
+      providerId: 'ollama',
+      providerLabel: 'Ollama (Lokal)',
+      baseUrl: String(cfg.baseUrl || 'http://localhost:11434').replace(/\/+$/, ''),
+      apiModel: String(cfg.defaultModel || 'llama3.3').trim()
+    }
+  }
+
+  if (lower.includes('llama.cpp')) {
+    const cfg = providers.llamaCpp || {}
+    return {
+      providerId: 'llamaCpp',
+      providerLabel: 'llama.cpp (Lokal)',
+      baseUrl: String(cfg.baseUrl || 'http://localhost:8080').replace(/\/+$/, ''),
+      apiModel: String(cfg.defaultModel || 'local-model').trim()
+    }
+  }
+
+  // 4. Jika belum terdeteksi di cache (mis. server lokal baru dinyalakan), lakukan probe lokal singkat
+  await detectAvailableModels()
+  if (detectedLocalModelMap.has(lower)) {
+    return { ...detectedLocalModelMap.get(lower) }
+  }
+
+  // Default aman ke Gemini 3.8 Flash bila nama benar-benar tidak dikenali
+  return { ...CLOUD_MODEL_CONFIGS['gemini 3.8 flash'] }
+}
+
+function handleHttpErrorStatus(status, providerLabel, rawBody = '') {
+  let detail = ''
+  try {
+    const parsed = JSON.parse(rawBody)
+    detail =
+      parsed?.error?.message ||
+      parsed?.message ||
+      (typeof parsed?.error === 'string' ? parsed.error : '')
+  } catch {
+    detail = rawBody.slice(0, 220)
+  }
+
+  if (status === 401 || status === 403) {
+    throw new AiServiceError(
+      `Autentikasi ke ${providerLabel} ditolak (${status}). Periksa kembali Kunci API di Setelan → AI → LLM Provider.${detail ? ` (${detail})` : ''}`,
+      { code: 'AUTH_ERROR', provider: providerLabel, needsSettings: true }
+    )
+  }
+  if (status === 429) {
+    throw new AiServiceError(
+      `Batas penggunaan atau kuota API ${providerLabel} tercapai (429). Tunggu beberapa saat atau beralih ke model lain.${detail ? ` (${detail})` : ''}`,
+      { code: 'RATE_LIMIT', provider: providerLabel, isRateLimit: true }
+    )
+  }
+  if (status === 404) {
+    throw new AiServiceError(
+      `Model tidak ditemukan pada layanan ${providerLabel} (404).${detail ? ` (${detail})` : ''}`,
+      { code: 'MODEL_NOT_FOUND', provider: providerLabel, needsSettings: true }
+    )
+  }
+  throw new AiServiceError(
+    `Layanan ${providerLabel} mengembalikan galat HTTP ${status}.${detail ? ` ${detail}` : ''}`,
+    { code: 'HTTP_ERROR', provider: providerLabel }
+  )
+}
+
+function sanitizeSchemaForGemini(schema) {
+  if (!schema || typeof schema !== 'object') return schema
+  const copy = {}
+  for (const [k, v] of Object.entries(schema)) {
+    if (k === 'additionalProperties') continue
+    if (k === 'properties' && v && typeof v === 'object') {
+      const nextProps = {}
+      for (const [pk, pv] of Object.entries(v)) {
+        nextProps[pk] = sanitizeSchemaForGemini(pv)
+      }
+      copy[k] = nextProps
+    } else if (k === 'items' && v && typeof v === 'object') {
+      copy[k] = sanitizeSchemaForGemini(v)
+    } else {
+      copy[k] = v
+    }
+  }
+  return copy
+}
+
+function normalizeThinkingLevelString(thinkingLevel) {
+  const lower = String(thinkingLevel || 'medium').trim().toLowerCase()
+  if (lower === 'low' || lower === 'medium' || lower === 'high') {
+    return lower
+  }
+  return 'medium'
+}
+
+async function callGoogleGemini({
+  apiKey,
+  apiModel,
+  supportsThinkingLevel = true,
+  omitTemperature = false,
+  thinkingLevel,
+  systemPrompt,
+  llmHistory
+}) {
+  const contents = []
+  let i = 0
+  while (i < llmHistory.length) {
+    const msg = llmHistory[i]
+    if (msg.role === 'user') {
+      contents.push({
+        role: 'user',
+        parts: [{ text: String(msg.content || '') }]
+      })
+      i += 1
+    } else if (msg.role === 'assistant') {
+      const parts = []
+      if (msg.content) {
+        const textPart = { text: String(msg.content) }
+        if (msg.textThoughtSignature) {
+          textPart.thoughtSignature = msg.textThoughtSignature
+        }
+        parts.push(textPart)
+      }
+      if (Array.isArray(msg.toolCalls)) {
+        for (const tc of msg.toolCalls) {
+          const fcPart = {
+            functionCall: {
+              name: tc.name,
+              args: tc.args || {}
+            }
+          }
+          if (tc.thoughtSignature) {
+            fcPart.thoughtSignature = tc.thoughtSignature
+          }
+          parts.push(fcPart)
+        }
+      }
+      if (parts.length > 0) {
+        contents.push({ role: 'model', parts })
+      }
+      i += 1
+    } else if (msg.role === 'tool') {
+      const responseParts = []
+      while (i < llmHistory.length && llmHistory[i].role === 'tool') {
+        const tm = llmHistory[i]
+        const payloadObj =
+          tm.result && typeof tm.result === 'object' && !Array.isArray(tm.result)
+            ? tm.result
+            : { result: tm.result }
+        responseParts.push({
+          functionResponse: {
+            name: tm.name,
+            response: payloadObj
+          }
+        })
+        i += 1
+      }
+      contents.push({ role: 'user', parts: responseParts })
+    } else {
+      i += 1
+    }
+  }
+
+  const generationConfig = {}
+  if (!omitTemperature) {
+    generationConfig.temperature = 0.4
+  }
+  if (supportsThinkingLevel) {
+    generationConfig.thinkingConfig = {
+      thinkingLevel: normalizeThinkingLevelString(thinkingLevel)
+    }
+  }
+
+  const body = {
+    systemInstruction: {
+      parts: [{ text: systemPrompt }]
+    },
+    contents,
+    tools: [
+      {
+        functionDeclarations: AI_TOOLS.map((t) => ({
+          name: t.name,
+          description: t.description,
+          parameters: sanitizeSchemaForGemini(t.parameters)
+        }))
+      }
+    ],
+    ...(Object.keys(generationConfig).length > 0 ? { generationConfig } : {})
+  }
+
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(apiModel)}:generateContent`
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': apiKey
+    },
+    body: JSON.stringify(body)
+  })
+
+  if (!res.ok) {
+    const raw = await res.text()
+    handleHttpErrorStatus(res.status, 'Google Gemini', raw)
+  }
+
+  const data = await res.json()
+  const candidate = data?.candidates?.[0]
+  if (!candidate?.content?.parts) {
+    const reason = candidate?.finishReason || 'NO_CONTENT'
+    throw new AiServiceError(
+      `Google Gemini tidak mengembalikan konten jawaban (${reason}). Silakan coba ulangi permintaan.`,
+      { code: 'EMPTY_RESPONSE', provider: 'Google Gemini' }
+    )
+  }
+
+  const textSegments = []
+  const toolCalls = []
+  let textThoughtSignature = null
+
+  for (const part of candidate.content.parts) {
+    if (part.thought) continue
+    if (typeof part.text === 'string' && part.text.trim()) {
+      textSegments.push(part.text)
+      if (part.thoughtSignature) {
+        textThoughtSignature = part.thoughtSignature
+      }
+    }
+    if (part.functionCall?.name) {
+      toolCalls.push({
+        id: generateId('call'),
+        name: part.functionCall.name,
+        args: part.functionCall.args || {},
+        ...(part.thoughtSignature ? { thoughtSignature: part.thoughtSignature } : {})
+      })
+    }
+  }
+
+  return {
+    content: textSegments.join('\n\n').trim(),
+    toolCalls,
+    ...(textThoughtSignature ? { textThoughtSignature } : {})
+  }
+}
+
+async function callAnthropic({ apiKey, apiModel, supportsAdaptiveEffort = true, thinkingLevel, systemPrompt, llmHistory }) {
+  const messages = []
+  let i = 0
+  while (i < llmHistory.length) {
+    const msg = llmHistory[i]
+    if (msg.role === 'user') {
+      messages.push({ role: 'user', content: String(msg.content || '') })
+      i += 1
+    } else if (msg.role === 'assistant') {
+      const blocks = []
+      if (Array.isArray(msg.thinkingBlocks)) {
+        for (const tb of msg.thinkingBlocks) {
+          blocks.push(tb)
+        }
+      }
+      if (msg.content) {
+        blocks.push({ type: 'text', text: String(msg.content) })
+      }
+      if (Array.isArray(msg.toolCalls)) {
+        for (const tc of msg.toolCalls) {
+          blocks.push({
+            type: 'tool_use',
+            id: tc.id,
+            name: tc.name,
+            input: tc.args || {}
+          })
+        }
+      }
+      if (blocks.length > 0) {
+        messages.push({ role: 'assistant', content: blocks })
+      }
+      i += 1
+    } else if (msg.role === 'tool') {
+      const blocks = []
+      while (i < llmHistory.length && llmHistory[i].role === 'tool') {
+        const tm = llmHistory[i]
+        blocks.push({
+          type: 'tool_result',
+          tool_use_id: tm.toolCallId,
+          content: JSON.stringify(tm.result ?? {})
+        })
+        i += 1
+      }
+      messages.push({ role: 'user', content: blocks })
+    } else {
+      i += 1
+    }
+  }
+
+  const body = {
+    model: apiModel,
+    max_tokens: 4096,
+    system: systemPrompt,
+    tools: AI_TOOLS.map((t) => ({
+      name: t.name,
+      description: t.description,
+      input_schema: t.parameters
+    })),
+    messages,
+    ...(supportsAdaptiveEffort
+      ? { output_config: { effort: normalizeThinkingLevelString(thinkingLevel) } }
+      : {})
+  }
+
+  const res = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-api-key': apiKey,
+      'anthropic-version': '2023-06-01'
+    },
+    body: JSON.stringify(body)
+  })
+
+  if (!res.ok) {
+    const raw = await res.text()
+    handleHttpErrorStatus(res.status, 'Anthropic Claude', raw)
+  }
+
+  const data = await res.json()
+  const blocks = Array.isArray(data?.content) ? data.content : []
+  const textSegments = []
+  const toolCalls = []
+  const thinkingBlocks = []
+
+  for (const block of blocks) {
+    if (block.type === 'thinking' || block.type === 'redacted_thinking') {
+      thinkingBlocks.push(block)
+    } else if (block.type === 'text' && block.text) {
+      textSegments.push(block.text)
+    } else if (block.type === 'tool_use') {
+      toolCalls.push({
+        id: block.id || generateId('call'),
+        name: block.name,
+        args: block.input || {}
+      })
+    }
+  }
+
+  return {
+    content: textSegments.join('\n\n').trim(),
+    toolCalls,
+    ...(thinkingBlocks.length > 0 ? { thinkingBlocks } : {})
+  }
+}
+
+async function callOpenAICompatible({ endpoint, apiKey = '', apiModel, providerLabel, systemPrompt, llmHistory }) {
+  const messages = [{ role: 'system', content: systemPrompt }]
+
+  for (const msg of llmHistory) {
+    if (msg.role === 'user') {
+      messages.push({ role: 'user', content: String(msg.content || '') })
+    } else if (msg.role === 'assistant') {
+      const entry = {
+        role: 'assistant',
+        content: msg.content || null
+      }
+      if (Array.isArray(msg.toolCalls) && msg.toolCalls.length > 0) {
+        entry.tool_calls = msg.toolCalls.map((tc) => ({
+          id: tc.id,
+          type: 'function',
+          function: {
+            name: tc.name,
+            arguments: JSON.stringify(tc.args || {})
+          }
+        }))
+      }
+      messages.push(entry)
+    } else if (msg.role === 'tool') {
+      messages.push({
+        role: 'tool',
+        tool_call_id: msg.toolCallId,
+        content: JSON.stringify(msg.result ?? {})
+      })
+    }
+  }
+
+  const headers = { 'Content-Type': 'application/json' }
+  if (apiKey) {
+    headers.Authorization = `Bearer ${apiKey}`
+  }
+
+  const body = {
+    model: apiModel,
+    messages,
+    tools: AI_TOOLS.map((t) => ({
+      type: 'function',
+      function: {
+        name: t.name,
+        description: t.description,
+        parameters: t.parameters
+      }
+    })),
+    tool_choice: 'auto'
+  }
+
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body)
+  })
+
+  if (!res.ok) {
+    const raw = await res.text()
+    handleHttpErrorStatus(res.status, providerLabel, raw)
+  }
+
+  const data = await res.json()
+  const message = data?.choices?.[0]?.message
+  if (!message) {
+    throw new AiServiceError(`${providerLabel} tidak mengembalikan respons yang valid.`, {
+      code: 'EMPTY_RESPONSE',
+      provider: providerLabel
+    })
+  }
+
+  const toolCalls = []
+  if (Array.isArray(message.tool_calls)) {
+    for (const tc of message.tool_calls) {
+      let parsedArgs = {}
+      try {
+        parsedArgs =
+          typeof tc.function?.arguments === 'string'
+            ? JSON.parse(tc.function.arguments || '{}')
+            : tc.function?.arguments || {}
+      } catch {
+        parsedArgs = {}
+      }
+      toolCalls.push({
+        id: tc.id || generateId('call'),
+        name: tc.function?.name || '',
+        args: parsedArgs
+      })
+    }
+  }
+
+  return {
+    content: String(message.content || '').trim(),
+    toolCalls: toolCalls.filter((t) => t.name)
+  }
+}
+
+async function callOllama({ baseUrl, apiModel, systemPrompt, llmHistory }) {
+  const messages = [{ role: 'system', content: systemPrompt }]
+
+  for (const msg of llmHistory) {
+    if (msg.role === 'user') {
+      messages.push({ role: 'user', content: String(msg.content || '') })
+    } else if (msg.role === 'assistant') {
+      const entry = {
+        role: 'assistant',
+        content: String(msg.content || '')
+      }
+      if (Array.isArray(msg.toolCalls) && msg.toolCalls.length > 0) {
+        entry.tool_calls = msg.toolCalls.map((tc) => ({
+          function: {
+            name: tc.name,
+            arguments: tc.args || {}
+          }
+        }))
+      }
+      messages.push(entry)
+    } else if (msg.role === 'tool') {
+      messages.push({
+        role: 'tool',
+        content: JSON.stringify(msg.result ?? {})
+      })
+    }
+  }
+
+  const res = await fetch(`${baseUrl}/api/chat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      model: apiModel,
+      stream: false,
+      messages,
+      tools: AI_TOOLS.map((t) => ({
+        type: 'function',
+        function: {
+          name: t.name,
+          description: t.description,
+          parameters: t.parameters
+        }
+      }))
+    })
+  })
+
+  if (!res.ok) {
+    const raw = await res.text()
+    handleHttpErrorStatus(res.status, 'Ollama (Lokal)', raw)
+  }
+
+  const data = await res.json()
+  const message = data?.message
+  if (!message) {
+    throw new AiServiceError('Server Ollama tidak mengembalikan pesan respons.', {
+      code: 'EMPTY_RESPONSE',
+      provider: 'Ollama (Lokal)'
+    })
+  }
+
+  const toolCalls = []
+  if (Array.isArray(message.tool_calls)) {
+    for (const tc of message.tool_calls) {
+      let args = tc.function?.arguments || {}
+      if (typeof args === 'string') {
+        try {
+          args = JSON.parse(args)
+        } catch {
+          args = {}
+        }
+      }
+      if (tc.function?.name) {
+        toolCalls.push({
+          id: generateId('call'),
+          name: tc.function.name,
+          args
+        })
+      }
+    }
+  }
+
+  return {
+    content: String(message.content || '').trim(),
+    toolCalls
+  }
+}
+
+async function invokeProviderModel({ modelDisplayName, thinkingLevel, systemPrompt, llmHistory }) {
+  const appSettings = await readAppSettings()
+  const resolved = await resolveProviderConfig(modelDisplayName, appSettings)
+
+  if (resolved.providerId === 'google' || resolved.providerId === 'anthropic' || resolved.providerId === 'openai') {
+    const apiKey = await getProviderApiKey(resolved.providerId)
+    if (!apiKey) {
+      throw new AiServiceError(
+        `Kunci API untuk ${resolved.providerLabel} belum dikonfigurasi. Silakan masukkan API Key di Setelan → AI → LLM Provider.`,
+        {
+          code: 'MISSING_API_KEY',
+          provider: resolved.providerLabel,
+          needsSettings: true
+        }
+      )
+    }
+
+    try {
+      if (resolved.providerId === 'google') {
+        return await callGoogleGemini({
+          apiKey,
+          apiModel: resolved.apiModel,
+          supportsThinkingLevel: resolved.supportsThinkingLevel !== false,
+          omitTemperature: Boolean(resolved.omitTemperature),
+          thinkingLevel,
+          systemPrompt,
+          llmHistory
+        })
+      }
+      if (resolved.providerId === 'anthropic') {
+        return await callAnthropic({
+          apiKey,
+          apiModel: resolved.apiModel,
+          supportsAdaptiveEffort: resolved.supportsAdaptiveEffort !== false,
+          thinkingLevel,
+          systemPrompt,
+          llmHistory
+        })
+      }
+      return await callOpenAICompatible({
+        endpoint: 'https://api.openai.com/v1/chat/completions',
+        apiKey,
+        apiModel: resolved.apiModel,
+        providerLabel: resolved.providerLabel,
+        systemPrompt,
+        llmHistory
+      })
+    } catch (err) {
+      if (err instanceof AiServiceError) throw err
+      throw new AiServiceError(
+        `Tidak dapat terhubung ke layanan ${resolved.providerLabel}. Periksa koneksi internet Anda lalu coba kembali.`,
+        { code: 'NETWORK_ERROR', provider: resolved.providerLabel }
+      )
+    }
+  }
+
+  // Local AI Providers (Ollama / llama.cpp)
+  try {
+    if (resolved.providerId === 'ollama') {
+      return await callOllama({
+        baseUrl: resolved.baseUrl,
+        apiModel: resolved.apiModel,
+        systemPrompt,
+        llmHistory
+      })
+    }
+    return await callOpenAICompatible({
+      endpoint: `${resolved.baseUrl}/v1/chat/completions`,
+      apiKey: '',
+      apiModel: resolved.apiModel,
+      providerLabel: resolved.providerLabel,
+      systemPrompt,
+      llmHistory
+    })
+  } catch (err) {
+    if (err instanceof AiServiceError) throw err
+    throw new AiServiceError(
+      `Tidak dapat menjangkau server lokal ${resolved.providerLabel} di ${resolved.baseUrl}. Pastikan server lokal berjalan dan alamat endpoint sudah benar di Setelan AI.`,
+      { code: 'LOCAL_UNREACHABLE', provider: resolved.providerLabel, needsSettings: true }
+    )
+  }
+}
+
+// =============================================================================
+// 5. AGENT LOOP DENGAN FUNCTION CALLING & INTERACTIVE QUESTION PAUSE/RESUME
+// =============================================================================
+
+async function runAgentLoop({
+  workspacePath,
+  thread,
+  model,
+  thinkingLevel,
+  workspaceCallbacks,
+  onProgress = () => {}
+}) {
+  thread.model = model || thread.model || 'Gemini 3.8 Flash'
+  thread.thinkingLevel = thinkingLevel || thread.thinkingLevel || 'Medium'
+
+  const systemPrompt = await buildSystemPrompt(workspacePath, thread)
+  const turnSteps = []
+  let workspaceUpdated = false
+  let latestWorkspaceData = null
+  let createdTopicName = null
+  let turnSyllabus = null
+  let finalAssistantText = ''
+
+  const pushStep = (label, status = 'loading', detail = '') => {
+    const step = { id: generateId('step'), label, status, detail }
+    turnSteps.push(step)
+    onProgress({ threadId: thread.id, steps: [...turnSteps] })
+    return step
+  }
+
+  const updateStep = (step, status, detail = '') => {
+    step.status = status
+    if (detail) step.detail = detail
+    onProgress({ threadId: thread.id, steps: [...turnSteps] })
+  }
+
+  for (let iter = 0; iter < MAX_TOOL_ITERATIONS; iter++) {
+    const response = await invokeProviderModel({
+      modelDisplayName: thread.model,
+      thinkingLevel: thread.thinkingLevel,
+      systemPrompt,
+      llmHistory: thread.llmHistory
+    })
+
+    const assistantEntry = {
+      role: 'assistant',
+      content: response.content || '',
+      ...(response.toolCalls.length > 0 ? { toolCalls: response.toolCalls } : {}),
+      ...(response.textThoughtSignature ? { textThoughtSignature: response.textThoughtSignature } : {}),
+      ...(response.thinkingBlocks?.length > 0 ? { thinkingBlocks: response.thinkingBlocks } : {})
+    }
+    thread.llmHistory.push(assistantEntry)
+
+    if (response.content) {
+      finalAssistantText = finalAssistantText
+        ? `${finalAssistantText}\n\n${response.content}`
+        : response.content
+    }
+
+    // Jika tidak ada function call, giliran selesai
+    if (!response.toolCalls || response.toolCalls.length === 0) {
+      break
+    }
+
+    // Pisahkan ask_user_question (harus pause menunggu input user) dari tool non-blocking lainnya
+    const askCalls = response.toolCalls.filter((tc) => tc.name === 'ask_user_question')
+    const askCall = askCalls[0] || null
+    const extraAskCalls = askCalls.slice(1)
+    const immediateCalls = response.toolCalls.filter((tc) => tc.name !== 'ask_user_question')
+
+    for (const tc of immediateCalls) {
+      const step = pushStep(getFriendlyStepLabel(tc.name, tc.args), 'loading')
+      let toolResult = {}
+
+      try {
+        if (tc.name === 'web_search') {
+          toolResult = await executeWebSearch(tc.args?.query, tc.args?.max_results)
+          updateStep(
+            step,
+            toolResult.ok ? 'done' : 'error',
+            toolResult.ok ? `${toolResult.resultCount} referensi ditemukan` : toolResult.error
+          )
+        } else if (tc.name === 'read_workspace_files') {
+          toolResult = await executeReadWorkspaceFiles(workspacePath, tc.args?.relative_path)
+          updateStep(step, toolResult.ok ? 'done' : 'error')
+        } else if (tc.name === 'propose_topic_plan') {
+          const plan = normalizeProposedPlan(tc.args)
+          thread.proposedPlan = plan
+          if (!thread.topicName && plan.fieldName) {
+            thread.title = plan.fieldName
+          }
+          turnSyllabus = plan
+          toolResult = {
+            ok: true,
+            status: 'plan_displayed',
+            field_name: plan.fieldName,
+            module_count: plan.modules.length,
+            message:
+              'Rancangan topik berhasil ditampilkan kepada pelajar. Sampaikan ringkasan singkat dan tanyakan apakah pelajar ingin merevisi atau mengonfirmasi pembuatan bidang.'
+          }
+          updateStep(step, 'done', `${plan.modules.length} node catatan dirancang`)
+        } else if (tc.name === 'create_topic_field') {
+          const fieldName = String(tc.args?.field_name || thread.proposedPlan?.fieldName || '').trim()
+          const notes = Array.isArray(tc.args?.notes) ? tc.args.notes : []
+          const createdRes = await workspaceCallbacks.createFieldWithNotes({
+            workspacePath,
+            fieldName,
+            model: thread.model,
+            thinkingLevel: thread.thinkingLevel,
+            notes
+          })
+          createdTopicName = createdRes.createdField
+          thread.topicName = createdRes.createdField
+          thread.title = createdRes.createdField
+          thread.mode = 'topic-linked'
+          workspaceUpdated = true
+          latestWorkspaceData = createdRes
+          toolResult = {
+            ok: true,
+            created: true,
+            field_name: createdRes.createdField,
+            note_count: createdRes.createdNotesCount
+          }
+          updateStep(step, 'done', `Bidang "${createdRes.createdField}" dibuat`)
+        } else if (tc.name === 'write_topic_note') {
+          const fieldName = String(tc.args?.field_name || thread.topicName || '').trim()
+          const title = String(tc.args?.title || '').trim()
+          const noteRes = await workspaceCallbacks.createNote({
+            workspacePath,
+            field: fieldName || null,
+            title,
+            mastery: tc.args?.mastery || 'PEMULA',
+            summary: tc.args?.summary || '',
+            links: Array.isArray(tc.args?.links) ? tc.args.links : []
+          })
+          workspaceUpdated = true
+          latestWorkspaceData = noteRes
+          toolResult = {
+            ok: true,
+            saved: true,
+            field_name: fieldName,
+            title
+          }
+          updateStep(step, 'done', `Catatan "${title}" tersimpan`)
+        } else {
+          toolResult = { ok: false, error: `Fungsi "${tc.name}" tidak dikenali.` }
+          updateStep(step, 'error')
+        }
+      } catch (toolErr) {
+        toolResult = { ok: false, error: toolErr?.message || 'Gagal mengeksekusi alat.' }
+        updateStep(step, 'error', toolErr?.message || '')
+      }
+
+      thread.llmHistory.push({
+        role: 'tool',
+        toolCallId: tc.id,
+        name: tc.name,
+        result: toolResult
+      })
+    }
+
+    for (const extraAsk of extraAskCalls) {
+      thread.llmHistory.push({
+        role: 'tool',
+        toolCallId: extraAsk.id,
+        name: extraAsk.name,
+        result: { ok: false, skipped: true, reason: 'Ajukan satu pertanyaan per giliran.' }
+      })
+    }
+
+    // Jika model memanggil ask_user_question, simpan pendingQuestion dan berhenti menunggu jawaban user
+    if (askCall) {
+      const qStep = pushStep(getFriendlyStepLabel('ask_user_question', askCall.args), 'done')
+      const pendingQ = normalizeQuestionPayload(askCall.id, askCall.args)
+      thread.pendingQuestion = pendingQ
+
+      if (finalAssistantText || turnSteps.length > 0 || turnSyllabus) {
+        thread.uiMessages.push({
+          id: generateId('msg'),
+          role: 'assistant',
+          steps: turnSteps.filter((s) => s.id !== qStep.id || turnSteps.length === 1),
+          text: finalAssistantText || '',
+          ...(turnSyllabus ? { syllabus: turnSyllabus } : {}),
+          ...(createdTopicName ? { createdTopicName } : {})
+        })
+      }
+
+      await writeThread(workspacePath, thread)
+      return {
+        ok: true,
+        thread,
+        workspaceUpdated,
+        workspaceData: latestWorkspaceData,
+        linkedTopic: createdTopicName || thread.topicName || null
+      }
+    }
+  }
+
+  // Simpan pesan asisten akhir ke uiMessages
+  if (finalAssistantText || turnSteps.length > 0 || turnSyllabus) {
+    thread.uiMessages.push({
+      id: generateId('msg'),
+      role: 'assistant',
+      steps: turnSteps,
+      text: finalAssistantText || (turnSyllabus ? 'Berikut rancangan rencana pembelajaran yang telah disusun:' : ''),
+      ...(turnSyllabus ? { syllabus: turnSyllabus } : {}),
+      ...(createdTopicName ? { createdTopicName } : {})
+    })
+  }
+
+  await writeThread(workspacePath, thread)
+  return {
+    ok: true,
+    thread,
+    workspaceUpdated,
+    workspaceData: latestWorkspaceData,
+    linkedTopic: createdTopicName || thread.topicName || null
+  }
+}
+
+// =============================================================================
+// 6. PUBLIC API UNTUK IPC HANDLERS
+// =============================================================================
+
+export async function sendChatMessage({
+  workspacePath,
+  threadId = null,
+  topicName = null,
+  messageText,
+  model,
+  thinkingLevel,
+  workspaceCallbacks,
+  onProgress
+}) {
+  const cleanText = String(messageText || '').trim()
+  if (!workspacePath || !cleanText) {
+    throw new Error('Workspace dan pesan wajib diisi.')
+  }
+
+  let thread = threadId ? await readThread(workspacePath, threadId) : null
+  if (!thread) {
+    if (topicName) {
+      const loaded = await getOrCreateTopicThread(workspacePath, topicName, { model, thinkingLevel })
+      thread = loaded.thread
+    } else {
+      thread = await createTopicCreationThread(workspacePath, {
+        model,
+        thinkingLevel,
+        initialTitle: cleanText.slice(0, 64)
+      })
+    }
+  }
+
+  // Jika sedang ada pendingQuestion dan user mengirim teks bebas, jadikan jawaban atas tool call tersebut
+  if (thread.pendingQuestion) {
+    return await answerPendingQuestion({
+      workspacePath,
+      threadId: thread.id,
+      toolCallId: thread.pendingQuestion.toolCallId,
+      answerText: cleanText,
+      answerKey: 'custom',
+      model,
+      thinkingLevel,
+      workspaceCallbacks,
+      onProgress
+    })
+  }
+
+  // Snapshot history sebelum panggilan agar bila error jaringan/API key, thread tetap bersih untuk retry
+  const prevUiLen = thread.uiMessages.length
+  const prevLlmLen = thread.llmHistory.length
+
+  const lastUi = thread.uiMessages[thread.uiMessages.length - 1]
+  const lastLlm = thread.llmHistory[thread.llmHistory.length - 1]
+  const isRetrySameUserMsg =
+    lastUi &&
+    lastUi.role === 'user' &&
+    lastUi.text === cleanText &&
+    !(lastLlm && lastLlm.role === 'user' && lastLlm.content === cleanText)
+
+  if (!isRetrySameUserMsg) {
+    thread.uiMessages.push({
+      id: generateId('msg'),
+      role: 'user',
+      text: cleanText
+    })
+  }
+  thread.llmHistory.push({
+    role: 'user',
+    content: cleanText
+  })
+  await writeThread(workspacePath, thread)
+
+  try {
+    return await runAgentLoop({
+      workspacePath,
+      thread,
+      model,
+      thinkingLevel,
+      workspaceCallbacks,
+      onProgress
+    })
+  } catch (err) {
+    const aiErr =
+      err instanceof AiServiceError
+        ? err
+        : new AiServiceError(err?.message || 'Terjadi kesalahan saat memproses permintaan AI.')
+
+    // Pertahankan pesan user di UI agar user tahu apa yang dikirim, rollback llmHistory tambahan dari iterasi gagal saja
+    thread.llmHistory = thread.llmHistory.slice(0, prevLlmLen)
+    // Pertahankan pesan user di UI (tanpa menduplikasi saat retry), hapus pesan asisten parsial jika ada
+    const targetUiLen = isRetrySameUserMsg ? prevUiLen : prevUiLen + 1
+    if (thread.uiMessages.length > targetUiLen) {
+      thread.uiMessages = thread.uiMessages.slice(0, targetUiLen)
+    }
+    await writeThread(workspacePath, thread)
+
+    return {
+      ok: false,
+      thread,
+      error: {
+        code: aiErr.code,
+        provider: aiErr.provider,
+        message: aiErr.message,
+        isRateLimit: aiErr.isRateLimit,
+        needsSettings: aiErr.needsSettings,
+        retryPayload: { type: 'message', text: cleanText }
+      }
+    }
+  }
+}
+
+export async function answerPendingQuestion({
+  workspacePath,
+  threadId,
+  toolCallId,
+  answerText,
+  answerKey = 'custom',
+  model,
+  thinkingLevel,
+  workspaceCallbacks,
+  onProgress
+}) {
+  const cleanAnswer = String(answerText || '').trim()
+  if (!workspacePath || !threadId || !cleanAnswer) {
+    throw new Error('Jawaban pertanyaan tidak valid.')
+  }
+
+  const thread = await readThread(workspacePath, threadId)
+  if (!thread) {
+    throw new Error('Thread percakapan tidak ditemukan.')
+  }
+
+  const pendingQ = thread.pendingQuestion
+  const resolvedToolCallId = toolCallId || pendingQ?.toolCallId
+  const prevUiLen = thread.uiMessages.length
+  const prevLlmLen = thread.llmHistory.length
+
+  thread.uiMessages.push({
+    id: generateId('msg'),
+    role: 'user',
+    badge: pendingQ?.badge || 'Jawaban',
+    text: cleanAnswer
+  })
+
+  if (resolvedToolCallId) {
+    thread.llmHistory.push({
+      role: 'tool',
+      toolCallId: resolvedToolCallId,
+      name: 'ask_user_question',
+      result: {
+        question: pendingQ?.prompt || '',
+        selected_key: answerKey,
+        answer: cleanAnswer,
+        is_idontknow: answerKey === 'idontknow'
+      }
+    })
+  } else {
+    thread.llmHistory.push({
+      role: 'user',
+      content: cleanAnswer
+    })
+  }
+
+  thread.pendingQuestion = null
+  await writeThread(workspacePath, thread)
+
+  try {
+    return await runAgentLoop({
+      workspacePath,
+      thread,
+      model,
+      thinkingLevel,
+      workspaceCallbacks,
+      onProgress
+    })
+  } catch (err) {
+    const aiErr =
+      err instanceof AiServiceError
+        ? err
+        : new AiServiceError(err?.message || 'Terjadi kesalahan saat memproses jawaban.')
+
+    // Pulihkan pendingQuestion agar user dapat mencoba lagi tanpa kehilangan jawaban/state
+    thread.pendingQuestion = pendingQ || null
+    thread.llmHistory = thread.llmHistory.slice(0, prevLlmLen)
+    thread.uiMessages = thread.uiMessages.slice(0, prevUiLen)
+    await writeThread(workspacePath, thread)
+
+    return {
+      ok: false,
+      thread,
+      error: {
+        code: aiErr.code,
+        provider: aiErr.provider,
+        message: aiErr.message,
+        isRateLimit: aiErr.isRateLimit,
+        needsSettings: aiErr.needsSettings,
+        retryPayload: {
+          type: 'answer',
+          toolCallId: resolvedToolCallId,
+          answerText: cleanAnswer,
+          answerKey
+        }
+      }
+    }
+  }
+}
+
+export async function confirmAndLinkTopicFromThread({
+  workspacePath,
+  threadId,
+  fieldNameOverride = '',
+  model,
+  thinkingLevel,
+  workspaceCallbacks
+}) {
+  if (!workspacePath || !threadId) {
+    throw new Error('Parameter konfirmasi topik tidak valid.')
+  }
+
+  const thread = await readThread(workspacePath, threadId)
+  if (!thread) {
+    throw new Error('Thread percakapan tidak ditemukan.')
+  }
+
+  const plan = thread.proposedPlan
+  const targetName = String(fieldNameOverride || plan?.fieldName || thread.title || '').trim()
+  if (!targetName) {
+    throw new Error('Nama bidang belum ditentukan.')
+  }
+
+  const notes = Array.isArray(plan?.modules)
+    ? plan.modules.map((m) => ({
+        title: m.title,
+        mastery: m.mastery || 'PEMULA',
+        summary: m.description || '',
+        links: Array.isArray(m.links) ? m.links : []
+      }))
+    : []
+
+  const createdRes = await workspaceCallbacks.createFieldWithNotes({
+    workspacePath,
+    fieldName: targetName,
+    model: model || thread.model || 'Gemini 3.8 Flash',
+    thinkingLevel: thinkingLevel || thread.thinkingLevel || 'Medium',
+    notes
+  })
+
+  thread.topicName = createdRes.createdField
+  thread.title = createdRes.createdField
+  thread.mode = 'topic-linked'
+  thread.pendingQuestion = null
+
+  // Catat ke riwayat agar saat thread dibuka kembali dari halaman Topik, AI tahu topik sudah dibuat
+  thread.uiMessages.push({
+    id: generateId('msg'),
+    role: 'assistant',
+    steps: [
+      { label: `Bidang "${createdRes.createdField}" dibuat dengan ${createdRes.createdNotesCount} node catatan`, status: 'done' }
+    ],
+    text: `Bidang **${createdRes.createdField}** telah ditambahkan ke Graph View dan ditautkan dengan thread percakapan ini. Kamu dapat melanjutkan diskusi kapan saja melalui tombol **Buka Chat AI** di halaman topik.`,
+    createdTopicName: createdRes.createdField
+  })
+
+  thread.llmHistory.push({
+    role: 'user',
+    content: `[Sistem] Pelajar telah mengonfirmasi dan membuat bidang "${createdRes.createdField}" di workspace dengan ${createdRes.createdNotesCount} node catatan awal. Thread ini kini terhubung langsung dengan halaman topik "${createdRes.createdField}".`
+  })
+  thread.llmHistory.push({
+    role: 'assistant',
+    content: `Bidang ${createdRes.createdField} sudah berhasil dibuat dan ditautkan dengan percakapan ini. Silakan tanyakan materi atau bantuan belajar kapan saja.`
+  })
+
+  await writeThread(workspacePath, thread)
+
+  return {
+    ok: true,
+    thread,
+    createdField: createdRes.createdField,
+    workspaceData: createdRes
+  }
+}
