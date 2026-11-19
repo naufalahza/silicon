@@ -2,9 +2,21 @@ import { app, shell, BrowserWindow, ipcMain, dialog } from 'electron'
 import { join, basename, relative, extname } from 'path'
 import fs from 'fs/promises'
 import { existsSync } from 'fs'
-import fontList from 'font-list'
+import {
+  getSystemFontList,
+  readAppSettings,
+  loadAllSettings,
+  saveAllSettings,
+  saveProviderCredential,
+  testLocalProviderConnection,
+  saveWorkspaceSkill,
+  toggleWorkspaceSkill,
+  deleteWorkspaceSkill
+} from './settingsService.js'
 
 let mainWindow = null
+let settingsWindow = null
+let activeWorkspaceContext = { path: null, name: null }
 
 const CAREER_TEMPLATES = {
   'backend-engineer': {
@@ -1047,6 +1059,13 @@ function createWindow() {
     mainWindow?.webContents.send('window:maximized-changed', false)
   })
 
+  mainWindow.on('closed', () => {
+    if (settingsWindow && !settingsWindow.isDestroyed()) {
+      settingsWindow.close()
+    }
+    mainWindow = null
+  })
+
   mainWindow.webContents.setWindowOpenHandler((details) => {
     shell.openExternal(details.url)
     return { action: 'deny' }
@@ -1059,51 +1078,205 @@ function createWindow() {
   }
 }
 
-app.whenReady().then(() => {
-  // Window Controls IPC
-  ipcMain.handle('window:minimize', () => {
-    mainWindow?.minimize()
+async function openSettingsWindow(options = {}) {
+  const workspacePath =
+    options.workspacePath !== undefined ? options.workspacePath : activeWorkspaceContext.path
+  const workspaceName =
+    options.workspaceName !== undefined ? options.workspaceName : activeWorkspaceContext.name
+  const tab = options.tab || 'general'
+
+  if (settingsWindow && !settingsWindow.isDestroyed()) {
+    if (settingsWindow.isMinimized()) {
+      settingsWindow.restore()
+    }
+    settingsWindow.focus()
+    settingsWindow.webContents.send('settings:context-changed', {
+      workspacePath: workspacePath || null,
+      workspaceName: workspaceName || null
+    })
+    return { opened: true, reused: true }
+  }
+
+  let isLight = false
+  try {
+    const currentAppSettings = await readAppSettings()
+    isLight = currentAppSettings?.appearance?.theme === 'atom-one-light'
+  } catch {
+    isLight = false
+  }
+
+  settingsWindow = new BrowserWindow({
+    width: 920,
+    height: 650,
+    minWidth: 760,
+    minHeight: 520,
+    frame: false,
+    show: false,
+    title: 'Setelan',
+    backgroundColor: isLight ? '#FAFAFA' : '#282C34',
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      sandbox: false,
+      contextIsolation: true,
+      nodeIntegration: false
+    }
   })
 
-  ipcMain.handle('window:maximize', () => {
-    if (!mainWindow) return false
-    if (mainWindow.isMaximized()) {
-      mainWindow.unmaximize()
+  settingsWindow.on('ready-to-show', () => {
+    settingsWindow?.show()
+  })
+
+  settingsWindow.on('maximize', () => {
+    settingsWindow?.webContents.send('window:maximized-changed', true)
+  })
+
+  settingsWindow.on('unmaximize', () => {
+    settingsWindow?.webContents.send('window:maximized-changed', false)
+  })
+
+  settingsWindow.on('closed', () => {
+    settingsWindow = null
+  })
+
+  settingsWindow.webContents.setWindowOpenHandler((details) => {
+    shell.openExternal(details.url)
+    return { action: 'deny' }
+  })
+
+  const queryParams = {
+    window: 'settings',
+    tab,
+    workspace: workspacePath || '',
+    workspaceName: workspaceName || ''
+  }
+
+  if (process.env['ELECTRON_RENDERER_URL']) {
+    const url = new URL(process.env['ELECTRON_RENDERER_URL'])
+    for (const [k, v] of Object.entries(queryParams)) {
+      url.searchParams.set(k, v)
+    }
+    settingsWindow.loadURL(url.toString())
+  } else {
+    settingsWindow.loadFile(join(__dirname, '../renderer/index.html'), {
+      query: queryParams
+    })
+  }
+
+  return { opened: true, reused: false }
+}
+
+app.whenReady().then(() => {
+  // Window Controls IPC (berlaku untuk Main Window maupun Settings Window)
+  ipcMain.handle('window:minimize', (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender) || mainWindow
+    win?.minimize()
+  })
+
+  ipcMain.handle('window:maximize', (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender) || mainWindow
+    if (!win) return false
+    if (win.isMaximized()) {
+      win.unmaximize()
       return false
     } else {
-      mainWindow.maximize()
+      win.maximize()
       return true
     }
   })
 
-  ipcMain.handle('window:is-maximized', () => {
-    return mainWindow ? mainWindow.isMaximized() : false
+  ipcMain.handle('window:is-maximized', (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender) || mainWindow
+    return win ? win.isMaximized() : false
   })
 
-  ipcMain.handle('window:close', () => {
-    mainWindow?.close()
+  ipcMain.handle('window:close', (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender) || mainWindow
+    win?.close()
   })
 
   // System Fonts Detection via font-list
   ipcMain.handle('system:get-fonts', async () => {
-    try {
-      const fonts = await fontList.getFonts({ disableQuoting: true })
-      return {
-        fonts: Array.isArray(fonts) ? fonts : [],
-        defaults: {
-          sans: 'Roboto',
-          mono: 'Cascadia Code'
-        }
+    return await getSystemFontList()
+  })
+
+  // Application & Workspace Settings IPC
+  ipcMain.handle('settings:open-window', async (_event, options = {}) => {
+    return await openSettingsWindow(options)
+  })
+
+  ipcMain.handle('app:set-active-workspace', (_event, payload = null) => {
+    activeWorkspaceContext = {
+      path: payload?.path || null,
+      name: payload?.name || null
+    }
+    if (settingsWindow && !settingsWindow.isDestroyed()) {
+      settingsWindow.webContents.send('settings:context-changed', {
+        workspacePath: activeWorkspaceContext.path,
+        workspaceName: activeWorkspaceContext.name
+      })
+    }
+    return activeWorkspaceContext
+  })
+
+  ipcMain.handle('settings:load', async (_event, workspacePath = null) => {
+    return await loadAllSettings(workspacePath)
+  })
+
+  ipcMain.handle('settings:save', async (_event, payload) => {
+    const result = await saveAllSettings(payload || {})
+    if (payload?.workspacePath && result.workspaceSettings?.workspaceName) {
+      activeWorkspaceContext = {
+        path: payload.workspacePath,
+        name: result.workspaceSettings.workspaceName
       }
-    } catch {
-      return {
-        fonts: ['Roboto', 'Cascadia Code', 'Segoe UI', 'Consolas'],
-        defaults: {
-          sans: 'Roboto',
-          mono: 'Cascadia Code'
+      const recent = await readRecentWorkspaces()
+      const targetIdx = recent.findIndex(
+        (item) => item.path.toLowerCase() === payload.workspacePath.toLowerCase()
+      )
+      if (targetIdx !== -1) {
+        recent[targetIdx] = {
+          ...recent[targetIdx],
+          name: result.workspaceSettings.workspaceName,
+          description: result.workspaceSettings.description ?? recent[targetIdx].description
         }
+        await fs.writeFile(getRecentWorkspacesFilePath(), JSON.stringify(recent, null, 2), 'utf-8')
+        result.recent = recent
       }
     }
+    const themeBg = result.appSettings?.appearance?.theme === 'atom-one-light' ? '#FAFAFA' : '#282C34'
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.setBackgroundColor(themeBg)
+      mainWindow.webContents.send('settings:applied', result)
+    }
+    if (settingsWindow && !settingsWindow.isDestroyed()) {
+      settingsWindow.setBackgroundColor(themeBg)
+    }
+    return result
+  })
+
+  ipcMain.handle('settings:save-provider-key', async (_event, payload) => {
+    const { providerId, apiKey = '' } = payload || {}
+    return await saveProviderCredential(providerId, apiKey)
+  })
+
+  ipcMain.handle('settings:test-local-provider', async (_event, payload) => {
+    const { providerId, baseUrl } = payload || {}
+    return await testLocalProviderConnection(providerId, baseUrl)
+  })
+
+  ipcMain.handle('settings:save-skill', async (_event, payload) => {
+    const { workspacePath, skill } = payload || {}
+    return await saveWorkspaceSkill(workspacePath, skill)
+  })
+
+  ipcMain.handle('settings:toggle-skill', async (_event, payload) => {
+    const { workspacePath, skillId, enabled } = payload || {}
+    return await toggleWorkspaceSkill(workspacePath, skillId, enabled)
+  })
+
+  ipcMain.handle('settings:delete-skill', async (_event, payload) => {
+    const { workspacePath, skillId } = payload || {}
+    return await deleteWorkspaceSkill(workspacePath, skillId)
   })
 
   // Workspace Management IPC (FR-02-01, FR-02-02, FR-02-03, FR-02-04)

@@ -12,7 +12,8 @@
     Menu,
     Home,
     FolderOpen,
-    Plus
+    Plus,
+    Settings
   } from 'lucide-svelte'
   import TemplateIcon from '$lib/components/TemplateIcon.svelte'
   import CreateWorkspaceModal from '$lib/components/CreateWorkspaceModal.svelte'
@@ -52,6 +53,7 @@
   let activeWorkspace = $state(null)
   let isAppMenuOpen = $state(false)
 
+  let appSettings = $state(null)
   let selectedTemplateForCreate = $state(null)
   let activeNotification = $state(null)
 
@@ -65,6 +67,64 @@
       )
     })
   )
+
+  function applyAppearanceTokens(appearance) {
+    if (typeof document === 'undefined' || !appearance) return
+    const isDark = appearance.theme !== 'atom-one-light'
+    document.documentElement.classList.toggle('dark', isDark)
+    if (appearance.fontSans) {
+      document.documentElement.style.setProperty(
+        '--font-sans',
+        `'${appearance.fontSans}', 'Roboto', system-ui, -apple-system, sans-serif`
+      )
+    }
+    if (appearance.fontMono) {
+      document.documentElement.style.setProperty(
+        '--font-mono',
+        `'${appearance.fontMono}', 'Roboto Mono', 'Cascadia Code', Consolas, monospace`
+      )
+    }
+    if (appearance.fontSize) {
+      document.documentElement.style.setProperty('--ui-font-size', `${appearance.fontSize}px`)
+    }
+  }
+
+  async function openSettingsWindow(tab = 'general') {
+    isAppMenuOpen = false
+    try {
+      await window.api?.settings?.openWindow({
+        workspacePath: activeView === 'workspace' && activeWorkspace ? activeWorkspace.path : null,
+        workspaceName: activeView === 'workspace' && activeWorkspace ? activeWorkspace.name : null,
+        tab
+      })
+    } catch (err) {
+      showNotification('Gagal membuka setelan', err?.message || 'Tidak dapat membuka jendela setelan.')
+    }
+  }
+
+  function handleSettingsApplied(payload) {
+    if (payload?.appSettings) {
+      appSettings = payload.appSettings
+      applyAppearanceTokens(payload.appSettings.appearance)
+    }
+    if (payload?.workspaceSettings?.workspaceName && activeWorkspace) {
+      activeWorkspace = {
+        ...activeWorkspace,
+        name: payload.workspaceSettings.workspaceName,
+        description: payload.workspaceSettings.description ?? activeWorkspace.description
+      }
+    }
+    if (Array.isArray(payload?.recent)) {
+      recentWorkspaces = payload.recent
+    }
+  }
+
+  function handleGlobalKeydown(e) {
+    if ((e.ctrlKey || e.metaKey) && e.key === ',') {
+      e.preventDefault()
+      openSettingsWindow('general')
+    }
+  }
 
   function showNotification(title, subtitle) {
     activeNotification = { title, subtitle }
@@ -80,6 +140,16 @@
     activeWorkspace = workspaceObj
     activeView = 'workspace'
     isAppMenuOpen = false
+    window.api?.workspace?.setActive({
+      path: workspaceObj.path,
+      name: workspaceObj.name
+    })
+  }
+
+  function returnToWorkspaceHome() {
+    isAppMenuOpen = false
+    activeView = 'home'
+    window.api?.workspace?.setActive(null)
   }
 
   function openNewWorkspaceView(template = null) {
@@ -137,26 +207,56 @@
     }
   }
 
-  onMount(async () => {
-    try {
-      const recent = await window.api?.workspace?.listRecent()
-      if (Array.isArray(recent)) {
-        recentWorkspaces = recent
-      }
-    } catch {
-      // Fallback bila di luar Electron
-    }
+  onMount(() => {
+    let unsubMax = null
+    let unsubSettings = null
 
-    try {
-      isMaximized = (await window.api?.window?.isMaximized()) || false
-      window.api?.window?.onMaximizedChanged((val) => {
-        isMaximized = val
-      })
-    } catch {
-      // Abaikan bila bukan di Electron
+    ;(async () => {
+      try {
+        const loaded = await window.api?.settings?.load(null)
+        if (loaded?.appSettings) {
+          appSettings = loaded.appSettings
+          applyAppearanceTokens(loaded.appSettings.appearance)
+        }
+      } catch {
+        // Abaikan bila di luar Electron
+      }
+
+      try {
+        const recent = await window.api?.workspace?.listRecent()
+        if (Array.isArray(recent)) {
+          recentWorkspaces = recent
+        }
+      } catch {
+        // Fallback bila di luar Electron
+      }
+
+      try {
+        isMaximized = (await window.api?.window?.isMaximized()) || false
+        unsubMax = window.api?.window?.onMaximizedChanged((val) => {
+          isMaximized = val
+        })
+      } catch {
+        // Abaikan bila bukan di Electron
+      }
+
+      try {
+        unsubSettings = window.api?.settings?.onApplied((payload) => {
+          handleSettingsApplied(payload)
+        })
+      } catch {
+        // Abaikan bila bukan di Electron
+      }
+    })()
+
+    return () => {
+      unsubMax?.()
+      unsubSettings?.()
     }
   })
 </script>
+
+<svelte:window onkeydown={handleGlobalKeydown} />
 
 <div class="h-screen w-screen flex flex-col bg-[var(--bg-primary)] text-[var(--text-primary)] font-sans select-none">
   <!-- Top Window Bar: Flush to top-right corner (Fitts's Law overshoot friendly) -->
@@ -166,7 +266,7 @@
       ? 'bg-[var(--bg-secondary)] border-b border-[var(--border-color)]'
       : ''}"
   >
-    <!-- Left Section: Hamburger Menu & Nama Workspace saat di halaman Graph View (sesuai graph.png) -->
+    <!-- Left Section: Hamburger Menu & Nama Workspace saat di halaman Graph View -->
     <div class="flex items-center gap-2 titlebar-no-drag relative">
       {#if activeView === 'workspace' && activeWorkspace}
         <button
@@ -197,14 +297,11 @@
             class="fixed inset-0 z-40"
           ></div>
           <div
-            class="absolute left-0 top-full mt-1 w-56 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] py-1.5 shadow-2xl z-50"
+            class="absolute left-0 top-full mt-1 w-6060 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] py-1.5 shadow-2xl z-50"
           >
             <button
               type="button"
-              onclick={() => {
-                isAppMenuOpen = false
-                activeView = 'home'
-              }}
+              onclick={returnToWorkspaceHome}
               class="w-full px-3 py-1.5 text-left text-xs font-sans flex items-center gap-2 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
             >
               <Home class="w-3.5 h-3.5 text-[var(--text-secondary)]" />
@@ -225,6 +322,18 @@
             >
               <FolderOpen class="w-3.5 h-3.5 text-[var(--text-secondary)]" />
               <span>Buka Workspace Lain...</span>
+            </button>
+            <div class="my-1 border-t border-[var(--border-color)]/70"></div>
+            <button
+              type="button"
+              onclick={() => openSettingsWindow('general')}
+              class="w-full px-3 py-1.5 text-left text-xs font-sans flex items-center justify-between gap-2 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+            >
+              <span class="flex items-center gap-2">
+                <Settings class="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+                <span>Setelan...</span>
+              </span>
+              <span class="text-[10px] font-mono text-[var(--text-muted)]">Ctrl+,</span>
             </button>
           </div>
         {/if}
@@ -273,7 +382,9 @@
     <main class="flex-1 overflow-hidden flex">
       <WorkspaceGraphView
         workspace={activeWorkspace}
+        {appSettings}
         onNotify={showNotification}
+        onOpenSettings={() => openSettingsWindow('general')}
       />
     </main>
   {:else}

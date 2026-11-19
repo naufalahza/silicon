@@ -1,0 +1,567 @@
+import { app, safeStorage } from 'electron'
+import { join } from 'path'
+import fs from 'fs/promises'
+import { existsSync } from 'fs'
+import fontList from 'font-list'
+
+export const DEFAULT_APP_SETTINGS = {
+  general: {
+    autoSaveNotes: true,
+    confirmBeforeDelete: true,
+    defaultWorkspaceView: 'graph',
+    language: 'id'
+  },
+  appearance: {
+    theme: 'atom-one-dark',
+    fontSans: 'Roboto',
+    fontMono: 'Cascadia Code',
+    fontSize: 14
+  },
+  ai: {
+    defaultModel: 'Gemini 3.8 Flash',
+    defaultThinkingLevel: 'Medium',
+    usageLimitWarning: true,
+    usageWarningThreshold: 80,
+    aspectModels: {
+      teaching: { model: 'Gemini 3.8 Flash', thinkingLevel: 'Medium' },
+      research: { model: 'Gemini 2.5 Pro', thinkingLevel: 'High' },
+      coding: { model: 'Claude 3.7 Sonnet', thinkingLevel: 'Medium' },
+      evaluation: { model: 'Gemini 3.8 Flash', thinkingLevel: 'Medium' }
+    },
+    providers: {
+      google: { enabled: true, defaultModel: 'Gemini 3.8 Flash' },
+      anthropic: { enabled: false, defaultModel: 'Claude 3.7 Sonnet' },
+      openai: { enabled: false, defaultModel: 'GPT-4o' },
+      ollama: { enabled: false, baseUrl: 'http://localhost:11434', defaultModel: 'llama3.3' },
+      llamaCpp: { enabled: false, baseUrl: 'http://localhost:8080', defaultModel: 'local-model' }
+    }
+  }
+}
+
+function getAppSettingsPath() {
+  return join(app.getPath('userData'), 'app-settings.json')
+}
+
+function getCredentialsPath() {
+  return join(app.getPath('userData'), 'ai-credentials.json')
+}
+
+function mergeAppSettings(raw = {}) {
+  const rawGeneral = raw.general || {}
+  const rawAppearance = raw.appearance || {}
+  const rawAi = raw.ai || {}
+  const rawAspect = rawAi.aspectModels || {}
+  const rawProviders = rawAi.providers || {}
+
+  return {
+    general: {
+      ...DEFAULT_APP_SETTINGS.general,
+      ...rawGeneral
+    },
+    appearance: {
+      ...DEFAULT_APP_SETTINGS.appearance,
+      ...rawAppearance
+    },
+    ai: {
+      ...DEFAULT_APP_SETTINGS.ai,
+      ...rawAi,
+      aspectModels: {
+        teaching: {
+          ...DEFAULT_APP_SETTINGS.ai.aspectModels.teaching,
+          ...(rawAspect.teaching || {})
+        },
+        research: {
+          ...DEFAULT_APP_SETTINGS.ai.aspectModels.research,
+          ...(rawAspect.research || {})
+        },
+        coding: {
+          ...DEFAULT_APP_SETTINGS.ai.aspectModels.coding,
+          ...(rawAspect.coding || {})
+        },
+        evaluation: {
+          ...DEFAULT_APP_SETTINGS.ai.aspectModels.evaluation,
+          ...(rawAspect.evaluation || {})
+        }
+      },
+      providers: {
+        google: {
+          ...DEFAULT_APP_SETTINGS.ai.providers.google,
+          ...(rawProviders.google || {})
+        },
+        anthropic: {
+          ...DEFAULT_APP_SETTINGS.ai.providers.anthropic,
+          ...(rawProviders.anthropic || {})
+        },
+        openai: {
+          ...DEFAULT_APP_SETTINGS.ai.providers.openai,
+          ...(rawProviders.openai || {})
+        },
+        ollama: {
+          ...DEFAULT_APP_SETTINGS.ai.providers.ollama,
+          ...(rawProviders.ollama || {})
+        },
+        llamaCpp: {
+          ...DEFAULT_APP_SETTINGS.ai.providers.llamaCpp,
+          ...(rawProviders.llamaCpp || {})
+        }
+      }
+    }
+  }
+}
+
+export async function readAppSettings() {
+  const filePath = getAppSettingsPath()
+  try {
+    if (!existsSync(filePath)) {
+      return mergeAppSettings({})
+    }
+    const raw = JSON.parse(await fs.readFile(filePath, 'utf-8'))
+    return mergeAppSettings(raw)
+  } catch {
+    return mergeAppSettings({})
+  }
+}
+
+export async function writeAppSettings(nextSettings) {
+  const merged = mergeAppSettings(nextSettings)
+  const filePath = getAppSettingsPath()
+  await fs.writeFile(filePath, JSON.stringify(merged, null, 2), 'utf-8')
+  return merged
+}
+
+function maskSecret(secret) {
+  if (!secret || typeof secret !== 'string') return ''
+  const trimmed = secret.trim()
+  if (trimmed.length <= 8) {
+    return '•'.repeat(Math.max(4, trimmed.length))
+  }
+  return `${trimmed.slice(0, 4)}••••${trimmed.slice(-4)}`
+}
+
+async function readRawCredentialsStore() {
+  const filePath = getCredentialsPath()
+  if (!existsSync(filePath)) return {}
+  try {
+    const parsed = JSON.parse(await fs.readFile(filePath, 'utf-8'))
+    return parsed && typeof parsed === 'object' ? parsed : {}
+  } catch {
+    return {}
+  }
+}
+
+function decryptStoredEntry(entry) {
+  if (!entry || !entry.value) return ''
+  try {
+    if (entry.encrypted && safeStorage.isEncryptionAvailable()) {
+      const buf = Buffer.from(entry.value, 'base64')
+      return safeStorage.decryptString(buf)
+    }
+    if (!entry.encrypted) {
+      return Buffer.from(entry.value, 'base64').toString('utf-8')
+    }
+    return ''
+  } catch {
+    return ''
+  }
+}
+
+export async function getProviderCredentialStatuses() {
+  const store = await readRawCredentialsStore()
+  const providers = ['google', 'anthropic', 'openai']
+  const result = {}
+  for (const id of providers) {
+    const plain = decryptStoredEntry(store[id])
+    result[id] = {
+      configured: Boolean(plain && plain.trim().length > 0),
+      masked: plain ? maskSecret(plain) : ''
+    }
+  }
+  return result
+}
+
+export async function saveProviderCredential(providerId, apiKey) {
+  const allowed = ['google', 'anthropic', 'openai']
+  if (!allowed.includes(providerId)) {
+    throw new Error('Provider tidak dikenali.')
+  }
+
+  const store = await readRawCredentialsStore()
+  const cleanKey = typeof apiKey === 'string' ? apiKey.trim() : ''
+
+  if (!cleanKey) {
+    delete store[providerId]
+  } else if (safeStorage.isEncryptionAvailable()) {
+    const encryptedBuf = safeStorage.encryptString(cleanKey)
+    store[providerId] = {
+      encrypted: true,
+      value: encryptedBuf.toString('base64'),
+      updatedAt: new Date().toISOString()
+    }
+  } else {
+    store[providerId] = {
+      encrypted: false,
+      value: Buffer.from(cleanKey, 'utf-8').toString('base64'),
+      updatedAt: new Date().toISOString()
+    }
+  }
+
+  await fs.writeFile(getCredentialsPath(), JSON.stringify(store, null, 2), 'utf-8')
+  return await getProviderCredentialStatuses()
+}
+
+export async function getSystemFontList() {
+  try {
+    const rawFonts = await fontList.getFonts({ disableQuoting: true })
+    const unique = new Set(['Roboto', 'Roboto Mono', 'Cascadia Code'])
+    if (Array.isArray(rawFonts)) {
+      for (const f of rawFonts) {
+        if (typeof f === 'string' && f.trim()) {
+          unique.add(f.trim())
+        }
+      }
+    }
+    const sorted = Array.from(unique).sort((a, b) => a.localeCompare(b, 'en'))
+    return {
+      fonts: sorted,
+      defaults: {
+        sans: 'Roboto',
+        mono: 'Cascadia Code'
+      }
+    }
+  } catch {
+    return {
+      fonts: ['Roboto', 'Roboto Mono', 'Cascadia Code', 'Segoe UI', 'Consolas', 'Inter'],
+      defaults: {
+        sans: 'Roboto',
+        mono: 'Cascadia Code'
+      }
+    }
+  }
+}
+
+function sanitizeSkillSlug(raw) {
+  return String(raw || '')
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+}
+
+function parseSkillMarkdown(skillId, rawContent) {
+  let name = skillId
+  let description = ''
+  let enabled = true
+  let agents = ['TEACHING_AGENT']
+  let tools = ['read_file']
+  let body = rawContent || ''
+
+  const fmMatch = (rawContent || '').match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?/)
+  if (fmMatch) {
+    const fmBlock = fmMatch[1]
+    body = rawContent.slice(fmMatch[0].length).trim()
+
+    const nameMatch = fmBlock.match(/^name:\s*["']?(.+?)["']?\s*$/m)
+    if (nameMatch?.[1]) name = nameMatch[1].trim()
+
+    const descMatch = fmBlock.match(/^description:\s*["']?(.+?)["']?\s*$/m)
+    if (descMatch?.[1]) description = descMatch[1].trim()
+
+    const enabledMatch = fmBlock.match(/^enabled:\s*(true|false)\s*$/im)
+    if (enabledMatch?.[1]) {
+      enabled = enabledMatch[1].toLowerCase() === 'true'
+    }
+
+    const parsedAgents = []
+    const parsedTools = []
+    let activeListKey = null
+    for (const line of fmBlock.split(/\r?\n/)) {
+      const keyMatch = line.match(/^([a-zA-Z0-9_-]+):\s*$/)
+      if (keyMatch) {
+        activeListKey = keyMatch[1].toLowerCase()
+        continue
+      }
+      const itemMatch = line.match(/^\s*-\s*["']?(.+?)["']?\s*$/)
+      if (itemMatch && activeListKey) {
+        const val = itemMatch[1].trim()
+        if (activeListKey === 'agents') parsedAgents.push(val)
+        if (activeListKey === 'tools') parsedTools.push(val)
+      } else if (!line.match(/^\s/)) {
+        activeListKey = null
+      }
+    }
+    if (parsedAgents.length > 0) agents = parsedAgents
+    if (parsedTools.length > 0) tools = parsedTools
+  }
+
+  return {
+    id: skillId,
+    name,
+    description,
+    enabled,
+    agents,
+    tools,
+    instructions: body,
+    isBuiltIn: skillId === 'pseudocode' || skillId === 'interactive-design'
+  }
+}
+
+function serializeSkillMarkdown(skill) {
+  const agentsList =
+    Array.isArray(skill.agents) && skill.agents.length > 0 ? skill.agents : ['TEACHING_AGENT']
+  const toolsList =
+    Array.isArray(skill.tools) && skill.tools.length > 0 ? skill.tools : ['read_file']
+
+  const agentsYaml = agentsList.map((a) => `  - ${a}`).join('\n')
+  const toolsYaml = toolsList.map((t) => `  - ${t}`).join('\n')
+  const cleanDesc = (skill.description || '').replace(/\r?\n/g, ' ').trim()
+
+  return `---
+name: ${skill.name || skill.id}
+description: ${cleanDesc}
+enabled: ${skill.enabled !== false}
+agents:
+${agentsYaml}
+tools:
+${toolsYaml}
+---
+
+${(skill.instructions || '').trim()}
+`
+}
+
+export async function listWorkspaceSkills(workspacePath) {
+  if (!workspacePath) return []
+  const skillsRoot = join(workspacePath, '.app', 'ai', 'skills')
+  if (!existsSync(skillsRoot)) return []
+
+  const entries = await fs.readdir(skillsRoot, { withFileTypes: true })
+  const skills = []
+
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue
+    const skillFile = join(skillsRoot, entry.name, 'SKILL.md')
+    if (!existsSync(skillFile)) continue
+    try {
+      const raw = await fs.readFile(skillFile, 'utf-8')
+      skills.push(parseSkillMarkdown(entry.name, raw))
+    } catch {
+      // Abaikan file skill yang rusak
+    }
+  }
+
+  return skills.sort((a, b) => a.name.localeCompare(b.name, 'id'))
+}
+
+export async function saveWorkspaceSkill(workspacePath, skillInput) {
+  if (!workspacePath) {
+    throw new Error('Buka workspace terlebih dahulu untuk menyimpan skill.')
+  }
+  const slug = sanitizeSkillSlug(skillInput?.id || skillInput?.name)
+  if (!slug) {
+    throw new Error('Nama skill wajib diisi menggunakan huruf, angka, atau tanda hubung.')
+  }
+
+  const skillDir = join(workspacePath, '.app', 'ai', 'skills', slug)
+  await fs.mkdir(skillDir, { recursive: true })
+
+  const content = serializeSkillMarkdown({
+    id: slug,
+    name: slug,
+    description: skillInput?.description || '',
+    enabled: skillInput?.enabled !== false,
+    agents: Array.isArray(skillInput?.agents) ? skillInput.agents : ['TEACHING_AGENT'],
+    tools: Array.isArray(skillInput?.tools) ? skillInput.tools : ['read_file'],
+    instructions:
+      skillInput?.instructions ||
+      `# ${slug}\n\n## Tujuan & Pedoman Eksekusi\nIkuti standar pedagogis pembelajaran Software Engineering.`
+  })
+
+  await fs.writeFile(join(skillDir, 'SKILL.md'), content, 'utf-8')
+  return await listWorkspaceSkills(workspacePath)
+}
+
+export async function toggleWorkspaceSkill(workspacePath, skillId, enabled) {
+  if (!workspacePath || !skillId) {
+    throw new Error('Parameter skill tidak valid.')
+  }
+  const slug = sanitizeSkillSlug(skillId)
+  const skillFile = join(workspacePath, '.app', 'ai', 'skills', slug, 'SKILL.md')
+  if (!existsSync(skillFile)) {
+    throw new Error('Skill tidak ditemukan di workspace ini.')
+  }
+  const raw = await fs.readFile(skillFile, 'utf-8')
+  const parsed = parseSkillMarkdown(slug, raw)
+  parsed.enabled = Boolean(enabled)
+  await fs.writeFile(skillFile, serializeSkillMarkdown(parsed), 'utf-8')
+  return await listWorkspaceSkills(workspacePath)
+}
+
+export async function deleteWorkspaceSkill(workspacePath, skillId) {
+  if (!workspacePath || !skillId) {
+    throw new Error('Parameter skill tidak valid.')
+  }
+  const slug = sanitizeSkillSlug(skillId)
+  const skillDir = join(workspacePath, '.app', 'ai', 'skills', slug)
+  if (existsSync(skillDir)) {
+    await fs.rm(skillDir, { recursive: true, force: true })
+  }
+  return await listWorkspaceSkills(workspacePath)
+}
+
+export async function loadAllSettings(workspacePath = null) {
+  const [appSettings, credentials, workspaceSkills] = await Promise.all([
+    readAppSettings(),
+    getProviderCredentialStatuses(),
+    workspacePath ? listWorkspaceSkills(workspacePath) : Promise.resolve([])
+  ])
+
+  let workspaceSettings = null
+  if (workspacePath) {
+    const wsSettingsPath = join(workspacePath, '.app', 'settings.json')
+    if (existsSync(wsSettingsPath)) {
+      try {
+        workspaceSettings = JSON.parse(await fs.readFile(wsSettingsPath, 'utf-8'))
+      } catch {
+        workspaceSettings = null
+      }
+    }
+  }
+
+  return {
+    appSettings,
+    credentials,
+    workspaceSettings,
+    skills: workspaceSkills
+  }
+}
+
+export async function saveAllSettings({ workspacePath = null, appSettings, workspaceMeta = null }) {
+  const savedApp = await writeAppSettings(appSettings)
+  let savedWorkspace = null
+
+  if (workspacePath) {
+    const wsDir = join(workspacePath, '.app')
+    await fs.mkdir(wsDir, { recursive: true })
+    const wsSettingsPath = join(wsDir, 'settings.json')
+    let existing = {}
+    if (existsSync(wsSettingsPath)) {
+      try {
+        existing = JSON.parse(await fs.readFile(wsSettingsPath, 'utf-8'))
+      } catch {
+        existing = {}
+      }
+    }
+
+    savedWorkspace = {
+      ...existing,
+      ...(workspaceMeta?.workspaceName !== undefined
+        ? { workspaceName: workspaceMeta.workspaceName.trim() || existing.workspaceName }
+        : {}),
+      ...(workspaceMeta?.description !== undefined
+        ? { description: workspaceMeta.description }
+        : {}),
+      appearance: {
+        theme: savedApp.appearance.theme,
+        fontSans: savedApp.appearance.fontSans,
+        fontMono: savedApp.appearance.fontMono,
+        fontSize: savedApp.appearance.fontSize
+      },
+      aiDefaults: {
+        model: savedApp.ai.defaultModel,
+        thinkingLevel: savedApp.ai.defaultThinkingLevel
+      }
+    }
+
+    await fs.writeFile(wsSettingsPath, JSON.stringify(savedWorkspace, null, 2), 'utf-8')
+  }
+
+  return {
+    appSettings: savedApp,
+    workspaceSettings: savedWorkspace
+  }
+}
+
+export async function testLocalProviderConnection(providerId, baseUrl) {
+  const cleanUrl = String(baseUrl || '')
+    .trim()
+    .replace(/\/+$/, '')
+
+  if (!cleanUrl || (!cleanUrl.startsWith('http://') && !cleanUrl.startsWith('https://'))) {
+    return {
+      ok: false,
+      models: [],
+      message: 'Alamat URL harus diawali http:// atau https://'
+    }
+  }
+
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 3500)
+
+  try {
+    if (providerId === 'ollama') {
+      const res = await fetch(`${cleanUrl}/api/tags`, { signal: controller.signal })
+      if (!res.ok) {
+        return {
+          ok: false,
+          models: [],
+          message: `Server merespons dengan status ${res.status}. Pastikan layanan Ollama aktif.`
+        }
+      }
+      const data = await res.json()
+      const models = Array.isArray(data?.models)
+        ? data.models.map((m) => m.name).filter(Boolean)
+        : []
+      return {
+        ok: true,
+        models,
+        message:
+          models.length > 0
+            ? `Terhubung ke Ollama (${models.length} model tersedia).`
+            : 'Terhubung ke Ollama, tetapi belum ada model yang terpasang.'
+      }
+    }
+
+    // llama.cpp / llama.app OpenAI-compatible endpoint
+    const res = await fetch(`${cleanUrl}/v1/models`, { signal: controller.signal })
+    if (res.ok) {
+      const data = await res.json()
+      const models = Array.isArray(data?.data)
+        ? data.data.map((m) => m.id).filter(Boolean)
+        : []
+      return {
+        ok: true,
+        models,
+        message:
+          models.length > 0
+            ? `Terhubung ke server lokal (${models.length} model aktif).`
+            : 'Terhubung ke server lokal llama.cpp.'
+      }
+    }
+
+    const healthRes = await fetch(`${cleanUrl}/health`, { signal: controller.signal })
+    if (healthRes.ok) {
+      return {
+        ok: true,
+        models: [],
+        message: 'Server lokal aktif dan siap menerima permintaan.'
+      }
+    }
+
+    return {
+      ok: false,
+      models: [],
+      message: `Server merespons dengan status ${res.status}. Periksa endpoint atau port server.`
+    }
+  } catch (err) {
+    const isTimeout = err?.name === 'AbortError'
+    return {
+      ok: false,
+      models: [],
+      message: isTimeout
+        ? 'Koneksi habis waktu (timeout). Pastikan server AI lokal sedang berjalan.'
+        : 'Tidak dapat menjangkau server AI lokal pada alamat tersebut.'
+    }
+  } finally {
+    clearTimeout(timer)
+  }
+}

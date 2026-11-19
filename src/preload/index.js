@@ -15,7 +15,28 @@ const api = {
   system: {
     getFonts: () => ipcRenderer.invoke('system:get-fonts')
   },
+  settings: {
+    openWindow: (options = {}) => ipcRenderer.invoke('settings:open-window', options),
+    load: (workspacePath = null) => ipcRenderer.invoke('settings:load', workspacePath),
+    save: (payload) => ipcRenderer.invoke('settings:save', payload),
+    saveProviderKey: (payload) => ipcRenderer.invoke('settings:save-provider-key', payload),
+    testLocalProvider: (payload) => ipcRenderer.invoke('settings:test-local-provider', payload),
+    saveSkill: (payload) => ipcRenderer.invoke('settings:save-skill', payload),
+    toggleSkill: (payload) => ipcRenderer.invoke('settings:toggle-skill', payload),
+    deleteSkill: (payload) => ipcRenderer.invoke('settings:delete-skill', payload),
+    onApplied: (callback) => {
+      const listener = (_event, payload) => callback(payload)
+      ipcRenderer.on('settings:applied', listener)
+      return () => ipcRenderer.removeListener('settings:applied', listener)
+    },
+    onContextChanged: (callback) => {
+      const listener = (_event, payload) => callback(payload)
+      ipcRenderer.on('settings:context-changed', listener)
+      return () => ipcRenderer.removeListener('settings:context-changed', listener)
+    }
+  },
   workspace: {
+    setActive: (payload) => ipcRenderer.invoke('app:set-active-workspace', payload),
     listRecent: () => ipcRenderer.invoke('workspace:list-recent'),
     getDefaultDir: () => ipcRenderer.invoke('workspace:get-default-dir'),
     pickDirectory: (title) => ipcRenderer.invoke('workspace:pick-directory', title),

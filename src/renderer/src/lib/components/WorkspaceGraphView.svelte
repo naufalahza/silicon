@@ -21,13 +21,16 @@
     Sparkles,
     X,
     Check,
-    ArrowUpRight
+    ArrowUpRight,
+    Settings
   } from 'lucide-svelte'
   import FileTreeItem from './FileTreeItem.svelte'
 
   let {
     workspace,
-    onNotify = () => {}
+    appSettings = null,
+    onNotify = () => {},
+    onOpenSettings = () => {}
   } = $props()
 
   const AI_MODELS = [
@@ -615,6 +618,19 @@
       loadWorkspaceGraph()
     }
   })
+
+  $effect(() => {
+    if (appSettings?.ai) {
+      selectedModel = appSettings.ai.defaultModel || selectedModel
+      selectedThinking = appSettings.ai.defaultThinkingLevel || selectedThinking
+    }
+  })
+
+  $effect(() => {
+    if (appSettings?.general?.defaultWorkspaceView === 'graph-with-tree') {
+      isFileTreeOpen = true
+    }
+  })
 </script>
 
 <svelte:window onmousemove={handleGlobalMouseMove} onmouseup={handleGlobalMouseUp} />
@@ -667,7 +683,7 @@
       {/each}
     </div>
 
-    <div class="flex flex-col items-center gap-2">
+    <div class="flex flex-col items-center gap-1.5 w-full">
       <button
         type="button"
         onclick={resetCameraView}
@@ -677,6 +693,28 @@
       >
         <Maximize2 class="w-3.5 h-3.5" />
       </button>
+      <div class="relative w-full flex justify-center">
+        <button
+          type="button"
+          onclick={onOpenSettings}
+          onmouseenter={() => (hoveredRailId = 'settings')}
+          onmouseleave={() => {
+            if (hoveredRailId === 'settings') hoveredRailId = null
+          }}
+          aria-label="Setelan"
+          class="w-8 h-8 rounded-md flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors focus:outline-none"
+        >
+          <Settings class="w-4 h-4 stroke-[1.85]" />
+        </button>
+        {#if hoveredRailId === 'settings'}
+          <div
+            role="tooltip"
+            class="pointer-events-none absolute left-full ml-2 top-1/2 -translate-y-1/2 px-2.5 py-1 rounded-md bg-[var(--bg-surface)] border border-[var(--border-color)] text-xs font-sans font-medium text-[var(--text-primary)] shadow-lg whitespace-nowrap z-50"
+          >
+            Setelan (Ctrl+,)
+          </div>
+        {/if}
+      </div>
     </div>
   </aside>
 
@@ -1072,7 +1110,7 @@
                 class="absolute right-0 bottom-full mb-2 w-56 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] py-1.5 shadow-2xl z-50"
               >
                 <div class="px-3 py-1 text-[10px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                  Pilih Model AI (FR-03-03)
+                  Pilih Model AI
                 </div>
                 {#each AI_MODELS as m (m.id)}
                   <button
