@@ -3,23 +3,18 @@
   import {
     Sparkles,
     ChevronDown,
-    ChevronRight,
     Check,
     ArrowLeft,
     ArrowUpRight,
     Loader2,
     CheckCircle2,
-    HelpCircle,
-    BookOpen,
     Layers,
-    Compass,
-    Send,
-    RotateCcw,
     CornerDownLeft
   } from 'lucide-svelte'
 
   let {
     initialPrompt = '',
+    backLabel = 'Kembali ke Graf',
     selectedModel = $bindable('Gemini 3.8 Flash'),
     selectedThinking = $bindable('Medium'),
     aiModels = [],
@@ -34,12 +29,12 @@
   let customAnswerInput = $state('')
   let isModelDropdownOpen = $state(false)
   let isThinkingDropdownOpen = $state(false)
-  let isReasoningExpanded = $state(true)
 
-  // Sesi percakapan pembuatan bidang dengan AI
+  // Sesi percakapan pembuatan bidang atau asisten topik dengan AI
+  let chatMode = $state('create-field') // 'create-field' | 'topic-assistant'
   let messages = $state([])
   let activeQuestion = $state(null)
-  let sessionStage = $state('idle') // 'idle' | 'analyzing' | 'question' | 'probing' | 'plan-ready' | 'completed'
+  let sessionStage = $state('idle') // 'idle' | 'analyzing' | 'question' | 'probing' | 'plan-ready' | 'topic-chat'
   let targetFieldName = $state('')
   let preferences = $state({
     focusArea: '',
@@ -165,12 +160,12 @@
         options: [
           {
             key: 'A',
-            title: ' Kompleksitas Algoritmik & Struktur Data (Time/Space Complexity)',
+            title: 'Kompleksitas Algoritmik & Struktur Data (Time/Space Complexity)',
             description: 'Menganalisis pertumbuhan operasi asimtotik, lokalitas cache memori, dan struktur indeks.'
           },
           {
             key: 'B',
-            title: 'Observabilitas, Profiling &Konkurensi I/O',
+            title: 'Observabilitas, Profiling & Konkurensi I/O',
             description: 'Mengukur latensi, throughput, kontensi lock/thread, serta utilisasi sumber daya sistem.'
           },
           {
@@ -255,6 +250,7 @@
     const cleanPrompt = (promptText || '').trim()
     if (!cleanPrompt) return
 
+    chatMode = 'create-field'
     const fieldName = extractCleanFieldName(cleanPrompt)
     targetFieldName = fieldName
     customAnswerInput = ''
@@ -281,6 +277,32 @@
 
     activeQuestion = buildClarificationQuestion(fieldName)
     sessionStage = 'question'
+    scrollToBottom()
+  }
+
+  export function openTopicSession(fieldName, fieldNodes = []) {
+    const cleanName = (fieldName || '').trim()
+    if (!cleanName) return
+
+    chatMode = 'topic-assistant'
+    targetFieldName = cleanName
+    customAnswerInput = ''
+    followUpInput = ''
+    activeQuestion = null
+    proposedSyllabus = null
+    sessionStage = 'topic-chat'
+
+    messages = [
+      {
+        id: `ai-topic-welcome-${Date.now()}`,
+        role: 'assistant',
+        steps: [
+          { label: `Membaca konteks ${fieldNodes.length} catatan pada topik ${cleanName}...`, status: 'done' }
+        ],
+        text: `Selamat datang di ruang diskusi AI untuk topik **${cleanName}**. Kamu dapat meminta rekomendasi sumber bacaan, menanyakan konsep yang belum dipahami, atau meminta saran pendalaman materi untuk node catatanmu.`
+      }
+    ]
+
     scrollToBottom()
   }
 
@@ -403,8 +425,17 @@
       }
     ]
 
-    if (sessionStage === 'plan-ready' && proposedSyllabus) {
-      // Revisi atau tambah fokus pada silabus
+    if (chatMode === 'topic-assistant') {
+      messages = [
+        ...messages,
+        {
+          id: `ai-topic-reply-${Date.now() + 1}`,
+          role: 'assistant',
+          steps: [{ label: `Menganalisis pertanyaan untuk topik ${targetFieldName}...`, status: 'done' }],
+          text: `Permintaan terkait **${targetFieldName}** (*"${clean}"*) telah diterima. Integrasi inferensi penuh ke model **${selectedModel}** (${selectedThinking}) siap dihubungkan pada tahap pengembangan layanan AI berikutnya.`
+        }
+      ]
+    } else if (sessionStage === 'plan-ready' && proposedSyllabus) {
       const updatedSyllabus = {
         ...proposedSyllabus,
         focusSummary: `${proposedSyllabus.focusSummary} · Revisi: ${clean}`
@@ -461,7 +492,7 @@
   }}
   class="flex-1 h-full flex flex-col bg-[var(--bg-primary)] text-[var(--text-primary)] overflow-hidden relative select-text"
 >
-  <!-- Top Sub-Header Bar: Navigasi kembali ke Graph View & Status Sesi -->
+  <!-- Top Sub-Header Bar -->
   <div
     class="h-10 px-4 border-b border-[var(--border-color)] bg-[var(--bg-secondary)]/60 flex items-center justify-between shrink-0 select-none"
   >
@@ -472,7 +503,7 @@
         class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-sans font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
       >
         <ArrowLeft class="w-3.5 h-3.5" />
-        <span>Kembali ke Graf</span>
+        <span>{backLabel}</span>
       </button>
 
       <div class="h-3.5 w-[1px] bg-[var(--border-color)]"></div>
@@ -480,7 +511,7 @@
       <div class="flex items-center gap-2 min-w-0">
         <Sparkles class="w-3.5 h-3.5 text-[var(--accent-blue)] shrink-0" />
         <span class="text-xs font-sans font-medium text-[var(--text-primary)] truncate">
-          Pembuatan Bidang dengan AI
+          {chatMode === 'topic-assistant' ? 'Diskusi Topik dengan AI' : 'Pembuatan Bidang dengan AI'}
         </span>
         {#if targetFieldName}
           <span
@@ -493,7 +524,7 @@
     </div>
 
     <div class="flex items-center gap-2">
-      {#if targetFieldName && sessionStage !== 'plan-ready'}
+      {#if chatMode === 'create-field' && targetFieldName && sessionStage !== 'plan-ready'}
         <button
           type="button"
           onclick={handleFinalizeField}
@@ -516,7 +547,7 @@
     <div class="max-w-[680px] mx-auto flex flex-col gap-5">
       {#each messages as msg (msg.id)}
         {#if msg.role === 'user'}
-          <!-- User Prompt Bubble (Rata Kanan sesuai wireframe idle.png & ask.png) -->
+          <!-- User Prompt Bubble -->
           <div class="flex flex-col items-end">
             {#if msg.badge}
               <span class="text-[10px] font-mono text-[var(--text-muted)] mb-1 px-1">
@@ -651,10 +682,10 @@
     </div>
   </div>
 
-  <!-- Bottom Interactive Area: Kartu Pertanyaan Opsi (ask.png) ATAU Prompt Bar (idle.png) + Model Selector -->
+  <!-- Bottom Interactive Area -->
   <div class="w-full max-w-[680px] mx-auto px-6 pb-5 pt-2 shrink-0 select-none">
     {#if activeQuestion}
-      <!-- Interactive Question / Probing Card (mengacu konsep ask.png dengan gaya Obsidian/Zed) -->
+      <!-- Interactive Question / Probing Card -->
       <div
         class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)]/95 backdrop-blur-md p-4 shadow-2xl flex flex-col gap-2.5"
       >
@@ -709,7 +740,7 @@
           {/if}
         </div>
 
-        <!-- Input "Tulis pilihan custom.." sesuai ask.png -->
+        <!-- Input "Tulis pilihan custom.." -->
         {#if activeQuestion.allowCustom}
           <form onsubmit={handleCustomAnswerSubmit} class="mt-0.5">
             <div
@@ -735,7 +766,7 @@
         {/if}
       </div>
     {:else}
-      <!-- Bottom Input Bar (mengacu idle.png dengan tinggi tetap h-11 baik saat kosong maupun ada teks) -->
+      <!-- Bottom Input Bar (tinggi tetap h-11 baik saat kosong maupun ada teks) -->
       <form onsubmit={handleFollowUpSubmit}>
         <div
           class="h-11 flex items-center gap-2.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)]/95 backdrop-blur-md px-4 shadow-2xl focus-within:border-[var(--accent-blue)] transition-colors"
@@ -745,9 +776,11 @@
             type="text"
             bind:value={followUpInput}
             disabled={isSubmitting}
-            placeholder={sessionStage === 'plan-ready'
-              ? 'Tulis revisi rencana belajar atau pertanyaan tambahan...'
-              : 'Buat Bidang yang ingin dipelajari'}
+            placeholder={chatMode === 'topic-assistant'
+              ? `Tanyakan tentang ${targetFieldName} atau minta saran materi...`
+              : sessionStage === 'plan-ready'
+                ? 'Tulis revisi rencana belajar atau pertanyaan tambahan...'
+                : 'Buat Bidang yang ingin dipelajari'}
             class="flex-1 bg-transparent text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none"
           />
           {#if followUpInput.trim()}

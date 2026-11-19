@@ -1,5 +1,5 @@
 <script>
-  import { onMount, onDestroy } from 'svelte'
+  import { onMount, onDestroy, tick } from 'svelte'
   import {
     forceSimulation,
     forceLink,
@@ -26,6 +26,7 @@
   } from 'lucide-svelte'
   import FileTreeItem from './FileTreeItem.svelte'
   import AiFieldCreationChat from './AiFieldCreationChat.svelte'
+  import TopicDashboardView from './TopicDashboardView.svelte'
 
   let {
     workspace,
@@ -79,8 +80,9 @@
   let hoveredNodeId = $state(null)
   let selectedFieldName = $state(null)
 
-  // Mode tampilan tengah: 'graph' | 'ai-chat'
+  // Mode tampilan tengah: 'graph' | 'topic' | 'ai-chat'
   let activeMainPane = $state('graph')
+  let chatReturnPane = $state('graph')
   let activeChatInitialPrompt = $state('')
   let aiChatRef = $state(null)
 
@@ -91,6 +93,7 @@
   let isModelDropdownOpen = $state(false)
   let isThinkingDropdownOpen = $state(false)
   let isCreatingField = $state(false)
+  let isCreatingNote = $state(false)
 
   const ACTIVITY_ITEMS = [
     {
@@ -123,6 +126,10 @@
     { hex: '#98C379', rgb: '152, 195, 121' }, // Accent Green
     { hex: '#E5C07B', rgb: '229, 192, 123' } // Accent Yellow
   ]
+
+  let selectedFieldNodes = $derived(
+    selectedFieldName ? rawNodes.filter((n) => n.field === selectedFieldName) : []
+  )
 
   function getFieldColor(fieldName) {
     if (!fieldName) return CLUSTER_COLORS[0]
@@ -437,21 +444,21 @@
     panY = canvasHeight / 2 - 20
   }
 
-  function focusOnFieldCluster(fieldName) {
-    if (activeMainPane !== 'graph') {
-      activeMainPane = 'graph'
-    }
-    if (selectedFieldName === fieldName) {
-      selectedFieldName = null
-      resetCameraView()
-      return
-    }
+  function openTopicPage(fieldName) {
     selectedFieldName = fieldName
-    const cluster = fieldClusters.find((c) => c.name === fieldName)
-    if (cluster) {
-      scale = 1.08
-      panX = canvasWidth / 2 - cluster.cx * scale
-      panY = canvasHeight / 2 - cluster.cy * scale - 20
+    activeMainPane = 'topic'
+  }
+
+  function focusNodeInGraph(node) {
+    if (!node) return
+    activeMainPane = 'graph'
+    selectedFieldName = node.field || null
+    const targetSimNode = simNodes.find((n) => n.id === node.id)
+    if (targetSimNode && Number.isFinite(targetSimNode.x) && Number.isFinite(targetSimNode.y)) {
+      scale = 1.15
+      panX = canvasWidth / 2 - targetSimNode.x * scale
+      panY = canvasHeight / 2 - targetSimNode.y * scale - 20
+      hoveredNodeId = node.id
     }
   }
 
@@ -549,7 +556,7 @@
   }
 
   // Membuka antarmuka Chat AI pembuatan bidang saat user mengirim prompt dari Floating Bar
-  function handleCreateFieldSubmit(e) {
+  async function handleCreateFieldSubmit(e) {
     e?.preventDefault()
     const clean = fieldPromptText.trim()
     if (!clean || isCreatingField) return
@@ -558,8 +565,46 @@
     isThinkingDropdownOpen = false
     activeChatInitialPrompt = clean
     fieldPromptText = ''
+    chatReturnPane = 'graph'
     activeMainPane = 'ai-chat'
+    await tick()
     aiChatRef?.startFieldSession?.(clean)
+  }
+
+  // Membuka Chat AI kontekstual dari halaman Topik
+  async function handleOpenTopicAiChat(fieldName) {
+    const nodesInField = rawNodes.filter((n) => n.field === fieldName)
+    activeChatInitialPrompt = ''
+    chatReturnPane = 'topic'
+    activeMainPane = 'ai-chat'
+    await tick()
+    aiChatRef?.openTopicSession?.(fieldName, nodesInField)
+  }
+
+  // Membuat node catatan baru dari halaman Topik
+  async function handleCreateTopicNote(payload) {
+    if (!workspace?.path || !payload?.title || isCreatingNote) return
+    isCreatingNote = true
+    try {
+      const res = await window.api?.workspace?.createNote({
+        workspacePath: workspace.path,
+        title: payload.title,
+        field: payload.field || selectedFieldName,
+        summary: payload.summary || ''
+      })
+      if (res) {
+        fileTree = res.fileTree || fileTree
+        fields = res.fields || fields
+        rawNodes = res.nodes || rawNodes
+        rawLinks = res.links || rawLinks
+        initOrUpdateForceSimulation(rawNodes, rawLinks, fields)
+        onNotify(`Catatan "${payload.title}" ditambahkan`, `Disimpan di topik ${payload.field}`)
+      }
+    } catch (err) {
+      onNotify('Gagal membuat catatan', err?.message || 'Terjadi kesalahan saat menyimpan catatan.')
+    } finally {
+      isCreatingNote = false
+    }
   }
 
   // Konfirmasi pembuatan bidang dari sesi AI Chat ke Graph View
@@ -828,7 +873,7 @@
             {@const isSelectedField = selectedFieldName === field.name}
             <button
               type="button"
-              onclick={() => focusOnFieldCluster(field.name)}
+              onclick={() => openTopicPage(field.name)}
               class="group relative w-full text-left px-3.5 py-3 transition-colors focus:outline-none {isSelectedField
                 ? 'bg-[var(--bg-surface)] text-[var(--text-primary)]'
                 : 'hover:bg-[var(--bg-surface)]/60 text-[var(--text-primary)]'}"
@@ -867,17 +912,36 @@
     ></div>
   {/if}
 
-  <!-- 4. Area Utama: Antarmuka Chat AI Pembuatan Bidang ATAU Kanvas Graph View -->
+  <!-- 4. Area Utama: Halaman Khusus Topik ATAU Chat AI ATAU Kanvas Graph View -->
+  {#if activeMainPane === 'topic' && selectedFieldName}
+    <TopicDashboardView
+      fieldName={selectedFieldName}
+      fieldNodes={selectedFieldNodes}
+      isSubmittingNote={isCreatingNote}
+      onBackToGraph={() => (activeMainPane = 'graph')}
+      onOpenAiChat={handleOpenTopicAiChat}
+      onOpenRoadmap={(topicName) =>
+        onNotify(`Roadmap "${topicName}"`, 'Tampilan peta kurikulum interaktif siap dikembangkan pada tahap berikutnya.')}
+      onOpenPractice={(topicName) =>
+        onNotify(`Latihan "${topicName}"`, 'Katalog soal latihan topik siap dikembangkan pada tahap berikutnya.')}
+      onAddSource={(topicName) =>
+        onNotify(`Tambahkan Sumber untuk "${topicName}"`, 'Impor referensi eksternal siap dikembangkan pada tahap berikutnya.')}
+      onFocusNodeInGraph={focusNodeInGraph}
+      onCreateNote={handleCreateTopicNote}
+    />
+  {/if}
+
   {#if activeMainPane === 'ai-chat'}
     <AiFieldCreationChat
       bind:this={aiChatRef}
       initialPrompt={activeChatInitialPrompt}
+      backLabel={chatReturnPane === 'topic' ? 'Kembali ke Topik' : 'Kembali ke Graf'}
       bind:selectedModel
       bind:selectedThinking
       aiModels={AI_MODELS}
       thinkingLevels={THINKING_LEVELS}
       isSubmitting={isCreatingField}
-      onBackToGraph={() => (activeMainPane = 'graph')}
+      onBackToGraph={() => (activeMainPane = chatReturnPane)}
       onConfirmCreateField={handleConfirmCreateFieldFromChat}
     />
   {/if}
@@ -889,7 +953,7 @@
     onmousedown={handleCanvasMouseDown}
     role="application"
     aria-label="Graph View Workspace"
-    class="flex-1 h-full relative overflow-hidden bg-[var(--bg-primary)] {activeMainPane === 'ai-chat'
+    class="flex-1 h-full relative overflow-hidden bg-[var(--bg-primary)] {activeMainPane !== 'graph'
       ? 'hidden'
       : ''} {isPanning ? 'cursor-grabbing' : 'cursor-grab'}"
   >
