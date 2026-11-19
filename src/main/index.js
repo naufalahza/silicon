@@ -626,20 +626,12 @@ async function scaffoldWorkspaceStructure(workspacePath, options = {}) {
   const { name = basename(workspacePath), templateId = null, description = '' } = options
   const templateInfo = templateId ? CAREER_TEMPLATES[templateId] || null : null
 
+  // Workspace baru cukup diinisialisasi dengan direktori .app saja (data kosong)
   const directories = [
     join(workspacePath, '.app'),
     join(workspacePath, '.app', 'ai', 'skills', 'pseudocode'),
     join(workspacePath, '.app', 'ai', 'skills', 'interactive-design'),
-    join(workspacePath, '.app', 'ai', 'agents'),
-    join(workspacePath, 'assets', 'images'),
-    join(workspacePath, 'assets', 'data-sources'),
-    join(workspacePath, 'assets', '3d-models'),
-    join(workspacePath, 'sources'),
-    join(workspacePath, 'projects'),
-    join(workspacePath, 'notes'),
-    join(workspacePath, 'practice', 'questions'),
-    join(workspacePath, 'practice', 'coding'),
-    join(workspacePath, 'practice', 'study_cases')
+    join(workspacePath, '.app', 'ai', 'agents')
   ]
 
   for (const dir of directories) {
@@ -659,9 +651,7 @@ async function scaffoldWorkspaceStructure(workspacePath, options = {}) {
   }
 
   if (!settings) {
-    const initialFields = templateInfo
-      ? templateInfo.fields
-      : ['Organisasi dan Arsitektur Komputer']
+    const initialFields = templateInfo ? templateInfo.fields : []
 
     settings = {
       workspaceName: name,
@@ -680,11 +670,6 @@ async function scaffoldWorkspaceStructure(workspacePath, options = {}) {
       },
       fields: initialFields
     }
-    await fs.writeFile(settingsPath, JSON.stringify(settings, null, 2), 'utf-8')
-  } else if (!Array.isArray(settings.fields) || settings.fields.length === 0) {
-    settings.fields = templateInfo
-      ? templateInfo.fields
-      : ['Organisasi dan Arsitektur Komputer']
     await fs.writeFile(settingsPath, JSON.stringify(settings, null, 2), 'utf-8')
   }
 
@@ -741,45 +726,7 @@ async function scaffoldWorkspaceStructure(workspacePath, options = {}) {
     }
   }
 
-  // Pastikan setiap Field di settings.fields memiliki subdirektori dan node catatan awal
-  const activeFields = Array.isArray(settings.fields) ? settings.fields : []
-  for (const fieldName of activeFields) {
-    await seedFieldStarterNotes(workspacePath, fieldName)
-  }
 
-  // Jika workspace baru/umum dengan 1 field default, tambahkan 2 catatan eksplorasi mandiri di root notes/
-  const notesRootDir = join(workspacePath, 'notes')
-  const totalMd = await countMarkdownFilesRecursive(notesRootDir)
-  if (activeFields.length <= 1 && totalMd <= 5) {
-    const standaloneNotes = [
-      {
-        title: 'Abstraksi Sistem & Komputasi',
-        mastery: 'MENENGAH',
-        summary: 'Catatan lintas-bidang mengenai lapisan abstraksi dari algoritma hingga sinyal perangkat keras.'
-      },
-      {
-        title: 'Metodologi Problem Solving SE',
-        mastery: 'PEMULA',
-        summary: 'Pendekatan sistematis dekomposisi masalah rekayasa perangkat lunak dan verifikasi solusi.'
-      }
-    ]
-    for (const item of standaloneNotes) {
-      const targetFile = join(notesRootDir, `${sanitizeFileName(item.title)}.md`)
-      if (!existsSync(targetFile)) {
-        await fs.writeFile(
-          targetFile,
-          serializeNoteMarkdown({
-            title: item.title,
-            field: null,
-            mastery: item.mastery,
-            links: [],
-            summary: item.summary
-          }),
-          'utf-8'
-        )
-      }
-    }
-  }
 
   return {
     name: settings.workspaceName || name,
@@ -922,8 +869,6 @@ async function buildWorkspaceGraphData(workspacePath) {
   }
 
   const notesDir = join(workspacePath, 'notes')
-  await fs.mkdir(notesDir, { recursive: true })
-
   const fieldSet = new Set(Array.isArray(settings.fields) ? settings.fields : [])
   const nodes = []
 
@@ -956,7 +901,9 @@ async function buildWorkspaceGraphData(workspacePath) {
     }
   }
 
-  await scanNotesDirectory(notesDir, null)
+  if (existsSync(notesDir)) {
+    await scanNotesDirectory(notesDir, null)
+  }
 
   const fields = Array.from(fieldSet).map((fieldName) => {
     const fieldNodes = nodes.filter((n) => n.field === fieldName)

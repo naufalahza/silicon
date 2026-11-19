@@ -25,6 +25,7 @@
     Settings
   } from 'lucide-svelte'
   import FileTreeItem from './FileTreeItem.svelte'
+  import AiFieldCreationChat from './AiFieldCreationChat.svelte'
 
   let {
     workspace,
@@ -34,16 +35,16 @@
   } = $props()
 
   const AI_MODELS = [
-    { id: 'Gemini 3.8 Flash', provider: 'Google' },
-    { id: 'Gemini 2.5 Pro', provider: 'Google' },
-    { id: 'Claude 3.7 Sonnet', provider: 'Anthropic' },
-    { id: 'GPT-4o', provider: 'OpenAI' },
-    { id: 'Ollama (Llama 3.3)', provider: 'Local AI' }
+    'Gemini 3.8 Flash',
+    'Gemini 2.5 Pro',
+    'Claude 3.7 Sonnet',
+    'GPT-4o',
+    'Ollama (Llama 3.3)'
   ]
 
   const THINKING_LEVELS = ['Low', 'Medium', 'High']
 
-  // Activity Rail & Dual Sidebar states (FR-02-02)
+  // Activity Rail & Dual Sidebar states
   let isFileTreeOpen = $state(false)
   let isTopicSidebarOpen = $state(false)
   let fileTreeWidth = $state(230)
@@ -78,6 +79,11 @@
   let hoveredNodeId = $state(null)
   let selectedFieldName = $state(null)
 
+  // Mode tampilan tengah: 'graph' | 'ai-chat'
+  let activeMainPane = $state('graph')
+  let activeChatInitialPrompt = $state('')
+  let aiChatRef = $state(null)
+
   // Floating AI Prompt Bar State (Buat Bidang yang ingin dipelajari)
   let fieldPromptText = $state('')
   let selectedModel = $state('Gemini 3.8 Flash')
@@ -111,7 +117,7 @@
 
   // Warna aksen klaster Field (Atom One Dark/Light compatible)
   const CLUSTER_COLORS = [
-    { hex: '#61AFEF', rgb: '97, 175, 239' }, // Accent Blue (default utama sesuai graph.png)
+    { hex: '#61AFEF', rgb: '97, 175, 239' }, // Accent Blue
     { hex: '#56B6C2', rgb: '86, 182, 194' }, // Accent Cyan
     { hex: '#C678DD', rgb: '198, 120, 221' }, // Accent Purple
     { hex: '#98C379', rgb: '152, 195, 121' }, // Accent Green
@@ -151,7 +157,7 @@
     }
   }
 
-  // Himpunan node tetangga dan garis yang terhubung langsung ke hoveredNode (graph_hover.png)
+  // Himpunan node tetangga dan garis yang terhubung langsung ke hoveredNode
   let hoverContext = $derived.by(() => {
     if (!hoveredNodeId) {
       return {
@@ -184,7 +190,7 @@
 
   let hoveredNode = $derived(simNodes.find((n) => n.id === hoveredNodeId) || null)
 
-  // Posisi layar untuk kartu popover saat hover node (graph_hover.png)
+  // Posisi layar untuk kartu popover saat hover node
   let hoveredPopoverScreenPos = $derived.by(() => {
     if (!hoveredNode) return null
     const sx = hoveredNode.x * scale + panX
@@ -207,7 +213,6 @@
 
   /**
    * Menghitung geometri aura klaster Field (elips miring yang membungkus node-node dalam Field tersebut)
-   * sebagaimana divisualisasikan pada graph.png dan graph_hover.png
    */
   let fieldClusters = $derived.by(() => {
     const result = []
@@ -287,7 +292,6 @@
     if (!fieldList || fieldList.length === 0) return map
 
     if (fieldList.length === 1) {
-      // Sesuai komposisi graph.png: klaster utama berada sedikit di kanan-tengah kanvas
       map.set(fieldList[0].name, { x: 110, y: 10 })
       return map
     }
@@ -311,7 +315,7 @@
     const prevPos = new Map(simNodes.map((n) => [n.id, { x: n.x, y: n.y }]))
     const fieldCenters = computeFieldCenters(fieldList)
 
-    // Penempatan awal terstruktur agar langsung menyerupai tata letak organik graph.png
+    // Penempatan awal terstruktur
     const standaloneOffsets = [
       { x: -120, y: -70 },
       { x: -200, y: 80 },
@@ -319,7 +323,7 @@
       { x: -150, y: 155 }
     ]
     const clusterRingOffsets = [
-      { x: 110, y: -20 }, // Hub utama (mis. MIPS di kanan-tengah)
+      { x: 110, y: -20 }, // Hub utama
       { x: -50, y: -110 }, // Cabang atas-kiri
       { x: 190, y: -155 }, // Cabang kanan-atas
       { x: -125, y: 30 }, // Cabang tengah-kiri
@@ -434,6 +438,9 @@
   }
 
   function focusOnFieldCluster(fieldName) {
+    if (activeMainPane !== 'graph') {
+      activeMainPane = 'graph'
+    }
     if (selectedFieldName === fieldName) {
       selectedFieldName = null
       resetCameraView()
@@ -454,7 +461,6 @@
     } else if (actionId === 'topic-menu') {
       isTopicSidebarOpen = !isTopicSidebarOpen
     }
-    // "Catatan Baru" ('new-note') dan "Latihan" ('practice') belum memiliki fitur fungsional untuk saat ini
   }
 
   // Canvas Mouse Interactions (Pan, Zoom, Node Drag)
@@ -542,30 +548,44 @@
     isPanning = false
   }
 
-  // Buat Bidang Baru dari Floating Prompt Bar di Bawah Graph View (FR-02-04)
-  async function handleCreateFieldSubmit(e) {
+  // Membuka antarmuka Chat AI pembuatan bidang saat user mengirim prompt dari Floating Bar
+  function handleCreateFieldSubmit(e) {
     e?.preventDefault()
     const clean = fieldPromptText.trim()
     if (!clean || isCreatingField) return
+
+    isModelDropdownOpen = false
+    isThinkingDropdownOpen = false
+    activeChatInitialPrompt = clean
+    fieldPromptText = ''
+    activeMainPane = 'ai-chat'
+    aiChatRef?.startFieldSession?.(clean)
+  }
+
+  // Konfirmasi pembuatan bidang dari sesi AI Chat ke Graph View
+  async function handleConfirmCreateFieldFromChat(payload) {
+    const cleanFieldName = (payload?.fieldName || '').trim()
+    if (!cleanFieldName || isCreatingField) return
 
     isCreatingField = true
     try {
       const res = await window.api?.workspace?.createField({
         workspacePath: workspace.path,
-        fieldName: clean,
-        model: selectedModel,
-        thinkingLevel: selectedThinking
+        fieldName: cleanFieldName,
+        model: payload?.model || selectedModel,
+        thinkingLevel: payload?.thinkingLevel || selectedThinking
       })
       if (res) {
         fileTree = res.fileTree || fileTree
         fields = res.fields || fields
         rawNodes = res.nodes || rawNodes
         rawLinks = res.links || rawLinks
-        fieldPromptText = ''
         initOrUpdateForceSimulation(rawNodes, rawLinks, fields)
+        activeMainPane = 'graph'
+        selectedFieldName = res.createdField
         onNotify(
           `Bidang "${res.createdField}" ditambahkan ke Graph View`,
-          `Dikonfigurasi dengan ${selectedModel} (${selectedThinking})`
+          `Dikonfigurasi dengan ${payload?.model || selectedModel} (${payload?.thinkingLevel || selectedThinking})`
         )
       }
     } catch (err) {
@@ -636,7 +656,7 @@
 <svelte:window onmousemove={handleGlobalMouseMove} onmouseup={handleGlobalMouseUp} />
 
 <div class="flex-1 w-full h-full flex overflow-hidden bg-[var(--bg-primary)] text-[var(--text-primary)] relative">
-  <!-- 1. Left Activity Rail (44px, sesuai graph.png & graph_hover.png) -->
+  <!-- 1. Left Activity Rail (44px) -->
   <aside
     aria-label="Navigasi Workspace"
     class="w-11 shrink-0 h-full bg-[var(--bg-secondary)] border-r border-[var(--border-color)] flex flex-col items-center justify-between py-2.5 z-30 select-none"
@@ -670,7 +690,7 @@
             <IconComponent class="w-4 h-4 stroke-[1.85]" />
           </button>
 
-          <!-- Floating Hover Tooltip sesuai graph_hover.png -->
+          <!-- Floating Hover Tooltip -->
           {#if hoveredRailId === item.id}
             <div
               role="tooltip"
@@ -686,7 +706,10 @@
     <div class="flex flex-col items-center gap-1.5 w-full">
       <button
         type="button"
-        onclick={resetCameraView}
+        onclick={() => {
+          activeMainPane = 'graph'
+          resetCameraView()
+        }}
         title="Pusatkan tampilan Graph View"
         aria-label="Pusatkan tampilan Graph View"
         class="w-8 h-8 rounded-md flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
@@ -718,7 +741,7 @@
     </div>
   </aside>
 
-  <!-- 2. Collapsible & Resizable File Tree Sidebar (FR-02-02, .app disembunyikan) -->
+  <!-- 2. Collapsible & Resizable File Tree Sidebar (.app disembunyikan) -->
   {#if isFileTreeOpen}
     <section
       aria-label="Pohon File Workspace"
@@ -750,9 +773,13 @@
       </div>
 
       <div class="flex-1 overflow-y-auto py-2 px-1.5 space-y-0.5">
-        {#if fileTree.length === 0}
+        {#if isLoading}
           <div class="px-3 py-6 text-center text-xs text-[var(--text-muted)]">
             Memuat struktur folder...
+          </div>
+        {:else if fileTree.length === 0}
+          <div class="px-3 py-6 text-center text-xs text-[var(--text-muted)]">
+            Workspace masih kosong.
           </div>
         {:else}
           {#each fileTree as item (item.relativePath)}
@@ -775,7 +802,7 @@
     ></div>
   {/if}
 
-  <!-- 3. Collapsible & Resizable Topik / Menu Bidang Sidebar (filetree-topic-sidebar.png & topic-sidebar.png) -->
+  <!-- 3. Collapsible & Resizable Topik / Menu Bidang Sidebar -->
   {#if isTopicSidebarOpen}
     <section
       aria-label="Daftar Topik dan Bidang"
@@ -840,7 +867,21 @@
     ></div>
   {/if}
 
-  <!-- 4. Main Interactive Graph View Canvas Area (FR-02-03, graph.png, graph_hover.png) -->
+  <!-- 4. Area Utama: Antarmuka Chat AI Pembuatan Bidang ATAU Kanvas Graph View -->
+  {#if activeMainPane === 'ai-chat'}
+    <AiFieldCreationChat
+      bind:this={aiChatRef}
+      initialPrompt={activeChatInitialPrompt}
+      bind:selectedModel
+      bind:selectedThinking
+      aiModels={AI_MODELS}
+      thinkingLevels={THINKING_LEVELS}
+      isSubmitting={isCreatingField}
+      onBackToGraph={() => (activeMainPane = 'graph')}
+      onConfirmCreateField={handleConfirmCreateFieldFromChat}
+    />
+  {/if}
+
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <div
     bind:this={canvasContainer}
@@ -848,9 +889,9 @@
     onmousedown={handleCanvasMouseDown}
     role="application"
     aria-label="Graph View Workspace"
-    class="flex-1 h-full relative overflow-hidden bg-[var(--bg-primary)] {isPanning
-      ? 'cursor-grabbing'
-      : 'cursor-grab'}"
+    class="flex-1 h-full relative overflow-hidden bg-[var(--bg-primary)] {activeMainPane === 'ai-chat'
+      ? 'hidden'
+      : ''} {isPanning ? 'cursor-grabbing' : 'cursor-grab'}"
   >
     <!-- Subtle Dot Grid Pattern khas Obsidian / Miro -->
     <svg class="w-full h-full block pointer-events-auto">
@@ -864,7 +905,7 @@
           <circle cx="2" cy="2" r="1" fill="var(--border-color)" opacity="0.45" />
         </pattern>
 
-        <!-- Filter Gaussian Blur lembut untuk Aura Klaster Field (graph.png) -->
+        <!-- Filter Gaussian Blur lembut untuk Aura Klaster Field -->
         <filter id="field-aura-blur" x="-60%" y="-60%" width="220%" height="220%">
           <feGaussianBlur stdDeviation="38" />
         </filter>
@@ -883,7 +924,7 @@
 
       <!-- Transform Group untuk Zoom & Pan -->
       <g transform="translate({panX}, {panY}) scale({scale})">
-        <!-- Layer 1: Klaster Aura Field (Radial/Elliptical Glow sesuai graph.png & graph_hover.png) -->
+        <!-- Layer 1: Klaster Aura Field -->
         {#each fieldClusters as cluster (cluster.name)}
           {@const gradId = `aura-grad-${cluster.name.replace(/[^a-zA-Z0-9]/g, '-')}`}
           {@const isSelectedCluster = selectedFieldName === cluster.name}
@@ -955,7 +996,7 @@
           </g>
         {/each}
 
-        <!-- Layer 4: Label Nama Field di Depan Node (mis. "Organisasi dan Arsitektur Komputer" di graph.png) -->
+        <!-- Layer 4: Label Nama Field di Depan Node -->
         {#each fieldClusters as cluster (cluster.name)}
           <g class="select-none pointer-events-none">
             <text
@@ -977,7 +1018,18 @@
       </g>
     </svg>
 
-    <!-- 5. Floating Node Hover Popover Card (sesuai graph_hover.png: Judul "MIPS" & "Penguasaan Materi: MAHIR") -->
+    {#if !isLoading && simNodes.length === 0 && fields.length === 0}
+      <div class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center pb-16 text-center px-6">
+        <p class="text-sm font-sans font-medium text-[var(--text-secondary)]">
+          Workspace masih kosong
+        </p>
+        <p class="mt-1 text-xs font-sans text-[var(--text-muted)]">
+          Mulai dengan membuat Bidang yang ingin dipelajari di bawah.
+        </p>
+      </div>
+    {/if}
+
+    <!-- 5. Floating Node Hover Popover Card -->
     {#if hoveredNode && hoveredPopoverScreenPos}
       {@const masteryMeta = getMasteryStyle(hoveredNode.mastery)}
       <div
@@ -1058,16 +1110,16 @@
       </div>
     </div>
 
-    <!-- 7. Floating AI Field Creation Bar di Bagian Bawah Tengah (sesuai graph.png, graph_hover.png, FR-02-04, FR-03-03) -->
+    <!-- 7. Floating AI Field Creation Bar di Bagian Bawah Tengah -->
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
       onmousedown={(e) => e.stopPropagation()}
       class="absolute bottom-5 left-1/2 -translate-x-1/2 z-30 w-full max-w-[650px] px-4"
     >
       <form onsubmit={handleCreateFieldSubmit} class="flex flex-col">
-        <!-- Kotak Input Utama "Buat Bidang yang ingin dipelajari" -->
+        <!-- Kotak Input Utama "Buat Bidang yang ingin dipelajari" (Tinggi konsisten h-11 baik saat kosong maupun ada teks) -->
         <div
-          class="flex items-center gap-2.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)]/95 backdrop-blur-md px-4 py-2.5 shadow-2xl focus-within:border-[var(--accent-blue)] transition-colors"
+          class="h-11 flex items-center gap-2.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)]/95 backdrop-blur-md px-4 shadow-2xl focus-within:border-[var(--accent-blue)] transition-colors"
         >
           <Sparkles class="w-4 h-4 text-[var(--accent-blue)] shrink-0" />
           <input
@@ -1081,7 +1133,7 @@
             <button
               type="submit"
               disabled={isCreatingField}
-              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 disabled:opacity-50 transition-opacity"
+              class="inline-flex items-center gap-1 px-2.5 h-7 rounded-md text-xs font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 disabled:opacity-50 transition-opacity shrink-0"
             >
               <span>{isCreatingField ? 'Membuat...' : 'Buat Bidang'}</span>
               <ArrowUpRight class="w-3.5 h-3.5" />
@@ -1089,7 +1141,7 @@
           {/if}
         </div>
 
-        <!-- Baris Bawah Kanan: Pilihan Model AI (Gemini 3.8 Flash) & Level Thinking (Medium) (FR-03-03) -->
+        <!-- Baris Bawah Kanan: Pilihan Model AI (cukup nama model saja) & Level Thinking -->
         <div class="flex items-center justify-end gap-4 mt-1.5 px-1.5 text-xs font-mono text-[var(--text-secondary)]">
           <!-- Selector Model AI -->
           <div class="relative">
@@ -1107,28 +1159,25 @@
 
             {#if isModelDropdownOpen}
               <div
-                class="absolute right-0 bottom-full mb-2 w-56 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] py-1.5 shadow-2xl z-50"
+                class="absolute right-0 bottom-full mb-2 w-52 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] py-1.5 shadow-2xl z-50"
               >
                 <div class="px-3 py-1 text-[10px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                   Pilih Model AI
                 </div>
-                {#each AI_MODELS as m (m.id)}
+                {#each AI_MODELS as modelName (modelName)}
                   <button
                     type="button"
                     onclick={() => {
-                      selectedModel = m.id
+                      selectedModel = modelName
                       isModelDropdownOpen = false
                     }}
                     class="w-full px-3 py-1.5 text-left text-xs font-mono flex items-center justify-between hover:bg-[var(--bg-hover)] transition-colors {selectedModel ===
-                    m.id
+                    modelName
                       ? 'text-[var(--accent-blue)] font-medium'
                       : 'text-[var(--text-primary)]'}"
                   >
-                    <div class="flex flex-col">
-                      <span>{m.id}</span>
-                      <span class="text-[10px] font-sans text-[var(--text-muted)]">{m.provider}</span>
-                    </div>
-                    {#if selectedModel === m.id}
+                    <span>{modelName}</span>
+                    {#if selectedModel === modelName}
                       <Check class="w-3.5 h-3.5 text-[var(--accent-blue)]" />
                     {/if}
                   </button>
