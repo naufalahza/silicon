@@ -30,11 +30,12 @@
     ClipboardCheck,
     Settings
   } from 'lucide-svelte'
+  import AcpRegistrySection from './lib/components/AcpRegistrySection.svelte'
 
   const NAV_TABS = [
     { id: 'general', label: 'General', icon: SlidersHorizontal, subtitle: 'Umum & Workspace' },
     { id: 'appearance', label: 'Appearance', icon: Palette, subtitle: 'Tema & Tipografi' },
-    { id: 'ai', label: 'AI', icon: Sparkles, subtitle: 'Model, Provider & Skills' }
+    { id: 'ai', label: 'AI', icon: Sparkles, subtitle: 'Model, Provider, ACP & Skills' }
   ]
 
   const THEME_OPTIONS = [
@@ -167,6 +168,10 @@
           openai: { enabled: false, defaultModel: 'GPT-4o' },
           ollama: { enabled: false, baseUrl: 'http://localhost:11434', defaultModel: 'llama3.3' },
           llamaCpp: { enabled: false, baseUrl: 'http://localhost:8080', defaultModel: 'local-model' }
+        },
+        acp: {
+          registryUrl: 'https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json',
+          activeAgentId: null
         }
       }
     }
@@ -198,6 +203,7 @@
     llamaCpp: { testing: false, result: null }
   })
   let detectedLocalModels = $state([])
+  let acpInstalledAgents = $state([])
 
   let availableModels = $derived.by(() => {
     const merged = [...BASE_CLOUD_MODELS]
@@ -206,6 +212,7 @@
       const clean = String(name || '').trim()
       if (!clean) return
       const key = clean.toLowerCase()
+      if (key.startsWith('acp:')) return
       if (!seen.has(key)) {
         seen.add(key)
         merged.push(clean)
@@ -313,6 +320,9 @@
         'lokal',
         'local'
       ),
+      aiAcp:
+        match('ai', 'acp', 'registry', 'agent', 'agen', 'eksternal', 'protocol', 'client', 'npx', 'uvx') ||
+        acpInstalledAgents.some((a) => match(a.name, a.id, a.description)),
       aiSkills:
         match('ai', 'skill', 'skills', 'pseudocode', 'interactive-design') ||
         skills.some((s) => match(s.name, s.description))
@@ -359,7 +369,17 @@
     try {
       const res = await window.api?.settings?.load(workspacePath || null)
       if (res?.appSettings) {
-        settings = res.appSettings
+        settings = {
+          ...res.appSettings,
+          ai: {
+            ...res.appSettings.ai,
+            acp: {
+              registryUrl: 'https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json',
+              activeAgentId: null,
+              ...(res.appSettings.ai?.acp || {})
+            }
+          }
+        }
         applyVisualSettings(settings.appearance)
       }
       if (res?.credentials) {
@@ -387,6 +407,14 @@
         }
       } catch {
         // Abaikan bila server lokal tidak aktif
+      }
+      try {
+        const installedAcp = await window.api?.acp?.listInstalled()
+        if (Array.isArray(installedAcp)) {
+          acpInstalledAgents = installedAcp
+        }
+      } catch {
+        // Abaikan bila di luar Electron
       }
       savedSnapshot = buildSnapshotString()
     } catch (err) {
@@ -457,6 +485,23 @@
       applyFeedback = null
     } catch {
       // Abaikan jika snapshot tidak valid
+    }
+  }
+
+  function syncActiveAcpAgentFromExternal(nextAgentId) {
+    const clean = nextAgentId || null
+    if (!settings?.ai?.acp) return
+    settings.ai.acp.activeAgentId = clean
+    if (savedSnapshot) {
+      try {
+        const parsed = JSON.parse(savedSnapshot)
+        if (parsed?.settings?.ai?.acp) {
+          parsed.settings.ai.acp.activeAgentId = clean
+          savedSnapshot = JSON.stringify(parsed)
+        }
+      } catch {
+        // Abaikan jika snapshot tidak valid
+      }
     }
   }
 
@@ -634,12 +679,23 @@
 
     let unsubMax = null
     let unsubContext = null
+    let unsubApplied = null
 
     ;(async () => {
       try {
         isMaximized = (await window.api?.window?.isMaximized()) || false
         unsubMax = window.api?.window?.onMaximizedChanged((val) => {
           isMaximized = val
+        })
+      } catch {
+        // Abaikan bila di luar Electron
+      }
+
+      try {
+        unsubApplied = window.api?.settings?.onApplied((payload) => {
+          if (payload?.appSettings?.ai?.acp !== undefined) {
+            syncActiveAcpAgentFromExternal(payload.appSettings.ai.acp.activeAgentId || null)
+          }
         })
       } catch {
         // Abaikan bila di luar Electron
@@ -666,6 +722,7 @@
     return () => {
       unsubMax?.()
       unsubContext?.()
+      unsubApplied?.()
     }
   })
 </script>
@@ -1232,7 +1289,7 @@
           <!-- =========================================================
                SECTION: AI (General, LLM Provider, Skills)
           ========================================================== -->
-          {#if (!searchQuery.trim() && activeTab === 'ai') || searchMatches?.aiGeneral || searchMatches?.aiProviders || searchMatches?.aiSkills}
+          {#if (!searchQuery.trim() && activeTab === 'ai') || searchMatches?.aiGeneral || searchMatches?.aiProviders || searchMatches?.aiAcp || searchMatches?.aiSkills}
             <!-- AI -> General -->
             {#if !searchQuery.trim() || searchMatches?.aiGeneral}
               <div class="space-y-3">
@@ -1646,6 +1703,20 @@
                   {/each}
                 </div>
               </div>
+            {/if}
+
+            <!-- AI -> Agen Eksternal (ACP Registry) -->
+            {#if !searchQuery.trim() || searchMatches?.aiAcp}
+              <AcpRegistrySection
+                bind:registryUrl={settings.ai.acp.registryUrl}
+                activeAgentId={settings.ai.acp.activeAgentId || null}
+                {workspacePath}
+                onFeedback={showApplyFeedback}
+                onActiveAgentChange={(nextId) => syncActiveAcpAgentFromExternal(nextId)}
+                onInstalledChange={(list) => {
+                  acpInstalledAgents = Array.isArray(list) ? list : []
+                }}
+              />
             {/if}
 
             <!-- AI -> Skills (Atur skill) -->

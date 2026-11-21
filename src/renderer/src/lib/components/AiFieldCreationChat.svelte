@@ -16,7 +16,12 @@
     RotateCcw,
     Link2,
     FolderOpen,
-    X
+    X,
+    Plug,
+    ShieldAlert,
+    Square,
+    LogIn,
+    ExternalLink
   } from 'lucide-svelte'
 
   const md = new MarkdownIt({
@@ -52,7 +57,9 @@
     backLabel = 'Kembali ke Graf',
     selectedModel = $bindable('Gemini 3.8 Flash'),
     selectedThinking = $bindable('Medium'),
+    selectedExternalAgentId = $bindable(null),
     aiModels = [],
+    acpAgents = [],
     thinkingLevels = ['Low', 'Medium', 'High'],
     onRefreshModels = () => {},
     onBackToGraph = () => {},
@@ -66,6 +73,7 @@
   let customAnswerInput = $state('')
   let isModelDropdownOpen = $state(false)
   let isThinkingDropdownOpen = $state(false)
+  let isExternalAgentDropdownOpen = $state(false)
 
   // State thread persisten yang tersinkronisasi dengan proses utama Electron
   let activeThread = $state(null)
@@ -73,9 +81,44 @@
   let isThinking = $state(false)
   let isConfirmingPlan = $state(false)
   let inFlightSteps = $state([])
+  let streamingText = $state('')
+  let pendingPermission = $state(null)
+  let isRespondingPermission = $state(false)
+  let isCancelingTurn = $state(false)
+  let isAuthenticatingAcp = $state(false)
+  let acpAuthProgress = $state(null)
+
+  function canUseOAuthPersonal(err) {
+    if (!err || err.code !== 'ACP_AUTH_REQUIRED') return false
+    const agentId = err.agentId || activeAcpAgentId
+    if (!agentId) return false
+    if (agentId === 'antigravity-acp' || agentId === 'gemini') return true
+    return Array.isArray(err.authMethods) && err.authMethods.some((m) => m?.id === 'oauth-personal')
+  }
   let optimisticUserMsg = $state(null)
   let activeError = $state(null)
   let isLinkedFromCreation = $state(false)
+
+  function getModelTriggerLabel(val) {
+    return val
+  }
+
+  let activeExternalAgent = $derived(
+    acpAgents.find((a) => a.id === selectedExternalAgentId) || null
+  )
+
+  let activeAcpAgentId = $derived(selectedExternalAgentId || null)
+
+  async function selectExternalAgent(agentId) {
+    const nextId = agentId || null
+    selectedExternalAgentId = nextId
+    isExternalAgentDropdownOpen = false
+    try {
+      await window.api?.acp?.setActiveAgent?.(nextId)
+    } catch {
+      // Abaikan bila di luar Electron
+    }
+  }
 
   let messages = $derived(Array.isArray(activeThread?.uiMessages) ? activeThread.uiMessages : [])
   let pendingQuestion = $derived(!isThinking ? activeThread?.pendingQuestion || null : null)
@@ -83,7 +126,7 @@
   let displayTitle = $derived(
     linkedTopicName || activeThread?.proposedPlan?.fieldName || activeThread?.title || ''
   )
-  let isBusy = $derived(isLoadingThread || isThinking || isConfirmingPlan)
+  let isBusy = $derived(isLoadingThread || isThinking || isConfirmingPlan || isAuthenticatingAcp)
 
   function getMasteryBadgeClass(mastery) {
     const m = String(mastery || '').toUpperCase()
@@ -106,6 +149,9 @@
   function applyAiResponse(res, fallbackErrorText) {
     optimisticUserMsg = null
     inFlightSteps = []
+    streamingText = ''
+    pendingPermission = null
+    isCancelingTurn = false
 
     if (res?.thread) {
       activeThread = res.thread
@@ -144,6 +190,9 @@
 
     activeError = null
     inFlightSteps = []
+    streamingText = ''
+    pendingPermission = null
+    isCancelingTurn = false
     optimisticUserMsg = null
     customAnswerInput = ''
     followUpInput = ''
@@ -155,6 +204,7 @@
         workspacePath,
         model: selectedModel,
         thinkingLevel: selectedThinking,
+        externalAgentId: selectedExternalAgentId || null,
         initialTitle: cleanPrompt.slice(0, 64)
       })
       activeThread = created
@@ -180,6 +230,9 @@
 
     activeError = null
     inFlightSteps = []
+    streamingText = ''
+    pendingPermission = null
+    isCancelingTurn = false
     optimisticUserMsg = null
     customAnswerInput = ''
     followUpInput = ''
@@ -191,6 +244,7 @@
         topicName: cleanName,
         model: selectedModel,
         thinkingLevel: selectedThinking,
+        externalAgentId: selectedExternalAgentId || null,
         fieldNodes
       })
       if (res?.thread) {
@@ -215,6 +269,9 @@
 
     activeError = null
     inFlightSteps = []
+    streamingText = ''
+    pendingPermission = null
+    isCancelingTurn = false
     isThinking = true
 
     const lastExisting = messages[messages.length - 1]
@@ -235,12 +292,16 @@
         topicName: activeThread?.topicName || null,
         messageText: cleanText,
         model: selectedModel,
-        thinkingLevel: selectedThinking
+        thinkingLevel: selectedThinking,
+        externalAgentId: selectedExternalAgentId || null
       })
       applyAiResponse(res, 'Tidak dapat memproses pesan ke layanan AI.')
     } catch (err) {
       optimisticUserMsg = null
       inFlightSteps = []
+      streamingText = ''
+      pendingPermission = null
+      isCancelingTurn = false
       activeError = {
         code: 'IPC_ERROR',
         provider: selectedModel,
@@ -278,7 +339,8 @@
         answerText,
         answerKey,
         model: selectedModel,
-        thinkingLevel: selectedThinking
+        thinkingLevel: selectedThinking,
+        externalAgentId: selectedExternalAgentId || null
       })
       applyAiResponse(res, 'Tidak dapat memproses jawaban ke layanan AI.')
     } catch (err) {
@@ -374,6 +436,110 @@
     }
   }
 
+  async function handleRespondPermission(outcome, optionId = null) {
+    if (!pendingPermission?.requestId || isRespondingPermission) return
+    isRespondingPermission = true
+    const reqId = pendingPermission.requestId
+    try {
+      await window.api?.acp?.respondPermission({
+        requestId: reqId,
+        outcome,
+        optionId
+      })
+    } finally {
+      if (pendingPermission?.requestId === reqId) {
+        pendingPermission = null
+      }
+      isRespondingPermission = false
+    }
+  }
+
+  async function handleCancelAcpTurn() {
+    if (!isThinking || !activeThread?.id || !activeAcpAgentId || isCancelingTurn) return
+    isCancelingTurn = true
+    try {
+      await window.api?.acp?.cancelTurn({
+        agentId: activeAcpAgentId,
+        workspacePath,
+        threadId: activeThread.id
+      })
+    } catch {
+      // Abaikan jika sesi sudah berakhir
+    }
+  }
+
+  async function handleAuthenticateAcpFromChat(agentId, methodId = 'oauth-personal') {
+    const targetAgentId = agentId || activeAcpAgentId
+    if (!targetAgentId || isAuthenticatingAcp) return
+    const savedRetryPayload = activeError?.retryPayload || null
+    isAuthenticatingAcp = true
+    acpAuthProgress = {
+      agentId: targetAgentId,
+      methodId,
+      status: 'starting',
+      authUrl: null,
+      message: `Memulai login Google (${methodId})...`
+    }
+    try {
+      const res = await window.api?.acp?.authenticate({
+        agentId: targetAgentId,
+        methodId,
+        workspacePath
+      })
+      if (res?.ok) {
+        acpAuthProgress = null
+        isAuthenticatingAcp = false
+        if (savedRetryPayload) {
+          activeError = null
+          if (savedRetryPayload.type === 'answer') {
+            await submitQuestionResponse(
+              savedRetryPayload.answerText,
+              savedRetryPayload.answerKey,
+              savedRetryPayload.toolCallId
+            )
+          } else if (savedRetryPayload.type === 'message' && savedRetryPayload.text) {
+            await dispatchUserMessage(savedRetryPayload.text)
+          }
+        } else {
+          activeError = null
+        }
+        return
+      }
+      if (!res?.cancelled) {
+        activeError = {
+          ...(activeError || {}),
+          code: res?.code || 'ACP_AUTH_REQUIRED',
+          agentId: targetAgentId,
+          message: res?.message || `Gagal melakukan autentikasi ${methodId}.`,
+          needsSettings: true,
+          retryPayload: savedRetryPayload
+        }
+      }
+    } catch (err) {
+      activeError = {
+        ...(activeError || {}),
+        code: 'ACP_AUTH_REQUIRED',
+        agentId: targetAgentId,
+        message: err?.message || `Gagal melakukan autentikasi ${methodId}.`,
+        needsSettings: true,
+        retryPayload: savedRetryPayload
+      }
+    } finally {
+      isAuthenticatingAcp = false
+      acpAuthProgress = null
+    }
+  }
+
+  async function handleCancelAcpAuth(agentId) {
+    const targetAgentId = agentId || acpAuthProgress?.agentId || activeError?.agentId || activeAcpAgentId
+    if (!targetAgentId) return
+    try {
+      await window.api?.acp?.cancelAuth(targetAgentId)
+    } catch {
+      // Abaikan jika proses sudah berakhir
+    }
+  }
+
   async function handleRetry() {
     const payload = activeError?.retryPayload
     if (!payload || isBusy) return
@@ -390,12 +556,35 @@
       if (!payload) return
       if (activeThread?.id && payload.threadId === activeThread.id) {
         inFlightSteps = Array.isArray(payload.steps) ? payload.steps : []
+        if (typeof payload.streamingText === 'string') {
+          streamingText = payload.streamingText
+        }
+        scrollToBottom()
+      }
+    })
+
+    const unsubPermission = window.api?.acp?.onPermissionRequest?.((payload) => {
+      if (!payload) return
+      if (!activeThread?.id || !payload.threadId || payload.threadId === activeThread.id) {
+        pendingPermission = payload
+        scrollToBottom()
+      }
+    })
+
+    const unsubAuthProgress = window.api?.acp?.onAuthProgress?.((payload) => {
+      if (!payload) return
+      if (payload.status === 'authenticated' || payload.status === 'cancelled' || payload.status === 'error') {
+        acpAuthProgress = null
+      } else {
+        acpAuthProgress = payload
         scrollToBottom()
       }
     })
 
     return () => {
       unsubProgress?.()
+      unsubPermission?.()
+      unsubAuthProgress?.()
     }
   })
 </script>
@@ -404,6 +593,7 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
   onclick={() => {
+    isExternalAgentDropdownOpen = false
     isModelDropdownOpen = false
     isThinkingDropdownOpen = false
   }}
@@ -444,6 +634,15 @@
           >
             <Link2 class="w-3 h-3" />
             <span>Tersambung</span>
+          </span>
+        {/if}
+        {#if activeExternalAgent}
+          <span
+            class="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded bg-[var(--accent-purple)]/15 text-[var(--accent-purple)] border border-[var(--accent-purple)]/30 shrink-0"
+            title={`Percakapan diproses oleh agen eksternal ${activeExternalAgent.name}`}
+          >
+            <Plug class="w-3 h-3" />
+            <span>External Agent: {activeExternalAgent.name}</span>
           </span>
         {/if}
       </div>
@@ -503,6 +702,14 @@
           {:else}
             <!-- AI Assistant Response & Tool Activity Steps -->
             <div class="flex flex-col items-start gap-2.5">
+              {#if msg.agentName}
+                <span
+                  class="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded bg-[var(--accent-purple)]/12 text-[var(--accent-purple)] border border-[var(--accent-purple)]/25"
+                >
+                  <Plug class="w-2.5 h-2.5" />
+                  <span>{msg.agentName}</span>
+                </span>
+              {/if}
               {#if Array.isArray(msg.steps) && msg.steps.length > 0}
                 <div class="flex flex-col gap-1.5 pl-1">
                   {#each msg.steps as step, sIdx (step.id || sIdx)}
@@ -697,29 +904,66 @@
           </div>
         {/if}
 
-        <!-- Live Activity Steps & Function Calling Indicator -->
+        <!-- Live Activity Steps & Function Calling / ACP Streaming Indicator -->
         {#if isThinking}
-          <div class="flex flex-col items-start gap-1.5 pl-1">
-            {#if inFlightSteps.length > 0}
-              {#each inFlightSteps as step (step.id)}
-                <div class="flex items-center gap-2 text-xs font-mono text-[var(--text-secondary)]">
-                  {#if step.status === 'loading'}
+          <div class="flex flex-col items-start gap-2 w-full">
+            <div class="w-full flex items-start justify-between gap-3 pl-1">
+              <div class="flex flex-col items-start gap-1.5 min-w-0">
+                {#if inFlightSteps.length > 0}
+                  {#each inFlightSteps as step (step.id)}
+                    <div class="flex items-center gap-2 text-xs font-mono text-[var(--text-secondary)]">
+                      {#if step.status === 'loading'}
+                        <Loader2 class="w-3.5 h-3.5 text-[var(--accent-blue)] animate-spin shrink-0" />
+                      {:else if step.status === 'error'}
+                        <AlertCircle class="w-3.5 h-3.5 text-[var(--accent-yellow)] shrink-0" />
+                      {:else}
+                        <CheckCircle2 class="w-3.5 h-3.5 text-[var(--accent-green)] shrink-0" />
+                      {/if}
+                      <span>{step.label}</span>
+                      {#if step.detail}
+                        <span class="text-[10px] text-[var(--text-muted)]">· {step.detail}</span>
+                      {/if}
+                    </div>
+                  {/each}
+                {:else}
+                  <div class="flex items-center gap-2 text-xs font-mono text-[var(--text-secondary)]">
                     <Loader2 class="w-3.5 h-3.5 text-[var(--accent-blue)] animate-spin shrink-0" />
-                  {:else if step.status === 'error'}
-                    <AlertCircle class="w-3.5 h-3.5 text-[var(--accent-yellow)] shrink-0" />
-                  {:else}
-                    <CheckCircle2 class="w-3.5 h-3.5 text-[var(--accent-green)] shrink-0" />
-                  {/if}
-                  <span>{step.label}</span>
-                  {#if step.detail}
-                    <span class="text-[10px] text-[var(--text-muted)]">· {step.detail}</span>
-                  {/if}
-                </div>
-              {/each}
-            {:else}
-              <div class="flex items-center gap-2 text-xs font-mono text-[var(--text-secondary)]">
-                <Loader2 class="w-3.5 h-3.5 text-[var(--accent-blue)] animate-spin shrink-0" />
-                <span>Memproses dengan {selectedModel}...</span>
+                    <span>Memproses dengan {activeExternalAgent ? `${activeExternalAgent.name} (${selectedModel})` : selectedModel}...</span>
+                  </div>
+                {/if}
+              </div>
+
+              {#if activeAcpAgentId}
+                <button
+                  type="button"
+                  disabled={isCancelingTurn}
+                  onclick={handleCancelAcpTurn}
+                  class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-sans font-medium border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--accent-red)] hover:bg-[var(--accent-red)]/10 disabled:opacity-50 transition-colors shrink-0"
+                >
+                  <Square class="w-2.5 h-2.5 fill-current" />
+                  <span>{isCancelingTurn ? 'Menghentikan...' : 'Hentikan'}</span>
+                </button>
+              {/if}
+            </div>
+
+            {#if acpAuthProgress?.authUrl}
+              <div class="pl-1">
+                <button
+                  type="button"
+                  onclick={() => window.api?.acp?.openAuthUrl(acpAuthProgress.authUrl)}
+                  class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 transition-opacity"
+                >
+                  <ExternalLink class="w-3.5 h-3.5" />
+                  <span>Buka Tautan Login Google di Browser</span>
+                </button>
+              </div>
+            {/if}
+
+            {#if streamingText}
+              <div
+                class="ai-markdown w-full rounded-xl border border-[var(--accent-blue)]/40 bg-[var(--bg-secondary)]/70 px-4 py-3 text-xs font-sans text-[var(--text-primary)] leading-relaxed"
+              >
+                {@html renderMarkdown(streamingText)}
               </div>
             {/if}
           </div>
@@ -769,12 +1013,61 @@
           </button>
         </div>
 
-        <div class="flex items-center gap-2 pl-6">
+        {#if isAuthenticatingAcp && acpAuthProgress}
+          <div class="ml-6 rounded-lg border border-[var(--accent-blue)]/40 bg-[var(--bg-surface)] px-3 py-2.5 flex flex-col gap-2">
+            <div class="flex items-center justify-between gap-2 text-xs text-[var(--text-primary)]">
+              <div class="flex items-center gap-2 min-w-0">
+                <Loader2 class="w-3.5 h-3.5 text-[var(--accent-blue)] animate-spin shrink-0" />
+                <span class="leading-snug">{acpAuthProgress.message}</span>
+              </div>
+              <button
+                type="button"
+                onclick={() => handleCancelAcpAuth(activeError.agentId)}
+                class="px-2 py-0.5 rounded text-[11px] font-medium border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--accent-red)] hover:bg-[var(--accent-red)]/10 shrink-0"
+              >
+                Batalkan
+              </button>
+            </div>
+            {#if acpAuthProgress.authUrl}
+              <div>
+                <button
+                  type="button"
+                  onclick={() => window.api?.acp?.openAuthUrl(acpAuthProgress.authUrl)}
+                  class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 transition-opacity"
+                >
+                  <ExternalLink class="w-3 h-3" />
+                  <span>Buka Tautan Login di Browser</span>
+                </button>
+              </div>
+            {/if}
+          </div>
+        {/if}
+
+        <div class="flex items-center flex-wrap gap-2 pl-6">
+          {#if canUseOAuthPersonal(activeError)}
+            <button
+              type="button"
+              disabled={isAuthenticatingAcp}
+              onclick={() => handleAuthenticateAcpFromChat(activeError.agentId, 'oauth-personal')}
+              class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 disabled:opacity-50 transition-opacity"
+            >
+              {#if isAuthenticatingAcp}
+                <Loader2 class="w-3.5 h-3.5 animate-spin" />
+                <span>Menunggu Login Google...</span>
+              {:else}
+                <LogIn class="w-3.5 h-3.5" />
+                <span>Login dengan Google (oauth-personal)</span>
+              {/if}
+            </button>
+          {/if}
           {#if activeError.needsSettings}
             <button
               type="button"
+              disabled={isAuthenticatingAcp}
               onclick={onOpenAiSettings}
-              class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 transition-opacity"
+              class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-sans font-medium {canUseOAuthPersonal(activeError)
+                ? 'border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                : 'bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90'} disabled:opacity-50 transition-colors"
             >
               <Settings class="w-3.5 h-3.5" />
               <span>Buka Setelan AI</span>
@@ -791,6 +1084,67 @@
               <span>Coba Lagi</span>
             </button>
           {/if}
+        </div>
+      </div>
+    {/if}
+
+    <!-- Interactive ACP Permission Request Card (session/request_permission) -->
+    {#if pendingPermission}
+      <div
+        role="alertdialog"
+        aria-label="Permintaan Izin Agen Eksternal"
+        class="rounded-xl border border-[var(--accent-yellow)]/50 bg-[var(--bg-secondary)]/95 backdrop-blur-md p-4 shadow-2xl flex flex-col gap-3 select-text"
+      >
+        <div class="flex items-start justify-between gap-3">
+          <div class="flex items-start gap-2.5 min-w-0">
+            <ShieldAlert class="w-4 h-4 text-[var(--accent-yellow)] shrink-0 mt-0.5" />
+            <div class="min-w-0">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="text-xs font-sans font-semibold text-[var(--text-primary)]">
+                  Permintaan Izin Agen Eksternal
+                </span>
+                {#if pendingPermission.agentName}
+                  <span
+                    class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--accent-purple)]/15 text-[var(--accent-purple)]"
+                  >
+                    {pendingPermission.agentName}
+                  </span>
+                {/if}
+              </div>
+              <p class="text-xs font-sans text-[var(--text-primary)] mt-1 leading-snug">
+                {pendingPermission.title}
+              </p>
+              {#if pendingPermission.description}
+                <p class="text-[11px] font-mono text-[var(--text-secondary)] mt-1 break-all">
+                  {pendingPermission.description}
+                </p>
+              {/if}
+            </div>
+          </div>
+        </div>
+
+        <div class="flex items-center flex-wrap gap-2 pl-6">
+          {#each pendingPermission.options || [] as opt (opt.optionId)}
+            {@const isAllow = String(opt.kind || '').startsWith('allow')}
+            <button
+              type="button"
+              disabled={isRespondingPermission}
+              onclick={() => handleRespondPermission('selected', opt.optionId)}
+              class="px-3 py-1.5 rounded-lg text-xs font-sans font-medium transition-colors disabled:opacity-50 {isAllow
+                ? 'bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90'
+                : 'border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
+            >
+              {opt.name}
+            </button>
+          {/each}
+          <button
+            type="button"
+            disabled={isRespondingPermission}
+            onclick={() => handleRespondPermission('cancelled', null)}
+            class="px-3 py-1.5 rounded-lg text-xs font-sans font-medium border border-[var(--accent-red)]/40 bg-[var(--accent-red)]/10 text-[var(--accent-red)] hover:bg-[var(--accent-red)]/20 disabled:opacity-50 transition-colors"
+          >
+            Batalkan
+          </button>
         </div>
       </div>
     {/if}
@@ -914,9 +1268,97 @@
       </form>
     {/if}
 
-    <!-- Baris Bawah Kanan: Pilihan Model AI (cukup nama model saja) & Level Thinking -->
-    <div class="flex items-center justify-end gap-4 px-1.5 text-xs font-mono text-[var(--text-secondary)]">
+    <!-- Baris Bawah: Kiri = Indikator Agen Eksternal, Kanan = Pilihan Model AI & Level Thinking -->
+    <div class="flex items-center justify-between gap-4 px-1.5 text-xs font-mono text-[var(--text-secondary)]">
+      <!-- Selector & Indikator Agen Eksternal (Kiri Bawah) -->
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div
+        class="relative min-w-0"
+        onclick={(e) => e.stopPropagation()}
+      >
+        <button
+          type="button"
+          onclick={() => {
+            const nextOpen = !isExternalAgentDropdownOpen
+            isExternalAgentDropdownOpen = nextOpen
+            isModelDropdownOpen = false
+            isThinkingDropdownOpen = false
+            if (nextOpen) onRefreshModels()
+          }}
+          class="inline-flex items-center gap-1.5 max-w-[280px] transition-colors focus:outline-none {activeExternalAgent
+            ? 'text-[var(--accent-purple)] hover:opacity-85'
+            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
+          title={activeExternalAgent
+            ? `Menggunakan agen eksternal: ${activeExternalAgent.name}`
+            : 'Menggunakan agen bawaan aplikasi'}
+        >
+          <Plug class="w-3 h-3 shrink-0" />
+          <span class="truncate">
+            {activeExternalAgent ? `${activeExternalAgent.name} (External Agent)` : 'Agen Bawaan'}
+          </span>
+          <ChevronDown class="w-3 h-3 opacity-70 shrink-0" />
+        </button>
+
+        {#if isExternalAgentDropdownOpen}
+          <div
+            class="absolute left-0 bottom-full mb-2 w-64 max-h-72 overflow-y-auto rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] py-1.5 shadow-2xl z-50"
+          >
+            <div class="px-3 py-1 text-[10px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+              Agen Eksekutor
+            </div>
+            <button
+              type="button"
+              onclick={() => selectExternalAgent(null)}
+              class="w-full px-3 py-1.5 text-left text-xs font-mono flex items-center justify-between hover:bg-[var(--bg-hover)] transition-colors {!selectedExternalAgentId
+                ? 'text-[var(--accent-blue)] font-medium'
+                : 'text-[var(--text-primary)]'}"
+            >
+              <span class="truncate pr-2">Agen Bawaan (Internal)</span>
+              {#if !selectedExternalAgentId}
+                <Check class="w-3.5 h-3.5 text-[var(--accent-blue)] shrink-0" />
+              {/if}
+            </button>
+            {#if acpAgents.length > 0}
+              <div class="my-1 border-t border-[var(--border-color)]/60"></div>
+              <div class="px-3 py-1 text-[10px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                Agen Eksternal (ACP)
+              </div>
+              {#each acpAgents as agent (agent.id)}
+                <button
+                  type="button"
+                  onclick={() => selectExternalAgent(agent.id)}
+                  class="w-full px-3 py-1.5 text-left text-xs font-mono flex items-center justify-between hover:bg-[var(--bg-hover)] transition-colors {selectedExternalAgentId ===
+                  agent.id
+                    ? 'text-[var(--accent-purple)] font-medium'
+                    : 'text-[var(--text-primary)]'}"
+                >
+                  <span class="truncate pr-2" title={agent.name}>{agent.name} (External Agent)</span>
+                  {#if selectedExternalAgentId === agent.id}
+                    <Check class="w-3.5 h-3.5 text-[var(--accent-purple)] shrink-0" />
+                  {/if}
+                </button>
+              {/each}
+            {/if}
+            <div class="my-1 border-t border-[var(--border-color)]/60"></div>
+            <button
+              type="button"
+              onclick={() => {
+                isExternalAgentDropdownOpen = false
+                onOpenAiSettings()
+              }}
+              class="w-full px-3 py-1.5 text-left text-[11px] font-sans text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors flex items-center gap-1.5"
+            >
+              <Settings class="w-3 h-3 shrink-0" />
+              <span>Kelola Agen Eksternal...</span>
+            </button>
+          </div>
+        {/if}
+      </div>
+
+      <!-- Kanan: Pilihan Model AI & Level Thinking -->
+      <div class="flex items-center gap-4 shrink-0">
       <!-- Selector Model AI -->
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div
         class="relative"
         onclick={(e) => e.stopPropagation()}
@@ -927,11 +1369,12 @@
             const nextOpen = !isModelDropdownOpen
             isModelDropdownOpen = nextOpen
             isThinkingDropdownOpen = false
+            isExternalAgentDropdownOpen = false
             if (nextOpen) onRefreshModels()
           }}
           class="inline-flex items-center gap-1 hover:text-[var(--text-primary)] transition-colors focus:outline-none"
         >
-          <span>{selectedModel}</span>
+          <span>{getModelTriggerLabel(selectedModel)}</span>
           <ChevronDown class="w-3 h-3 opacity-70" />
         </button>
 
@@ -965,6 +1408,7 @@
       </div>
 
       <!-- Selector Level Thinking -->
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div
         class="relative"
         onclick={(e) => e.stopPropagation()}
@@ -974,6 +1418,7 @@
           onclick={() => {
             isThinkingDropdownOpen = !isThinkingDropdownOpen
             isModelDropdownOpen = false
+            isExternalAgentDropdownOpen = false
           }}
           class="inline-flex items-center gap-1 hover:text-[var(--text-primary)] transition-colors focus:outline-none"
         >
@@ -1008,6 +1453,7 @@
             {/each}
           </div>
         {/if}
+      </div>
       </div>
     </div>
   </div>

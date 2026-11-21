@@ -22,7 +22,8 @@
     X,
     Check,
     ArrowUpRight,
-    Settings
+    Settings,
+    Plug
   } from 'lucide-svelte'
   import FileTreeItem from './FileTreeItem.svelte'
   import AiFieldCreationChat from './AiFieldCreationChat.svelte'
@@ -45,6 +46,25 @@
   ]
 
   let availableModels = $state([...DEFAULT_CLOUD_MODELS])
+  let acpAgents = $state([])
+  let selectedExternalAgentId = $state(null)
+  let isExternalAgentDropdownOpen = $state(false)
+  let activeExternalAgent = $derived(acpAgents.find((a) => a.id === selectedExternalAgentId) || null)
+
+  function getModelTriggerLabel(val) {
+    return val
+  }
+
+  async function selectExternalAgent(agentId) {
+    const nextId = agentId || null
+    selectedExternalAgentId = nextId
+    isExternalAgentDropdownOpen = false
+    try {
+      await window.api?.acp?.setActiveAgent?.(nextId)
+    } catch {
+      // Abaikan bila di luar Electron
+    }
+  }
 
   const THINKING_LEVELS = ['Low', 'Medium', 'High']
 
@@ -423,6 +443,19 @@
       if (Array.isArray(res?.models) && res.models.length > 0) {
         availableModels = res.models
       }
+      if (Array.isArray(res?.acpAgents)) {
+        acpAgents = res.acpAgents
+      }
+      if (res && 'activeExternalAgentId' in res) {
+        const nextId = res.activeExternalAgentId || null
+        if (nextId && acpAgents.some((a) => a.id === nextId)) {
+          selectedExternalAgentId = nextId
+        } else if (!nextId) {
+          selectedExternalAgentId = null
+        } else if (selectedExternalAgentId && !acpAgents.some((a) => a.id === selectedExternalAgentId)) {
+          selectedExternalAgentId = null
+        }
+      }
     } catch {
       // Pertahankan daftar default bila di luar Electron
     }
@@ -439,7 +472,8 @@
         rawNodes = data.nodes || []
         rawLinks = data.links || []
         if (data.settings?.aiDefaults) {
-          selectedModel = data.settings.aiDefaults.model || 'Gemini 3.8 Flash'
+          const wsModel = data.settings.aiDefaults.model
+          selectedModel = wsModel && !String(wsModel).startsWith('acp:') ? wsModel : 'Gemini 3.8 Flash'
           selectedThinking = data.settings.aiDefaults.thinkingLevel || 'Medium'
         }
         initOrUpdateForceSimulation(rawNodes, rawLinks, fields)
@@ -501,6 +535,7 @@
 
   function handleCanvasMouseDown(e) {
     if (e.button !== 0) return
+    isExternalAgentDropdownOpen = false
     isModelDropdownOpen = false
     isThinkingDropdownOpen = false
     isPanning = true
@@ -574,6 +609,7 @@
     const clean = fieldPromptText.trim()
     if (!clean || isCreatingField) return
 
+    isExternalAgentDropdownOpen = false
     isModelDropdownOpen = false
     isThinkingDropdownOpen = false
     fieldPromptText = ''
@@ -636,6 +672,7 @@
   }
 
   let resizeObserver = null
+  let unsubAcpAgents = null
 
   onMount(() => {
     if (canvasContainer) {
@@ -663,6 +700,9 @@
 
     loadWorkspaceGraph()
     refreshAvailableModels()
+    unsubAcpAgents = window.api?.acp?.onAgentsUpdated?.(() => {
+      refreshAvailableModels()
+    })
   })
 
   onDestroy(() => {
@@ -672,6 +712,7 @@
     if (resizeObserver) {
       resizeObserver.disconnect()
     }
+    unsubAcpAgents?.()
   })
 
   $effect(() => {
@@ -682,8 +723,14 @@
 
   $effect(() => {
     if (appSettings?.ai) {
-      selectedModel = appSettings.ai.defaultModel || selectedModel
+      const candidateModel = appSettings.ai.defaultModel
+      if (candidateModel && !String(candidateModel).startsWith('acp:')) {
+        selectedModel = candidateModel
+      } else if (String(selectedModel || '').startsWith('acp:')) {
+        selectedModel = 'Gemini 3.8 Flash'
+      }
       selectedThinking = appSettings.ai.defaultThinkingLevel || selectedThinking
+      selectedExternalAgentId = appSettings.ai.acp?.activeAgentId || null
       refreshAvailableModels()
     }
   })
@@ -935,7 +982,9 @@
       backLabel={chatReturnPane === 'topic' ? 'Kembali ke Topik' : 'Kembali ke Graf'}
       bind:selectedModel
       bind:selectedThinking
+      bind:selectedExternalAgentId
       aiModels={availableModels}
+      {acpAgents}
       thinkingLevels={THINKING_LEVELS}
       onRefreshModels={refreshAvailableModels}
       onBackToGraph={() => (activeMainPane = chatReturnPane)}
@@ -1204,8 +1253,91 @@
           {/if}
         </div>
 
-        <!-- Baris Bawah Kanan: Pilihan Model AI (cukup nama model saja) & Level Thinking -->
-        <div class="flex items-center justify-end gap-4 mt-1.5 px-1.5 text-xs font-mono text-[var(--text-secondary)]">
+        <!-- Baris Bawah: Kiri = Indikator Agen Eksternal, Kanan = Pilihan Model AI & Level Thinking -->
+        <div class="flex items-center justify-between gap-4 mt-1.5 px-1.5 text-xs font-mono text-[var(--text-secondary)]">
+          <!-- Selector & Indikator Agen Eksternal (Kiri Bawah) -->
+          <div class="relative min-w-0">
+            <button
+              type="button"
+              onclick={() => {
+                const nextOpen = !isExternalAgentDropdownOpen
+                isExternalAgentDropdownOpen = nextOpen
+                isModelDropdownOpen = false
+                isThinkingDropdownOpen = false
+                if (nextOpen) refreshAvailableModels()
+              }}
+              class="inline-flex items-center gap-1.5 max-w-[280px] transition-colors focus:outline-none {activeExternalAgent
+                ? 'text-[var(--accent-purple)] hover:opacity-85'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
+              title={activeExternalAgent
+                ? `Menggunakan agen eksternal: ${activeExternalAgent.name}`
+                : 'Menggunakan agen bawaan aplikasi'}
+            >
+              <Plug class="w-3 h-3 shrink-0" />
+              <span class="truncate">
+                {activeExternalAgent ? `${activeExternalAgent.name} (External Agent)` : 'Agen Bawaan'}
+              </span>
+              <ChevronDown class="w-3 h-3 opacity-70 shrink-0" />
+            </button>
+
+            {#if isExternalAgentDropdownOpen}
+              <div
+                class="absolute left-0 bottom-full mb-2 w-64 max-h-72 overflow-y-auto rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] py-1.5 shadow-2xl z-50"
+              >
+                <div class="px-3 py-1 text-[10px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                  Agen Eksekutor
+                </div>
+                <button
+                  type="button"
+                  onclick={() => selectExternalAgent(null)}
+                  class="w-full px-3 py-1.5 text-left text-xs font-mono flex items-center justify-between hover:bg-[var(--bg-hover)] transition-colors {!selectedExternalAgentId
+                    ? 'text-[var(--accent-blue)] font-medium'
+                    : 'text-[var(--text-primary)]'}"
+                >
+                  <span class="truncate pr-2">Agen Bawaan (Internal)</span>
+                  {#if !selectedExternalAgentId}
+                    <Check class="w-3.5 h-3.5 text-[var(--accent-blue)] shrink-0" />
+                  {/if}
+                </button>
+                {#if acpAgents.length > 0}
+                  <div class="my-1 border-t border-[var(--border-color)]/60"></div>
+                  <div class="px-3 py-1 text-[10px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                    Agen Eksternal (ACP)
+                  </div>
+                  {#each acpAgents as agent (agent.id)}
+                    <button
+                      type="button"
+                      onclick={() => selectExternalAgent(agent.id)}
+                      class="w-full px-3 py-1.5 text-left text-xs font-mono flex items-center justify-between hover:bg-[var(--bg-hover)] transition-colors {selectedExternalAgentId ===
+                      agent.id
+                        ? 'text-[var(--accent-purple)] font-medium'
+                        : 'text-[var(--text-primary)]'}"
+                    >
+                      <span class="truncate pr-2" title={agent.name}>{agent.name} (External Agent)</span>
+                      {#if selectedExternalAgentId === agent.id}
+                        <Check class="w-3.5 h-3.5 text-[var(--accent-purple)] shrink-0" />
+                      {/if}
+                    </button>
+                  {/each}
+                {/if}
+                <div class="my-1 border-t border-[var(--border-color)]/60"></div>
+                <button
+                  type="button"
+                  onclick={() => {
+                    isExternalAgentDropdownOpen = false
+                    onOpenSettings('ai')
+                  }}
+                  class="w-full px-3 py-1.5 text-left text-[11px] font-sans text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors flex items-center gap-1.5"
+                >
+                  <Settings class="w-3 h-3 shrink-0" />
+                  <span>Kelola Agen Eksternal...</span>
+                </button>
+              </div>
+            {/if}
+          </div>
+
+          <!-- Kanan: Pilihan Model AI & Level Thinking -->
+          <div class="flex items-center gap-4 shrink-0">
           <!-- Selector Model AI -->
           <div class="relative">
             <button
@@ -1214,11 +1346,12 @@
                 const nextOpen = !isModelDropdownOpen
                 isModelDropdownOpen = nextOpen
                 isThinkingDropdownOpen = false
+                isExternalAgentDropdownOpen = false
                 if (nextOpen) refreshAvailableModels()
               }}
               class="inline-flex items-center gap-1 hover:text-[var(--text-primary)] transition-colors focus:outline-none"
             >
-              <span>{selectedModel}</span>
+              <span>{getModelTriggerLabel(selectedModel)}</span>
               <ChevronDown class="w-3 h-3 opacity-70" />
             </button>
 
@@ -1258,6 +1391,7 @@
               onclick={() => {
                 isThinkingDropdownOpen = !isThinkingDropdownOpen
                 isModelDropdownOpen = false
+                isExternalAgentDropdownOpen = false
               }}
               class="inline-flex items-center gap-1 hover:text-[var(--text-primary)] transition-colors focus:outline-none"
             >
@@ -1292,6 +1426,7 @@
                 {/each}
               </div>
             {/if}
+          </div>
           </div>
         </div>
       </form>

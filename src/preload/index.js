@@ -62,6 +62,43 @@ const api = {
       ipcRenderer.on('ai:chat-progress', listener)
       return () => ipcRenderer.removeListener('ai:chat-progress', listener)
     }
+  },
+  acp: {
+    fetchRegistry: (payload = {}) => ipcRenderer.invoke('acp:fetch-registry', payload),
+    listInstalled: () => ipcRenderer.invoke('acp:list-installed'),
+    install: (agentManifest) => ipcRenderer.invoke('acp:install', agentManifest),
+    cancelInstall: (agentId) => ipcRenderer.invoke('acp:cancel-install', agentId),
+    uninstall: (agentId) => ipcRenderer.invoke('acp:uninstall', agentId),
+    onInstallProgress: (callback) => {
+      const listener = (_event, payload) => callback(payload)
+      ipcRenderer.on('acp:install-progress', listener)
+      return () => ipcRenderer.removeListener('acp:install-progress', listener)
+    },
+    setEnabled: (payload) => ipcRenderer.invoke('acp:set-enabled', payload),
+    setActiveAgent: (agentId = null) => ipcRenderer.invoke('acp:set-active-agent', agentId),
+    saveEnv: (payload) => ipcRenderer.invoke('acp:save-env', payload),
+    testAgent: (payload) => ipcRenderer.invoke('acp:test-agent', payload),
+    authenticate: (payload) => ipcRenderer.invoke('acp:authenticate', payload),
+    cancelAuth: (agentId) => ipcRenderer.invoke('acp:cancel-auth', agentId),
+    logout: (payload) => ipcRenderer.invoke('acp:logout', payload),
+    openAuthUrl: (url) => ipcRenderer.invoke('acp:open-auth-url', url),
+    respondPermission: (payload) => ipcRenderer.invoke('acp:respond-permission', payload),
+    cancelTurn: (payload) => ipcRenderer.invoke('acp:cancel-turn', payload),
+    onAuthProgress: (callback) => {
+      const listener = (_event, payload) => callback(payload)
+      ipcRenderer.on('acp:auth-progress', listener)
+      return () => ipcRenderer.removeListener('acp:auth-progress', listener)
+    },
+    onPermissionRequest: (callback) => {
+      const listener = (_event, payload) => callback(payload)
+      ipcRenderer.on('ai:acp-permission-request', listener)
+      return () => ipcRenderer.removeListener('ai:acp-permission-request', listener)
+    },
+    onAgentsUpdated: (callback) => {
+      const listener = (_event, payload) => callback(payload)
+      ipcRenderer.on('acp:agents-updated', listener)
+      return () => ipcRenderer.removeListener('acp:agents-updated', listener)
+    }
   }
 }
 

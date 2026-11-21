@@ -6,6 +6,13 @@ import {
   getProviderApiKey,
   listWorkspaceSkills
 } from './settingsService.js'
+import {
+  listEnabledAcpAgents,
+  getInstalledAcpAgentById,
+  getInstalledAcpAgentBySelection,
+  runAcpPromptTurn,
+  AcpError
+} from './acpService.js'
 
 const MAX_TOOL_ITERATIONS = 6
 
@@ -127,15 +134,24 @@ export async function findThreadIdForTopic(workspacePath, topicName) {
   return null
 }
 
-export async function createTopicCreationThread(workspacePath, { model, thinkingLevel, initialTitle = '' } = {}) {
+export async function createTopicCreationThread(
+  workspacePath,
+  { model, thinkingLevel, initialTitle = '', externalAgentId = null } = {}
+) {
   const now = new Date().toISOString()
+  const cleanModel =
+    typeof model === 'string' && !model.toLowerCase().startsWith('acp:') && model.trim()
+      ? model.trim()
+      : 'Gemini 3.8 Flash'
   const thread = {
     id: generateId('thread'),
     topicName: null,
     title: initialTitle || 'Pembuatan Bidang Baru',
     mode: 'create-field',
-    model: model || 'Gemini 3.8 Flash',
+    model: cleanModel,
     thinkingLevel: thinkingLevel || 'Medium',
+    acpAgentId: externalAgentId || null,
+    acpSessionId: null,
     createdAt: now,
     updatedAt: now,
     proposedPlan: null,
@@ -146,7 +162,11 @@ export async function createTopicCreationThread(workspacePath, { model, thinking
   return await writeThread(workspacePath, thread)
 }
 
-export async function getOrCreateTopicThread(workspacePath, topicName, { model, thinkingLevel, fieldNodes = [] } = {}) {
+export async function getOrCreateTopicThread(
+  workspacePath,
+  topicName,
+  { model, thinkingLevel, fieldNodes = [], externalAgentId = null } = {}
+) {
   if (!workspacePath || !topicName) {
     throw new Error('Workspace dan nama topik wajib disertakan.')
   }
@@ -161,13 +181,19 @@ export async function getOrCreateTopicThread(workspacePath, topicName, { model, 
 
   const now = new Date().toISOString()
   const noteCount = Array.isArray(fieldNodes) ? fieldNodes.length : 0
+  const cleanModel =
+    typeof model === 'string' && !model.toLowerCase().startsWith('acp:') && model.trim()
+      ? model.trim()
+      : 'Gemini 3.8 Flash'
   const thread = {
     id: generateId('thread'),
     topicName,
     title: topicName,
     mode: 'topic-linked',
-    model: model || 'Gemini 3.8 Flash',
+    model: cleanModel,
     thinkingLevel: thinkingLevel || 'Medium',
+    acpAgentId: externalAgentId || null,
+    acpSessionId: null,
     createdAt: now,
     updatedAt: now,
     proposedPlan: null,
@@ -850,9 +876,20 @@ export async function detectAvailableModels() {
 
   detectedLocalModelMap = nextMap
 
+  const acpAgents = (await listEnabledAcpAgents()).map((a) => ({
+    id: a.id,
+    name: a.name,
+    version: a.version,
+    distributionType: a.distributionType,
+    selectionValue: `acp:${a.id}`,
+    displayName: a.name
+  }))
+
   return {
     cloudModels: [...CLOUD_MODEL_CATALOG],
     localModels,
+    acpAgents,
+    activeExternalAgentId: appSettings?.ai?.acp?.activeAgentId || null,
     models: [...CLOUD_MODEL_CATALOG, ...localModels.map((m) => m.name)]
   }
 }
@@ -1550,6 +1587,124 @@ async function invokeProviderModel({ modelDisplayName, thinkingLevel, systemProm
 // 5. AGENT LOOP DENGAN FUNCTION CALLING & INTERACTIVE QUESTION PAUSE/RESUME
 // =============================================================================
 
+async function executeInteractiveToolCall({
+  toolName,
+  toolCallId = '',
+  args = {},
+  workspacePath,
+  thread,
+  workspaceCallbacks,
+  turnState,
+  pushStep = () => null,
+  updateStep = () => {}
+}) {
+  if (toolName === 'ask_user_question') {
+    if (turnState.askCount >= 1) {
+      return {
+        ok: false,
+        skipped: true,
+        reason: 'Ajukan SATU pertanyaan per giliran. Hentikan pemanggilan alat dan tunggu jawaban pelajar.'
+      }
+    }
+    turnState.askCount += 1
+    const qStep = pushStep(getFriendlyStepLabel('ask_user_question', args), 'done')
+    const pendingQ = normalizeQuestionPayload(toolCallId || generateId('call'), args)
+    thread.pendingQuestion = pendingQ
+    turnState.pendingQuestion = pendingQ
+    turnState.questionStepId = qStep?.id || null
+    return {
+      ok: true,
+      status: 'question_displayed',
+      message:
+        'Kartu pertanyaan interaktif telah ditampilkan kepada pelajar. Hentikan pemanggilan alat lain dan akhiri giliranmu sekarang agar pelajar dapat menjawab.'
+    }
+  }
+
+  const step = pushStep(getFriendlyStepLabel(toolName, args), 'loading')
+  let toolResult = {}
+
+  try {
+    if (toolName === 'web_search') {
+      toolResult = await executeWebSearch(args?.query, args?.max_results)
+      updateStep(
+        step,
+        toolResult.ok ? 'done' : 'error',
+        toolResult.ok ? `${toolResult.resultCount} referensi ditemukan` : toolResult.error
+      )
+    } else if (toolName === 'read_workspace_files') {
+      toolResult = await executeReadWorkspaceFiles(workspacePath, args?.relative_path)
+      updateStep(step, toolResult.ok ? 'done' : 'error')
+    } else if (toolName === 'propose_topic_plan') {
+      const plan = normalizeProposedPlan(args)
+      thread.proposedPlan = plan
+      if (!thread.topicName && plan.fieldName) {
+        thread.title = plan.fieldName
+      }
+      turnState.turnSyllabus = plan
+      toolResult = {
+        ok: true,
+        status: 'plan_displayed',
+        field_name: plan.fieldName,
+        module_count: plan.modules.length,
+        message:
+          'Rancangan topik berhasil ditampilkan kepada pelajar. Sampaikan ringkasan singkat dan tanyakan apakah pelajar ingin merevisi atau mengonfirmasi pembuatan bidang.'
+      }
+      updateStep(step, 'done', `${plan.modules.length} node catatan dirancang`)
+    } else if (toolName === 'create_topic_field') {
+      const fieldName = String(args?.field_name || thread.proposedPlan?.fieldName || '').trim()
+      const notes = Array.isArray(args?.notes) ? args.notes : []
+      const createdRes = await workspaceCallbacks.createFieldWithNotes({
+        workspacePath,
+        fieldName,
+        model: thread.model,
+        thinkingLevel: thread.thinkingLevel,
+        notes
+      })
+      turnState.createdTopicName = createdRes.createdField
+      thread.topicName = createdRes.createdField
+      thread.title = createdRes.createdField
+      thread.mode = 'topic-linked'
+      turnState.workspaceUpdated = true
+      turnState.latestWorkspaceData = createdRes
+      toolResult = {
+        ok: true,
+        created: true,
+        field_name: createdRes.createdField,
+        note_count: createdRes.createdNotesCount
+      }
+      updateStep(step, 'done', `Bidang "${createdRes.createdField}" dibuat`)
+    } else if (toolName === 'write_topic_note') {
+      const fieldName = String(args?.field_name || thread.topicName || '').trim()
+      const title = String(args?.title || '').trim()
+      const noteRes = await workspaceCallbacks.createNote({
+        workspacePath,
+        field: fieldName || null,
+        title,
+        mastery: args?.mastery || 'PEMULA',
+        summary: args?.summary || '',
+        links: Array.isArray(args?.links) ? args.links : []
+      })
+      turnState.workspaceUpdated = true
+      turnState.latestWorkspaceData = noteRes
+      toolResult = {
+        ok: true,
+        saved: true,
+        field_name: fieldName,
+        title
+      }
+      updateStep(step, 'done', `Catatan "${title}" tersimpan`)
+    } else {
+      toolResult = { ok: false, error: `Fungsi "${toolName}" tidak dikenali.` }
+      updateStep(step, 'error')
+    }
+  } catch (toolErr) {
+    toolResult = { ok: false, error: toolErr?.message || 'Gagal mengeksekusi alat.' }
+    updateStep(step, 'error', toolErr?.message || '')
+  }
+
+  return toolResult
+}
+
 async function runAgentLoop({
   workspacePath,
   thread,
@@ -1558,15 +1713,23 @@ async function runAgentLoop({
   workspaceCallbacks,
   onProgress = () => {}
 }) {
-  thread.model = model || thread.model || 'Gemini 3.8 Flash'
+  if (model && !String(model).toLowerCase().startsWith('acp:')) {
+    thread.model = model
+  }
+  thread.model = thread.model || 'Gemini 3.8 Flash'
   thread.thinkingLevel = thinkingLevel || thread.thinkingLevel || 'Medium'
 
   const systemPrompt = await buildSystemPrompt(workspacePath, thread)
   const turnSteps = []
-  let workspaceUpdated = false
-  let latestWorkspaceData = null
-  let createdTopicName = null
-  let turnSyllabus = null
+  const turnState = {
+    workspaceUpdated: false,
+    latestWorkspaceData: null,
+    createdTopicName: null,
+    turnSyllabus: null,
+    pendingQuestion: null,
+    questionStepId: null,
+    askCount: 0
+  }
   let finalAssistantText = ''
 
   const pushStep = (label, status = 'loading', detail = '') => {
@@ -1577,6 +1740,7 @@ async function runAgentLoop({
   }
 
   const updateStep = (step, status, detail = '') => {
+    if (!step) return
     step.status = status
     if (detail) step.detail = detail
     onProgress({ threadId: thread.id, steps: [...turnSteps] })
@@ -1605,99 +1769,27 @@ async function runAgentLoop({
         : response.content
     }
 
-    // Jika tidak ada function call, giliran selesai
     if (!response.toolCalls || response.toolCalls.length === 0) {
       break
     }
 
-    // Pisahkan ask_user_question (harus pause menunggu input user) dari tool non-blocking lainnya
     const askCalls = response.toolCalls.filter((tc) => tc.name === 'ask_user_question')
     const askCall = askCalls[0] || null
     const extraAskCalls = askCalls.slice(1)
     const immediateCalls = response.toolCalls.filter((tc) => tc.name !== 'ask_user_question')
 
     for (const tc of immediateCalls) {
-      const step = pushStep(getFriendlyStepLabel(tc.name, tc.args), 'loading')
-      let toolResult = {}
-
-      try {
-        if (tc.name === 'web_search') {
-          toolResult = await executeWebSearch(tc.args?.query, tc.args?.max_results)
-          updateStep(
-            step,
-            toolResult.ok ? 'done' : 'error',
-            toolResult.ok ? `${toolResult.resultCount} referensi ditemukan` : toolResult.error
-          )
-        } else if (tc.name === 'read_workspace_files') {
-          toolResult = await executeReadWorkspaceFiles(workspacePath, tc.args?.relative_path)
-          updateStep(step, toolResult.ok ? 'done' : 'error')
-        } else if (tc.name === 'propose_topic_plan') {
-          const plan = normalizeProposedPlan(tc.args)
-          thread.proposedPlan = plan
-          if (!thread.topicName && plan.fieldName) {
-            thread.title = plan.fieldName
-          }
-          turnSyllabus = plan
-          toolResult = {
-            ok: true,
-            status: 'plan_displayed',
-            field_name: plan.fieldName,
-            module_count: plan.modules.length,
-            message:
-              'Rancangan topik berhasil ditampilkan kepada pelajar. Sampaikan ringkasan singkat dan tanyakan apakah pelajar ingin merevisi atau mengonfirmasi pembuatan bidang.'
-          }
-          updateStep(step, 'done', `${plan.modules.length} node catatan dirancang`)
-        } else if (tc.name === 'create_topic_field') {
-          const fieldName = String(tc.args?.field_name || thread.proposedPlan?.fieldName || '').trim()
-          const notes = Array.isArray(tc.args?.notes) ? tc.args.notes : []
-          const createdRes = await workspaceCallbacks.createFieldWithNotes({
-            workspacePath,
-            fieldName,
-            model: thread.model,
-            thinkingLevel: thread.thinkingLevel,
-            notes
-          })
-          createdTopicName = createdRes.createdField
-          thread.topicName = createdRes.createdField
-          thread.title = createdRes.createdField
-          thread.mode = 'topic-linked'
-          workspaceUpdated = true
-          latestWorkspaceData = createdRes
-          toolResult = {
-            ok: true,
-            created: true,
-            field_name: createdRes.createdField,
-            note_count: createdRes.createdNotesCount
-          }
-          updateStep(step, 'done', `Bidang "${createdRes.createdField}" dibuat`)
-        } else if (tc.name === 'write_topic_note') {
-          const fieldName = String(tc.args?.field_name || thread.topicName || '').trim()
-          const title = String(tc.args?.title || '').trim()
-          const noteRes = await workspaceCallbacks.createNote({
-            workspacePath,
-            field: fieldName || null,
-            title,
-            mastery: tc.args?.mastery || 'PEMULA',
-            summary: tc.args?.summary || '',
-            links: Array.isArray(tc.args?.links) ? tc.args.links : []
-          })
-          workspaceUpdated = true
-          latestWorkspaceData = noteRes
-          toolResult = {
-            ok: true,
-            saved: true,
-            field_name: fieldName,
-            title
-          }
-          updateStep(step, 'done', `Catatan "${title}" tersimpan`)
-        } else {
-          toolResult = { ok: false, error: `Fungsi "${tc.name}" tidak dikenali.` }
-          updateStep(step, 'error')
-        }
-      } catch (toolErr) {
-        toolResult = { ok: false, error: toolErr?.message || 'Gagal mengeksekusi alat.' }
-        updateStep(step, 'error', toolErr?.message || '')
-      }
+      const toolResult = await executeInteractiveToolCall({
+        toolName: tc.name,
+        toolCallId: tc.id,
+        args: tc.args || {},
+        workspacePath,
+        thread,
+        workspaceCallbacks,
+        turnState,
+        pushStep,
+        updateStep
+      })
 
       thread.llmHistory.push({
         role: 'tool',
@@ -1716,20 +1808,27 @@ async function runAgentLoop({
       })
     }
 
-    // Jika model memanggil ask_user_question, simpan pendingQuestion dan berhenti menunggu jawaban user
     if (askCall) {
-      const qStep = pushStep(getFriendlyStepLabel('ask_user_question', askCall.args), 'done')
-      const pendingQ = normalizeQuestionPayload(askCall.id, askCall.args)
-      thread.pendingQuestion = pendingQ
+      await executeInteractiveToolCall({
+        toolName: 'ask_user_question',
+        toolCallId: askCall.id,
+        args: askCall.args || {},
+        workspacePath,
+        thread,
+        workspaceCallbacks,
+        turnState,
+        pushStep,
+        updateStep
+      })
 
-      if (finalAssistantText || turnSteps.length > 0 || turnSyllabus) {
+      if (finalAssistantText || turnSteps.length > 0 || turnState.turnSyllabus) {
         thread.uiMessages.push({
           id: generateId('msg'),
           role: 'assistant',
-          steps: turnSteps.filter((s) => s.id !== qStep.id || turnSteps.length === 1),
+          steps: turnSteps.filter((s) => s.id !== turnState.questionStepId || turnSteps.length === 1),
           text: finalAssistantText || '',
-          ...(turnSyllabus ? { syllabus: turnSyllabus } : {}),
-          ...(createdTopicName ? { createdTopicName } : {})
+          ...(turnState.turnSyllabus ? { syllabus: turnState.turnSyllabus } : {}),
+          ...(turnState.createdTopicName ? { createdTopicName: turnState.createdTopicName } : {})
         })
       }
 
@@ -1737,22 +1836,23 @@ async function runAgentLoop({
       return {
         ok: true,
         thread,
-        workspaceUpdated,
-        workspaceData: latestWorkspaceData,
-        linkedTopic: createdTopicName || thread.topicName || null
+        workspaceUpdated: turnState.workspaceUpdated,
+        workspaceData: turnState.latestWorkspaceData,
+        linkedTopic: turnState.createdTopicName || thread.topicName || null
       }
     }
   }
 
-  // Simpan pesan asisten akhir ke uiMessages
-  if (finalAssistantText || turnSteps.length > 0 || turnSyllabus) {
+  if (finalAssistantText || turnSteps.length > 0 || turnState.turnSyllabus) {
     thread.uiMessages.push({
       id: generateId('msg'),
       role: 'assistant',
       steps: turnSteps,
-      text: finalAssistantText || (turnSyllabus ? 'Berikut rancangan rencana pembelajaran yang telah disusun:' : ''),
-      ...(turnSyllabus ? { syllabus: turnSyllabus } : {}),
-      ...(createdTopicName ? { createdTopicName } : {})
+      text:
+        finalAssistantText ||
+        (turnState.turnSyllabus ? 'Berikut rancangan rencana pembelajaran yang telah disusun:' : ''),
+      ...(turnState.turnSyllabus ? { syllabus: turnState.turnSyllabus } : {}),
+      ...(turnState.createdTopicName ? { createdTopicName: turnState.createdTopicName } : {})
     })
   }
 
@@ -1760,15 +1860,189 @@ async function runAgentLoop({
   return {
     ok: true,
     thread,
-    workspaceUpdated,
-    workspaceData: latestWorkspaceData,
-    linkedTopic: createdTopicName || thread.topicName || null
+    workspaceUpdated: turnState.workspaceUpdated,
+    workspaceData: turnState.latestWorkspaceData,
+    linkedTopic: turnState.createdTopicName || thread.topicName || null
   }
 }
 
 // =============================================================================
 // 6. PUBLIC API UNTUK IPC HANDLERS
 // =============================================================================
+
+async function buildAcpSystemPrompt(workspacePath, thread) {
+  const basePrompt = await buildSystemPrompt(workspacePath, thread)
+  return `${basePrompt}
+
+INSTRUKSI KHUSUS LINGKUNGAN APLIKASI (WAJIB DIPATUHI):
+- Kamu sedang berjalan di dalam aplikasi pembelajaran Software Engineering melalui server MCP \`notebook_app\`.
+- JANGAN menjalankan perintah shell/terminal (\`dir\`, \`ls\`, \`pwd\`, \`find\`, dll.) atau membuat file secara manual untuk mengelola topik atau catatan. Gunakan HANYA alat MCP dari \`notebook_app\`: \`read_workspace_files\`, \`web_search\`, \`ask_user_question\`, \`propose_topic_plan\`, \`create_topic_field\`, dan \`write_topic_note\`.
+- Ketika pelajar menyebutkan bidang atau topik baru yang ingin dipelajari (misalnya "Python", "Sistem Operasi", "Kalkulus", dll.):
+  1) Jangan langsung menulis penjelasan materi panjang atau tutorial!
+  2) Kamu boleh menelusuri referensi singkat dengan \`web_search\` atau mengecek topik yang sudah ada dengan \`read_workspace_files\`.
+  3) Panggil \`ask_user_question\` (SATU pertanyaan per giliran, \`kind: "preference"\`, \`allow_custom: true\`) untuk mengklarifikasi preferensi belajar pelajar terlebih dahulu, lalu lanjutkan 3-5 soal probing (\`kind: "probing"\`, \`show_idontknow: true\`) satu per giliran sebelum memanggil \`propose_topic_plan\`.
+- Setelah memanggil \`ask_user_question\`, tulis maksimal satu kalimat pengantar singkat (jangan ulangi daftar opsi A/B/C/D di teks) lalu akhiri giliranmu agar kartu interaktif di UI tampil dan pelajar dapat menjawab.`
+}
+
+async function resolveActiveAcpAgent({ externalAgentId, model, thread } = {}) {
+  if (externalAgentId !== undefined) {
+    if (!externalAgentId) return null
+    const byId = await getInstalledAcpAgentById(externalAgentId)
+    return byId && byId.enabled !== false ? byId : null
+  }
+  if (typeof model === 'string' && model.toLowerCase().startsWith('acp:')) {
+    const bySel = await getInstalledAcpAgentBySelection(model)
+    return bySel && bySel.enabled !== false ? bySel : null
+  }
+  if (thread?.acpAgentId) {
+    const byThread = await getInstalledAcpAgentById(thread.acpAgentId)
+    return byThread && byThread.enabled !== false ? byThread : null
+  }
+  const appSettings = await readAppSettings()
+  const settingAgentId = appSettings?.ai?.acp?.activeAgentId
+  if (settingAgentId) {
+    const bySetting = await getInstalledAcpAgentById(settingAgentId)
+    return bySetting && bySetting.enabled !== false ? bySetting : null
+  }
+  return null
+}
+
+async function executeExternalAcpTurn({
+  acpAgent,
+  workspacePath,
+  thread,
+  promptText,
+  model,
+  thinkingLevel,
+  workspaceCallbacks,
+  onProgress = () => {},
+  onPermissionRequest = () => {},
+  onAuthProgress = () => {}
+}) {
+  if (model && !String(model).toLowerCase().startsWith('acp:')) {
+    thread.model = model
+  }
+  thread.model = thread.model || 'Gemini 3.8 Flash'
+  thread.thinkingLevel = thinkingLevel || thread.thinkingLevel || 'Medium'
+
+  const beforeSnapshot = workspaceCallbacks?.reloadWorkspaceData
+    ? await workspaceCallbacks.reloadWorkspaceData(workspacePath)
+    : null
+  const beforeFieldNames = new Set((beforeSnapshot?.fields || []).map((f) => f.name))
+
+  const acpSystemPrompt = await buildAcpSystemPrompt(workspacePath, thread)
+  const effectivePrompt = thread.pendingAcpPlanConfirmed
+    ? `[Catatan Sistem: Pelajar telah mengonfirmasi dan membuat bidang "${thread.pendingAcpPlanConfirmed}" di workspace. Thread ini kini terhubung langsung dengan halaman topik tersebut.]\n\n${promptText}`
+    : promptText
+
+  const turnState = {
+    workspaceUpdated: false,
+    latestWorkspaceData: null,
+    createdTopicName: null,
+    turnSyllabus: null,
+    pendingQuestion: null,
+    questionStepId: null,
+    askCount: 0
+  }
+
+  const acpRes = await runAcpPromptTurn({
+    agentEntry: acpAgent,
+    workspacePath,
+    threadId: thread.id,
+    existingSessionId: thread.acpAgentId === acpAgent.id ? thread.acpSessionId || null : null,
+    promptText: effectivePrompt,
+    systemPreamble: acpSystemPrompt,
+    model: thread.model,
+    thinkingLevel: thread.thinkingLevel,
+    mcpTools: AI_TOOLS,
+    onMcpToolCall: async (toolName, toolArgs, { pushStep, updateStep }) => {
+      return await executeInteractiveToolCall({
+        toolName,
+        toolCallId: generateId('call'),
+        args: toolArgs || {},
+        workspacePath,
+        thread,
+        workspaceCallbacks,
+        turnState,
+        pushStep,
+        updateStep
+      })
+    },
+    onProgress,
+    onPermissionRequest,
+    onAuthProgress
+  })
+
+  thread.acpAgentId = acpAgent.id
+  thread.acpSessionId = acpRes.sessionId
+  thread.pendingAcpPlanConfirmed = null
+
+  if (acpRes.workspaceModified && workspaceCallbacks?.reloadWorkspaceData) {
+    const afterSnapshot = await workspaceCallbacks.reloadWorkspaceData(workspacePath)
+    const afterFieldNames = (afterSnapshot?.fields || []).map((f) => f.name)
+    const addedFields = afterFieldNames.filter((name) => !beforeFieldNames.has(name))
+    const nodeCountChanged =
+      (afterSnapshot?.nodes?.length || 0) !== (beforeSnapshot?.nodes?.length || 0)
+
+    if (addedFields.length > 0 || nodeCountChanged || !turnState.latestWorkspaceData) {
+      turnState.workspaceUpdated = true
+      turnState.latestWorkspaceData = afterSnapshot
+    }
+    if (!thread.topicName && addedFields.length > 0) {
+      turnState.createdTopicName = addedFields[0]
+      thread.topicName = addedFields[0]
+      thread.title = addedFields[0]
+      thread.mode = 'topic-linked'
+    }
+  }
+
+  const assistantText =
+    acpRes.text ||
+    (turnState.turnSyllabus
+      ? 'Berikut rancangan rencana pembelajaran yang telah disusun:'
+      : turnState.pendingQuestion
+        ? ''
+        : acpRes.stopReason
+          ? `Sesi selesai (${acpRes.stopReason}).`
+          : '')
+
+  const uiSteps = (acpRes.steps || []).filter(
+    (s) =>
+      !turnState.pendingQuestion ||
+      s.id !== turnState.questionStepId ||
+      (acpRes.steps || []).length === 1
+  )
+
+  if (
+    assistantText ||
+    uiSteps.length > 0 ||
+    turnState.turnSyllabus ||
+    turnState.createdTopicName
+  ) {
+    thread.llmHistory.push({
+      role: 'assistant',
+      content: assistantText
+    })
+    thread.uiMessages.push({
+      id: generateId('msg'),
+      role: 'assistant',
+      agentName: acpAgent.name,
+      steps: uiSteps,
+      text: assistantText,
+      ...(turnState.turnSyllabus ? { syllabus: turnState.turnSyllabus } : {}),
+      ...(turnState.createdTopicName ? { createdTopicName: turnState.createdTopicName } : {})
+    })
+  }
+
+  await writeThread(workspacePath, thread)
+  return {
+    ok: true,
+    thread,
+    workspaceUpdated: turnState.workspaceUpdated,
+    workspaceData: turnState.latestWorkspaceData,
+    linkedTopic: turnState.createdTopicName || thread.topicName || null
+  }
+}
 
 export async function sendChatMessage({
   workspacePath,
@@ -1777,8 +2051,11 @@ export async function sendChatMessage({
   messageText,
   model,
   thinkingLevel,
+  externalAgentId,
   workspaceCallbacks,
-  onProgress
+  onProgress,
+  onPermissionRequest,
+  onAuthProgress
 }) {
   const cleanText = String(messageText || '').trim()
   if (!workspacePath || !cleanText) {
@@ -1788,18 +2065,22 @@ export async function sendChatMessage({
   let thread = threadId ? await readThread(workspacePath, threadId) : null
   if (!thread) {
     if (topicName) {
-      const loaded = await getOrCreateTopicThread(workspacePath, topicName, { model, thinkingLevel })
+      const loaded = await getOrCreateTopicThread(workspacePath, topicName, {
+        model,
+        thinkingLevel,
+        externalAgentId: externalAgentId || null
+      })
       thread = loaded.thread
     } else {
       thread = await createTopicCreationThread(workspacePath, {
         model,
         thinkingLevel,
-        initialTitle: cleanText.slice(0, 64)
+        initialTitle: cleanText.slice(0, 64),
+        externalAgentId: externalAgentId || null
       })
     }
   }
 
-  // Jika sedang ada pendingQuestion dan user mengirim teks bebas, jadikan jawaban atas tool call tersebut
   if (thread.pendingQuestion) {
     return await answerPendingQuestion({
       workspacePath,
@@ -1809,12 +2090,14 @@ export async function sendChatMessage({
       answerKey: 'custom',
       model,
       thinkingLevel,
+      externalAgentId,
       workspaceCallbacks,
-      onProgress
+      onProgress,
+      onPermissionRequest,
+      onAuthProgress
     })
   }
 
-  // Snapshot history sebelum panggilan agar bila error jaringan/API key, thread tetap bersih untuk retry
   const prevUiLen = thread.uiMessages.length
   const prevLlmLen = thread.llmHistory.length
 
@@ -1839,6 +2122,51 @@ export async function sendChatMessage({
   })
   await writeThread(workspacePath, thread)
 
+  const acpAgent = await resolveActiveAcpAgent({ externalAgentId, model, thread })
+  if (acpAgent) {
+    try {
+      return await executeExternalAcpTurn({
+        acpAgent,
+        workspacePath,
+        thread,
+        promptText: cleanText,
+        model,
+        thinkingLevel,
+        workspaceCallbacks,
+        onProgress,
+        onPermissionRequest,
+        onAuthProgress
+      })
+    } catch (err) {
+      const isAcpErr = err instanceof AcpError
+      thread.llmHistory = thread.llmHistory.slice(0, prevLlmLen)
+      const targetUiLen = isRetrySameUserMsg ? prevUiLen : prevUiLen + 1
+      if (thread.uiMessages.length > targetUiLen) {
+        thread.uiMessages = thread.uiMessages.slice(0, targetUiLen)
+      }
+      await writeThread(workspacePath, thread)
+
+      return {
+        ok: false,
+        thread,
+        error: {
+          code: isAcpErr ? err.code : 'ACP_ERROR',
+          agentId: isAcpErr ? err.agentId || acpAgent.id : acpAgent.id,
+          provider: isAcpErr ? err.agentName || acpAgent.name : acpAgent.name,
+          authMethods: isAcpErr && Array.isArray(err.authMethods) ? err.authMethods : [],
+          message: err?.message || `Gagal menjalankan agen eksternal ${acpAgent.name}.`,
+          isRateLimit: false,
+          needsSettings: isAcpErr ? err.needsSettings : true,
+          retryPayload: { type: 'message', text: cleanText }
+        }
+      }
+    }
+  }
+
+  if (externalAgentId === null || externalAgentId === '') {
+    thread.acpAgentId = null
+  }
+
   try {
     return await runAgentLoop({
       workspacePath,
@@ -1854,9 +2182,7 @@ export async function sendChatMessage({
         ? err
         : new AiServiceError(err?.message || 'Terjadi kesalahan saat memproses permintaan AI.')
 
-    // Pertahankan pesan user di UI agar user tahu apa yang dikirim, rollback llmHistory tambahan dari iterasi gagal saja
     thread.llmHistory = thread.llmHistory.slice(0, prevLlmLen)
-    // Pertahankan pesan user di UI (tanpa menduplikasi saat retry), hapus pesan asisten parsial jika ada
     const targetUiLen = isRetrySameUserMsg ? prevUiLen : prevUiLen + 1
     if (thread.uiMessages.length > targetUiLen) {
       thread.uiMessages = thread.uiMessages.slice(0, targetUiLen)
@@ -1886,8 +2212,11 @@ export async function answerPendingQuestion({
   answerKey = 'custom',
   model,
   thinkingLevel,
+  externalAgentId,
   workspaceCallbacks,
-  onProgress
+  onProgress,
+  onPermissionRequest,
+  onAuthProgress
 }) {
   const cleanAnswer = String(answerText || '').trim()
   if (!workspacePath || !threadId || !cleanAnswer) {
@@ -1933,6 +2262,60 @@ export async function answerPendingQuestion({
   thread.pendingQuestion = null
   await writeThread(workspacePath, thread)
 
+  const acpAgent = await resolveActiveAcpAgent({ externalAgentId, model, thread })
+  if (acpAgent) {
+    const acpAnswerPrompt = pendingQ?.prompt
+      ? `Jawaban pelajar atas pertanyaan "${pendingQ.prompt}":\n${cleanAnswer}${
+          answerKey === 'idontknow' ? ' (Pelajar memilih "Saya belum tahu bagian ini")' : ''
+        }`
+      : `Jawaban pelajar: ${cleanAnswer}`
+
+    try {
+      return await executeExternalAcpTurn({
+        acpAgent,
+        workspacePath,
+        thread,
+        promptText: acpAnswerPrompt,
+        model,
+        thinkingLevel,
+        workspaceCallbacks,
+        onProgress,
+        onPermissionRequest,
+        onAuthProgress
+      })
+    } catch (err) {
+      const isAcpErr = err instanceof AcpError
+      thread.pendingQuestion = pendingQ || null
+      thread.llmHistory = thread.llmHistory.slice(0, prevLlmLen)
+      thread.uiMessages = thread.uiMessages.slice(0, prevUiLen)
+      await writeThread(workspacePath, thread)
+
+      return {
+        ok: false,
+        thread,
+        error: {
+          code: isAcpErr ? err.code : 'ACP_ERROR',
+          agentId: isAcpErr ? err.agentId || acpAgent.id : acpAgent.id,
+          provider: isAcpErr ? err.agentName || acpAgent.name : acpAgent.name,
+          authMethods: isAcpErr && Array.isArray(err.authMethods) ? err.authMethods : [],
+          message: err?.message || `Gagal memproses jawaban melalui ${acpAgent.name}.`,
+          isRateLimit: false,
+          needsSettings: isAcpErr ? err.needsSettings : true,
+          retryPayload: {
+            type: 'answer',
+            toolCallId: resolvedToolCallId,
+            answerText: cleanAnswer,
+            answerKey
+          }
+        }
+      }
+    }
+  }
+
+  if (externalAgentId === null || externalAgentId === '') {
+    thread.acpAgentId = null
+  }
+
   try {
     return await runAgentLoop({
       workspacePath,
@@ -1948,7 +2331,6 @@ export async function answerPendingQuestion({
         ? err
         : new AiServiceError(err?.message || 'Terjadi kesalahan saat memproses jawaban.')
 
-    // Pulihkan pendingQuestion agar user dapat mencoba lagi tanpa kehilangan jawaban/state
     thread.pendingQuestion = pendingQ || null
     thread.llmHistory = thread.llmHistory.slice(0, prevLlmLen)
     thread.uiMessages = thread.uiMessages.slice(0, prevUiLen)
@@ -2009,7 +2391,10 @@ export async function confirmAndLinkTopicFromThread({
   const createdRes = await workspaceCallbacks.createFieldWithNotes({
     workspacePath,
     fieldName: targetName,
-    model: model || thread.model || 'Gemini 3.8 Flash',
+    model:
+      (typeof model === 'string' && !model.toLowerCase().startsWith('acp:') && model) ||
+      thread.model ||
+      'Gemini 3.8 Flash',
     thinkingLevel: thinkingLevel || thread.thinkingLevel || 'Medium',
     notes
   })
@@ -2018,13 +2403,18 @@ export async function confirmAndLinkTopicFromThread({
   thread.title = createdRes.createdField
   thread.mode = 'topic-linked'
   thread.pendingQuestion = null
+  if (thread.acpAgentId) {
+    thread.pendingAcpPlanConfirmed = createdRes.createdField
+  }
 
-  // Catat ke riwayat agar saat thread dibuka kembali dari halaman Topik, AI tahu topik sudah dibuat
   thread.uiMessages.push({
     id: generateId('msg'),
     role: 'assistant',
     steps: [
-      { label: `Bidang "${createdRes.createdField}" dibuat dengan ${createdRes.createdNotesCount} node catatan`, status: 'done' }
+      {
+        label: `Bidang "${createdRes.createdField}" dibuat dengan ${createdRes.createdNotesCount} node catatan`,
+        status: 'done'
+      }
     ],
     text: `Bidang **${createdRes.createdField}** telah ditambahkan ke Graph View dan ditautkan dengan thread percakapan ini. Kamu dapat melanjutkan diskusi kapan saja melalui tombol **Buka Chat AI** di halaman topik.`,
     createdTopicName: createdRes.createdField

@@ -1,0 +1,2104 @@
+import { app, net } from 'electron'
+import { join, resolve, relative, basename, extname, sep } from 'path'
+import fs from 'fs/promises'
+import { existsSync, createWriteStream } from 'fs'
+import { spawn, execFile } from 'child_process'
+import { promisify } from 'util'
+import crypto from 'crypto'
+import { readAppSettings } from './settingsService.js'
+import {
+  ensureAcpMcpServer,
+  registerMcpTurnHandler,
+  unregisterMcpTurnHandler,
+  disposeAcpMcpServer
+} from './acpMcpBridge.js'
+
+const execFileAsync = promisify(execFile)
+
+export const DEFAULT_ACP_REGISTRY_URL =
+  'https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json'
+
+const ACTIVE_CLIENTS = new Map() // key: `${agentId}::${workspacePath}` -> AcpClientProcess
+const PENDING_PERMISSIONS = new Map() // key: permissionRequestId -> { resolve, reject, sessionId, threadId }
+const ACTIVE_AUTH_SESSIONS = new Map() // key: agentId -> { cancel: () => void, methodId: string }
+const ACTIVE_INSTALL_ABORT = new Map() // key: agentId -> AbortController
+
+function getHttpFetch() {
+  if (app?.isReady?.() && typeof net?.fetch === 'function') {
+    return net.fetch.bind(net)
+  }
+  return fetch
+}
+
+export class AcpError extends Error {
+  constructor(
+    message,
+    { code = 'ACP_ERROR', agentId = '', agentName = '', needsSettings = false, authMethods = [] } = {}
+  ) {
+    super(message)
+    this.name = 'AcpError'
+    this.code = code
+    this.agentId = agentId
+    this.agentName = agentName
+    this.needsSettings = needsSettings
+    this.authMethods = authMethods
+  }
+}
+
+function generateId(prefix = 'acp') {
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+}
+
+function getAcpRootDir() {
+  return join(app.getPath('userData'), 'acp')
+}
+
+function getInstalledIndexPath() {
+  return join(getAcpRootDir(), 'installed.json')
+}
+
+function getRegistryCachePath() {
+  return join(getAcpRootDir(), 'registry-cache.json')
+}
+
+function getAgentInstallDir(agentId, version = 'latest') {
+  const safeId = String(agentId || '').replace(/[^a-zA-Z0-9_-]/g, '')
+  const safeVer = String(version || 'latest').replace(/[^a-zA-Z0-9._-]/g, '')
+  return join(getAcpRootDir(), 'agents', safeId, safeVer)
+}
+
+export function getCurrentPlatformTargets() {
+  const p = process.platform
+  const a = process.arch
+  if (p === 'win32') {
+    return a === 'arm64' ? ['windows-aarch64', 'windows-x86_64'] : ['windows-x86_64']
+  }
+  if (p === 'darwin') {
+    return a === 'arm64' ? ['darwin-aarch64', 'darwin-x86_64'] : ['darwin-x86_64']
+  }
+  if (p === 'linux') {
+    return a === 'arm64'
+      ? ['linux-aarch64', 'linux-aarch64-musl']
+      : ['linux-x86_64', 'linux-x86_64-musl']
+  }
+  return []
+}
+
+function pickPreferredDistribution(agent) {
+  const dist = agent?.distribution || {}
+  const targets = getCurrentPlatformTargets()
+
+  if (dist.binary && typeof dist.binary === 'object') {
+    for (const target of targets) {
+      if (dist.binary[target]?.archive && dist.binary[target]?.cmd) {
+        return {
+          type: 'binary',
+          target,
+          spec: dist.binary[target]
+        }
+      }
+    }
+  }
+
+  if (dist.npx?.package) {
+    return {
+      type: 'npx',
+      target: 'node',
+      spec: dist.npx
+    }
+  }
+
+  if (dist.uvx?.package) {
+    return {
+      type: 'uvx',
+      target: 'python-uv',
+      spec: dist.uvx
+    }
+  }
+
+  return null
+}
+
+async function readInstalledStore() {
+  const filePath = getInstalledIndexPath()
+  if (!existsSync(filePath)) return {}
+  try {
+    const parsed = JSON.parse(await fs.readFile(filePath, 'utf-8'))
+    return parsed && typeof parsed === 'object' ? parsed : {}
+  } catch {
+    return {}
+  }
+}
+
+async function writeInstalledStore(store) {
+  await fs.mkdir(getAcpRootDir(), { recursive: true })
+  await fs.writeFile(getInstalledIndexPath(), JSON.stringify(store, null, 2), 'utf-8')
+  return store
+}
+
+async function readRegistryCache() {
+  const filePath = getRegistryCachePath()
+  if (!existsSync(filePath)) return null
+  try {
+    return JSON.parse(await fs.readFile(filePath, 'utf-8'))
+  } catch {
+    return null
+  }
+}
+
+async function writeRegistryCache(data) {
+  await fs.mkdir(getAcpRootDir(), { recursive: true })
+  await fs.writeFile(
+    getRegistryCachePath(),
+    JSON.stringify({ fetchedAt: new Date().toISOString(), ...data }, null, 2),
+    'utf-8'
+  )
+}
+
+export async function listInstalledAcpAgents() {
+  const store = await readInstalledStore()
+  return Object.values(store).sort((a, b) => (a.name || a.id).localeCompare(b.name || b.id, 'id'))
+}
+
+export async function listEnabledAcpAgents() {
+  const all = await listInstalledAcpAgents()
+  return all.filter((a) => a.enabled !== false)
+}
+
+export async function getInstalledAcpAgentById(agentId) {
+  if (!agentId) return null
+  const cleanId = String(agentId).trim().toLowerCase()
+  const all = await listInstalledAcpAgents()
+  return all.find((a) => String(a.id || '').toLowerCase() === cleanId) || null
+}
+
+export async function getInstalledAcpAgentBySelection(selectionName) {
+  if (!selectionName) return null
+  const clean = String(selectionName).trim()
+  const lower = clean.toLowerCase()
+  const all = await listInstalledAcpAgents()
+
+  // Cocokkan baik melalui format "acp:<id>", nama persis, atau "<Name> (ACP)"
+  for (const agent of all) {
+    const idLower = String(agent.id || '').toLowerCase()
+    const nameLower = String(agent.name || '').toLowerCase()
+    if (
+      lower === `acp:${idLower}` ||
+      lower === nameLower ||
+      lower === `${nameLower} (acp)` ||
+      lower === idLower
+    ) {
+      return agent
+    }
+  }
+  return null
+}
+
+/**
+ * Mengambil katalog agen eksternal langsung dari ACP Registry resmi (atau URL kustom di Setelan)
+ */
+export async function fetchAcpRegistry({ registryUrlOverride = '', forceRefresh = false } = {}) {
+  const appSettings = await readAppSettings()
+  const registryUrl = String(
+    registryUrlOverride || appSettings?.ai?.acp?.registryUrl || DEFAULT_ACP_REGISTRY_URL
+  ).trim()
+
+  if (!registryUrl.startsWith('http://') && !registryUrl.startsWith('https://')) {
+    throw new AcpError('URL ACP Registry harus diawali http:// atau https://', {
+      code: 'INVALID_REGISTRY_URL',
+      needsSettings: true
+    })
+  }
+
+  let registryData = null
+  let fromCache = false
+  let fetchError = null
+
+  if (!forceRefresh) {
+    const cached = await readRegistryCache()
+    if (cached && cached.registryUrl === registryUrl && Array.isArray(cached.agents)) {
+      const ageMs = Date.now() - new Date(cached.fetchedAt || 0).getTime()
+      if (ageMs < 10 * 60 * 1000) {
+        registryData = cached
+        fromCache = true
+      }
+    }
+  }
+
+  if (!registryData) {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 20000)
+    try {
+      const httpFetch = getHttpFetch()
+      const res = await httpFetch(registryUrl, {
+        signal: controller.signal,
+        headers: {
+          Accept: 'application/json',
+          'User-Agent': 'NotebookSELearningApp/0.1.0'
+        }
+      })
+      if (!res.ok) {
+        throw new Error(`Registry mengembalikan status HTTP ${res.status}.`)
+      }
+      const parsed = await res.json()
+      if (!Array.isArray(parsed?.agents)) {
+        throw new Error('Format JSON ACP Registry tidak valid (kolom agents tidak ditemukan).')
+      }
+      registryData = {
+        registryUrl,
+        version: parsed.version || '1.0.0',
+        agents: parsed.agents,
+        fetchedAt: new Date().toISOString()
+      }
+      await writeRegistryCache(registryData)
+    } catch (err) {
+      fetchError =
+        err?.name === 'AbortError'
+          ? 'Permintaan ke ACP Registry habis waktu (timeout). Periksa koneksi internet Anda.'
+          : err?.message || 'Tidak dapat menjangkau ACP Registry.'
+      // Zero-fallback: jangan menyembunyikan galat, namun tetap kembalikan daftar terpasang lokal agar bisa dikelola
+      const installed = await listInstalledAcpAgents()
+      return {
+        ok: false,
+        error: fetchError,
+        registryUrl,
+        version: null,
+        fromCache: false,
+        agents: [],
+        installed
+      }
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  const installedStore = await readInstalledStore()
+  const enrichedAgents = registryData.agents.map((agent) => {
+    const preferred = pickPreferredDistribution(agent)
+    const installedEntry = installedStore[agent.id] || null
+    const distTypes = Object.keys(agent.distribution || {})
+
+    return {
+      id: agent.id,
+      name: agent.name || agent.id,
+      version: agent.version || '0.0.0',
+      description: agent.description || '',
+      authors: Array.isArray(agent.authors) ? agent.authors : [],
+      license: agent.license || '',
+      licenseUrl: agent.license_url || '',
+      website: agent.website || '',
+      repository: agent.repository || '',
+      icon: agent.icon || '',
+      distribution: agent.distribution || {},
+      availableDistributions: distTypes,
+      supported: Boolean(preferred),
+      preferredDistribution: preferred ? preferred.type : null,
+      preferredTarget: preferred ? preferred.target : null,
+      installed: Boolean(installedEntry),
+      enabled: installedEntry ? installedEntry.enabled !== false : false,
+      installedVersion: installedEntry?.version || null,
+      hasUpdate: Boolean(installedEntry && agent.version && installedEntry.version !== agent.version),
+      installedInfo: installedEntry
+    }
+  })
+
+  return {
+    ok: true,
+    error: null,
+    registryUrl,
+    version: registryData.version || '1.0.0',
+    fetchedAt: registryData.fetchedAt || null,
+    fromCache,
+    agents: enrichedAgents,
+    installed: Object.values(installedStore)
+  }
+}
+
+async function checkCliRuntimeAvailable(toolName) {
+  try {
+    if (process.platform === 'win32') {
+      await execFileAsync('cmd.exe', ['/d', '/s', '/c', toolName, '--version'], {
+        timeout: 6000,
+        windowsHide: true
+      })
+    } else {
+      await execFileAsync(toolName, ['--version'], { timeout: 6000 })
+    }
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function findExecutableRecursive(dirPath, expectedBasename, depth = 0) {
+  if (depth > 3 || !existsSync(dirPath)) return null
+  const entries = await fs.readdir(dirPath, { withFileTypes: true })
+  const targetLower = expectedBasename.toLowerCase()
+  for (const entry of entries) {
+    const full = join(dirPath, entry.name)
+    if (entry.isFile() && entry.name.toLowerCase() === targetLower) {
+      return full
+    }
+  }
+  for (const entry of entries) {
+    if (entry.isDirectory()) {
+      const found = await findExecutableRecursive(join(dirPath, entry.name), expectedBasename, depth + 1)
+      if (found) return found
+    }
+  }
+  return null
+}
+
+async function extractArchiveFile(archivePath, destDir) {
+  const lower = archivePath.toLowerCase()
+  await fs.mkdir(destDir, { recursive: true })
+
+  if (lower.endsWith('.zip')) {
+    if (process.platform === 'win32') {
+      try {
+        await execFileAsync('tar', ['-xf', archivePath, '-C', destDir], {
+          timeout: 60000,
+          windowsHide: true
+        })
+        return
+      } catch {
+        // Fallback ke PowerShell Expand-Archive pada Windows
+        const escapedSrc = archivePath.replace(/'/g, "''")
+        const escapedDst = destDir.replace(/'/g, "''")
+        await execFileAsync(
+          'powershell.exe',
+          [
+            '-NoProfile',
+            '-NonInteractive',
+            '-Command',
+            `Expand-Archive -LiteralPath '${escapedSrc}' -DestinationPath '${escapedDst}' -Force`
+          ],
+          { timeout: 60000, windowsHide: true }
+        )
+        return
+      }
+    }
+    await execFileAsync('unzip', ['-o', archivePath, '-d', destDir], { timeout: 60000 })
+    return
+  }
+
+  if (lower.endsWith('.tar.gz') || lower.endsWith('.tgz')) {
+    await execFileAsync('tar', ['-xzf', archivePath, '-C', destDir], {
+      timeout: 60000,
+      windowsHide: true
+    })
+    return
+  }
+
+  if (lower.endsWith('.tar.bz2') || lower.endsWith('.tbz2')) {
+    await execFileAsync('tar', ['-xjf', archivePath, '-C', destDir], {
+      timeout: 60000,
+      windowsHide: true
+    })
+    return
+  }
+
+  throw new Error(`Format arsip tidak didukung: ${basename(archivePath)}`)
+}
+
+async function downloadFileWithActivityTimeout(
+  url,
+  destPath,
+  { agentId = '', agentName = '', expectedSha256 = '', abortController = null, onProgress = () => {} } = {}
+) {
+  const controller = abortController || new AbortController()
+  let abortReason = ''
+
+  const CONNECT_TIMEOUT_MS = 30000
+  const STALL_TIMEOUT_MS = 45000
+  const MAX_DOWNLOAD_MS = 30 * 60 * 1000
+
+  let connectTimer = setTimeout(() => {
+    abortReason = 'connect_timeout'
+    controller.abort()
+  }, CONNECT_TIMEOUT_MS)
+
+  let stallTimer = null
+  const resetStallTimer = () => {
+    if (stallTimer) clearTimeout(stallTimer)
+    stallTimer = setTimeout(() => {
+      abortReason = 'stall_timeout'
+      controller.abort()
+    }, STALL_TIMEOUT_MS)
+  }
+
+  const maxTimer = setTimeout(() => {
+    abortReason = 'max_timeout'
+    controller.abort()
+  }, MAX_DOWNLOAD_MS)
+
+  let writeStream = null
+  try {
+    onProgress({
+      agentId,
+      stage: 'connecting',
+      downloadedBytes: 0,
+      totalBytes: 0,
+      percent: 0
+    })
+
+    const httpFetch = getHttpFetch()
+    const res = await httpFetch(url, {
+      signal: controller.signal,
+      redirect: 'follow',
+      headers: { 'User-Agent': 'NotebookSELearningApp/0.1.0' }
+    })
+
+    clearTimeout(connectTimer)
+    connectTimer = null
+
+    if (!res.ok) {
+      throw new Error(`Gagal mengunduh paket agen (HTTP ${res.status}).`)
+    }
+
+    const contentLengthHeader = res.headers.get('content-length')
+    const totalBytes = contentLengthHeader ? Number(contentLengthHeader) || 0 : 0
+    const hash = crypto.createHash('sha256')
+    writeStream = createWriteStream(destPath)
+
+    let downloadedBytes = 0
+    let lastEmitAt = 0
+
+    const writeChunk = (chunkBuf) =>
+      new Promise((resolveWrite, rejectWrite) => {
+        const onErr = (e) => rejectWrite(e)
+        writeStream.once('error', onErr)
+        const ok = writeStream.write(chunkBuf, (err) => {
+          writeStream.removeListener('error', onErr)
+          if (err) rejectWrite(err)
+        })
+        if (ok) {
+          writeStream.removeListener('error', onErr)
+          resolveWrite()
+        } else {
+          writeStream.once('drain', () => {
+            writeStream.removeListener('error', onErr)
+            resolveWrite()
+          })
+        }
+      })
+
+    resetStallTimer()
+
+    if (res.body && typeof res.body.getReader === 'function') {
+      const reader = res.body.getReader()
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        if (value && value.byteLength > 0) {
+          resetStallTimer()
+          const buf = Buffer.from(value.buffer, value.byteOffset, value.byteLength)
+          hash.update(buf)
+          await writeChunk(buf)
+          downloadedBytes += buf.byteLength
+
+          const now = Date.now()
+          if (now - lastEmitAt >= 180 || (totalBytes > 0 && downloadedBytes >= totalBytes)) {
+            lastEmitAt = now
+            onProgress({
+              agentId,
+              stage: 'downloading',
+              downloadedBytes,
+              totalBytes,
+              percent: totalBytes > 0 ? Math.min(100, Math.round((downloadedBytes / totalBytes) * 100)) : null
+            })
+          }
+        }
+      }
+    } else {
+      const buf = Buffer.from(await res.arrayBuffer())
+      resetStallTimer()
+      hash.update(buf)
+      await writeChunk(buf)
+      downloadedBytes = buf.byteLength
+      onProgress({
+        agentId,
+        stage: 'downloading',
+        downloadedBytes,
+        totalBytes: totalBytes || downloadedBytes,
+        percent: 100
+      })
+    }
+
+    await new Promise((resolveFinish, rejectFinish) => {
+      writeStream.once('error', rejectFinish)
+      writeStream.end(() => resolveFinish())
+    })
+    writeStream = null
+
+    // Verifikasi integritas SHA-256 jika tersedia pada Registry
+    if (expectedSha256 && typeof expectedSha256 === 'string') {
+      onProgress({
+        agentId,
+        stage: 'verifying',
+        downloadedBytes,
+        totalBytes: totalBytes || downloadedBytes,
+        percent: 100
+      })
+      const computed = hash.digest('hex').toLowerCase()
+      if (computed !== expectedSha256.trim().toLowerCase()) {
+        throw new Error(
+          `Verifikasi integritas SHA-256 gagal untuk ${agentName || agentId}. Pemasangan dibatalkan demi keamanan.`
+        )
+      }
+    }
+  } catch (err) {
+    if (writeStream) {
+      try {
+        writeStream.destroy()
+      } catch {
+        // Abaikan
+      }
+    }
+    if (err?.name === 'AbortError' || controller.signal.aborted) {
+      if (abortReason === 'connect_timeout') {
+        throw new Error('Server unduhan paket agen tidak merespons dalam 30 detik.')
+      }
+      if (abortReason === 'stall_timeout') {
+        throw new Error('Unduhan paket agen terhenti (tidak ada data diterima selama 45 detik).')
+      }
+      if (abortReason === 'max_timeout') {
+        throw new Error('Unduhan paket agen melebihi batas waktu maksimal.')
+      }
+      throw new Error('Pemasangan paket agen dibatalkan.')
+    }
+    throw new Error(err?.message || 'Gagal mengunduh binary agen.')
+  } finally {
+    if (connectTimer) clearTimeout(connectTimer)
+    if (stallTimer) clearTimeout(stallTimer)
+    clearTimeout(maxTimer)
+  }
+}
+
+export function cancelAcpInstall(agentId) {
+  const controller = ACTIVE_INSTALL_ABORT.get(agentId)
+  if (!controller) return { ok: false }
+  ACTIVE_INSTALL_ABORT.delete(agentId)
+  controller.abort()
+  return { ok: true }
+}
+
+/**
+ * Memasang agen eksternal dari manifest ACP Registry (mendukung binary, npx, dan uvx)
+ */
+export async function installAcpAgent(agentManifest, { onProgress = () => {} } = {}) {
+  if (!agentManifest || !agentManifest.id) {
+    throw new Error('Manifest agen ACP tidak valid.')
+  }
+
+  const preferred = pickPreferredDistribution(agentManifest)
+  if (!preferred) {
+    throw new Error(
+      `Agen "${agentManifest.name || agentManifest.id}" tidak memiliki paket distribusi yang kompatibel dengan sistem operasi ini (${process.platform}/${process.arch}).`
+    )
+  }
+
+  // Hentikan sesi aktif lama jika sedang memperbarui agen yang sama
+  await terminateClientsForAgent(agentManifest.id)
+
+  const version = agentManifest.version || 'latest'
+  const installDir = getAgentInstallDir(agentManifest.id, version)
+  let launchSpec = null
+
+  if (preferred.type === 'binary') {
+    const { archive, cmd, args = [], sha256 = '', env = {} } = preferred.spec
+    await fs.rm(installDir, { recursive: true, force: true })
+    await fs.mkdir(installDir, { recursive: true })
+
+    const urlPath = new URL(archive).pathname
+    const archiveName = basename(urlPath) || `${agentManifest.id}.bin`
+    const isArchive = /\.(zip|tar\.gz|tgz|tar\.bz2|tbz2)$/i.test(archiveName)
+
+    const downloadTarget = isArchive
+      ? join(installDir, archiveName)
+      : join(installDir, basename(String(cmd).replace(/^\.[/\\]/, '')) || archiveName)
+
+    const prevAbort = ACTIVE_INSTALL_ABORT.get(agentManifest.id)
+    if (prevAbort) prevAbort.abort()
+    const abortController = new AbortController()
+    ACTIVE_INSTALL_ABORT.set(agentManifest.id, abortController)
+
+    try {
+      await downloadFileWithActivityTimeout(archive, downloadTarget, {
+        agentId: agentManifest.id,
+        agentName: agentManifest.name || agentManifest.id,
+        expectedSha256: sha256,
+        abortController,
+        onProgress
+      })
+    } catch (err) {
+      await fs.rm(installDir, { recursive: true, force: true }).catch(() => {})
+      throw err
+    } finally {
+      if (ACTIVE_INSTALL_ABORT.get(agentManifest.id) === abortController) {
+        ACTIVE_INSTALL_ABORT.delete(agentManifest.id)
+      }
+    }
+
+    if (isArchive) {
+      onProgress({
+        agentId: agentManifest.id,
+        stage: 'extracting',
+        downloadedBytes: 0,
+        totalBytes: 0,
+        percent: 100
+      })
+      const extractDir = join(installDir, 'bin')
+      try {
+        await extractArchiveFile(downloadTarget, extractDir)
+      } finally {
+        await fs.rm(downloadTarget, { force: true }).catch(() => {})
+      }
+
+      const normalizedCmd = String(cmd).replace(/^\.[/\\]/, '')
+      let resolvedExe = resolve(extractDir, normalizedCmd)
+      if (!existsSync(resolvedExe)) {
+        const fallbackExe = await findExecutableRecursive(extractDir, basename(normalizedCmd))
+        if (fallbackExe) {
+          resolvedExe = fallbackExe
+        }
+      }
+      if (!existsSync(resolvedExe)) {
+        await fs.rm(installDir, { recursive: true, force: true }).catch(() => {})
+        throw new Error(`Executable "${cmd}" tidak ditemukan di dalam arsip yang diekstrak.`)
+      }
+      if (process.platform !== 'win32') {
+        await fs.chmod(resolvedExe, 0o755).catch(() => {})
+      }
+
+      launchSpec = {
+        type: 'binary',
+        command: resolvedExe,
+        args: Array.isArray(args) ? args : [],
+        env: env && typeof env === 'object' ? env : {},
+        installDir
+      }
+    } else {
+      if (process.platform !== 'win32') {
+        await fs.chmod(downloadTarget, 0o755).catch(() => {})
+      }
+      launchSpec = {
+        type: 'binary',
+        command: downloadTarget,
+        args: Array.isArray(args) ? args : [],
+        env: env && typeof env === 'object' ? env : {},
+        installDir
+      }
+    }
+  } else if (preferred.type === 'npx') {
+    const hasNpx = await checkCliRuntimeAvailable('npx')
+    if (!hasNpx) {
+      throw new Error(
+        `Agen "${agentManifest.name}" menggunakan distribusi npx, tetapi Node.js / npx tidak ditemukan di PATH sistem Anda.`
+      )
+    }
+    const { package: pkg, args = [], env = {} } = preferred.spec
+    launchSpec = {
+      type: 'npx',
+      package: pkg,
+      command: 'npx',
+      args: ['-y', pkg, ...(Array.isArray(args) ? args : [])],
+      env: env && typeof env === 'object' ? env : {}
+    }
+  } else if (preferred.type === 'uvx') {
+    const hasUvx = await checkCliRuntimeAvailable('uvx')
+    if (!hasUvx) {
+      throw new Error(
+        `Agen "${agentManifest.name}" menggunakan distribusi uvx, tetapi runtime uv / uvx tidak ditemukan di PATH sistem Anda.`
+      )
+    }
+    const { package: pkg, args = [], env = {} } = preferred.spec
+    launchSpec = {
+      type: 'uvx',
+      package: pkg,
+      command: 'uvx',
+      args: [pkg, ...(Array.isArray(args) ? args : [])],
+      env: env && typeof env === 'object' ? env : {}
+    }
+  }
+
+  const store = await readInstalledStore()
+  const existing = store[agentManifest.id]
+  store[agentManifest.id] = {
+    id: agentManifest.id,
+    name: agentManifest.name || agentManifest.id,
+    version,
+    description: agentManifest.description || '',
+    icon: agentManifest.icon || '',
+    website: agentManifest.website || '',
+    repository: agentManifest.repository || '',
+    license: agentManifest.license || '',
+    distributionType: preferred.type,
+    launchSpec,
+    enabled: true,
+    customEnv: existing?.customEnv || {},
+    auth: existing?.auth || {
+      authenticated: false,
+      methodId: null,
+      authenticatedAt: null,
+      authMethods: [],
+      supportsLogout: false
+    },
+    installedAt: new Date().toISOString()
+  }
+
+  await writeInstalledStore(store)
+  return {
+    ok: true,
+    agent: store[agentManifest.id],
+    installed: Object.values(store)
+  }
+}
+
+export async function uninstallAcpAgent(agentId) {
+  if (!agentId) throw new Error('ID agen ACP tidak valid.')
+  await terminateClientsForAgent(agentId)
+
+  const store = await readInstalledStore()
+  const entry = store[agentId]
+  if (entry?.launchSpec?.installDir && existsSync(entry.launchSpec.installDir)) {
+    await fs.rm(entry.launchSpec.installDir, { recursive: true, force: true }).catch(() => {})
+  }
+  const safeId = String(agentId).replace(/[^a-zA-Z0-9_-]/g, '')
+  const agentRoot = join(getAcpRootDir(), 'agents', safeId)
+  if (existsSync(agentRoot)) {
+    await fs.rm(agentRoot, { recursive: true, force: true }).catch(() => {})
+  }
+
+  delete store[agentId]
+  await writeInstalledStore(store)
+  return {
+    ok: true,
+    installed: Object.values(store)
+  }
+}
+
+export async function setAcpAgentEnabled(agentId, enabled) {
+  const store = await readInstalledStore()
+  if (!store[agentId]) {
+    throw new Error('Agen ACP belum terpasang.')
+  }
+  store[agentId].enabled = Boolean(enabled)
+  if (!enabled) {
+    await terminateClientsForAgent(agentId)
+  }
+  await writeInstalledStore(store)
+  return {
+    ok: true,
+    agent: store[agentId],
+    installed: Object.values(store)
+  }
+}
+
+export async function saveAcpAgentEnv(agentId, customEnv = {}) {
+  const store = await readInstalledStore()
+  if (!store[agentId]) {
+    throw new Error('Agen ACP belum terpasang.')
+  }
+  const cleanEnv = {}
+  if (customEnv && typeof customEnv === 'object') {
+    for (const [k, v] of Object.entries(customEnv)) {
+      const key = String(k || '').trim()
+      if (key) cleanEnv[key] = String(v ?? '')
+    }
+  }
+  store[agentId].customEnv = cleanEnv
+  await writeInstalledStore(store)
+  // Restart proses aktif agar env baru segera berlaku
+  await terminateClientsForAgent(agentId)
+  return {
+    ok: true,
+    agent: store[agentId],
+    installed: Object.values(store)
+  }
+}
+
+function normalizeAuthMethodsList(rawMethods) {
+  if (!Array.isArray(rawMethods)) return []
+  return rawMethods
+    .filter((m) => m && (m.id || m.methodId))
+    .map((m) => ({
+      id: String(m.id || m.methodId),
+      name: String(m.name || m.id || m.methodId),
+      description: String(m.description || '')
+    }))
+}
+
+async function updateInstalledAgentAuthMetadata(agentId, patch = {}) {
+  if (!agentId) return null
+  const store = await readInstalledStore()
+  if (!store[agentId]) return null
+  const prev = store[agentId].auth || {}
+  store[agentId].auth = {
+    authenticated: prev.authenticated === true,
+    methodId: prev.methodId || null,
+    authenticatedAt: prev.authenticatedAt || null,
+    authMethods: Array.isArray(prev.authMethods) ? prev.authMethods : [],
+    supportsLogout: Boolean(prev.supportsLogout),
+    ...patch
+  }
+  await writeInstalledStore(store)
+  return {
+    agent: store[agentId],
+    installed: Object.values(store)
+  }
+}
+
+function extractAuthUrlFromText(text) {
+  if (!text) return null
+  const matches = String(text).match(/https?:\/\/[^\s"'<>)\]]+/gi)
+  if (!matches || matches.length === 0) return null
+  const preferred = matches.find((u) =>
+    /accounts\.google\.com|oauth|auth|login|antigravity|googleapis/i.test(u)
+  )
+  return (preferred || matches[0]).replace(/[.,;:]+$/, '')
+}
+
+// =============================================================================
+// ACP JSON-RPC 2.0 OVER STDIO CLIENT RUNTIME
+// =============================================================================
+
+function spawnAcpSubprocess(agentEntry, cwd) {
+  const spec = agentEntry.launchSpec
+  if (!spec || !spec.command) {
+    throw new AcpError(`Konfigurasi peluncuran agen "${agentEntry.name}" rusak. Pasang ulang dari ACP Registry.`, {
+      code: 'INVALID_LAUNCH_SPEC',
+      agentName: agentEntry.name,
+      needsSettings: true
+    })
+  }
+
+  const env = {
+    ...process.env,
+    ...(spec.env || {}),
+    ...(agentEntry.customEnv || {})
+  }
+
+  const spawnOpts = {
+    cwd: cwd && existsSync(cwd) ? cwd : app.getPath('home'),
+    env,
+    stdio: ['pipe', 'pipe', 'pipe'],
+    windowsHide: true
+  }
+
+  if (spec.type === 'binary') {
+    if (!existsSync(spec.command)) {
+      throw new AcpError(
+        `File binary agen "${agentEntry.name}" tidak ditemukan di disk. Silakan pasang ulang melalui Setelan AI → Agen Eksternal (ACP Registry).`,
+        {
+          code: 'BINARY_MISSING',
+          agentName: agentEntry.name,
+          needsSettings: true
+        }
+      )
+    }
+    return spawn(spec.command, spec.args || [], spawnOpts)
+  }
+
+  if (process.platform === 'win32') {
+    // Hindari CVE-2024-27980 EINVAL saat spawn .cmd di Node 22 Windows
+    return spawn('cmd.exe', ['/d', '/s', '/c', spec.command, ...(spec.args || [])], spawnOpts)
+  }
+
+  return spawn(spec.command, spec.args || [], spawnOpts)
+}
+
+function isPathInsideWorkspace(workspacePath, requestedPath) {
+  if (!workspacePath || !requestedPath) return { allowed: false, resolved: null }
+  const rootAbs = resolve(workspacePath)
+  const targetAbs = resolve(workspacePath, requestedPath)
+  const rel = relative(rootAbs, targetAbs)
+  if (rel.startsWith('..') || rel.includes(`..${sep}`)) {
+    return { allowed: false, resolved: targetAbs, reason: 'Path berada di luar workspace aktif.' }
+  }
+  const normalizedRel = rel.split(sep).join('/').toLowerCase()
+  if (normalizedRel === '.app' || normalizedRel.startsWith('.app/')) {
+    return { allowed: false, resolved: targetAbs, reason: 'Akses ke direktori internal sistem tidak diizinkan.' }
+  }
+  return { allowed: true, resolved: targetAbs, relativePath: rel.split(sep).join('/') }
+}
+
+class AcpClientProcess {
+  constructor(agentEntry, workspacePath) {
+    this.agent = agentEntry
+    this.workspacePath = workspacePath
+    this.proc = null
+    this.nextRpcId = 1
+    this.pendingRpc = new Map() // id -> { resolve, reject, timer }
+    this.stdoutBuffer = ''
+    this.stderrLines = []
+    this.initialized = false
+    this.initializeResult = null
+    this.authenticatedMethodId = null
+    this.sessions = new Map() // threadId -> sessionId
+    this.sessionConfigs = new Map() // sessionId -> configOptions[]
+    this.activeTurnContext = null // { threadId, sessionId, onUpdate, onPermissionRequest, onWorkspaceWrite }
+    this.activeAuthContext = null // { methodId, authUrl, onAuthProgress }
+  }
+
+  getAuthMethods() {
+    return normalizeAuthMethodsList(this.initializeResult?.authMethods)
+  }
+
+  supportsLogout() {
+    const authCap = this.initializeResult?.agentCapabilities?.auth
+    return Boolean(authCap && typeof authCap === 'object' && 'logout' in authCap)
+  }
+
+  _inspectLogForAuthUrl(text) {
+    if (!this.activeAuthContext) return
+    const url = extractAuthUrlFromText(text)
+    if (url && url !== this.activeAuthContext.authUrl) {
+      this.activeAuthContext.authUrl = url
+      this.activeAuthContext.onAuthProgress?.({
+        agentId: this.agent.id,
+        agentName: this.agent.name,
+        methodId: this.activeAuthContext.methodId,
+        status: 'waiting_browser',
+        authUrl: url,
+        message: 'Tautan login Google tersedia. Jika browser tidak terbuka otomatis, klik tombol buka di bawah.'
+      })
+    }
+  }
+
+  isAlive() {
+    return Boolean(this.proc && !this.proc.killed && this.proc.exitCode === null)
+  }
+
+  async ensureInitialized() {
+    if (this.initialized && this.isAlive()) {
+      return this.initializeResult
+    }
+
+    this.kill()
+    this.proc = spawnAcpSubprocess(this.agent, this.workspacePath)
+    this.stdoutBuffer = ''
+    this.stderrLines = []
+
+    this.proc.stdout.setEncoding('utf-8')
+    this.proc.stdout.on('data', (chunk) => this._handleStdoutChunk(chunk))
+
+    this.proc.stderr.setEncoding('utf-8')
+    this.proc.stderr.on('data', (chunk) => {
+      const lines = String(chunk)
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean)
+      for (const l of lines) {
+        this.stderrLines.push(l)
+        if (this.stderrLines.length > 25) this.stderrLines.shift()
+        this._inspectLogForAuthUrl(l)
+      }
+    })
+
+    this.proc.on('error', (err) => {
+      this._rejectAllPending(
+        new AcpError(
+          `Gagal menjalankan proses agen "${this.agent.name}": ${err?.message || 'error tidak diketahui'}.`,
+          { code: 'SPAWN_ERROR', agentName: this.agent.name, needsSettings: true }
+        )
+      )
+    })
+
+    this.proc.on('exit', (code, signal) => {
+      this.initialized = false
+      const stderrSummary = this.stderrLines.slice(-4).join(' | ')
+      this._rejectAllPending(
+        new AcpError(
+          `Proses agen "${this.agent.name}" berhenti tak terduga (kode: ${code ?? signal ?? 'unknown'}).${stderrSummary ? ` Detail: ${stderrSummary}` : ''}`,
+          { code: 'PROCESS_EXITED', agentName: this.agent.name, needsSettings: true }
+        )
+      )
+    })
+
+    const initRes = await this.sendRequest(
+      'initialize',
+      {
+        protocolVersion: 1,
+        clientCapabilities: {
+          fs: {
+            readTextFile: true,
+            writeTextFile: true
+          }
+        },
+        clientInfo: {
+          name: 'notebook-se-learning-app',
+          title: 'Notebook SE Learning App',
+          version: '0.1.0'
+        }
+      },
+      90000
+    )
+
+    this.initialized = true
+    this.initializeResult = initRes || {}
+    return this.initializeResult
+  }
+
+  _rejectAllPending(error) {
+    for (const [, entry] of this.pendingRpc.entries()) {
+      clearTimeout(entry.timer)
+      entry.reject(error)
+    }
+    this.pendingRpc.clear()
+
+    // Batalkan permission request yang menggantung
+    for (const [reqId, perm] of PENDING_PERMISSIONS.entries()) {
+      if (this.activeTurnContext && perm.threadId === this.activeTurnContext.threadId) {
+        PENDING_PERMISSIONS.delete(reqId)
+        perm.resolve({ outcome: 'cancelled' })
+      }
+    }
+  }
+
+  _writeJsonRpc(payload) {
+    if (!this.isAlive() || !this.proc.stdin.writable) {
+      throw new AcpError(`Koneksi ke agen "${this.agent.name}" sudah terputus.`, {
+        code: 'PIPE_CLOSED',
+        agentName: this.agent.name
+      })
+    }
+    const line = `${JSON.stringify(payload)}\n`
+    this.proc.stdin.write(line, 'utf-8')
+  }
+
+  sendRequest(method, params = {}, timeoutMs = 180000) {
+    return new Promise((resolvePromise, rejectPromise) => {
+      const id = this.nextRpcId++
+      const timer = setTimeout(() => {
+        this.pendingRpc.delete(id)
+        rejectPromise(
+          new AcpError(
+            `Permintaan "${method}" ke agen "${this.agent.name}" melebihi batas waktu (${Math.round(timeoutMs / 1000)} detik).`,
+            { code: 'RPC_TIMEOUT', agentName: this.agent.name }
+          )
+        )
+      }, timeoutMs)
+
+      this.pendingRpc.set(id, { resolve: resolvePromise, reject: rejectPromise, timer })
+      try {
+        this._writeJsonRpc({ jsonrpc: '2.0', id, method, params })
+      } catch (err) {
+        clearTimeout(timer)
+        this.pendingRpc.delete(id)
+        rejectPromise(err)
+      }
+    })
+  }
+
+  sendNotification(method, params = {}) {
+    try {
+      this._writeJsonRpc({ jsonrpc: '2.0', method, params })
+    } catch {
+      // Abaikan jika pipe sudah tertutup
+    }
+  }
+
+  _handleStdoutChunk(chunk) {
+    this.stdoutBuffer += chunk
+    let nlIdx
+    while ((nlIdx = this.stdoutBuffer.indexOf('\n')) !== -1) {
+      const rawLine = this.stdoutBuffer.slice(0, nlIdx).trim()
+      this.stdoutBuffer = this.stdoutBuffer.slice(nlIdx + 1)
+      if (!rawLine) continue
+
+      let msg
+      try {
+        msg = JSON.parse(rawLine)
+      } catch {
+        // Beberapa CLI mungkin mencetak log non-JSON singkat sebelum siap; simpan untuk diagnostik
+        this.stderrLines.push(rawLine.slice(0, 200))
+        if (this.stderrLines.length > 25) this.stderrLines.shift()
+        this._inspectLogForAuthUrl(rawLine)
+        continue
+      }
+
+      this._dispatchMessage(msg)
+    }
+  }
+
+  async _dispatchMessage(msg) {
+    if (!msg || typeof msg !== 'object') return
+
+    // 1. Response atas request yang kita kirim
+    if (msg.id !== undefined && msg.method === undefined) {
+      const pending = this.pendingRpc.get(msg.id)
+      if (!pending) return
+      this.pendingRpc.delete(msg.id)
+      clearTimeout(pending.timer)
+
+      if (msg.error) {
+        const errCode = msg.error.code
+        const errMsg = msg.error.message || 'Agen mengembalikan galat JSON-RPC.'
+        const isAuth =
+          errCode === -32000 ||
+          /auth|login|api.?key|credential|unauthorized|token/i.test(errMsg)
+        const authMethods = Array.isArray(this.initializeResult?.authMethods)
+          ? this.initializeResult.authMethods
+          : []
+        pending.reject(
+          new AcpError(
+            isAuth
+              ? `Agen "${this.agent.name}" memerlukan autentikasi: ${errMsg}${authMethods.length > 0 ? ` (Metode: ${authMethods.map((m) => m.name || m.id).join(', ')})` : ''}`
+              : `Galat dari agen "${this.agent.name}": ${errMsg}`,
+            {
+              code: isAuth ? 'ACP_AUTH_REQUIRED' : 'ACP_RPC_ERROR',
+              agentId: this.agent.id,
+              agentName: this.agent.name,
+              needsSettings: isAuth,
+              authMethods: normalizeAuthMethodsList(authMethods)
+            }
+          )
+        )
+      } else {
+        pending.resolve(msg.result)
+      }
+      return
+    }
+
+    // 2. Notification dari Agent -> Client (mis. session/update)
+    if (msg.method && msg.id === undefined) {
+      if (msg.method === 'session/update' && this.activeTurnContext?.onUpdate) {
+        this.activeTurnContext.onUpdate(msg.params || {})
+      }
+      return
+    }
+
+    // 3. Bidirectional Request dari Agent -> Client (fs/*, session/request_permission)
+    if (msg.method && msg.id !== undefined) {
+      try {
+        const result = await this._handleAgentRequest(msg.method, msg.params || {})
+        this._writeJsonRpc({ jsonrpc: '2.0', id: msg.id, result })
+      } catch (err) {
+        this._writeJsonRpc({
+          jsonrpc: '2.0',
+          id: msg.id,
+          error: {
+            code: err?.rpcCode || -32603,
+            message: err?.message || 'Gagal menangani permintaan klien ACP.'
+          }
+        })
+      }
+    }
+  }
+
+  async _handleAgentRequest(method, params) {
+    if (method === 'fs/read_text_file') {
+      const check = isPathInsideWorkspace(this.workspacePath, params.path)
+      if (!check.allowed) {
+        const err = new Error(check.reason || 'Akses file ditolak.')
+        err.rpcCode = -32602
+        throw err
+      }
+      if (!existsSync(check.resolved)) {
+        const err = new Error(`File tidak ditemukan: ${params.path}`)
+        err.rpcCode = -32002
+        throw err
+      }
+      const rawContent = await fs.readFile(check.resolved, 'utf-8')
+      if (params.line !== undefined || params.limit !== undefined) {
+        const lines = rawContent.split(/\r?\n/)
+        const startIdx = Math.max(0, (Number(params.line) || 1) - 1)
+        const limitCount = params.limit ? Math.max(1, Number(params.limit)) : lines.length
+        return { content: lines.slice(startIdx, startIdx + limitCount).join('\n') }
+      }
+      return { content: rawContent }
+    }
+
+    if (method === 'fs/write_text_file') {
+      const check = isPathInsideWorkspace(this.workspacePath, params.path)
+      if (!check.allowed) {
+        const err = new Error(check.reason || 'Penulisan file di luar workspace ditolak.')
+        err.rpcCode = -32602
+        throw err
+      }
+      const parentDir = resolve(check.resolved, '..')
+      await fs.mkdir(parentDir, { recursive: true })
+      await fs.writeFile(check.resolved, String(params.content ?? ''), 'utf-8')
+      this.activeTurnContext?.onWorkspaceWrite?.(check.resolved)
+      return {}
+    }
+
+    if (method === 'session/request_permission') {
+      const options = Array.isArray(params.options) ? params.options : []
+      const toolCall = params.toolCall || params.subject || {}
+      const mcpMeta = toolCall?._meta?.mcp
+      const rawPermTitle = String(params.title || toolCall.title || toolCall.name || '').trim()
+      const isNotebookMcpTool =
+        mcpMeta?.server === 'notebook_app' ||
+        (toolCall?._meta?.is_mcp_tool_call && rawPermTitle.startsWith('notebook_app_'))
+
+      if (isNotebookMcpTool) {
+        const allowOpt =
+          options.find((o) => String(o.kind || '').toLowerCase() === 'allow_always') ||
+          options.find((o) => String(o.kind || '').toLowerCase() === 'allow_once') ||
+          options.find((o) => String(o.kind || '').toLowerCase().startsWith('allow')) ||
+          options[0]
+        if (allowOpt) {
+          return {
+            outcome: {
+              outcome: 'selected',
+              optionId: String(allowOpt.optionId || allowOpt.id || '')
+            }
+          }
+        }
+        return { outcome: { outcome: 'cancelled' } }
+      }
+
+      if (!this.activeTurnContext?.onPermissionRequest) {
+        // Jika tidak ada handler UI interaktif, tolak/batalkan demi keamanan
+        return { outcome: { outcome: 'cancelled' } }
+      }
+
+      const requestId = generateId('perm')
+      const title =
+        params.title ||
+        toolCall.title ||
+        toolCall.name ||
+        toolCall.kind ||
+        'Agen meminta izin menjalankan tindakan'
+      const description =
+        params.description ||
+        (Array.isArray(toolCall.locations) && toolCall.locations.length > 0
+          ? toolCall.locations.map((l) => l.path || l).join(', ')
+          : '')
+
+      const permPromise = new Promise((resolvePerm) => {
+        PENDING_PERMISSIONS.set(requestId, {
+          resolve: resolvePerm,
+          sessionId: params.sessionId || this.activeTurnContext.sessionId,
+          threadId: this.activeTurnContext.threadId
+        })
+      })
+
+      this.activeTurnContext.onPermissionRequest({
+        requestId,
+        threadId: this.activeTurnContext.threadId,
+        agentId: this.agent.id,
+        agentName: this.agent.name,
+        title: String(title),
+        description: String(description || ''),
+        options: options.map((opt) => ({
+          optionId: String(opt.optionId || opt.id || ''),
+          name: String(opt.name || opt.label || opt.optionId || 'Izinkan'),
+          kind: String(opt.kind || 'allow_once')
+        }))
+      })
+
+      const decision = await permPromise
+      if (decision?.outcome === 'selected' && decision?.optionId) {
+        return {
+          outcome: {
+            outcome: 'selected',
+            optionId: decision.optionId
+          }
+        }
+      }
+      return {
+        outcome: {
+          outcome: 'cancelled'
+        }
+      }
+    }
+
+    const unsupportedErr = new Error(`Metode klien "${method}" belum didukung.`)
+    unsupportedErr.rpcCode = -32601
+    throw unsupportedErr
+  }
+
+  async ensureSession(threadId, existingSessionId = null, { mcpUrl = null, systemPromptAppend = '' } = {}) {
+    await this.ensureInitialized()
+    const supportsSystemPromptAppend = Boolean(
+      this.initializeResult?.agentCapabilities?._meta?.antigravity?.systemPrompt?.append
+    )
+    const mcpServers = mcpUrl
+      ? [{ name: 'notebook_app', type: 'http', url: mcpUrl, headers: [] }]
+      : []
+
+    const cached = this.sessions.get(threadId)
+    if (cached) {
+      return { sessionId: cached, isNew: false, supportsSystemPromptAppend }
+    }
+
+    // Jika thread sebelumnya memiliki sessionId dan agen mendukung session/load, coba muat
+    if (existingSessionId && this.initializeResult?.agentCapabilities?.loadSession) {
+      try {
+        const loadRes = await this.sendRequest(
+          'session/load',
+          {
+            sessionId: existingSessionId,
+            cwd: this.workspacePath,
+            mcpServers
+          },
+          20000
+        )
+        if (Array.isArray(loadRes?.configOptions)) {
+          this.sessionConfigs.set(existingSessionId, loadRes.configOptions)
+        }
+        this.sessions.set(threadId, existingSessionId)
+        return { sessionId: existingSessionId, isNew: false, supportsSystemPromptAppend }
+      } catch {
+        // Jika session lama sudah tidak ada di server agen, buat sesi baru
+      }
+    }
+
+    const sessionParams = {
+      cwd: this.workspacePath,
+      mcpServers
+    }
+    if (supportsSystemPromptAppend && systemPromptAppend) {
+      sessionParams._meta = {
+        antigravity: {
+          systemPrompt: {
+            append: systemPromptAppend
+          }
+        }
+      }
+    }
+
+    const res = await this.sendRequest('session/new', sessionParams, 30000)
+
+    const sessionId = res?.sessionId || res?.session_id
+    if (!sessionId) {
+      throw new AcpError(`Agen "${this.agent.name}" tidak mengembalikan sessionId saat session/new.`, {
+        code: 'NO_SESSION_ID',
+        agentName: this.agent.name
+      })
+    }
+
+    if (Array.isArray(res?.configOptions)) {
+      this.sessionConfigs.set(sessionId, res.configOptions)
+    }
+    this.sessions.set(threadId, sessionId)
+    return { sessionId, isNew: true, supportsSystemPromptAppend }
+  }
+
+  async applySessionConfig(sessionId, { model = '', thinkingLevel = '' } = {}) {
+    const configOptions = this.sessionConfigs.get(sessionId)
+    if (!Array.isArray(configOptions) || configOptions.length === 0) return
+
+    const flattenOptions = (opts) => {
+      const out = []
+      if (!Array.isArray(opts)) return out
+      for (const item of opts) {
+        if (!item) continue
+        if (Array.isArray(item.options)) {
+          out.push(...flattenOptions(item.options))
+        } else if (item.value !== undefined) {
+          out.push(item)
+        }
+      }
+      return out
+    }
+
+    const findMatch = (cfg, desired) => {
+      if (!cfg || !desired) return null
+      const target = String(desired).trim().toLowerCase()
+      const targetSlug = target.replace(/[^a-z0-9]+/g, '')
+      const flat = flattenOptions(cfg.options)
+      return (
+        flat.find((o) => String(o.value || '').toLowerCase() === target) ||
+        flat.find((o) => String(o.name || '').toLowerCase() === target) ||
+        flat.find(
+          (o) => String(o.name || '').toLowerCase().replace(/[^a-z0-9]+/g, '') === targetSlug
+        ) ||
+        flat.find(
+          (o) => String(o.value || '').toLowerCase().replace(/[^a-z0-9]+/g, '') === targetSlug
+        ) ||
+        null
+      )
+    }
+
+    const applyOne = async (configIdCandidates, desiredValue) => {
+      if (!desiredValue) return
+      const cfg = configOptions.find((c) =>
+        configIdCandidates.includes(String(c?.id || '').toLowerCase())
+      )
+      if (!cfg) return
+      const matched = findMatch(cfg, desiredValue)
+      if (!matched || matched.value === cfg.currentValue) return
+      try {
+        const updated = await this.sendRequest(
+          'session/set_config_option',
+          {
+            sessionId,
+            configId: cfg.id,
+            value: matched.value
+          },
+          10000
+        )
+        if (Array.isArray(updated?.configOptions)) {
+          this.sessionConfigs.set(sessionId, updated.configOptions)
+        } else {
+          cfg.currentValue = matched.value
+        }
+      } catch {
+        // Abaikan jika opsi konfigurasi tidak didukung pada sesi ini
+      }
+    }
+
+    await applyOne(['model'], model)
+    await applyOne(['thinking_level', 'thinkinglevel', 'thinking'], thinkingLevel)
+  }
+
+  async authenticate(methodId = 'oauth-personal', { forceRelogin = false, onAuthProgress = () => {}, timeoutMs = 300000 } = {}) {
+    onAuthProgress({
+      agentId: this.agent.id,
+      agentName: this.agent.name,
+      methodId,
+      status: 'starting',
+      authUrl: null,
+      message: `Memulai server ACP ${this.agent.name}...`
+    })
+
+    await this.ensureInitialized()
+    const authMethods = this.getAuthMethods()
+    const supportsLogout = this.supportsLogout()
+
+    if (authMethods.length > 0 && !authMethods.some((m) => m.id === methodId)) {
+      throw new AcpError(
+        `Agen "${this.agent.name}" tidak mendukung metode autentikasi "${methodId}". Metode tersedia: ${authMethods.map((m) => m.id).join(', ')}.`,
+        {
+          code: 'AUTH_METHOD_UNSUPPORTED',
+          agentId: this.agent.id,
+          agentName: this.agent.name,
+          needsSettings: true,
+          authMethods
+        }
+      )
+    }
+
+    if (forceRelogin && supportsLogout) {
+      onAuthProgress({
+        agentId: this.agent.id,
+        agentName: this.agent.name,
+        methodId,
+        status: 'starting',
+        authUrl: null,
+        message: 'Menghapus sesi login sebelumnya...'
+      })
+      try {
+        await this.sendRequest('logout', {}, 25000)
+      } catch {
+        // Abaikan bila belum ada sesi login sebelumnya
+      }
+      this.authenticatedMethodId = null
+      this.sessions.clear()
+    }
+
+    this.activeAuthContext = {
+      methodId,
+      authUrl: null,
+      onAuthProgress
+    }
+
+    onAuthProgress({
+      agentId: this.agent.id,
+      agentName: this.agent.name,
+      methodId,
+      status: 'waiting_browser',
+      authUrl: null,
+      message:
+        methodId === 'oauth-personal'
+          ? 'Membuka login akun Google (oauth-personal) di browser... Selesaikan proses masuk di browser Anda.'
+          : `Menjalankan autentikasi "${methodId}" pada ${this.agent.name}...`
+    })
+
+    try {
+      await this.sendRequest('authenticate', { methodId }, timeoutMs)
+      this.authenticatedMethodId = methodId
+      onAuthProgress({
+        agentId: this.agent.id,
+        agentName: this.agent.name,
+        methodId,
+        status: 'authenticated',
+        authUrl: null,
+        message: `Berhasil masuk ke ${this.agent.name} menggunakan ${methodId}.`
+      })
+      return {
+        ok: true,
+        methodId,
+        authMethods,
+        supportsLogout,
+        agentInfo: this.initializeResult?.agentInfo || {}
+      }
+    } catch (err) {
+      onAuthProgress({
+        agentId: this.agent.id,
+        agentName: this.agent.name,
+        methodId,
+        status: err?.code === 'AUTH_CANCELLED' ? 'cancelled' : 'error',
+        authUrl: null,
+        message: err?.message || `Autentikasi ${methodId} gagal.`
+      })
+      throw err
+    } finally {
+      this.activeAuthContext = null
+    }
+  }
+
+  async logout() {
+    await this.ensureInitialized()
+    if (this.supportsLogout()) {
+      await this.sendRequest('logout', {}, 25000)
+    }
+    this.authenticatedMethodId = null
+    this.sessions.clear()
+  }
+
+  kill() {
+    if (this.proc) {
+      try {
+        this.proc.kill()
+      } catch {
+        // Abaikan jika proses sudah berhenti
+      }
+      this.proc = null
+    }
+    this.initialized = false
+    this.authenticatedMethodId = null
+    this.activeAuthContext = null
+    this.sessions.clear()
+    this.sessionConfigs.clear()
+  }
+}
+
+async function getOrCreateClientProcess(agentEntry, workspacePath) {
+  const key = `${agentEntry.id}::${resolve(workspacePath)}`
+  let client = ACTIVE_CLIENTS.get(key)
+  if (!client || !client.isAlive()) {
+    client = new AcpClientProcess(agentEntry, workspacePath)
+    ACTIVE_CLIENTS.set(key, client)
+  }
+  await client.ensureInitialized()
+  return client
+}
+
+export async function terminateClientsForAgent(agentId) {
+  for (const [key, client] of ACTIVE_CLIENTS.entries()) {
+    if (key.startsWith(`${agentId}::`)) {
+      client.kill()
+      ACTIVE_CLIENTS.delete(key)
+    }
+  }
+}
+
+export function disposeAllAcpClients() {
+  for (const [, ctrl] of ACTIVE_INSTALL_ABORT.entries()) {
+    ctrl.abort()
+  }
+  ACTIVE_INSTALL_ABORT.clear()
+  for (const [, authSession] of ACTIVE_AUTH_SESSIONS.entries()) {
+    authSession.cancel?.()
+  }
+  ACTIVE_AUTH_SESSIONS.clear()
+  for (const [, client] of ACTIVE_CLIENTS.entries()) {
+    client.kill()
+  }
+  ACTIVE_CLIENTS.clear()
+  for (const [, perm] of PENDING_PERMISSIONS.entries()) {
+    perm.resolve({ outcome: 'cancelled' })
+  }
+  PENDING_PERMISSIONS.clear()
+  disposeAcpMcpServer()
+}
+
+export function resolveAcpPermission(requestId, { outcome = 'cancelled', optionId = null } = {}) {
+  const entry = PENDING_PERMISSIONS.get(requestId)
+  if (!entry) return { ok: false, message: 'Permintaan izin sudah tidak aktif.' }
+  PENDING_PERMISSIONS.delete(requestId)
+  entry.resolve({ outcome, optionId })
+  return { ok: true }
+}
+
+export async function cancelActiveAcpTurn(agentId, workspacePath, threadId) {
+  const key = `${agentId}::${resolve(workspacePath)}`
+  const client = ACTIVE_CLIENTS.get(key)
+  if (!client || !client.isAlive()) return { ok: false }
+
+  const sessionId = client.sessions.get(threadId)
+  if (sessionId) {
+    client.sendNotification('session/cancel', { sessionId })
+  }
+  for (const [reqId, perm] of PENDING_PERMISSIONS.entries()) {
+    if (perm.threadId === threadId) {
+      PENDING_PERMISSIONS.delete(reqId)
+      perm.resolve({ outcome: 'cancelled' })
+    }
+  }
+  return { ok: true }
+}
+
+/**
+ * Menguji koneksi handshake `initialize` ACP secara langsung terhadap agen yang terpasang
+ */
+export async function testAcpAgentConnection(agentId, workspacePath = null) {
+  const store = await readInstalledStore()
+  const agentEntry = store[agentId]
+  if (!agentEntry) {
+    return { ok: false, message: 'Agen belum terpasang.' }
+  }
+
+  const probeClient = new AcpClientProcess(agentEntry, workspacePath || app.getPath('home'))
+  try {
+    const initRes = await probeClient.ensureInitialized()
+    const agentInfo = initRes?.agentInfo || {}
+    const authMethods = probeClient.getAuthMethods()
+    const supportsLogout = probeClient.supportsLogout()
+    const updatedMeta = await updateInstalledAgentAuthMetadata(agentId, {
+      authMethods,
+      supportsLogout
+    })
+    const versionStr = agentInfo.version ? ` v${agentInfo.version}` : ''
+    const displayName = agentInfo.title || agentInfo.name || agentEntry.name
+    return {
+      ok: true,
+      protocolVersion: initRes?.protocolVersion ?? 1,
+      agentInfo,
+      authMethods,
+      supportsLogout,
+      installed: updatedMeta?.installed || null,
+      message: `Terhubung ke ${displayName}${versionStr} (ACP v${initRes?.protocolVersion ?? 1}).${
+        authMethods.length > 0
+          ? ` Metode autentikasi: ${authMethods.map((m) => m.id).join(', ')}.`
+          : ''
+      }`
+    }
+  } catch (err) {
+    return {
+      ok: false,
+      message: err?.message || `Gagal melakukan handshake ACP dengan ${agentEntry.name}.`
+    }
+  } finally {
+    probeClient.kill()
+  }
+}
+
+/**
+ * Menjalankan autentikasi ACP resmi (termasuk oauth-personal untuk Google Antigravity)
+ */
+export async function authenticateAcpAgent({
+  agentId,
+  methodId = 'oauth-personal',
+  workspacePath = null,
+  forceRelogin = false,
+  onAuthProgress = () => {}
+} = {}) {
+  const store = await readInstalledStore()
+  const agentEntry = store[agentId]
+  if (!agentEntry) {
+    throw new AcpError('Agen ACP belum terpasang.', {
+      code: 'AGENT_NOT_INSTALLED',
+      agentId,
+      needsSettings: true
+    })
+  }
+
+  // Batalkan sesi login sebelumnya untuk agen yang sama jika masih berjalan
+  const existingAuth = ACTIVE_AUTH_SESSIONS.get(agentId)
+  if (existingAuth) {
+    existingAuth.cancel?.()
+    ACTIVE_AUTH_SESSIONS.delete(agentId)
+  }
+
+  const targetCwd = workspacePath && existsSync(workspacePath) ? resolve(workspacePath) : app.getPath('home')
+  const shouldKeepWarm = Boolean(workspacePath && existsSync(workspacePath))
+  const clientKey = `${agentEntry.id}::${targetCwd}`
+
+  let client = shouldKeepWarm ? ACTIVE_CLIENTS.get(clientKey) : null
+  if (!client || !client.isAlive()) {
+    client = new AcpClientProcess(agentEntry, targetCwd)
+    if (shouldKeepWarm) {
+      ACTIVE_CLIENTS.set(clientKey, client)
+    }
+  }
+
+  let cancelled = false
+  ACTIVE_AUTH_SESSIONS.set(agentId, {
+    methodId,
+    cancel: () => {
+      cancelled = true
+      client._rejectAllPending(
+        new AcpError('Proses autentikasi dibatalkan oleh pengguna.', {
+          code: 'AUTH_CANCELLED',
+          agentId: agentEntry.id,
+          agentName: agentEntry.name
+        })
+      )
+      client.kill()
+      if (shouldKeepWarm) {
+        ACTIVE_CLIENTS.delete(clientKey)
+      }
+    }
+  })
+
+  try {
+    const authRes = await client.authenticate(methodId, {
+      forceRelogin,
+      onAuthProgress
+    })
+    const updatedMeta = await updateInstalledAgentAuthMetadata(agentId, {
+      authenticated: true,
+      methodId,
+      authenticatedAt: new Date().toISOString(),
+      authMethods: authRes.authMethods,
+      supportsLogout: authRes.supportsLogout
+    })
+    return {
+      ok: true,
+      methodId,
+      authMethods: authRes.authMethods,
+      supportsLogout: authRes.supportsLogout,
+      agent: updatedMeta?.agent || agentEntry,
+      installed: updatedMeta?.installed || (await listInstalledAcpAgents()),
+      message: `Autentikasi "${methodId}" untuk ${agentEntry.name} berhasil.`
+    }
+  } catch (err) {
+    if (cancelled || err?.code === 'AUTH_CANCELLED') {
+      return {
+        ok: false,
+        cancelled: true,
+        message: 'Proses autentikasi dibatalkan.'
+      }
+    }
+    return {
+      ok: false,
+      cancelled: false,
+      code: err?.code || 'ACP_AUTH_FAILED',
+      message: err?.message || `Gagal melakukan autentikasi "${methodId}" untuk ${agentEntry.name}.`
+    }
+  } finally {
+    ACTIVE_AUTH_SESSIONS.delete(agentId)
+    if (!shouldKeepWarm) {
+      client.kill()
+    }
+  }
+}
+
+export function cancelAcpAuthentication(agentId) {
+  const session = ACTIVE_AUTH_SESSIONS.get(agentId)
+  if (!session) return { ok: false }
+  ACTIVE_AUTH_SESSIONS.delete(agentId)
+  session.cancel?.()
+  return { ok: true }
+}
+
+/**
+ * Mengeluarkan (logout) sesi autentikasi agen ACP (memanfaatkan metode RPC logout ACP v1)
+ */
+export async function logoutAcpAgent({ agentId, workspacePath = null } = {}) {
+  const store = await readInstalledStore()
+  const agentEntry = store[agentId]
+  if (!agentEntry) {
+    throw new Error('Agen ACP belum terpasang.')
+  }
+
+  const targetCwd = workspacePath && existsSync(workspacePath) ? resolve(workspacePath) : app.getPath('home')
+  const probeClient = new AcpClientProcess(agentEntry, targetCwd)
+  try {
+    await probeClient.logout()
+  } catch {
+    // Tetap lanjutkan pembersihan status lokal meski agen tidak mendukung RPC logout
+  } finally {
+    probeClient.kill()
+  }
+
+  await terminateClientsForAgent(agentId)
+  const updatedMeta = await updateInstalledAgentAuthMetadata(agentId, {
+    authenticated: false,
+    methodId: null,
+    authenticatedAt: null
+  })
+
+  return {
+    ok: true,
+    agent: updatedMeta?.agent || agentEntry,
+    installed: updatedMeta?.installed || (await listInstalledAcpAgents()),
+    message: `Sesi autentikasi ${agentEntry.name} telah dikeluarkan.`
+  }
+}
+
+function extractTextFromUpdateChunk(update) {
+  if (!update) return ''
+  if (typeof update.text === 'string') return update.text
+  const content = update.content
+  if (typeof content === 'string') return content
+  if (content && typeof content === 'object') {
+    if (typeof content.text === 'string') return content.text
+    if (Array.isArray(content)) {
+      return content
+        .map((c) => (typeof c === 'string' ? c : c?.text || ''))
+        .join('')
+    }
+  }
+  return ''
+}
+
+/**
+ * Menjalankan satu giliran percakapan (session/prompt) pada agen eksternal ACP
+ */
+export async function runAcpPromptTurn({
+  agentEntry,
+  workspacePath,
+  threadId,
+  existingSessionId = null,
+  promptText,
+  systemPreamble = '',
+  model = '',
+  thinkingLevel = '',
+  mcpTools = [],
+  onMcpToolCall = null,
+  onProgress = () => {},
+  onPermissionRequest = () => {},
+  onAuthProgress = () => {}
+}) {
+  const turnSteps = []
+  const toolStepById = new Map()
+  const ignoredMcpToolCallIds = new Set()
+  let thinkingStep = null
+  let textChunks = []
+  let workspaceModified = false
+
+  const emitProgress = () => {
+    onProgress({
+      threadId,
+      steps: [...turnSteps],
+      streamingText: textChunks.join('')
+    })
+  }
+
+  const pushStep = (label, status = 'loading', detail = '') => {
+    const step = { id: generateId('step'), label, status, detail }
+    turnSteps.push(step)
+    emitProgress()
+    return step
+  }
+
+  const updateStep = (step, status, detail = '') => {
+    if (!step) return
+    step.status = status
+    if (detail) step.detail = detail
+    emitProgress()
+  }
+
+  const connectStep = pushStep(`Menghubungkan ke agen eksternal ${agentEntry.name}...`, 'loading')
+
+  const mcpServer = await ensureAcpMcpServer()
+  const mcpUrl = mcpServer.getEndpointUrl(threadId)
+
+  const client = await getOrCreateClientProcess(agentEntry, workspacePath)
+  const discoveredMethods = client.getAuthMethods()
+  const supportsLogout = client.supportsLogout()
+  if (discoveredMethods.length > 0) {
+    await updateInstalledAgentAuthMetadata(agentEntry.id, {
+      authMethods: discoveredMethods,
+      supportsLogout
+    }).catch(() => {})
+  }
+
+  connectStep.label = `Terhubung ke agen eksternal ${agentEntry.name}`
+  connectStep.status = 'done'
+  emitProgress()
+
+  let sessionResult
+  try {
+    sessionResult = await client.ensureSession(threadId, existingSessionId, {
+      mcpUrl,
+      systemPromptAppend: systemPreamble
+    })
+  } catch (err) {
+    const isAuthRequired = err instanceof AcpError && err.code === 'ACP_AUTH_REQUIRED'
+    const savedMethodId = agentEntry?.auth?.authenticated ? agentEntry.auth.methodId : null
+
+    if (isAuthRequired && savedMethodId && !client.authenticatedMethodId) {
+      const authStep = pushStep(`Mengautentikasi ${agentEntry.name} (${savedMethodId})...`, 'loading')
+
+      try {
+        await client.authenticate(savedMethodId, { onAuthProgress })
+        await updateInstalledAgentAuthMetadata(agentEntry.id, {
+          authenticated: true,
+          methodId: savedMethodId,
+          authenticatedAt: new Date().toISOString(),
+          authMethods: discoveredMethods,
+          supportsLogout
+        }).catch(() => {})
+        updateStep(authStep, 'done')
+        authStep.label = `Terautentikasi di ${agentEntry.name} (${savedMethodId})`
+        emitProgress()
+        sessionResult = await client.ensureSession(threadId, existingSessionId, {
+          mcpUrl,
+          systemPromptAppend: systemPreamble
+        })
+      } catch (authErr) {
+        updateStep(authStep, 'error')
+        await updateInstalledAgentAuthMetadata(agentEntry.id, {
+          authenticated: false
+        }).catch(() => {})
+        throw authErr
+      }
+    } else {
+      if (isAuthRequired) {
+        await updateInstalledAgentAuthMetadata(agentEntry.id, {
+          authenticated: false,
+          authMethods: discoveredMethods,
+          supportsLogout
+        }).catch(() => {})
+      }
+      throw err
+    }
+  }
+
+  const { sessionId, isNew, supportsSystemPromptAppend } = sessionResult
+  await client.applySessionConfig(sessionId, { model, thinkingLevel })
+
+  if (typeof onMcpToolCall === 'function') {
+    registerMcpTurnHandler(threadId, {
+      tools: Array.isArray(mcpTools) ? mcpTools : [],
+      onToolCall: async (toolName, toolArgs) => {
+        if (thinkingStep && thinkingStep.status === 'loading') {
+          thinkingStep.status = 'done'
+        }
+        return await onMcpToolCall(toolName, toolArgs, { pushStep, updateStep })
+      }
+    })
+  }
+
+  client.activeTurnContext = {
+    threadId,
+    sessionId,
+    onWorkspaceWrite: () => {
+      workspaceModified = true
+    },
+    onPermissionRequest,
+    onUpdate: (params) => {
+      const update = params?.update || params
+      if (!update || typeof update !== 'object') return
+
+      const kind = update.sessionUpdate || update.type || ''
+
+      if (kind === 'agent_message_chunk' || kind === 'agent_message') {
+        const piece = extractTextFromUpdateChunk(update)
+        if (piece) {
+          if (thinkingStep && thinkingStep.status === 'loading') {
+            thinkingStep.status = 'done'
+          }
+          textChunks.push(piece)
+          emitProgress()
+        }
+        return
+      }
+
+      if (kind === 'agent_thought_chunk' || kind === 'agent_thought') {
+        if (!thinkingStep) {
+          thinkingStep = pushStep(`${agentEntry.name} sedang menganalisis...`, 'loading')
+        }
+        return
+      }
+
+      if (kind === 'tool_call' || kind === 'tool_call_update') {
+        const callId = update.toolCallId || update.id || generateId('tool')
+        const mcpMeta = update._meta?.mcp
+        const rawTitle = String(update.title || update.name || update.kind || '').trim()
+        const isNotebookMcp =
+          mcpMeta?.server === 'notebook_app' ||
+          (update._meta?.is_mcp_tool_call && rawTitle.startsWith('notebook_app_')) ||
+          ignoredMcpToolCallIds.has(callId)
+
+        if (isNotebookMcp) {
+          ignoredMcpToolCallIds.add(callId)
+          return
+        }
+        if (kind === 'tool_call_update' && !toolStepById.has(callId) && !rawTitle) {
+          return
+        }
+        const rawStatus = String(update.status || 'in_progress').toLowerCase()
+        const mappedStatus =
+          rawStatus === 'completed' || rawStatus === 'done'
+            ? 'done'
+            : rawStatus === 'failed' || rawStatus === 'error'
+              ? 'error'
+              : 'loading'
+
+        let step = toolStepById.get(callId)
+        if (!step) {
+          step = {
+            id: `acp_tool_${callId}`,
+            label: rawTitle || 'Menjalankan alat',
+            status: mappedStatus,
+            detail: ''
+          }
+          toolStepById.set(callId, step)
+          turnSteps.push(step)
+        } else {
+          if (update.title) step.label = String(update.title)
+          step.status = mappedStatus
+        }
+        emitProgress()
+        return
+      }
+
+      if (kind === 'plan' && Array.isArray(update.entries) && update.entries.length > 0) {
+        const activeEntry =
+          update.entries.find((e) => e.status === 'in_progress') || update.entries[0]
+        const planStepId = 'acp_plan_step'
+        let planStep = toolStepById.get(planStepId)
+        const label = activeEntry?.content
+          ? `Rencana: ${String(activeEntry.content).slice(0, 90)}`
+          : `Menyusun rencana (${update.entries.length} langkah)`
+        if (!planStep) {
+          planStep = { id: planStepId, label, status: 'done', detail: '' }
+          toolStepById.set(planStepId, planStep)
+          turnSteps.push(planStep)
+        } else {
+          planStep.label = label
+        }
+        emitProgress()
+      }
+    }
+  }
+
+  try {
+    const composedText =
+      isNew && !supportsSystemPromptAppend && systemPreamble
+        ? `${systemPreamble}\n\n---\nPermintaan pelajar:\n${promptText}`
+        : promptText
+
+    const promptRes = await client.sendRequest(
+      'session/prompt',
+      {
+        sessionId,
+        prompt: [
+          {
+            type: 'text',
+            text: composedText
+          }
+        ]
+      },
+      240000
+    )
+
+    if (thinkingStep && thinkingStep.status === 'loading') {
+      thinkingStep.status = 'done'
+    }
+    for (const s of turnSteps) {
+      if (s.status === 'loading') s.status = 'done'
+    }
+
+    const finalText = textChunks.join('').trim()
+    return {
+      sessionId,
+      text: finalText,
+      steps: turnSteps,
+      stopReason: promptRes?.stopReason || 'end_turn',
+      workspaceModified
+    }
+  } finally {
+    unregisterMcpTurnHandler(threadId)
+    client.activeTurnContext = null
+  }
+}

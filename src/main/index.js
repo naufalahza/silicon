@@ -7,6 +7,7 @@ import {
   readAppSettings,
   loadAllSettings,
   saveAllSettings,
+  setActiveAcpAgentId,
   saveProviderCredential,
   testLocalProviderConnection,
   saveWorkspaceSkill,
@@ -22,6 +23,22 @@ import {
   confirmAndLinkTopicFromThread,
   detectAvailableModels
 } from './aiChatService.js'
+import {
+  fetchAcpRegistry,
+  listInstalledAcpAgents,
+  installAcpAgent,
+  cancelAcpInstall,
+  uninstallAcpAgent,
+  setAcpAgentEnabled,
+  saveAcpAgentEnv,
+  testAcpAgentConnection,
+  authenticateAcpAgent,
+  cancelAcpAuthentication,
+  logoutAcpAgent,
+  resolveAcpPermission,
+  cancelActiveAcpTurn,
+  disposeAllAcpClients
+} from './acpService.js'
 
 let mainWindow = null
 let settingsWindow = null
@@ -1450,7 +1467,17 @@ app.whenReady().then(() => {
 
   const aiWorkspaceCallbacks = {
     createFieldWithNotes: createFieldWithNotesInWorkspace,
-    createNote: createNoteInWorkspace
+    createNote: createNoteInWorkspace,
+    reloadWorkspaceData: async (workspacePath) => {
+      const [fileTree, graphData] = await Promise.all([
+        readWorkspaceFileTree(workspacePath),
+        buildWorkspaceGraphData(workspacePath)
+      ])
+      return {
+        fileTree,
+        ...graphData
+      }
+    }
   }
 
   // Membuat Field (Bidang Ilmu) baru beserta klaster node awalnya (FR-02-04)
@@ -1469,16 +1496,23 @@ app.whenReady().then(() => {
   })
 
   ipcMain.handle('ai:create-thread', async (_event, payload) => {
-    const { workspacePath, model, thinkingLevel, initialTitle } = payload || {}
-    return await createTopicCreationThread(workspacePath, { model, thinkingLevel, initialTitle })
+    const { workspacePath, model, thinkingLevel, initialTitle, externalAgentId } = payload || {}
+    return await createTopicCreationThread(workspacePath, {
+      model,
+      thinkingLevel,
+      initialTitle,
+      externalAgentId
+    })
   })
 
   ipcMain.handle('ai:get-topic-thread', async (_event, payload) => {
-    const { workspacePath, topicName, model, thinkingLevel, fieldNodes } = payload || {}
+    const { workspacePath, topicName, model, thinkingLevel, fieldNodes, externalAgentId } =
+      payload || {}
     return await getOrCreateTopicThread(workspacePath, topicName, {
       model,
       thinkingLevel,
-      fieldNodes
+      fieldNodes,
+      externalAgentId
     })
   })
 
@@ -1488,7 +1522,15 @@ app.whenReady().then(() => {
   })
 
   ipcMain.handle('ai:send-message', async (event, payload) => {
-    const { workspacePath, threadId, topicName, messageText, model, thinkingLevel } = payload || {}
+    const {
+      workspacePath,
+      threadId,
+      topicName,
+      messageText,
+      model,
+      thinkingLevel,
+      externalAgentId
+    } = payload || {}
     return await sendChatMessage({
       workspacePath,
       threadId,
@@ -1496,18 +1538,40 @@ app.whenReady().then(() => {
       messageText,
       model,
       thinkingLevel,
+      externalAgentId,
       workspaceCallbacks: aiWorkspaceCallbacks,
       onProgress: (progressPayload) => {
         if (!event.sender.isDestroyed()) {
           event.sender.send('ai:chat-progress', progressPayload)
+        }
+      },
+      onPermissionRequest: (permPayload) => {
+        if (!event.sender.isDestroyed()) {
+          event.sender.send('ai:acp-permission-request', permPayload)
+        }
+      },
+      onAuthProgress: (authPayload) => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('acp:auth-progress', authPayload)
+        }
+        if (settingsWindow && !settingsWindow.isDestroyed()) {
+          settingsWindow.webContents.send('acp:auth-progress', authPayload)
         }
       }
     })
   })
 
   ipcMain.handle('ai:answer-question', async (event, payload) => {
-    const { workspacePath, threadId, toolCallId, answerText, answerKey, model, thinkingLevel } =
-      payload || {}
+    const {
+      workspacePath,
+      threadId,
+      toolCallId,
+      answerText,
+      answerKey,
+      model,
+      thinkingLevel,
+      externalAgentId
+    } = payload || {}
     return await answerPendingQuestion({
       workspacePath,
       threadId,
@@ -1516,10 +1580,24 @@ app.whenReady().then(() => {
       answerKey,
       model,
       thinkingLevel,
+      externalAgentId,
       workspaceCallbacks: aiWorkspaceCallbacks,
       onProgress: (progressPayload) => {
         if (!event.sender.isDestroyed()) {
           event.sender.send('ai:chat-progress', progressPayload)
+        }
+      },
+      onPermissionRequest: (permPayload) => {
+        if (!event.sender.isDestroyed()) {
+          event.sender.send('ai:acp-permission-request', permPayload)
+        }
+      },
+      onAuthProgress: (authPayload) => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('acp:auth-progress', authPayload)
+        }
+        if (settingsWindow && !settingsWindow.isDestroyed()) {
+          settingsWindow.webContents.send('acp:auth-progress', authPayload)
         }
       }
     })
@@ -1535,6 +1613,179 @@ app.whenReady().then(() => {
       thinkingLevel,
       workspaceCallbacks: aiWorkspaceCallbacks
     })
+  })
+
+  // Agent Client Protocol (ACP) Registry & External Agent IPC
+  ipcMain.handle('acp:fetch-registry', async (_event, payload) => {
+    const { registryUrlOverride = '', forceRefresh = false } = payload || {}
+    return await fetchAcpRegistry({ registryUrlOverride, forceRefresh })
+  })
+
+  ipcMain.handle('acp:list-installed', async () => {
+    return await listInstalledAcpAgents()
+  })
+
+  const broadcastAcpInstallProgress = (progressPayload) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('acp:install-progress', progressPayload)
+    }
+    if (settingsWindow && !settingsWindow.isDestroyed()) {
+      settingsWindow.webContents.send('acp:install-progress', progressPayload)
+    }
+  }
+
+  ipcMain.handle('acp:install', async (_event, agentManifest) => {
+    const res = await installAcpAgent(agentManifest, {
+      onProgress: broadcastAcpInstallProgress
+    })
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('acp:agents-updated', res.installed)
+    }
+    if (settingsWindow && !settingsWindow.isDestroyed()) {
+      settingsWindow.webContents.send('acp:agents-updated', res.installed)
+    }
+    return res
+  })
+
+  ipcMain.handle('acp:cancel-install', (_event, agentId) => {
+    return cancelAcpInstall(agentId)
+  })
+
+  const broadcastActiveSettings = (appSettings) => {
+    const payload = { appSettings }
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('settings:applied', payload)
+    }
+    if (settingsWindow && !settingsWindow.isDestroyed()) {
+      settingsWindow.webContents.send('settings:applied', payload)
+    }
+  }
+
+  ipcMain.handle('acp:set-active-agent', async (_event, agentId = null) => {
+    const appSettings = await setActiveAcpAgentId(agentId || null)
+    broadcastActiveSettings(appSettings)
+    return {
+      ok: true,
+      activeAgentId: appSettings?.ai?.acp?.activeAgentId || null,
+      appSettings
+    }
+  })
+
+  ipcMain.handle('acp:uninstall', async (_event, agentId) => {
+    const res = await uninstallAcpAgent(agentId)
+    const currentSettings = await readAppSettings()
+    if (currentSettings?.ai?.acp?.activeAgentId === agentId) {
+      const nextSettings = await setActiveAcpAgentId(null)
+      broadcastActiveSettings(nextSettings)
+    }
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('acp:agents-updated', res.installed)
+    }
+    return res
+  })
+
+  ipcMain.handle('acp:set-enabled', async (_event, payload) => {
+    const { agentId, enabled } = payload || {}
+    const res = await setAcpAgentEnabled(agentId, enabled)
+    if (!enabled) {
+      const currentSettings = await readAppSettings()
+      if (currentSettings?.ai?.acp?.activeAgentId === agentId) {
+        const nextSettings = await setActiveAcpAgentId(null)
+        broadcastActiveSettings(nextSettings)
+      }
+    }
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('acp:agents-updated', res.installed)
+    }
+    return res
+  })
+
+  ipcMain.handle('acp:save-env', async (_event, payload) => {
+    const { agentId, customEnv } = payload || {}
+    return await saveAcpAgentEnv(agentId, customEnv)
+  })
+
+  const broadcastAcpAgentsUpdated = (installed) => {
+    if (!Array.isArray(installed)) return
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('acp:agents-updated', installed)
+    }
+    if (settingsWindow && !settingsWindow.isDestroyed()) {
+      settingsWindow.webContents.send('acp:agents-updated', installed)
+    }
+  }
+
+  const broadcastAcpAuthProgress = (authPayload) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('acp:auth-progress', authPayload)
+    }
+    if (settingsWindow && !settingsWindow.isDestroyed()) {
+      settingsWindow.webContents.send('acp:auth-progress', authPayload)
+    }
+  }
+
+  ipcMain.handle('acp:test-agent', async (_event, payload) => {
+    const { agentId, workspacePath = null } = payload || {}
+    const res = await testAcpAgentConnection(agentId, workspacePath || activeWorkspaceContext.path)
+    if (res?.installed) {
+      broadcastAcpAgentsUpdated(res.installed)
+    }
+    return res
+  })
+
+  ipcMain.handle('acp:authenticate', async (_event, payload) => {
+    const {
+      agentId,
+      methodId = 'oauth-personal',
+      workspacePath = null,
+      forceRelogin = false
+    } = payload || {}
+    const res = await authenticateAcpAgent({
+      agentId,
+      methodId,
+      workspacePath: workspacePath || activeWorkspaceContext.path,
+      forceRelogin,
+      onAuthProgress: broadcastAcpAuthProgress
+    })
+    if (res?.installed) {
+      broadcastAcpAgentsUpdated(res.installed)
+    }
+    return res
+  })
+
+  ipcMain.handle('acp:cancel-auth', (_event, agentId) => {
+    return cancelAcpAuthentication(agentId)
+  })
+
+  ipcMain.handle('acp:logout', async (_event, payload) => {
+    const { agentId, workspacePath = null } = payload || {}
+    const res = await logoutAcpAgent({
+      agentId,
+      workspacePath: workspacePath || activeWorkspaceContext.path
+    })
+    if (res?.installed) {
+      broadcastAcpAgentsUpdated(res.installed)
+    }
+    return res
+  })
+
+  ipcMain.handle('acp:open-auth-url', async (_event, rawUrl) => {
+    const url = String(rawUrl || '').trim()
+    if (!url.startsWith('http://') && !url.startsWith('https://')) {
+      return { ok: false, message: 'URL autentikasi tidak valid.' }
+    }
+    await shell.openExternal(url)
+    return { ok: true }
+  })
+
+  ipcMain.handle('acp:respond-permission', (_event, payload) => {
+    const { requestId, outcome, optionId } = payload || {}
+    return resolveAcpPermission(requestId, { outcome, optionId })
+  })
+
+  ipcMain.handle('acp:cancel-turn', async (_event, payload) => {
+    const { agentId, workspacePath, threadId } = payload || {}
+    return await cancelActiveAcpTurn(agentId, workspacePath, threadId)
   })
 
   // Membaca isi file catatan Markdown
@@ -1554,6 +1805,10 @@ app.whenReady().then(() => {
   app.on('activate', function () {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })
+})
+
+app.on('before-quit', () => {
+  disposeAllAcpClients()
 })
 
 app.on('window-all-closed', () => {

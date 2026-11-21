@@ -34,6 +34,10 @@ export const DEFAULT_APP_SETTINGS = {
       openai: { enabled: false, defaultModel: 'GPT-4o' },
       ollama: { enabled: false, baseUrl: 'http://localhost:11434', defaultModel: 'llama3.3' },
       llamaCpp: { enabled: false, baseUrl: 'http://localhost:8080', defaultModel: 'local-model' }
+    },
+    acp: {
+      registryUrl: 'https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json',
+      activeAgentId: null
     }
   }
 }
@@ -46,12 +50,30 @@ function getCredentialsPath() {
   return join(app.getPath('userData'), 'ai-credentials.json')
 }
 
+function sanitizeNonAcpModel(modelVal, fallback) {
+  const clean = String(modelVal || '').trim()
+  if (!clean || clean.toLowerCase().startsWith('acp:')) return fallback
+  return clean
+}
+
 function mergeAppSettings(raw = {}) {
   const rawGeneral = raw.general || {}
   const rawAppearance = raw.appearance || {}
   const rawAi = raw.ai || {}
   const rawAspect = rawAi.aspectModels || {}
   const rawProviders = rawAi.providers || {}
+  const rawAcp = rawAi.acp || {}
+
+  // Migrasi bersih jika setelan lama menyimpan 'acp:<id>' di dalam defaultModel
+  let migratedActiveAgentId =
+    rawAcp.activeAgentId !== undefined ? rawAcp.activeAgentId || null : null
+  if (
+    rawAcp.activeAgentId === undefined &&
+    typeof rawAi.defaultModel === 'string' &&
+    rawAi.defaultModel.toLowerCase().startsWith('acp:')
+  ) {
+    migratedActiveAgentId = rawAi.defaultModel.slice(4).trim() || null
+  }
 
   return {
     general: {
@@ -65,22 +87,42 @@ function mergeAppSettings(raw = {}) {
     ai: {
       ...DEFAULT_APP_SETTINGS.ai,
       ...rawAi,
+      defaultModel: sanitizeNonAcpModel(
+        rawAi.defaultModel,
+        DEFAULT_APP_SETTINGS.ai.defaultModel
+      ),
       aspectModels: {
         teaching: {
           ...DEFAULT_APP_SETTINGS.ai.aspectModels.teaching,
-          ...(rawAspect.teaching || {})
+          ...(rawAspect.teaching || {}),
+          model: sanitizeNonAcpModel(
+            rawAspect.teaching?.model,
+            DEFAULT_APP_SETTINGS.ai.aspectModels.teaching.model
+          )
         },
         research: {
           ...DEFAULT_APP_SETTINGS.ai.aspectModels.research,
-          ...(rawAspect.research || {})
+          ...(rawAspect.research || {}),
+          model: sanitizeNonAcpModel(
+            rawAspect.research?.model,
+            DEFAULT_APP_SETTINGS.ai.aspectModels.research.model
+          )
         },
         coding: {
           ...DEFAULT_APP_SETTINGS.ai.aspectModels.coding,
-          ...(rawAspect.coding || {})
+          ...(rawAspect.coding || {}),
+          model: sanitizeNonAcpModel(
+            rawAspect.coding?.model,
+            DEFAULT_APP_SETTINGS.ai.aspectModels.coding.model
+          )
         },
         evaluation: {
           ...DEFAULT_APP_SETTINGS.ai.aspectModels.evaluation,
-          ...(rawAspect.evaluation || {})
+          ...(rawAspect.evaluation || {}),
+          model: sanitizeNonAcpModel(
+            rawAspect.evaluation?.model,
+            DEFAULT_APP_SETTINGS.ai.aspectModels.evaluation.model
+          )
         }
       },
       providers: {
@@ -104,6 +146,11 @@ function mergeAppSettings(raw = {}) {
           ...DEFAULT_APP_SETTINGS.ai.providers.llamaCpp,
           ...(rawProviders.llamaCpp || {})
         }
+      },
+      acp: {
+        ...DEFAULT_APP_SETTINGS.ai.acp,
+        ...rawAcp,
+        activeAgentId: migratedActiveAgentId
       }
     }
   }
@@ -127,6 +174,21 @@ export async function writeAppSettings(nextSettings) {
   const filePath = getAppSettingsPath()
   await fs.writeFile(filePath, JSON.stringify(merged, null, 2), 'utf-8')
   return merged
+}
+
+export async function setActiveAcpAgentId(agentId = null) {
+  const current = await readAppSettings()
+  const cleanId = agentId ? String(agentId).trim() : null
+  return await writeAppSettings({
+    ...current,
+    ai: {
+      ...current.ai,
+      acp: {
+        ...(current.ai?.acp || {}),
+        activeAgentId: cleanId
+      }
+    }
+  })
 }
 
 function maskSecret(secret) {
