@@ -1,6 +1,7 @@
 <script>
   import { onMount, tick } from 'svelte'
   import MarkdownIt from 'markdown-it'
+  import { renderKatexHtml } from '../markdown/noteSerializer.js'
   import {
     Sparkles,
     ChevronDown,
@@ -8,6 +9,8 @@
     ArrowUpRight,
     Loader2,
     CheckCircle2,
+    XCircle,
+    HelpCircle,
     AlertCircle,
     Layers,
     CornerDownLeft,
@@ -48,9 +51,104 @@
     return defaultLinkOpen(tokens, idx, options, env, self)
   }
 
+  function renderMathSafe(latex, displayMode = false) {
+    const clean = String(latex || '').trim()
+    if (!clean) return ''
+    return renderKatexHtml(clean, displayMode)
+  }
+
+  function renderMarkdownWithKatex(rawText, { inline = false } = {}) {
+    if (!rawText) return ''
+    let text = String(rawText).replace(/\r\n/g, '\n')
+
+    const placeholders = []
+    const makeToken = (html, isBlock = false) => {
+      const idx = placeholders.length
+      placeholders.push(html)
+      return isBlock && !inline ? `\n\n@@CHAT_MATH_BLK_${idx}@@\n\n` : `@@CHAT_MATH_INL_${idx}@@`
+    }
+
+    // 1. Lindungi fenced code blocks agar $...$ di dalam blok kode tidak diproses sebagai math
+    const codeSegments = []
+    if (!inline) {
+      text = text.replace(/(^|\n)(`{3,}|~{3,})([^\n]*)\n([\s\S]*?)\n\2(?=\n|$)/g, (match) => {
+        const idx = codeSegments.length
+        codeSegments.push(match)
+        return `\n@@CHAT_CODE_FENCE_${idx}@@\n`
+      })
+    }
+
+    // 2. Ekstrak block math multi-baris $$...$$ dan \[...\]
+    text = text.replace(/\$\$\s*\n([\s\S]*?)\n\s*\$\$/g, (_m, latex) => {
+      const rendered = renderMathSafe(latex, !inline)
+      if (!rendered) return _m
+      return makeToken(
+        inline ? `<span class="ai-math-inline">${rendered}</span>` : `<div class="ai-math-block">${rendered}</div>`,
+        !inline
+      )
+    })
+    text = text.replace(/\\\[\s*\n([\s\S]*?)\n\s*\\\]/g, (_m, latex) => {
+      const rendered = renderMathSafe(latex, !inline)
+      if (!rendered) return _m
+      return makeToken(
+        inline ? `<span class="ai-math-inline">${rendered}</span>` : `<div class="ai-math-block">${rendered}</div>`,
+        !inline
+      )
+    })
+
+    // 3. Lindungi inline code `...`
+    const inlineCodeSegments = []
+    text = text.replace(/`([^`\n]+)`/g, (match) => {
+      const idx = inlineCodeSegments.length
+      inlineCodeSegments.push(match)
+      return `@@CHAT_INLINE_CODE_${idx}@@`
+    })
+
+    // 4. Ekstrak display math satu baris $$...$$ dan \[...\]
+    text = text.replace(/(?<!\\)\$\$([^\n]+?)(?<!\\)\$\$/g, (_m, latex) => {
+      const rendered = renderMathSafe(latex, !inline)
+      if (!rendered) return _m
+      return makeToken(
+        inline ? `<span class="ai-math-inline">${rendered}</span>` : `<div class="ai-math-block">${rendered}</div>`,
+        !inline
+      )
+    })
+    text = text.replace(/\\\[([^\n]+?)\\\]/g, (_m, latex) => {
+      const rendered = renderMathSafe(latex, !inline)
+      if (!rendered) return _m
+      return makeToken(
+        inline ? `<span class="ai-math-inline">${rendered}</span>` : `<div class="ai-math-block">${rendered}</div>`,
+        !inline
+      )
+    })
+
+    // 5. Ekstrak inline math \(...\) dan $...$
+    text = text.replace(/\\\(([^\n]+?)\\\)/g, (_m, latex) => {
+      const rendered = renderMathSafe(latex, false)
+      return rendered ? makeToken(`<span class="ai-math-inline">${rendered}</span>`, false) : _m
+    })
+    text = text.replace(/(?<!\\)\$(?!\s|\$)([^\n$]+?)(?<!\s|\\)\$/g, (_m, latex) => {
+      const rendered = renderMathSafe(latex, false)
+      return rendered ? makeToken(`<span class="ai-math-inline">${rendered}</span>`, false) : _m
+    })
+
+    // 6. Kembalikan inline code & fenced code sebelum markdown-it merender
+    text = text.replace(/@@CHAT_INLINE_CODE_(\d+)@@/g, (_m, i) => inlineCodeSegments[Number(i)])
+    text = text.replace(/\n@@CHAT_CODE_FENCE_(\d+)@@\n/g, (_m, i) => codeSegments[Number(i)])
+
+    let rendered = inline ? md.renderInline(text) : md.render(text)
+    rendered = rendered.replace(/<p>@@CHAT_MATH_BLK_(\d+)@@<\/p>/g, (_m, i) => placeholders[Number(i)])
+    rendered = rendered.replace(/@@CHAT_MATH_BLK_(\d+)@@/g, (_m, i) => placeholders[Number(i)])
+    rendered = rendered.replace(/@@CHAT_MATH_INL_(\d+)@@/g, (_m, i) => placeholders[Number(i)])
+    return rendered
+  }
+
   function renderMarkdown(text) {
-    if (!text) return ''
-    return md.render(String(text))
+    return renderMarkdownWithKatex(text, { inline: false })
+  }
+
+  function renderInlineMarkdown(text) {
+    return renderMarkdownWithKatex(text, { inline: true })
   }
 
   let {
@@ -99,7 +197,49 @@
     return Array.isArray(err.authMethods) && err.authMethods.some((m) => m?.id === 'oauth-personal')
   }
   let optimisticUserMsg = $state(null)
+  let optimisticProbingResult = $state(null)
   let activeError = $state(null)
+
+  function buildOptimisticProbingResult(q, answerText, answerKey) {
+    if (!q || q.kind !== 'probing') return null
+    const options = Array.isArray(q.options) ? q.options : []
+    const correctKey = q.correctKey ? String(q.correctKey).trim().toUpperCase() : null
+    const rawKey = String(answerKey || 'custom').trim()
+    const isIDontKnow = rawKey.toLowerCase() === 'idontknow'
+    let selectedKey = isIDontKnow
+      ? 'idontknow'
+      : rawKey.toLowerCase() === 'custom'
+        ? 'custom'
+        : rawKey.toUpperCase()
+    let outcome = 'answered'
+
+    if (isIDontKnow) {
+      outcome = 'idontknow'
+    } else if (selectedKey !== 'custom' && options.some((o) => o.key === selectedKey)) {
+      outcome = correctKey ? (selectedKey === correctKey ? 'correct' : 'incorrect') : 'answered'
+    } else if (correctKey) {
+      const cleanUpper = String(answerText || '').trim().toUpperCase()
+      const correctOpt = options.find((o) => o.key === correctKey)
+      const matches =
+        cleanUpper === correctKey ||
+        cleanUpper.startsWith(`${correctKey}.`) ||
+        cleanUpper.startsWith(`${correctKey})`) ||
+        (correctOpt && cleanUpper === correctOpt.title.trim().toUpperCase())
+      outcome = matches ? 'correct' : 'incorrect'
+    }
+
+    return {
+      badge: q.badge || 'Pertanyaan Probing',
+      prompt: q.prompt || '',
+      options,
+      showIDontKnow: Boolean(q.showIDontKnow),
+      selectedKey,
+      selectedText: answerText,
+      correctKey,
+      outcome,
+      explanation: q.explanation || ''
+    }
+  }
   let isLinkedFromCreation = $state(false)
 
   function getModelTriggerLabel(val) {
@@ -154,6 +294,7 @@
 
   function applyAiResponse(res, fallbackErrorText) {
     optimisticUserMsg = null
+    optimisticProbingResult = null
     inFlightSteps = []
     streamingText = ''
     pendingPermission = null
@@ -199,6 +340,7 @@
     pendingPermission = null
     isCancelingTurn = false
     optimisticUserMsg = null
+    optimisticProbingResult = null
     customAnswerInput = ''
     followUpInput = ''
     isLinkedFromCreation = false
@@ -226,6 +368,7 @@
     pendingPermission = null
     isCancelingTurn = false
     optimisticUserMsg = null
+    optimisticProbingResult = null
     customAnswerInput = ''
     followUpInput = ''
     isLinkedFromCreation = false
@@ -266,6 +409,7 @@
     pendingPermission = null
     isCancelingTurn = false
     optimisticUserMsg = null
+    optimisticProbingResult = null
     customAnswerInput = ''
     followUpInput = ''
     isLoadingThread = true
@@ -355,11 +499,17 @@
     activeError = null
     inFlightSteps = []
     isThinking = true
-    optimisticUserMsg = {
-      id: `optimistic-ans-${Date.now()}`,
-      role: 'user',
-      badge: currentQ?.badge || 'Jawaban',
-      text: answerText
+    if (currentQ?.kind === 'probing') {
+      optimisticUserMsg = null
+      optimisticProbingResult = buildOptimisticProbingResult(currentQ, answerText, answerKey)
+    } else {
+      optimisticProbingResult = null
+      optimisticUserMsg = {
+        id: `optimistic-ans-${Date.now()}`,
+        role: 'user',
+        badge: currentQ?.badge || 'Jawaban',
+        text: answerText
+      }
     }
     await scrollToBottom()
 
@@ -377,6 +527,7 @@
       applyAiResponse(res, 'Tidak dapat memproses jawaban ke layanan AI.')
     } catch (err) {
       optimisticUserMsg = null
+      optimisticProbingResult = null
       inFlightSteps = []
       activeError = {
         code: 'IPC_ERROR',
@@ -722,8 +873,152 @@
           </p>
         </div>
       {:else}
+        {#snippet probingResultCard(res)}
+          {@const outcome = res.outcome || 'answered'}
+          <div class="w-full rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)]/95 p-3.5 shadow-sm flex flex-col gap-2.5">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <span class="text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)]">
+                {res.badge || 'Pertanyaan Probing'}
+              </span>
+              {#if outcome === 'correct'}
+                <span class="inline-flex items-center gap-1 text-[10px] font-mono font-medium px-2 py-0.5 rounded border border-[var(--accent-green)]/35 bg-[var(--accent-green)]/12 text-[var(--accent-green)]">
+                  <CheckCircle2 class="w-3 h-3" />
+                  <span>Benar</span>
+                </span>
+              {:else if outcome === 'incorrect'}
+                <span class="inline-flex items-center gap-1 text-[10px] font-mono font-medium px-2 py-0.5 rounded border border-[var(--accent-red)]/35 bg-[var(--accent-red)]/12 text-[var(--accent-red)]">
+                  <XCircle class="w-3 h-3" />
+                  <span>Kurang Tepat</span>
+                </span>
+              {:else if outcome === 'idontknow'}
+                <span class="inline-flex items-center gap-1 text-[10px] font-mono font-medium px-2 py-0.5 rounded border border-[var(--accent-yellow)]/35 bg-[var(--accent-yellow)]/10 text-[var(--accent-yellow)]">
+                  <HelpCircle class="w-3 h-3" />
+                  <span>Belum Tahu</span>
+                </span>
+              {:else}
+                <span class="inline-flex items-center gap-1 text-[10px] font-mono font-medium px-2 py-0.5 rounded border border-[var(--accent-blue)]/35 bg-[var(--accent-blue)]/10 text-[var(--accent-blue)]">
+                  <Check class="w-3 h-3" />
+                  <span>Terjawab</span>
+                </span>
+              {/if}
+            </div>
+
+            <div class="ai-markdown ai-markdown-compact text-xs font-mono font-medium text-[var(--text-primary)] leading-snug break-words">
+              {@html renderMarkdown(res.prompt)}
+            </div>
+
+            {#if Array.isArray(res.options) && res.options.length > 0}
+              <div class="flex flex-col gap-1.5">
+                {#each res.options as opt (opt.key)}
+                  {@const isCorrectOpt = Boolean(res.correctKey && opt.key === res.correctKey)}
+                  {@const isSelectedOpt = opt.key === res.selectedKey}
+                  {@const isWrongSelected = isSelectedOpt && !isCorrectOpt && Boolean(res.correctKey)}
+                  {@const isNeutralSelected = isSelectedOpt && !res.correctKey}
+                  <div
+                    class="w-full rounded-lg border px-3 py-2 flex items-center justify-between gap-2.5 transition-colors {isCorrectOpt
+                      ? 'border-[var(--accent-green)]/50 bg-[var(--accent-green)]/12'
+                      : isWrongSelected
+                        ? 'border-[var(--accent-red)]/50 bg-[var(--accent-red)]/12'
+                        : isNeutralSelected
+                          ? 'border-[var(--accent-blue)]/45 bg-[var(--accent-blue)]/10'
+                          : 'border-[var(--border-color)]/60 bg-[var(--bg-secondary)]/55 opacity-60'}"
+                  >
+                    <div class="flex items-center gap-2.5 min-w-0 flex-1">
+                      <span
+                        class="w-5 h-5 rounded text-[11px] font-mono font-semibold flex items-center justify-center shrink-0 {isCorrectOpt
+                          ? 'bg-[var(--accent-green)] text-[#21252B]'
+                          : isWrongSelected
+                            ? 'bg-[var(--accent-red)] text-[#21252B]'
+                            : isNeutralSelected
+                              ? 'bg-[var(--accent-blue)] text-[#21252B]'
+                              : 'bg-[var(--bg-primary)]/70 text-[var(--text-muted)]'}"
+                      >
+                        {opt.key}
+                      </span>
+                      <div class="min-w-0 flex-1">
+                        <div
+                          class="ai-markdown-inline text-xs font-mono leading-snug break-words {isCorrectOpt || isWrongSelected || isNeutralSelected
+                            ? 'text-[var(--text-primary)] font-medium'
+                            : 'text-[var(--text-secondary)]'}"
+                        >
+                          {@html renderInlineMarkdown(opt.title)}
+                        </div>
+                        {#if opt.description}
+                          <div class="ai-markdown-inline text-[11px] font-sans text-[var(--text-secondary)] mt-0.5 leading-snug break-words">
+                            {@html renderInlineMarkdown(opt.description)}
+                          </div>
+                        {/if}
+                      </div>
+                    </div>
+
+                    {#if isCorrectOpt}
+                      <span class="inline-flex items-center gap-1 text-[10px] font-mono font-medium text-[var(--accent-green)] shrink-0">
+                        <CheckCircle2 class="w-3.5 h-3.5" />
+                        <span>{isSelectedOpt ? 'Benar' : 'Jawaban Benar'}</span>
+                      </span>
+                    {:else if isWrongSelected}
+                      <span class="inline-flex items-center gap-1 text-[10px] font-mono font-medium text-[var(--accent-red)] shrink-0">
+                        <XCircle class="w-3.5 h-3.5" />
+                        <span>Pilihan Anda</span>
+                      </span>
+                    {:else if isNeutralSelected}
+                      <span class="text-[10px] font-mono font-medium text-[var(--accent-blue)] shrink-0">
+                        Dipilih
+                      </span>
+                    {/if}
+                  </div>
+                {/each}
+
+                {#if res.selectedKey === 'custom' && res.selectedText}
+                  <div
+                    class="w-full rounded-lg border px-3 py-2 flex items-center justify-between gap-2 text-xs font-mono {outcome === 'correct'
+                      ? 'border-[var(--accent-green)]/50 bg-[var(--accent-green)]/12 text-[var(--text-primary)]'
+                      : outcome === 'incorrect'
+                        ? 'border-[var(--accent-red)]/50 bg-[var(--accent-red)]/12 text-[var(--text-primary)]'
+                        : 'border-[var(--accent-blue)]/45 bg-[var(--accent-blue)]/10 text-[var(--text-primary)]'}"
+                  >
+                    <span class="ai-markdown-inline min-w-0 break-words">Jawaban Anda: {@html renderInlineMarkdown(res.selectedText)}</span>
+                    {#if outcome === 'correct'}
+                      <CheckCircle2 class="w-3.5 h-3.5 text-[var(--accent-green)] shrink-0" />
+                    {:else if outcome === 'incorrect'}
+                      <XCircle class="w-3.5 h-3.5 text-[var(--accent-red)] shrink-0" />
+                    {/if}
+                  </div>
+                {/if}
+
+                {#if res.showIDontKnow || res.selectedKey === 'idontknow'}
+                  {@const isIdkSelected = res.selectedKey === 'idontknow'}
+                  <div
+                    class="w-full rounded-lg border px-3 py-2 flex items-center justify-between gap-2 text-xs font-mono {isIdkSelected
+                      ? 'border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] shadow-xs'
+                      : 'border-dashed border-[var(--border-color)]/60 bg-[var(--bg-secondary)]/45 text-[var(--text-muted)] opacity-60'}"
+                  >
+                    <div class="flex items-center gap-2 min-w-0">
+                      <HelpCircle class="w-3.5 h-3.5 shrink-0 {isIdkSelected ? 'text-[var(--accent-yellow)]' : 'text-[var(--text-muted)]'}" />
+                      <span class="truncate">Saya belum tahu bagian ini</span>
+                    </div>
+                    {#if isIdkSelected}
+                      <span class="text-[10px] font-mono font-medium text-[var(--accent-yellow)] shrink-0">
+                        Dipilih
+                      </span>
+                    {/if}
+                  </div>
+                {/if}
+              </div>
+            {/if}
+
+            {#if res.explanation}
+              <div class="ai-markdown ai-markdown-compact pt-2 border-t border-[var(--border-color)]/60 text-[11px] font-sans text-[var(--text-secondary)] leading-relaxed break-words">
+                {@html renderMarkdown(res.explanation)}
+              </div>
+            {/if}
+          </div>
+        {/snippet}
+
         {#each messages as msg (msg.id)}
-          {#if msg.role === 'user'}
+          {#if msg.role === 'probing_result' && msg.probingResult}
+            {@render probingResultCard(msg.probingResult)}
+          {:else if msg.role === 'user'}
             <!-- User Prompt Bubble -->
             <div class="flex flex-col items-end">
               {#if msg.badge}
@@ -925,6 +1220,11 @@
             </div>
           {/if}
         {/each}
+
+        <!-- Optimistic Probing Result Card -->
+        {#if optimisticProbingResult}
+          {@render probingResultCard(optimisticProbingResult)}
+        {/if}
 
         <!-- Optimistic User Message -->
         {#if optimisticUserMsg}
@@ -1197,9 +1497,9 @@
         class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)]/95 backdrop-blur-md p-3.5 shadow-2xl flex flex-col gap-2.5"
       >
         <div class="flex items-start justify-between gap-2 mb-0.5">
-          <span class="text-xs font-mono font-medium text-[var(--text-primary)] leading-snug">
-            {pendingQuestion.prompt}
-          </span>
+          <div class="ai-markdown ai-markdown-compact flex-1 min-w-0 text-xs font-mono font-medium text-[var(--text-primary)] leading-snug break-words">
+            {@html renderMarkdown(pendingQuestion.prompt)}
+          </div>
           {#if pendingQuestion.badge}
             <span
               class="text-[10px] font-mono px-2 py-0.5 rounded bg-[var(--accent-blue)]/15 text-[var(--accent-blue)] shrink-0"
@@ -1216,20 +1516,20 @@
                 type="button"
                 onclick={() => handleSelectOption(opt)}
                 disabled={isBusy}
-                class="group w-full text-left rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] hover:border-[var(--accent-blue)]/60 px-3 py-2 transition-all flex items-start gap-2.5 focus:outline-none focus:border-[var(--accent-blue)] disabled:opacity-50"
+                class="group w-full text-left rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] hover:border-[var(--accent-blue)]/60 px-3 py-2 transition-all flex items-center gap-2.5 focus:outline-none focus:border-[var(--accent-blue)] disabled:opacity-50"
               >
                 <span
-                  class="w-5 h-5 rounded text-[11px] font-mono font-semibold flex items-center justify-center bg-[var(--bg-secondary)] text-[var(--text-secondary)] group-hover:bg-[var(--accent-blue)] group-hover:text-[#21252B] transition-colors shrink-0 mt-0.5"
+                  class="w-5 h-5 rounded text-[11px] font-mono font-semibold flex items-center justify-center bg-[var(--bg-secondary)] text-[var(--text-secondary)] group-hover:bg-[var(--accent-blue)] group-hover:text-[#21252B] transition-colors shrink-0"
                 >
                   {opt.key}
                 </span>
                 <div class="min-w-0 flex-1">
-                  <div class="text-xs font-mono font-medium text-[var(--text-primary)] group-hover:text-[var(--accent-blue)] transition-colors">
-                    {opt.title}
+                  <div class="ai-markdown-inline text-xs font-mono font-medium text-[var(--text-primary)] group-hover:text-[var(--accent-blue)] transition-colors leading-snug break-words">
+                    {@html renderInlineMarkdown(opt.title)}
                   </div>
                   {#if opt.description}
-                    <div class="text-[11px] font-sans text-[var(--text-secondary)] mt-0.5 leading-snug">
-                      {opt.description}
+                    <div class="ai-markdown-inline text-[11px] font-sans text-[var(--text-secondary)] mt-0.5 leading-snug break-words">
+                      {@html renderInlineMarkdown(opt.description)}
                     </div>
                   {/if}
                 </div>
@@ -1572,7 +1872,44 @@
     text-decoration: underline;
     text-underline-offset: 2px;
   }
-  .ai-markdown :global(a:hover) {
+  .ai-markdown :global(a:hover),
+  .ai-markdown-inline :global(a:hover) {
     opacity: 0.85;
+  }
+  .ai-markdown-compact :global(p) {
+    margin: 0 0 0.35rem 0;
+  }
+  .ai-markdown-compact :global(p:last-child) {
+    margin-bottom: 0;
+  }
+  .ai-markdown-inline :global(strong) {
+    font-weight: 600;
+  }
+  .ai-markdown-inline :global(em) {
+    font-style: italic;
+  }
+  .ai-markdown-inline :global(code) {
+    font-family: var(--font-mono);
+    font-size: 0.92em;
+    padding: 0.05rem 0.3rem;
+    border-radius: 0.25rem;
+    background: var(--bg-primary);
+    border: 1px solid var(--border-color);
+    color: var(--accent-blue);
+  }
+  .ai-markdown-inline :global(a) {
+    color: var(--accent-blue);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .ai-markdown :global(.ai-math-block) {
+    margin: 0.5rem 0;
+    overflow-x: auto;
+    text-align: center;
+  }
+  .ai-markdown :global(.katex),
+  .ai-markdown-inline :global(.katex) {
+    font-size: 1.03em;
+    line-height: 1.2;
   }
 </style>

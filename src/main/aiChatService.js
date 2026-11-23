@@ -265,7 +265,8 @@ const AI_TOOLS = [
       properties: {
         question: {
           type: 'string',
-          description: 'Teks pertanyaan yang jelas, ringkas, dan fokus pada satu hal.'
+          description:
+            'Teks pertanyaan yang jelas, ringkas, dan fokus pada satu hal. Mendukung Markdown dan sintaks LaTeX ($...$ untuk inline, $$...$$ untuk blok). Jika memuat simbol, variabel, rumus, atau notasi matematika, WAJIB gunakan sintaks LaTeX.'
         },
         kind: {
           type: 'string',
@@ -278,13 +279,21 @@ const AI_TOOLS = [
         },
         options: {
           type: 'array',
-          description: 'Daftar 2-4 opsi jawaban terstruktur (A, B, C, D).',
+          description:
+            'Daftar 2-4 opsi jawaban terstruktur (A, B, C, D). Mendukung Markdown dan sintaks LaTeX ($...$) untuk simbol/rumus matematika.',
           items: {
             type: 'object',
             properties: {
               key: { type: 'string', description: 'Huruf opsi, mis. A, B, C, D' },
-              title: { type: 'string', description: 'Judul/isi utama opsi' },
-              description: { type: 'string', description: 'Penjelasan singkat opsional untuk opsi' }
+              title: {
+                type: 'string',
+                description:
+                  'Judul/isi utama opsi. Mendukung Markdown dan LaTeX ($...$). Gunakan LaTeX jika opsi memuat ekspresi/variabel matematika, mis. "$V - 1$ sisi".'
+              },
+              description: {
+                type: 'string',
+                description: 'Penjelasan singkat opsional untuk opsi (mendukung Markdown dan LaTeX $...$).'
+              }
             },
             required: ['key', 'title']
           }
@@ -300,6 +309,16 @@ const AI_TOOLS = [
         show_idontknow: {
           type: 'boolean',
           description: 'Set true pada soal probing agar pelajar dapat memilih "Saya belum tahu bagian ini" tanpa menebak.'
+        },
+        correct_key: {
+          type: 'string',
+          description:
+            'WAJIB diisi saat kind="probing": huruf kunci jawaban yang benar (mis. "A", "B", "C", atau "D") sesuai salah satu item di options agar sistem dapat langsung menampilkan evaluasi benar/salah setelah pelajar menjawab. Kosongkan untuk kind="preference".'
+        },
+        explanation: {
+          type: 'string',
+          description:
+            'Opsional untuk kind="probing": penjelasan singkat 1-2 kalimat mengapa jawaban tersebut benar untuk ditampilkan di kartu hasil probing (mendukung Markdown dan LaTeX $...$).'
         }
       },
       required: ['question', 'kind', 'options']
@@ -672,27 +691,104 @@ function normalizeProposedPlan(args = {}) {
   }
 }
 
-function normalizeQuestionPayload(toolCallId, args = {}) {
+export function normalizeQuestionPayload(toolCallId, args = {}) {
   const rawOptions = Array.isArray(args.options) ? args.options : []
   const keys = ['A', 'B', 'C', 'D', 'E']
+  let inferredCorrectKey = ''
   const options = rawOptions
     .filter((o) => o && (o.title || o.label))
     .slice(0, 5)
-    .map((o, idx) => ({
-      key: String(o.key || keys[idx] || String(idx + 1)).trim().toUpperCase(),
-      title: String(o.title || o.label || '').trim(),
-      description: String(o.description || '').trim()
-    }))
+    .map((o, idx) => {
+      const key = String(o.key || keys[idx] || String(idx + 1)).trim().toUpperCase()
+      if (!inferredCorrectKey && (o.is_correct === true || o.isCorrect === true || o.correct === true)) {
+        inferredCorrectKey = key
+      }
+      return {
+        key,
+        title: String(o.title || o.label || '').trim(),
+        description: String(o.description || '').trim()
+      }
+    })
+
+  const kind = args.kind === 'probing' ? 'probing' : 'preference'
+  const rawCorrectKey =
+    args.correct_key ??
+    args.correctKey ??
+    args.correct_option ??
+    args.correctOption ??
+    args.correct_answer ??
+    args.answer_key ??
+    inferredCorrectKey ??
+    ''
+  let correctKey = String(rawCorrectKey || '').trim().toUpperCase()
+  if (correctKey && !options.some((o) => o.key === correctKey)) {
+    const prefixMatch = correctKey.match(/^([A-E])[.):\s]/)
+    if (prefixMatch && options.some((o) => o.key === prefixMatch[1])) {
+      correctKey = prefixMatch[1]
+    } else {
+      const titleMatched = options.find((o) => o.title.toUpperCase() === correctKey)
+      correctKey = titleMatched ? titleMatched.key : ''
+    }
+  }
 
   return {
     toolCallId,
-    kind: args.kind === 'probing' ? 'probing' : 'preference',
-    badge: String(args.badge || (args.kind === 'probing' ? 'Pemetaan Pemahaman Awal' : 'Klarifikasi Preferensi')).trim(),
+    kind,
+    badge: String(args.badge || (kind === 'probing' ? 'Pertanyaan Probing' : 'Klarifikasi Preferensi')).trim(),
     prompt: String(args.question || 'Pilih jawaban yang paling sesuai:').trim(),
     options,
     allowCustom: args.allow_custom !== false,
     customPlaceholder: String(args.custom_placeholder || 'Tulis pilihan custom..').trim(),
-    showIDontKnow: Boolean(args.show_idontknow || args.kind === 'probing')
+    showIDontKnow: Boolean(args.show_idontknow || kind === 'probing'),
+    correctKey: kind === 'probing' && correctKey ? correctKey : null,
+    explanation: kind === 'probing' ? String(args.explanation || args.rationale || '').trim() : ''
+  }
+}
+
+export function evaluateProbingAnswer(pendingQ, answerKey = 'custom', answerText = '') {
+  const options = Array.isArray(pendingQ?.options) ? pendingQ.options : []
+  const correctKey = pendingQ?.correctKey ? String(pendingQ.correctKey).trim().toUpperCase() : null
+  const rawKey = String(answerKey || 'custom').trim()
+  const isIDontKnow = rawKey.toLowerCase() === 'idontknow'
+  const cleanText = String(answerText || '').trim()
+
+  if (isIDontKnow) {
+    return {
+      selectedKey: 'idontknow',
+      correctKey,
+      outcome: 'idontknow'
+    }
+  }
+
+  const normalizedKey = rawKey.toLowerCase() === 'custom' ? 'custom' : rawKey.toUpperCase()
+  if (normalizedKey !== 'custom' && options.some((o) => o.key === normalizedKey)) {
+    return {
+      selectedKey: normalizedKey,
+      correctKey,
+      outcome: correctKey ? (normalizedKey === correctKey ? 'correct' : 'incorrect') : 'answered'
+    }
+  }
+
+  // Pencocokan jika pelajar mengetikkan jawaban secara manual
+  if (correctKey && cleanText) {
+    const cleanUpper = cleanText.toUpperCase()
+    const correctOpt = options.find((o) => o.key === correctKey)
+    const matchesCorrect =
+      cleanUpper === correctKey ||
+      cleanUpper.startsWith(`${correctKey}.`) ||
+      cleanUpper.startsWith(`${correctKey})`) ||
+      (correctOpt && cleanUpper === correctOpt.title.trim().toUpperCase())
+    return {
+      selectedKey: 'custom',
+      correctKey,
+      outcome: matchesCorrect ? 'correct' : 'incorrect'
+    }
+  }
+
+  return {
+    selectedKey: 'custom',
+    correctKey,
+    outcome: correctKey ? 'incorrect' : 'answered'
   }
 }
 
@@ -727,7 +823,7 @@ Ikuti alur pedagogis berikut secara alami dan terstruktur:
 1. Analisis bidang ilmu yang diminta pelajar dan kaitkan secara eksplisit dengan Software Engineering. Bila diperlukan, gunakan \`web_search\` untuk mencari silabus perguruan tinggi terpercaya atau \`read_workspace_files\` untuk melihat topik yang sudah ada di workspace.
 2. Sebelum menyusun rencana final, gunakan function call \`ask_user_question\` untuk menanyakan:
    - Klarifikasi preferensi belajar (misalnya bahasa pemrograman/ekosistem atau fokus pendekatan) dengan \`kind: "preference"\` dan \`allow_custom: true\`.
-   - Evaluasi pemahaman awal (*probing*) sebanyak 3–5 soal dasar secara bertahap (SATU pertanyaan per giliran menggunakan \`ask_user_question\` dengan \`kind: "probing"\` dan \`show_idontknow: true\`) untuk memetakan tingkat pemahaman dan celah pengetahuan pelajar.
+   - Evaluasi pemahaman awal (*probing*) sebanyak 3–5 soal dasar secara bertahap (SATU pertanyaan per giliran menggunakan \`ask_user_question\` dengan \`kind: "probing"\`, \`show_idontknow: true\`, WAJIB menyertakan \`correct_key\` sesuai kunci jawaban yang benar, dan \`explanation\` singkat 1-2 kalimat) agar sistem langsung menampilkan hasil benar/salah kepada pelajar setelah menjawab.
 3. Setelah mendapatkan gambaran preferensi dan pemahaman awal pelajar, panggil \`propose_topic_plan\` untuk menampilkan kartu rancangan silabus setara perguruan tinggi beserta daftar subtopik roadmap pembelajaran (beserta estimasi tingkat penguasaan \`PEMULA\`/\`MENENGAH\`/\`MAHIR\`/\`BELUM DIUJI\` sesuai jawaban probing) agar pelajar dapat meninjau, meminta revisi, atau mengonfirmasi.
 4. Jika pelajar mengonfirmasi rancangan (atau secara eksplisit meminta langsung dibuatkan tanpa menunggu lagi), panggil \`create_topic_field\` untuk membuat bidang dan struktur roadmap pembelajaran di workspace — TANPA membuat file catatan Markdown apa pun!
 5. Setelah \`create_topic_field\` berhasil, sampaikan secara ringkas bahwa bidang beserta roadmap pembelajarannya telah siap, percakapan ini tersambung dengan topik tersebut, dan arahkan pelajar untuk mulai menelusuri sumber belajar lalu membuat catatannya sendiri.`
@@ -742,7 +838,8 @@ Aturan Penting:
 - Larangan Membuat Catatan Saat Membentuk Bidang: Saat membuat atau menginisiasi bidang baru, AI DILARANG KERAS membuat file catatan (.md) secara otomatis. AI hanya boleh membuat bidang dan roadmap-nya; catatan dibuat mandiri oleh pelajar.
 - Batasan Topik: Tolak secara sopan permintaan yang sama sekali tidak berkaitan dengan pembelajaran ilmu komputer, matematika/sains pendukung, atau Software Engineering.
 - Privasi Internal: Jangan pernah menyebut kode spesifikasi internal, nama file konfigurasi sistem, atau struktur direktori tersembunyi kepada pengguna.
-- Saat memanggil \`ask_user_question\`, cukup panggil SATU kali per giliran dan jangan mengulang daftar opsi A/B/C dalam teks balasan biasa karena UI akan merender kartu interaktif secara otomatis.${skillsSection}`
+- Notasi Matematika (LaTeX): Jika menuliskan ekspresi, simbol variabel, rumus, persamaan, atau notasi kompleksitas matematika (baik pada chat biasa, pertanyaan probing, opsi jawaban, maupun penjelasan jawaban), WAJIB gunakan sintaks LaTeX (\`$...$\` untuk inline dan \`$$...$$\` untuk blok), misalnya \`$V - 1$\`, \`$\\frac{V(V - 1)}{2}$\`, atau \`$O(n \\log n)$\` — jangan menulis rumus sebagai teks polos.
+- Saat memanggil \`ask_user_question\`, cukup panggil SATU kali per giliran dan jangan mengulang daftar opsi A/B/C dalam teks balasan biasa karena UI akan merender kartu interaktif secara otomatis. Untuk soal probing, hasil benar/salah sudah langsung ditampilkan pada kartu hasil di UI setelah pelajar menjawab.${skillsSection}`
 }
 
 // =============================================================================
@@ -1948,7 +2045,8 @@ INSTRUKSI KHUSUS LINGKUNGAN APLIKASI (WAJIB DIPATUHI):
 - Ketika pelajar menyebutkan bidang atau topik baru yang ingin dipelajari (misalnya "Python", "Sistem Operasi", "Kalkulus", dll.):
   1) Jangan langsung menulis penjelasan materi panjang atau tutorial!
   2) Kamu boleh menelusuri referensi singkat dengan \`web_search\` atau mengecek topik yang sudah ada dengan \`read_workspace_files\`.
-  3) Panggil \`ask_user_question\` (SATU pertanyaan per giliran, \`kind: "preference"\`, \`allow_custom: true\`) untuk mengklarifikasi preferensi belajar pelajar terlebih dahulu, lalu lanjutkan 3-5 soal probing (\`kind: "probing"\`, \`show_idontknow: true\`) satu per giliran sebelum memanggil \`propose_topic_plan\`.
+  3) Panggil \`ask_user_question\` (SATU pertanyaan per giliran, \`kind: "preference"\`, \`allow_custom: true\`) untuk mengklarifikasi preferensi belajar pelajar terlebih dahulu, lalu lanjutkan 3-5 soal probing (\`kind: "probing"\`, \`show_idontknow: true\`, WAJIB isi \`correct_key\` dan \`explanation\` singkat) satu per giliran sebelum memanggil \`propose_topic_plan\`.
+- Saat membuat pertanyaan, opsi jawaban, penjelasan, atau balasan yang memuat sintaks/notasi/rumus matematika, WAJIB gunakan sintaks LaTeX (\`$...$\` inline atau \`$$...$$\` blok).
 - Setelah memanggil \`ask_user_question\`, tulis maksimal satu kalimat pengantar singkat (jangan ulangi daftar opsi A/B/C/D di teks) lalu akhiri giliranmu agar kartu interaktif di UI tampil dan pelajar dapat menjawab.`
 }
 
@@ -2302,12 +2400,36 @@ export async function answerPendingQuestion({
   const prevUiLen = thread.uiMessages.length
   const prevLlmLen = thread.llmHistory.length
 
-  thread.uiMessages.push({
-    id: generateId('msg'),
-    role: 'user',
-    badge: pendingQ?.badge || 'Jawaban',
-    text: cleanAnswer
-  })
+  const probingEval =
+    pendingQ?.kind === 'probing'
+      ? evaluateProbingAnswer(pendingQ, answerKey, cleanAnswer)
+      : null
+
+  if (probingEval) {
+    thread.uiMessages.push({
+      id: generateId('msg'),
+      role: 'probing_result',
+      probingResult: {
+        toolCallId: resolvedToolCallId || '',
+        badge: pendingQ.badge || 'Pertanyaan Probing',
+        prompt: pendingQ.prompt || '',
+        options: Array.isArray(pendingQ.options) ? pendingQ.options : [],
+        showIDontKnow: Boolean(pendingQ.showIDontKnow),
+        selectedKey: probingEval.selectedKey,
+        selectedText: cleanAnswer,
+        correctKey: probingEval.correctKey,
+        outcome: probingEval.outcome,
+        explanation: pendingQ.explanation || ''
+      }
+    })
+  } else {
+    thread.uiMessages.push({
+      id: generateId('msg'),
+      role: 'user',
+      badge: pendingQ?.badge || 'Jawaban',
+      text: cleanAnswer
+    })
+  }
 
   if (resolvedToolCallId) {
     thread.llmHistory.push({
@@ -2316,9 +2438,17 @@ export async function answerPendingQuestion({
       name: 'ask_user_question',
       result: {
         question: pendingQ?.prompt || '',
-        selected_key: answerKey,
+        kind: pendingQ?.kind || 'preference',
+        selected_key: probingEval ? probingEval.selectedKey : answerKey,
         answer: cleanAnswer,
-        is_idontknow: answerKey === 'idontknow'
+        is_idontknow: answerKey === 'idontknow',
+        ...(probingEval
+          ? {
+              correct_key: probingEval.correctKey,
+              evaluation_outcome: probingEval.outcome,
+              is_correct: probingEval.outcome === 'correct'
+            }
+          : {})
       }
     })
   } else {
@@ -2333,11 +2463,19 @@ export async function answerPendingQuestion({
 
   const acpAgent = await resolveActiveAcpAgent({ externalAgentId, model, thread })
   if (acpAgent) {
+    const acpEvalNote =
+      probingEval?.outcome === 'correct'
+        ? ' (Evaluasi sistem: BENAR — sudah ditampilkan di kartu hasil UI)'
+        : probingEval?.outcome === 'incorrect'
+          ? ` (Evaluasi sistem: KURANG TEPAT, kunci benar: ${probingEval.correctKey} — sudah ditampilkan di kartu hasil UI)`
+          : probingEval?.outcome === 'idontknow'
+            ? probingEval.correctKey
+              ? ` (Pelajar memilih "Saya belum tahu bagian ini", kunci benar: ${probingEval.correctKey} — sudah ditampilkan di kartu hasil UI)`
+              : ' (Pelajar memilih "Saya belum tahu bagian ini")'
+            : ''
     const acpAnswerPrompt = pendingQ?.prompt
-      ? `Jawaban pelajar atas pertanyaan "${pendingQ.prompt}":\n${cleanAnswer}${
-          answerKey === 'idontknow' ? ' (Pelajar memilih "Saya belum tahu bagian ini")' : ''
-        }`
-      : `Jawaban pelajar: ${cleanAnswer}`
+      ? `Jawaban pelajar atas pertanyaan "${pendingQ.prompt}":\n${cleanAnswer}${acpEvalNote}`
+      : `Jawaban pelajar: ${cleanAnswer}${acpEvalNote}`
 
     try {
       return await executeExternalAcpTurn({

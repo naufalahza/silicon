@@ -53,6 +53,14 @@ import {
 } from './noteService.js'
 import { deleteFieldResources } from './fieldService.js'
 import {
+  assertWorkspaceEntry,
+  moveWorkspaceEntry,
+  renameWorkspaceEntry,
+  deleteWorkspaceEntry,
+  duplicateWorkspaceFile,
+  createWorkspaceFolder
+} from './fileService.js'
+import {
   listPracticeItems,
   readPracticeItem,
   deletePracticeItem,
@@ -1408,6 +1416,131 @@ app.whenReady().then(() => {
       fileTree,
       ...graphData
     }
+  })
+
+  // Memindahkan file atau folder di dalam pohon file workspace (Drag & Drop)
+  ipcMain.handle('workspace:move-entry', async (_event, payload) => {
+    const { workspacePath, sourcePath, targetDirPath } = payload || {}
+    const wsPath = workspacePath || activeWorkspaceContext.path
+    const moved = await moveWorkspaceEntry({
+      workspacePath: wsPath,
+      sourcePath,
+      targetDirPath
+    })
+    const [fileTree, graphData] = await Promise.all([
+      readWorkspaceFileTree(wsPath),
+      buildWorkspaceGraphData(wsPath)
+    ])
+    return {
+      ...moved,
+      fileTree,
+      ...graphData
+    }
+  })
+
+  // Mengubah nama file atau folder di dalam pohon file workspace
+  ipcMain.handle('workspace:rename-entry', async (_event, payload) => {
+    const { workspacePath, targetPath, newName } = payload || {}
+    const wsPath = workspacePath || activeWorkspaceContext.path
+    const renamed = await renameWorkspaceEntry({
+      workspacePath: wsPath,
+      targetPath,
+      newName
+    })
+    const [fileTree, graphData] = await Promise.all([
+      readWorkspaceFileTree(wsPath),
+      buildWorkspaceGraphData(wsPath)
+    ])
+    return {
+      ...renamed,
+      fileTree,
+      ...graphData
+    }
+  })
+
+  // Menghapus file atau folder di dalam pohon file workspace
+  ipcMain.handle('workspace:delete-entry', async (_event, payload) => {
+    const { workspacePath, targetPath } = payload || {}
+    const wsPath = workspacePath || activeWorkspaceContext.path
+    const deleted = await deleteWorkspaceEntry({
+      workspacePath: wsPath,
+      targetPath
+    })
+    const [fileTree, graphData] = await Promise.all([
+      readWorkspaceFileTree(wsPath),
+      buildWorkspaceGraphData(wsPath)
+    ])
+    return {
+      ...deleted,
+      fileTree,
+      ...graphData
+    }
+  })
+
+  // Menduplikasi file di dalam pohon file workspace
+  ipcMain.handle('workspace:duplicate-file', async (_event, payload) => {
+    const { workspacePath, filePath } = payload || {}
+    const wsPath = workspacePath || activeWorkspaceContext.path
+    const duplicated = await duplicateWorkspaceFile({
+      workspacePath: wsPath,
+      filePath
+    })
+    const [fileTree, graphData] = await Promise.all([
+      readWorkspaceFileTree(wsPath),
+      buildWorkspaceGraphData(wsPath)
+    ])
+    return {
+      ...duplicated,
+      fileTree,
+      ...graphData
+    }
+  })
+
+  // Membuat folder baru di dalam pohon file workspace
+  ipcMain.handle('workspace:create-folder', async (_event, payload) => {
+    const { workspacePath, parentDirPath, folderName } = payload || {}
+    const wsPath = workspacePath || activeWorkspaceContext.path
+    const created = await createWorkspaceFolder({
+      workspacePath: wsPath,
+      parentDirPath,
+      folderName
+    })
+    const [fileTree, graphData] = await Promise.all([
+      readWorkspaceFileTree(wsPath),
+      buildWorkspaceGraphData(wsPath)
+    ])
+    return {
+      ...created,
+      fileTree,
+      ...graphData
+    }
+  })
+
+  // Membuka lokasi file/folder di File Explorer / Finder sistem
+  ipcMain.handle('workspace:reveal-in-explorer', async (_event, payload) => {
+    const { workspacePath, targetPath } = payload || {}
+    const wsPath = workspacePath || activeWorkspaceContext.path
+    const safePath = assertWorkspaceEntry(wsPath, targetPath, { allowRoot: true })
+    if (!existsSync(safePath)) {
+      throw new Error('File atau folder tidak ditemukan.')
+    }
+    shell.showItemInFolder(safePath)
+    return { ok: true }
+  })
+
+  // Membuka file menggunakan aplikasi default sistem operasi
+  ipcMain.handle('workspace:open-in-default-app', async (_event, payload) => {
+    const { workspacePath, filePath } = payload || {}
+    const wsPath = workspacePath || activeWorkspaceContext.path
+    const safePath = assertWorkspaceEntry(wsPath, filePath, { allowRoot: false })
+    if (!existsSync(safePath)) {
+      throw new Error('File tidak ditemukan.')
+    }
+    const errMsg = await shell.openPath(safePath)
+    if (errMsg) {
+      throw new Error(errMsg)
+    }
+    return { ok: true }
   })
 
   // =========================================================================

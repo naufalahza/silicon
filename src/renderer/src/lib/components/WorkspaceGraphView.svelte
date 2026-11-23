@@ -26,7 +26,14 @@
     Plug,
     FileText,
     Plus,
-    Share2
+    Share2,
+    Pencil,
+    Trash2,
+    FolderPlus,
+    FolderOpen,
+    Copy,
+    ClipboardCopy,
+    ExternalLink
   } from 'lucide-svelte'
   import FileTreeItem from './FileTreeItem.svelte'
   import AiFieldCreationChat from './AiFieldCreationChat.svelte'
@@ -135,7 +142,30 @@
   let isCreatingField = $state(false)
   let isCreatingNote = $state(false)
 
+  // File Tree Selection, Drag & Drop, Rename, & Context Menu State
+  let selectedTreePath = $state(null)
+  let renamingTreePath = $state(null)
+  let draggedTreeItem = $state(null)
+  let dropTargetDirPath = $state(null)
+  let treeContextMenu = $state({ visible: false, x: 0, y: 0, item: null })
+  let pendingDeleteTreeItem = $state(null)
+  let isDeletingTreeItem = $state(false)
+  let newFolderModal = $state({
+    open: false,
+    parentDirPath: '',
+    parentLabel: '',
+    name: '',
+    error: '',
+    isSubmitting: false
+  })
+  let newFolderInputEl = $state(null)
+
   const ACTIVITY_ITEMS = [
+    {
+      id: 'graph-view',
+      label: 'Tampilan Graf',
+      icon: Share2
+    },
     {
       id: 'file-tree',
       label: 'Buka Pohon Folder',
@@ -686,16 +716,204 @@
     }
   }
 
+  function normalizeSlashes(p) {
+    return String(p || '').replace(/\\/g, '/')
+  }
+
+  function getParentDirPath(filePath) {
+    const str = String(filePath || '')
+    const idx = Math.max(str.lastIndexOf('\\'), str.lastIndexOf('/'))
+    return idx > 0 ? str.slice(0, idx) : ''
+  }
+
+  function extractFieldFromFolderItem(dirItem) {
+    const rel = normalizeSlashes(dirItem?.relativePath || '')
+    if (!rel || rel === 'notes') return null
+    if (rel.startsWith('notes/')) {
+      const parts = rel.slice('notes/'.length).split('/').filter(Boolean)
+      return parts[0] || null
+    }
+    return null
+  }
+
   function handleFileTreeSelect(item) {
+    if (!item) return
+    selectedTreePath = item.relativePath || null
+  }
+
+  async function handleFileTreeOpen(item) {
     if (!item || item.type !== 'file') return
+    selectedTreePath = item.relativePath || null
+    const rel = normalizeSlashes(item.relativePath).toLowerCase()
     if (item.extension === '.md' || item.name?.toLowerCase().endsWith('.md')) {
-      const rel = String(item.relativePath || '').replace(/\\/g, '/').toLowerCase()
       if (rel.startsWith('practice/')) {
         openPracticeFileFromTree(item.path)
         return
       }
       openNoteByFilePath(item.path)
+    } else {
+      try {
+        await window.api?.workspace?.openInDefaultApp?.({
+          workspacePath: workspace?.path,
+          filePath: item.path
+        })
+      } catch (err) {
+        onNotify('Gagal membuka file', err?.message || 'Tidak dapat membuka file dengan aplikasi default.')
+      }
     }
+  }
+
+  function syncMovedOrRenamedPaths({
+    oldPath,
+    newPath,
+    oldRelativePath,
+    newRelativePath,
+    newFileName,
+    isDirectory
+  }) {
+    const oldNorm = normalizeSlashes(oldPath)
+    const oldRelNorm = normalizeSlashes(oldRelativePath)
+    const newRelNorm = normalizeSlashes(newRelativePath)
+
+    if (selectedTreePath) {
+      const selNorm = normalizeSlashes(selectedTreePath)
+      if (!isDirectory && selNorm === oldRelNorm) {
+        selectedTreePath = newRelNorm
+      } else if (isDirectory && (selNorm === oldRelNorm || selNorm.startsWith(`${oldRelNorm}/`))) {
+        selectedTreePath = `${newRelNorm}${selNorm.slice(oldRelNorm.length)}`
+      }
+    }
+
+    let updatedActivePath = activeNotePath
+    openNoteTabs = openNoteTabs.map((tab) => {
+      const tabNorm = normalizeSlashes(tab.path)
+      if (!isDirectory && tabNorm === oldNorm) {
+        if (activeNotePath === tab.path) updatedActivePath = newPath
+        return {
+          ...tab,
+          path: newPath,
+          relativePath: newRelativePath,
+          fileName: newFileName || tab.fileName
+        }
+      }
+      if (isDirectory && tabNorm.startsWith(`${oldNorm}/`)) {
+        const suffix = tab.path.slice(oldPath.length)
+        const nextTabPath = `${newPath}${suffix}`
+        const tabRelNorm = normalizeSlashes(tab.relativePath)
+        const nextRelPath = tabRelNorm.startsWith(`${oldRelNorm}/`)
+          ? `${newRelNorm}${tabRelNorm.slice(oldRelNorm.length)}`
+          : tab.relativePath
+        if (activeNotePath === tab.path) updatedActivePath = nextTabPath
+        return {
+          ...tab,
+          path: nextTabPath,
+          relativePath: nextRelPath
+        }
+      }
+      return tab
+    })
+    activeNotePath = updatedActivePath
+
+    if (
+      oldRelNorm.toLowerCase().startsWith('practice/') ||
+      newRelNorm.toLowerCase().startsWith('practice/')
+    ) {
+      practiceHubRef?.refreshList?.()
+    }
+  }
+
+  function resolveDropTargetDirectory(targetItem) {
+    if (!workspace?.path) return null
+    if (!targetItem) return workspace.path
+    if (targetItem.type === 'directory') return targetItem.path
+    return getParentDirPath(targetItem.path) || workspace.path
+  }
+
+  function isValidFileDrop(sourceItem, targetDirPath) {
+    if (!sourceItem || sourceItem.type !== 'file' || !targetDirPath) return false
+    const sourceParent = normalizeSlashes(getParentDirPath(sourceItem.path)).toLowerCase()
+    const targetNorm = normalizeSlashes(targetDirPath).toLowerCase()
+    return Boolean(targetNorm && sourceParent !== targetNorm)
+  }
+
+  function handleTreeDragStart(_e, item) {
+    closeTreeContextMenu()
+    draggedTreeItem = item
+    dropTargetDirPath = null
+  }
+
+  function handleTreeDragEnd() {
+    draggedTreeItem = null
+    dropTargetDirPath = null
+  }
+
+  function handleTreeDragOver(_e, targetItem) {
+    if (!draggedTreeItem) return
+    const candidateDir = resolveDropTargetDirectory(targetItem)
+    dropTargetDirPath = isValidFileDrop(draggedTreeItem, candidateDir) ? candidateDir : null
+  }
+
+  function handleTreeDragLeave(_e, targetItem) {
+    const candidateDir = resolveDropTargetDirectory(targetItem)
+    if (dropTargetDirPath === candidateDir) {
+      dropTargetDirPath = null
+    }
+  }
+
+  async function handleTreeDrop(_e, targetItem) {
+    const source = draggedTreeItem
+    const targetDir = resolveDropTargetDirectory(targetItem)
+    draggedTreeItem = null
+    dropTargetDirPath = null
+    if (!source || !workspace?.path || !isValidFileDrop(source, targetDir)) return
+
+    try {
+      if (activeNotePath === source.path) {
+        await noteEditorRef?.flushSave?.()
+      }
+      const res = await window.api?.workspace?.moveEntry({
+        workspacePath: workspace.path,
+        sourcePath: source.path,
+        targetDirPath: targetDir
+      })
+      if (res?.moved) {
+        syncMovedOrRenamedPaths({
+          oldPath: res.oldPath,
+          newPath: res.newPath,
+          oldRelativePath: res.oldRelativePath,
+          newRelativePath: res.newRelativePath,
+          newFileName: res.fileName,
+          isDirectory: res.isDirectory
+        })
+        syncWorkspaceDataSnapshot(res)
+        onNotify('File dipindahkan', `${res.fileName} dipindahkan ke ${res.newRelativePath}`)
+      }
+    } catch (err) {
+      onNotify('Gagal memindahkan file', err?.message || 'Tidak dapat memindahkan file.')
+    }
+  }
+
+  function handleTreeRootDragOver(e) {
+    if (!draggedTreeItem || !workspace?.path) return
+    e.preventDefault()
+    if (e.dataTransfer) {
+      e.dataTransfer.dropEffect = 'move'
+    }
+    dropTargetDirPath = isValidFileDrop(draggedTreeItem, workspace.path) ? workspace.path : null
+  }
+
+  function handleTreeRootDragLeave(e) {
+    if (e.currentTarget && !e.currentTarget.contains(e.relatedTarget)) {
+      if (dropTargetDirPath === workspace?.path) {
+        dropTargetDirPath = null
+      }
+    }
+  }
+
+  async function handleTreeRootDrop(e) {
+    if (!draggedTreeItem || !workspace?.path) return
+    e.preventDefault()
+    await handleTreeDrop(e, null)
   }
 
   async function closeNoteTab(tabPath, e) {
@@ -767,15 +985,261 @@
     onNotify('Catatan dihapus', 'File catatan telah dihapus dari workspace.')
   }
 
+  function openTreeContextMenu(e, item = null) {
+    e.preventDefault()
+    e.stopPropagation()
+    const menuW = 228
+    const menuH = item?.type === 'directory' ? 244 : item ? 276 : 136
+    const x = Math.min(Math.max(8, e.clientX), Math.max(8, window.innerWidth - menuW - 8))
+    const y = Math.min(Math.max(8, e.clientY), Math.max(8, window.innerHeight - menuH - 8))
+    if (item) {
+      selectedTreePath = item.relativePath || null
+    }
+    treeContextMenu = {
+      visible: true,
+      x,
+      y,
+      item
+    }
+  }
+
+  function closeTreeContextMenu() {
+    if (treeContextMenu.visible) {
+      treeContextMenu = { visible: false, x: 0, y: 0, item: null }
+    }
+  }
+
+  function handleStartTreeRename(item) {
+    if (!item) return
+    closeTreeContextMenu()
+    selectedTreePath = item.relativePath || null
+    renamingTreePath = item.relativePath || null
+  }
+
+  function handleCancelTreeRename() {
+    renamingTreePath = null
+  }
+
+  async function handleCommitTreeRename(item, nextName) {
+    renamingTreePath = null
+    if (!item || !workspace?.path) return
+    const clean = String(nextName || '').trim()
+    if (!clean || clean === item.name) return
+
+    try {
+      if (activeNotePath === item.path) {
+        await noteEditorRef?.flushSave?.()
+      }
+      const res = await window.api?.workspace?.renameEntry({
+        workspacePath: workspace.path,
+        targetPath: item.path,
+        newName: clean
+      })
+      if (res?.renamed) {
+        syncMovedOrRenamedPaths({
+          oldPath: res.oldPath,
+          newPath: res.newPath,
+          oldRelativePath: res.oldRelativePath,
+          newRelativePath: res.newRelativePath,
+          newFileName: res.fileName,
+          isDirectory: res.isDirectory
+        })
+        syncWorkspaceDataSnapshot(res)
+        onNotify('Nama diubah', `${item.name} diubah menjadi ${res.fileName}`)
+      }
+    } catch (err) {
+      onNotify('Gagal mengubah nama', err?.message || 'Nama file atau folder tidak valid.')
+    }
+  }
+
+  async function handleDuplicateTreeFile(item) {
+    closeTreeContextMenu()
+    if (!item || item.type !== 'file' || !workspace?.path) return
+    try {
+      const res = await window.api?.workspace?.duplicateFile({
+        workspacePath: workspace.path,
+        filePath: item.path
+      })
+      if (res) {
+        syncWorkspaceDataSnapshot(res)
+        if (res.relativePath) {
+          selectedTreePath = res.relativePath
+        }
+        onNotify('File diduplikasi', res.relativePath || res.fileName)
+      }
+    } catch (err) {
+      onNotify('Gagal menduplikasi file', err?.message || 'Tidak dapat menyalin file.')
+    }
+  }
+
+  async function handleCopyTreeRelativePath(item) {
+    closeTreeContextMenu()
+    if (!item?.relativePath) return
+    try {
+      await navigator.clipboard?.writeText(item.relativePath)
+      onNotify('Path disalin', item.relativePath)
+    } catch {
+      onNotify('Gagal menyalin path', 'Papan klip tidak dapat diakses.')
+    }
+  }
+
+  async function handleRevealTreeEntryInExplorer(item) {
+    closeTreeContextMenu()
+    if (!workspace?.path) return
+    try {
+      await window.api?.workspace?.revealInExplorer({
+        workspacePath: workspace.path,
+        targetPath: item?.path || workspace.path
+      })
+    } catch (err) {
+      onNotify('Gagal membuka Explorer', err?.message || 'Lokasi tidak ditemukan.')
+    }
+  }
+
+  function requestDeleteTreeEntry(item) {
+    closeTreeContextMenu()
+    if (!item) return
+    pendingDeleteTreeItem = item
+  }
+
+  async function confirmDeleteTreeEntry() {
+    const item = pendingDeleteTreeItem
+    if (!item || !workspace?.path || isDeletingTreeItem) return
+    isDeletingTreeItem = true
+    try {
+      const res = await window.api?.workspace?.deleteEntry({
+        workspacePath: workspace.path,
+        targetPath: item.path
+      })
+      if (res) {
+        const delNorm = normalizeSlashes(res.deletedPath || item.path)
+        const delRelNorm = normalizeSlashes(res.deletedRelativePath || item.relativePath)
+        const isDir = Boolean(res.isDirectory)
+
+        const remainingTabs = openNoteTabs.filter((t) => {
+          const tNorm = normalizeSlashes(t.path)
+          return isDir ? tNorm !== delNorm && !tNorm.startsWith(`${delNorm}/`) : tNorm !== delNorm
+        })
+        if (remainingTabs.length !== openNoteTabs.length) {
+          const activeWasRemoved = activeNotePath && !remainingTabs.some((t) => t.path === activeNotePath)
+          openNoteTabs = remainingTabs
+          if (activeWasRemoved) {
+            if (remainingTabs.length > 0) {
+              activeNotePath = remainingTabs[0].path
+              activeMainPane = 'note'
+            } else {
+              activeNotePath = null
+              if (activeMainPane === 'note') activeMainPane = 'graph'
+            }
+          }
+        }
+
+        if (
+          selectedTreePath &&
+          (normalizeSlashes(selectedTreePath) === delRelNorm ||
+            (isDir && normalizeSlashes(selectedTreePath).startsWith(`${delRelNorm}/`)))
+        ) {
+          selectedTreePath = null
+        }
+
+        syncWorkspaceDataSnapshot(res)
+        if (delRelNorm.toLowerCase().startsWith('practice/')) {
+          practiceHubRef?.refreshList?.()
+        }
+        pendingDeleteTreeItem = null
+        onNotify(
+          isDir ? 'Folder dihapus' : 'File dihapus',
+          `"${item.name}" telah dihapus dari workspace.`
+        )
+      }
+    } catch (err) {
+      onNotify('Gagal menghapus', err?.message || 'Tidak dapat menghapus item.')
+    } finally {
+      isDeletingTreeItem = false
+    }
+  }
+
+  async function openNewFolderModal(parentDirItem = null) {
+    closeTreeContextMenu()
+    newFolderModal = {
+      open: true,
+      parentDirPath: parentDirItem?.path || workspace?.path || '',
+      parentLabel: parentDirItem?.relativePath || '/',
+      name: '',
+      error: '',
+      isSubmitting: false
+    }
+    await tick()
+    newFolderInputEl?.focus()
+  }
+
+  async function submitNewFolderModal(e) {
+    e?.preventDefault()
+    if (!workspace?.path || newFolderModal.isSubmitting) return
+    const cleanName = newFolderModal.name.trim()
+    if (!cleanName) {
+      newFolderModal = { ...newFolderModal, error: 'Nama folder wajib diisi.' }
+      newFolderInputEl?.focus()
+      return
+    }
+    newFolderModal = { ...newFolderModal, isSubmitting: true, error: '' }
+    try {
+      const res = await window.api?.workspace?.createFolder({
+        workspacePath: workspace.path,
+        parentDirPath: newFolderModal.parentDirPath || workspace.path,
+        folderName: cleanName
+      })
+      if (res) {
+        syncWorkspaceDataSnapshot(res)
+        if (res.relativePath) {
+          selectedTreePath = res.relativePath
+        }
+        newFolderModal = {
+          open: false,
+          parentDirPath: '',
+          parentLabel: '',
+          name: '',
+          error: '',
+          isSubmitting: false
+        }
+        onNotify('Folder dibuat', res.relativePath || cleanName)
+      }
+    } catch (err) {
+      newFolderModal = {
+        ...newFolderModal,
+        isSubmitting: false,
+        error: err?.message || 'Gagal membuat folder baru.'
+      }
+    }
+  }
+
   function handleWorkspaceKeydown(e) {
+    if (e.key === 'Escape') {
+      if (treeContextMenu.visible) {
+        closeTreeContextMenu()
+        return
+      }
+      if (pendingDeleteTreeItem && !isDeletingTreeItem) {
+        pendingDeleteTreeItem = null
+        return
+      }
+      if (newFolderModal.open && !newFolderModal.isSubmitting) {
+        newFolderModal = { ...newFolderModal, open: false }
+        return
+      }
+    }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'n') {
       e.preventDefault()
       openCreateNoteModal()
     }
   }
 
-  function handleActivityRailClick(actionId) {
-    if (actionId === 'file-tree') {
+  async function handleActivityRailClick(actionId) {
+    if (actionId === 'graph-view') {
+      await noteEditorRef?.flushSave?.()
+      isAiChatExpanded = false
+      activeMainPane = 'graph'
+    } else if (actionId === 'file-tree') {
       isFileTreeOpen = !isFileTreeOpen
     } else if (actionId === 'topic-menu') {
       isAiChatExpanded = false
@@ -1152,6 +1616,7 @@
       {#each ACTIVITY_ITEMS as item (item.id)}
         {@const IconComponent = item.icon}
         {@const isActive =
+          (item.id === 'graph-view' && activeMainPane === 'graph' && !(isAiChatOpen && isAiChatExpanded)) ||
           (item.id === 'file-tree' && isFileTreeOpen) ||
           (item.id === 'topic-menu' && activeMainPane === 'field-menu' && !(isAiChatOpen && isAiChatExpanded)) ||
           (item.id === 'practice' && activeMainPane === 'practice' && !(isAiChatOpen && isAiChatExpanded))}
@@ -1252,6 +1717,14 @@
           </button>
           <button
             type="button"
+            onclick={() => openNewFolderModal(null)}
+            title="Folder Baru"
+            class="p-1 rounded text-[var(--text-muted)] hover:text-[var(--accent-blue)] hover:bg-[var(--bg-hover)] transition-colors"
+          >
+            <FolderPlus class="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
             onclick={loadWorkspaceGraph}
             title="Muat ulang pohon folder"
             class="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
@@ -1269,7 +1742,21 @@
         </div>
       </div>
 
-      <div class="flex-1 overflow-y-auto py-2 px-1.5 space-y-0.5">
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div
+        role="tree"
+        tabindex="-1"
+        aria-label="Daftar File Workspace"
+        onscroll={closeTreeContextMenu}
+        oncontextmenu={(e) => openTreeContextMenu(e, null)}
+        ondragover={handleTreeRootDragOver}
+        ondragleave={handleTreeRootDragLeave}
+        ondrop={handleTreeRootDrop}
+        class="flex-1 overflow-y-auto py-2 px-1.5 space-y-0.5 transition-colors {dropTargetDirPath &&
+        dropTargetDirPath === workspace?.path
+          ? 'bg-[var(--accent-blue)]/8 ring-1 ring-inset ring-[var(--accent-blue)]/50'
+          : ''}"
+      >
         {#if isLoading}
           <div class="px-3 py-6 text-center text-xs text-[var(--text-muted)]">
             Memuat struktur folder...
@@ -1282,8 +1769,22 @@
           {#each fileTree as item (item.relativePath)}
             <FileTreeItem
               {item}
-              selectedPath={activeMainPane === 'note' ? activeNoteTab?.relativePath || null : null}
-              onSelectFile={handleFileTreeSelect}
+              activeOpenPath={activeMainPane === 'note' ? activeNoteTab?.relativePath || null : null}
+              selectedPath={selectedTreePath}
+              renamingPath={renamingTreePath}
+              draggedItem={draggedTreeItem}
+              {dropTargetDirPath}
+              onSelectItem={handleFileTreeSelect}
+              onOpenFile={handleFileTreeOpen}
+              onContextMenu={openTreeContextMenu}
+              onStartRename={handleStartTreeRename}
+              onCommitRename={handleCommitTreeRename}
+              onCancelRename={handleCancelTreeRename}
+              onDragStartItem={handleTreeDragStart}
+              onDragEndItem={handleTreeDragEnd}
+              onDragOverTarget={handleTreeDragOver}
+              onDragLeaveTarget={handleTreeDragLeave}
+              onDropOnTarget={handleTreeDrop}
             />
           {/each}
         {/if}
@@ -1313,24 +1814,6 @@
         aria-label="Tab Workspace"
         class="h-9 bg-[var(--bg-secondary)] border-b border-[var(--border-color)] flex items-stretch overflow-x-auto shrink-0 select-none"
       >
-        <!-- Tab Graf -->
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeMainPane === 'graph'}
-          onclick={async () => {
-            await noteEditorRef?.flushSave?.()
-            activeMainPane = 'graph'
-          }}
-          class="inline-flex items-center gap-1.5 px-3 border-r border-[var(--border-color)] text-xs font-sans transition-colors shrink-0 {activeMainPane ===
-          'graph'
-            ? 'bg-[var(--bg-primary)] text-[var(--text-primary)] font-medium border-t-2 border-t-[var(--accent-blue)]'
-            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/60 border-t-2 border-t-transparent'}"
-        >
-          <Share2 class="w-3.5 h-3.5 text-[var(--accent-blue)]" />
-          <span>Graf</span>
-        </button>
-
         <!-- Tab Catatan Terbuka -->
         {#each openNoteTabs as tab (tab.path)}
           {@const isTabActive = activeMainPane === 'note' && activeNotePath === tab.path}
@@ -2016,5 +2499,339 @@
       onClose={() => (isCreateNoteModalOpen = false)}
       onCreate={handleCreateNoteFromModal}
     />
+  {/if}
+
+  <!-- Context Menu Pohon File (Klik Kanan) -->
+  {#if treeContextMenu.visible}
+    <!-- svelte-ignore a11y_click_events_have_key_events -->
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div
+      onclick={closeTreeContextMenu}
+      oncontextmenu={(e) => {
+        e.preventDefault()
+        closeTreeContextMenu()
+      }}
+      class="fixed inset-0 z-50"
+    >
+      <div
+        role="menu"
+        tabindex="-1"
+        aria-label="Menu Aksi File"
+        onclick={(e) => e.stopPropagation()}
+        style="left: {treeContextMenu.x}px; top: {treeContextMenu.y}px"
+        class="fixed w-56 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] py-1.5 shadow-2xl z-50 select-none"
+      >
+        {#if treeContextMenu.item?.type === 'file'}
+          {@const ctxItem = treeContextMenu.item}
+          {@const isMd = ctxItem.extension === '.md' || ctxItem.name?.toLowerCase().endsWith('.md')}
+          <button
+            type="button"
+            role="menuitem"
+            onclick={() => {
+              closeTreeContextMenu()
+              handleFileTreeOpen(ctxItem)
+            }}
+            class="w-full px-3 py-1.5 text-left text-xs font-sans flex items-center gap-2 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+          >
+            {#if isMd}
+              <FileText class="w-3.5 h-3.5 text-[var(--accent-blue)] shrink-0" />
+              <span>Buka File</span>
+            {:else}
+              <ExternalLink class="w-3.5 h-3.5 text-[var(--accent-blue)] shrink-0" />
+              <span>Buka dengan Aplikasi Default</span>
+            {/if}
+          </button>
+
+          <button
+            type="button"
+            role="menuitem"
+            onclick={() => handleStartTreeRename(ctxItem)}
+            class="w-full px-3 py-1.5 text-left text-xs font-sans flex items-center justify-between gap-2 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+          >
+            <span class="flex items-center gap-2">
+              <Pencil class="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
+              <span>Ubah Nama</span>
+            </span>
+            <span class="text-[10px] font-mono text-[var(--text-muted)]">F2</span>
+          </button>
+
+          <button
+            type="button"
+            role="menuitem"
+            onclick={() => handleDuplicateTreeFile(ctxItem)}
+            class="w-full px-3 py-1.5 text-left text-xs font-sans flex items-center gap-2 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+          >
+            <Copy class="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
+            <span>Duplikat</span>
+          </button>
+
+          <button
+            type="button"
+            role="menuitem"
+            onclick={() => handleCopyTreeRelativePath(ctxItem)}
+            class="w-full px-3 py-1.5 text-left text-xs font-sans flex items-center gap-2 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+          >
+            <ClipboardCopy class="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
+            <span>Salin Path Relatif</span>
+          </button>
+
+          <button
+            type="button"
+            role="menuitem"
+            onclick={() => handleRevealTreeEntryInExplorer(ctxItem)}
+            class="w-full px-3 py-1.5 text-left text-xs font-sans flex items-center gap-2 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+          >
+            <FolderOpen class="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
+            <span>Tampilkan di Explorer</span>
+          </button>
+
+          <div class="my-1 border-t border-[var(--border-color)]/70"></div>
+
+          <button
+            type="button"
+            role="menuitem"
+            onclick={() => requestDeleteTreeEntry(ctxItem)}
+            class="w-full px-3 py-1.5 text-left text-xs font-sans flex items-center gap-2 text-[var(--accent-red)] hover:bg-[var(--accent-red)]/12 transition-colors"
+          >
+            <Trash2 class="w-3.5 h-3.5 shrink-0" />
+            <span>Hapus File</span>
+          </button>
+        {:else if treeContextMenu.item?.type === 'directory'}
+          {@const ctxDir = treeContextMenu.item}
+          {@const ctxField = extractFieldFromFolderItem(ctxDir)}
+          <button
+            type="button"
+            role="menuitem"
+            onclick={() => {
+              closeTreeContextMenu()
+              openCreateNoteModal(ctxField)
+            }}
+            class="w-full px-3 py-1.5 text-left text-xs font-sans flex items-center gap-2 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+          >
+            <FilePlus2 class="w-3.5 h-3.5 text-[var(--accent-blue)] shrink-0" />
+            <span>Catatan Baru</span>
+          </button>
+
+          <button
+            type="button"
+            role="menuitem"
+            onclick={() => openNewFolderModal(ctxDir)}
+            class="w-full px-3 py-1.5 text-left text-xs font-sans flex items-center gap-2 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+          >
+            <FolderPlus class="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
+            <span>Folder Baru di Sini</span>
+          </button>
+
+          <button
+            type="button"
+            role="menuitem"
+            onclick={() => handleStartTreeRename(ctxDir)}
+            class="w-full px-3 py-1.5 text-left text-xs font-sans flex items-center justify-between gap-2 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+          >
+            <span class="flex items-center gap-2">
+              <Pencil class="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
+              <span>Ubah Nama</span>
+            </span>
+            <span class="text-[10px] font-mono text-[var(--text-muted)]">F2</span>
+          </button>
+
+          <button
+            type="button"
+            role="menuitem"
+            onclick={() => handleCopyTreeRelativePath(ctxDir)}
+            class="w-full px-3 py-1.5 text-left text-xs font-sans flex items-center gap-2 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+          >
+            <ClipboardCopy class="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
+            <span>Salin Path Relatif</span>
+          </button>
+
+          <button
+            type="button"
+            role="menuitem"
+            onclick={() => handleRevealTreeEntryInExplorer(ctxDir)}
+            class="w-full px-3 py-1.5 text-left text-xs font-sans flex items-center gap-2 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+          >
+            <FolderOpen class="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
+            <span>Tampilkan di Explorer</span>
+          </button>
+
+          <div class="my-1 border-t border-[var(--border-color)]/70"></div>
+
+          <button
+            type="button"
+            role="menuitem"
+            onclick={() => requestDeleteTreeEntry(ctxDir)}
+            class="w-full px-3 py-1.5 text-left text-xs font-sans flex items-center gap-2 text-[var(--accent-red)] hover:bg-[var(--accent-red)]/12 transition-colors"
+          >
+            <Trash2 class="w-3.5 h-3.5 shrink-0" />
+            <span>Hapus Folder</span>
+          </button>
+        {:else}
+          <button
+            type="button"
+            role="menuitem"
+            onclick={() => {
+              closeTreeContextMenu()
+              openCreateNoteModal()
+            }}
+            class="w-full px-3 py-1.5 text-left text-xs font-sans flex items-center gap-2 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+          >
+            <FilePlus2 class="w-3.5 h-3.5 text-[var(--accent-blue)] shrink-0" />
+            <span>Catatan Baru</span>
+          </button>
+
+          <button
+            type="button"
+            role="menuitem"
+            onclick={() => openNewFolderModal(null)}
+            class="w-full px-3 py-1.5 text-left text-xs font-sans flex items-center gap-2 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+          >
+            <FolderPlus class="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
+            <span>Folder Baru</span>
+          </button>
+
+          <button
+            type="button"
+            role="menuitem"
+            onclick={() => {
+              closeTreeContextMenu()
+              loadWorkspaceGraph()
+            }}
+            class="w-full px-3 py-1.5 text-left text-xs font-sans flex items-center gap-2 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+          >
+            <RefreshCw class="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
+            <span>Muat Ulang Pohon Folder</span>
+          </button>
+        {/if}
+      </div>
+    </div>
+  {/if}
+  <!-- Modal Konfirmasi Hapus File/Folder -->
+  {#if pendingDeleteTreeItem}
+    <!-- svelte-ignore a11y_click_events_have_key_events -->
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div
+      onclick={() => !isDeletingTreeItem && (pendingDeleteTreeItem = null)}
+      class="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4 select-none"
+    >
+      <div
+        onclick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        tabindex="-1"
+        class="w-full max-w-[400px] rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)] shadow-2xl overflow-hidden"
+      >
+        <div class="p-5 flex items-start gap-3">
+          <div class="w-9 h-9 rounded-lg bg-[var(--accent-red)]/15 border border-[var(--accent-red)]/30 flex items-center justify-center text-[var(--accent-red)] shrink-0">
+            <Trash2 class="w-4 h-4" />
+          </div>
+          <div class="min-w-0 flex-1">
+            <h3 class="text-sm font-sans font-semibold text-[var(--text-primary)]">
+              Hapus {pendingDeleteTreeItem.type === 'directory' ? 'Folder' : 'File'}?
+            </h3>
+            <p class="mt-1 text-xs font-sans text-[var(--text-secondary)] leading-relaxed break-words">
+              {pendingDeleteTreeItem.type === 'directory'
+                ? `Folder "${pendingDeleteTreeItem.name}" beserta seluruh isinya akan dihapus secara permanen dari workspace.`
+                : `File "${pendingDeleteTreeItem.name}" akan dihapus secara permanen dari workspace.`}
+            </p>
+            <p class="mt-2 px-2.5 py-1.5 rounded-md bg-[var(--bg-primary)] border border-[var(--border-color)]/70 text-[11px] font-mono text-[var(--text-muted)] truncate">
+              {pendingDeleteTreeItem.relativePath}
+            </p>
+          </div>
+        </div>
+        <div class="px-5 py-3 bg-[var(--bg-secondary)]/70 border-t border-[var(--border-color)] flex items-center justify-end gap-2">
+          <button
+            type="button"
+            disabled={isDeletingTreeItem}
+            onclick={() => (pendingDeleteTreeItem = null)}
+            class="px-3.5 py-1.5 rounded-lg text-xs font-sans font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+          >
+            Batal
+          </button>
+          <button
+            type="button"
+            disabled={isDeletingTreeItem}
+            onclick={confirmDeleteTreeEntry}
+            class="px-3.5 py-1.5 rounded-lg text-xs font-sans font-medium bg-[var(--accent-red)] text-white hover:opacity-90 disabled:opacity-50 transition-opacity"
+          >
+            {isDeletingTreeItem ? 'Menghapus...' : 'Hapus'}
+          </button>
+        </div>
+      </div>
+    </div>
+  {/if}
+
+  <!-- Modal Buat Folder Baru -->
+  {#if newFolderModal.open}
+    <!-- svelte-ignore a11y_click_events_have_key_events -->
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div
+      onclick={() => !newFolderModal.isSubmitting && (newFolderModal = { ...newFolderModal, open: false })}
+      class="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4 select-none"
+    >
+      <div
+        onclick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        tabindex="-1"
+        class="w-full max-w-[400px] rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)] shadow-2xl overflow-hidden"
+      >
+        <div class="px-5 py-3.5 border-b border-[var(--border-color)]/80 bg-[var(--bg-secondary)]/70 flex items-center justify-between">
+          <div class="flex items-center gap-2">
+            <FolderPlus class="w-4 h-4 text-[var(--accent-blue)]" />
+            <h3 class="text-sm font-sans font-semibold text-[var(--text-primary)]">Folder Baru</h3>
+          </div>
+          <button
+            type="button"
+            disabled={newFolderModal.isSubmitting}
+            onclick={() => (newFolderModal = { ...newFolderModal, open: false })}
+            class="p-1 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+            aria-label="Tutup dialog"
+          >
+            <X class="w-4 h-4" />
+          </button>
+        </div>
+        <form onsubmit={submitNewFolderModal} class="p-5 space-y-3">
+          <div>
+            <label for="new-folder-name-input" class="block text-xs font-sans font-medium text-[var(--text-primary)] mb-1.5">
+              Nama Folder
+            </label>
+            <input
+              id="new-folder-name-input"
+              bind:this={newFolderInputEl}
+              bind:value={newFolderModal.name}
+              type="text"
+              disabled={newFolderModal.isSubmitting}
+              placeholder="Contoh: Referensi, Ringkasan, Modul 1..."
+              class="w-full h-9 px-3 rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-xs font-sans text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)] select-text"
+            />
+            {#if newFolderModal.error}
+              <p class="mt-1.5 text-xs font-sans text-[var(--accent-red)]">{newFolderModal.error}</p>
+            {/if}
+          </div>
+          <div class="px-3 py-1.5 rounded-lg bg-[var(--bg-secondary)]/70 border border-[var(--border-color)]/60 flex items-center justify-between gap-2 text-[11px]">
+            <span class="font-sans text-[var(--text-muted)] shrink-0">Lokasi induk</span>
+            <span class="font-mono text-[var(--text-secondary)] truncate">{newFolderModal.parentLabel}</span>
+          </div>
+          <div class="pt-1 flex items-center justify-end gap-2">
+            <button
+              type="button"
+              disabled={newFolderModal.isSubmitting}
+              onclick={() => (newFolderModal = { ...newFolderModal, open: false })}
+              class="px-3.5 py-1.5 rounded-lg text-xs font-sans font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={!newFolderModal.name.trim() || newFolderModal.isSubmitting}
+              class="px-3.5 py-1.5 rounded-lg text-xs font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 disabled:opacity-45 transition-opacity"
+            >
+              {newFolderModal.isSubmitting ? 'Membuat...' : 'Buat Folder'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
   {/if}
 </div>

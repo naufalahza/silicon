@@ -1,4 +1,5 @@
 <script>
+  import { tick, onDestroy } from 'svelte'
   import {
     ChevronRight,
     ChevronDown,
@@ -13,8 +14,22 @@
   let {
     item,
     depth = 0,
+    activeOpenPath = null,
     selectedPath = null,
-    onSelectFile = () => {}
+    renamingPath = null,
+    draggedItem = null,
+    dropTargetDirPath = null,
+    onSelectItem = () => {},
+    onOpenFile = () => {},
+    onContextMenu = () => {},
+    onStartRename = () => {},
+    onCommitRename = () => {},
+    onCancelRename = () => {},
+    onDragStartItem = () => {},
+    onDragEndItem = () => {},
+    onDragOverTarget = () => {},
+    onDragLeaveTarget = () => {},
+    onDropOnTarget = () => {}
   } = $props()
 
   let userToggled = $state(null)
@@ -24,27 +39,201 @@
       : depth === 0 && (item?.name === 'notes' || item?.name === 'practice')
   )
 
-  function handleClick() {
-    if (item.type === 'directory') {
-      userToggled = !isExpanded
-    } else {
-      onSelectFile(item)
+  let renameValue = $state('')
+  let renameInputEl = $state(null)
+  let renameHandled = false
+  let autoExpandTimer = null
+
+  let isOpenInEditor = $derived(Boolean(activeOpenPath && item.relativePath === activeOpenPath))
+  let isSelected = $derived(Boolean(selectedPath && item.relativePath === selectedPath))
+  let isRenaming = $derived(Boolean(renamingPath && item.relativePath === renamingPath))
+  let isDraggingSelf = $derived(Boolean(draggedItem && draggedItem.path === item.path))
+  let isDropTarget = $derived(
+    Boolean(item.type === 'directory' && dropTargetDirPath && dropTargetDirPath === item.path)
+  )
+
+  $effect(() => {
+    if (isRenaming) {
+      renameValue = item.name
+      renameHandled = false
+      tick().then(() => {
+        if (!renameInputEl) return
+        renameInputEl.focus()
+        if (item.type === 'file') {
+          const dotIdx = item.name.lastIndexOf('.')
+          if (dotIdx > 0) {
+            renameInputEl.setSelectionRange(0, dotIdx)
+            return
+          }
+        }
+        renameInputEl.select()
+      })
+    }
+  })
+
+  onDestroy(() => {
+    clearTimeout(autoExpandTimer)
+  })
+
+  function submitRename() {
+    if (renameHandled) return
+    renameHandled = true
+    const trimmed = renameValue.trim()
+    if (!trimmed || trimmed === item.name) {
+      onCancelRename()
+      return
+    }
+    onCommitRename(item, trimmed)
+  }
+
+  function abortRename() {
+    if (renameHandled) return
+    renameHandled = true
+    onCancelRename()
+  }
+
+  function handleRenameKeydown(e) {
+    e.stopPropagation()
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      submitRename()
+    } else if (e.key === 'Escape') {
+      e.preventDefault()
+      abortRename()
     }
   }
 
-  let isSelected = $derived(selectedPath && item.relativePath === selectedPath)
+  function handleRowClick(e) {
+    if (isRenaming) return
+    e.stopPropagation()
+    onSelectItem(item)
+    if (item.type === 'directory') {
+      userToggled = !isExpanded
+    }
+  }
+
+  function handleRowDoubleClick(e) {
+    if (isRenaming) return
+    e.stopPropagation()
+    if (item.type === 'file') {
+      onOpenFile(item)
+    }
+  }
+
+  function handleRowContextMenu(e) {
+    e.preventDefault()
+    e.stopPropagation()
+    onSelectItem(item)
+    onContextMenu(e, item)
+  }
+
+  function handleRowKeydown(e) {
+    if (isRenaming) return
+    if (e.key === 'F2') {
+      e.preventDefault()
+      e.stopPropagation()
+      onStartRename(item)
+    } else if (e.key === 'Enter') {
+      e.preventDefault()
+      e.stopPropagation()
+      if (item.type === 'directory') {
+        userToggled = !isExpanded
+      } else {
+        onOpenFile(item)
+      }
+    } else if (e.key === ' ') {
+      e.preventDefault()
+      e.stopPropagation()
+      onSelectItem(item)
+      if (item.type === 'directory') {
+        userToggled = !isExpanded
+      }
+    }
+  }
+
+  function handleDragStart(e) {
+    if (item.type !== 'file' || isRenaming) {
+      e.preventDefault()
+      return
+    }
+    e.stopPropagation()
+    if (e.dataTransfer) {
+      e.dataTransfer.effectAllowed = 'move'
+      e.dataTransfer.setData('text/plain', item.path)
+    }
+    onDragStartItem(e, item)
+  }
+
+  function handleDragEnd(e) {
+    e.stopPropagation()
+    clearTimeout(autoExpandTimer)
+    autoExpandTimer = null
+    onDragEndItem()
+  }
+
+  function handleDragOver(e) {
+    if (!draggedItem) return
+    e.preventDefault()
+    e.stopPropagation()
+    if (e.dataTransfer) {
+      e.dataTransfer.dropEffect = 'move'
+    }
+    onDragOverTarget(e, item)
+
+    if (item.type === 'directory' && !isExpanded && !autoExpandTimer) {
+      autoExpandTimer = setTimeout(() => {
+        userToggled = true
+        autoExpandTimer = null
+      }, 550)
+    }
+  }
+
+  function handleDragLeave(e) {
+    e.stopPropagation()
+    clearTimeout(autoExpandTimer)
+    autoExpandTimer = null
+    onDragLeaveTarget(e, item)
+  }
+
+  function handleDrop(e) {
+    if (!draggedItem) return
+    e.preventDefault()
+    e.stopPropagation()
+    clearTimeout(autoExpandTimer)
+    autoExpandTimer = null
+    onDropOnTarget(e, item)
+  }
 </script>
 
 <div class="select-none">
-  <button
-    type="button"
-    onclick={handleClick}
+  <div
+    role="treeitem"
+    tabindex="0"
+    aria-selected={isSelected || isOpenInEditor}
+    aria-expanded={item.type === 'directory' ? isExpanded : undefined}
+    draggable={item.type === 'file' && !isRenaming}
+    onclick={handleRowClick}
+    ondblclick={handleRowDoubleClick}
+    oncontextmenu={handleRowContextMenu}
+    onkeydown={handleRowKeydown}
+    ondragstart={handleDragStart}
+    ondragend={handleDragEnd}
+    ondragover={handleDragOver}
+    ondragleave={handleDragLeave}
+    ondrop={handleDrop}
     style="padding-left: {depth * 12 + 10}px"
-    class="group relative w-full flex items-center gap-1.5 pr-2.5 py-1.5 text-left text-xs font-sans rounded-md transition-colors focus:outline-none {isSelected
-      ? 'bg-[var(--accent-blue)]/15 text-[var(--accent-blue)] font-medium'
-      : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
+    title={item.type === 'file' ? `${item.relativePath} (Klik 2x untuk membuka)` : item.relativePath}
+    class="group relative w-full flex items-center gap-1.5 pr-2.5 py-1.5 text-left text-xs font-sans rounded-md transition-colors cursor-pointer focus:outline-none {isDraggingSelf
+      ? 'opacity-45'
+      : ''} {isDropTarget
+      ? 'bg-[var(--accent-blue)]/18 text-[var(--accent-blue)] ring-1 ring-inset ring-[var(--accent-blue)]/70'
+      : isOpenInEditor
+        ? 'bg-[var(--accent-blue)]/15 text-[var(--accent-blue)] font-medium'
+        : isSelected
+          ? 'bg-[var(--bg-hover)] text-[var(--text-primary)] ring-1 ring-inset ring-[var(--border-color)]'
+          : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
   >
-    {#if isSelected}
+    {#if isOpenInEditor && !isDropTarget}
       <span
         class="absolute left-0 top-1 bottom-1 w-0.5 rounded-r bg-[var(--accent-blue)]"
         aria-hidden="true"
@@ -66,11 +255,24 @@
           <Folder class="w-3.5 h-3.5" />
         {/if}
       </span>
-      <span class="truncate">{item.name}</span>
+      {#if isRenaming}
+        <input
+          bind:this={renameInputEl}
+          bind:value={renameValue}
+          type="text"
+          onclick={(e) => e.stopPropagation()}
+          ondblclick={(e) => e.stopPropagation()}
+          onkeydown={handleRenameKeydown}
+          onblur={submitRename}
+          class="flex-1 min-w-0 px-1.5 py-0.5 text-xs font-sans rounded border border-[var(--accent-blue)] bg-[var(--bg-primary)] text-[var(--text-primary)] focus:outline-none select-text"
+        />
+      {:else}
+        <span class="truncate">{item.name}</span>
+      {/if}
     {:else}
       <span class="w-3.5 shrink-0"></span>
       <span
-        class="shrink-0 {isSelected
+        class="shrink-0 {isOpenInEditor
           ? 'text-[var(--accent-blue)]'
           : 'text-[var(--text-secondary)]'}"
       >
@@ -82,15 +284,35 @@
           <File class="w-3.5 h-3.5" />
         {/if}
       </span>
-      <span class="truncate">{item.name}</span>
+      {#if isRenaming}
+        <input
+          bind:this={renameInputEl}
+          bind:value={renameValue}
+          type="text"
+          onclick={(e) => e.stopPropagation()}
+          ondblclick={(e) => e.stopPropagation()}
+          onkeydown={handleRenameKeydown}
+          onblur={submitRename}
+          class="flex-1 min-w-0 px-1.5 py-0.5 text-xs font-sans rounded border border-[var(--accent-blue)] bg-[var(--bg-primary)] text-[var(--text-primary)] focus:outline-none select-text"
+        />
+      {:else}
+        <span class="truncate">{item.name}</span>
+      {/if}
     {/if}
-  </button>
+  </div>
 
   {#if item.type === 'directory' && isExpanded && Array.isArray(item.children)}
     {#if item.children.length === 0}
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div
+        ondragover={handleDragOver}
+        ondragleave={handleDragLeave}
+        ondrop={handleDrop}
+        oncontextmenu={handleRowContextMenu}
         style="padding-left: {(depth + 1) * 12 + 28}px"
-        class="py-1 text-[11px] font-sans italic text-[var(--text-muted)]"
+        class="py-1 text-[11px] font-sans italic text-[var(--text-muted)] rounded-md {isDropTarget
+          ? 'bg-[var(--accent-blue)]/10 text-[var(--accent-blue)]'
+          : ''}"
       >
         Kosong
       </div>
@@ -100,8 +322,22 @@
           <FileTreeItem
             item={child}
             depth={depth + 1}
+            {activeOpenPath}
             {selectedPath}
-            {onSelectFile}
+            {renamingPath}
+            {draggedItem}
+            {dropTargetDirPath}
+            {onSelectItem}
+            {onOpenFile}
+            {onContextMenu}
+            {onStartRename}
+            {onCommitRename}
+            {onCancelRename}
+            {onDragStartItem}
+            {onDragEndItem}
+            {onDragOverTarget}
+            {onDragLeaveTarget}
+            {onDropOnTarget}
           />
         {/each}
       </div>
