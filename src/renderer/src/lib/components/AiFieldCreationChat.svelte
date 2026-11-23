@@ -5,7 +5,6 @@
     Sparkles,
     ChevronDown,
     Check,
-    ArrowLeft,
     ArrowUpRight,
     Loader2,
     CheckCircle2,
@@ -14,14 +13,16 @@
     CornerDownLeft,
     Settings,
     RotateCcw,
-    Link2,
     FolderOpen,
     X,
     Plug,
     ShieldAlert,
     Square,
     LogIn,
-    ExternalLink
+    ExternalLink,
+    Plus,
+    Maximize2,
+    Minimize2
   } from 'lucide-svelte'
 
   const md = new MarkdownIt({
@@ -54,7 +55,8 @@
 
   let {
     workspacePath = '',
-    backLabel = 'Kembali ke Graf',
+    isSidebarMode = false,
+    isExpanded = false,
     selectedModel = $bindable('Gemini 3.8 Flash'),
     selectedThinking = $bindable('Medium'),
     selectedExternalAgentId = $bindable(null),
@@ -62,10 +64,11 @@
     acpAgents = [],
     thinkingLevels = ['Low', 'Medium', 'High'],
     onRefreshModels = () => {},
-    onBackToGraph = () => {},
+    onToggleExpand = () => {},
+    onClose = () => {},
     onOpenAiSettings = () => {},
     onWorkspaceDataUpdated = () => {},
-    onOpenTopicPage = () => {}
+    onOpenRoadmap = () => {}
   } = $props()
 
   let chatScrollContainer = $state(null)
@@ -126,6 +129,9 @@
   let displayTitle = $derived(
     linkedTopicName || activeThread?.proposedPlan?.fieldName || activeThread?.title || ''
   )
+  let headerTitle = $derived(
+    displayTitle || (activeExternalAgent ? `Thread ${activeExternalAgent.name}` : 'Chat AI')
+  )
   let isBusy = $derived(isLoadingThread || isThinking || isConfirmingPlan || isAuthenticatingAcp)
 
   function getMasteryBadgeClass(mastery) {
@@ -173,15 +179,29 @@
         workspaceData: res.workspaceData,
         linkedTopic: res.linkedTopic || res.thread?.topicName || null,
         notifyTitle: res.linkedTopic
-          ? `Topik "${res.linkedTopic}" diperbarui`
+          ? `Bidang "${res.linkedTopic}" diperbarui`
           : 'Workspace diperbarui oleh AI',
         notifySubtitle: res.linkedTopic
-          ? 'Graf pengetahuan dan pohon folder telah disinkronkan.'
+          ? 'Graf pengetahuan dan roadmap telah disinkronkan.'
           : 'Perubahan catatan telah disimpan ke workspace.'
       })
     }
 
     scrollToBottom()
+  }
+
+  export function startFreshIdleThread() {
+    if (isBusy) return
+    activeThread = null
+    activeError = null
+    inFlightSteps = []
+    streamingText = ''
+    pendingPermission = null
+    isCancelingTurn = false
+    optimisticUserMsg = null
+    customAnswerInput = ''
+    followUpInput = ''
+    isLinkedFromCreation = false
   }
 
   export async function startNewFieldThread(promptText) {
@@ -255,7 +275,7 @@
       activeError = {
         code: 'THREAD_LOAD_ERROR',
         provider: '',
-        message: err?.message || `Gagal memuat riwayat percakapan untuk topik "${cleanName}".`,
+        message: err?.message || `Gagal memuat riwayat percakapan untuk bidang "${cleanName}".`,
         needsSettings: false
       }
     } finally {
@@ -366,9 +386,7 @@
 
   function handleSelectOption(option) {
     if (!pendingQuestion || isBusy) return
-    const label = option.description
-      ? `${option.key}. ${option.title}`
-      : `${option.key}. ${option.title}`
+    const label = `${option.key}. ${option.title}`
     submitQuestionResponse(label, option.key)
   }
 
@@ -420,7 +438,7 @@
           workspaceData: res.workspaceData,
           linkedTopic: res.createdField,
           notifyTitle: `Bidang "${res.createdField}" dibuat`,
-          notifySubtitle: 'Topik ditambahkan ke Graph View dan tersambung dengan thread chat ini.'
+          notifySubtitle: 'Bidang ditambahkan ke Graph View dan Roadmap.'
         })
       }
       await scrollToBottom()
@@ -597,91 +615,99 @@
     isModelDropdownOpen = false
     isThinkingDropdownOpen = false
   }}
-  class="flex-1 h-full flex flex-col bg-[var(--bg-primary)] text-[var(--text-primary)] overflow-hidden relative select-text"
+  class="w-full h-full flex flex-col bg-[var(--bg-primary)] text-[var(--text-primary)] overflow-hidden relative select-text min-w-0"
 >
-  <!-- Top Sub-Header Bar -->
+  <!-- Top Header Bar (h-9 konsisten dengan Pohon Folder & Tab Roadmap) -->
   <div
-    class="h-10 px-4 border-b border-[var(--border-color)] bg-[var(--bg-secondary)]/60 flex items-center justify-between gap-3 shrink-0 select-none"
+    class="h-9 px-3 border-b border-[var(--border-color)] bg-[var(--bg-secondary)] flex items-center justify-between gap-2 shrink-0 select-none"
   >
-    <div class="flex items-center gap-2.5 min-w-0">
-      <button
-        type="button"
-        onclick={onBackToGraph}
-        class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-sans font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors shrink-0"
-      >
-        <ArrowLeft class="w-3.5 h-3.5" />
-        <span>{backLabel}</span>
-      </button>
-
-      <div class="h-3.5 w-[1px] bg-[var(--border-color)] shrink-0"></div>
-
-      <div class="flex items-center gap-2 min-w-0">
+    <div class="flex items-center gap-2 min-w-0">
+      {#if activeExternalAgent}
+        <Plug class="w-3.5 h-3.5 text-[var(--accent-purple)] shrink-0" />
+      {:else}
         <Sparkles class="w-3.5 h-3.5 text-[var(--accent-blue)] shrink-0" />
-        <span class="text-xs font-sans font-medium text-[var(--text-primary)] truncate">
-          {linkedTopicName ? 'Chat AI Topik' : 'Pembuatan Bidang dengan AI'}
-        </span>
-        {#if displayTitle}
-          <span
-            class="text-[11px] font-mono px-2 py-0.5 rounded bg-[var(--accent-blue)]/15 text-[var(--accent-blue)] truncate max-w-[240px]"
-          >
-            {displayTitle}
-          </span>
-        {/if}
-        {#if linkedTopicName && isLinkedFromCreation}
-          <span
-            class="hidden sm:inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded bg-[var(--accent-green)]/12 text-[var(--accent-green)] border border-[var(--accent-green)]/25 shrink-0"
-            title="Riwayat percakapan ini tersambung langsung dari sesi pembentukan topik"
-          >
-            <Link2 class="w-3 h-3" />
-            <span>Tersambung</span>
-          </span>
-        {/if}
-        {#if activeExternalAgent}
-          <span
-            class="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded bg-[var(--accent-purple)]/15 text-[var(--accent-purple)] border border-[var(--accent-purple)]/30 shrink-0"
-            title={`Percakapan diproses oleh agen eksternal ${activeExternalAgent.name}`}
-          >
-            <Plug class="w-3 h-3" />
-            <span>External Agent: {activeExternalAgent.name}</span>
-          </span>
-        {/if}
-      </div>
+      {/if}
+      <span
+        class="text-xs font-mono font-medium text-[var(--text-primary)] truncate"
+        title={headerTitle}
+      >
+        {headerTitle}
+      </span>
     </div>
 
-    <div class="flex items-center gap-2 shrink-0">
-      {#if linkedTopicName}
-        <button
-          type="button"
-          onclick={() => onOpenTopicPage(linkedTopicName)}
-          class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-sans font-medium border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:border-[var(--accent-blue)]/60 hover:text-[var(--accent-blue)] transition-colors"
-        >
-          <FolderOpen class="w-3.5 h-3.5" />
-          <span>Halaman Topik</span>
-        </button>
-      {:else if activeThread?.proposedPlan?.fieldName}
+    <div class="flex items-center gap-1 shrink-0">
+      {#if activeThread?.proposedPlan?.fieldName && !linkedTopicName}
         <button
           type="button"
           onclick={() => handleConfirmTopicPlan(activeThread.proposedPlan.fieldName)}
           disabled={isBusy}
-          class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 disabled:opacity-50 transition-opacity"
+          class="inline-flex items-center gap-1 px-2 py-0.5 mr-1 rounded text-[11px] font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 disabled:opacity-50 transition-opacity"
         >
-          <span>{isConfirmingPlan ? 'Membuat Bidang...' : 'Buat Bidang di Graf'}</span>
+          <span>{isConfirmingPlan ? 'Membuat...' : 'Buat Bidang'}</span>
           <ArrowUpRight class="w-3 h-3" />
         </button>
       {/if}
+
+      <button
+        type="button"
+        onclick={startFreshIdleThread}
+        disabled={isBusy}
+        title="Thread Baru"
+        aria-label="Thread Baru"
+        class="p-1 rounded text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-40 transition-colors"
+      >
+        <Plus class="w-3.5 h-3.5" />
+      </button>
+
+      <button
+        type="button"
+        onclick={onToggleExpand}
+        title={isExpanded ? 'Perkecil ke Sidebar' : 'Perluas Panel Chat AI'}
+        aria-label={isExpanded ? 'Perkecil ke Sidebar' : 'Perluas Panel Chat AI'}
+        class="p-1 rounded text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+      >
+        {#if isExpanded}
+          <Minimize2 class="w-3.5 h-3.5" />
+        {:else}
+          <Maximize2 class="w-3.5 h-3.5" />
+        {/if}
+      </button>
+
+      <button
+        type="button"
+        onclick={onClose}
+        title="Tutup Chat AI"
+        aria-label="Tutup Chat AI"
+        class="p-1 rounded text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+      >
+        <X class="w-3.5 h-3.5" />
+      </button>
     </div>
   </div>
 
   <!-- Main Scrollable Conversation Feed -->
   <div
     bind:this={chatScrollContainer}
-    class="flex-1 overflow-y-auto px-6 py-6"
+    class="flex-1 overflow-y-auto {isSidebarMode ? 'px-3.5 py-4' : 'px-6 py-6'}"
   >
-    <div class="max-w-[700px] mx-auto flex flex-col gap-5">
+    <div class="{isSidebarMode ? 'w-full gap-4' : 'max-w-[700px] mx-auto gap-5'} min-h-full flex flex-col">
       {#if isLoadingThread}
         <div class="py-12 flex items-center justify-center gap-2.5 text-xs font-mono text-[var(--text-secondary)]">
           <Loader2 class="w-4 h-4 text-[var(--accent-blue)] animate-spin" />
           <span>Memuat riwayat percakapan...</span>
+        </div>
+      {:else if messages.length === 0 && !optimisticUserMsg && !isThinking}
+        <!-- Clean Idle State -->
+        <div class="flex-1 flex flex-col items-center justify-center text-center px-4 py-10 select-none">
+          <div class="w-10 h-10 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] flex items-center justify-center mb-3 shadow-sm">
+            <Sparkles class="w-5 h-5 text-[var(--accent-blue)]" />
+          </div>
+          <h3 class="text-sm font-mono font-semibold text-[var(--text-primary)]">
+            Asisten Belajar AI
+          </h3>
+          <p class="mt-1.5 text-xs font-sans text-[var(--text-secondary)] max-w-[280px] leading-relaxed">
+            Buat bidang baru, minta panduan konsep Software Engineering, atau diskusikan materi yang sedang kamu pelajari.
+          </p>
         </div>
       {:else}
         {#each messages as msg (msg.id)}
@@ -694,7 +720,7 @@
                 </span>
               {/if}
               <div
-                class="max-w-[82%] min-w-[180px] rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] px-4 py-2.5 text-xs font-mono text-[var(--text-primary)] shadow-sm leading-relaxed whitespace-pre-wrap"
+                class="{isSidebarMode ? 'max-w-[92%]' : 'max-w-[82%] min-w-[180px]'} rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] px-3.5 py-2.5 text-xs font-mono text-[var(--text-primary)] shadow-sm leading-relaxed whitespace-pre-wrap break-words"
               >
                 {msg.text}
               </div>
@@ -721,7 +747,7 @@
                       {:else}
                         <CheckCircle2 class="w-3.5 h-3.5 text-[var(--accent-green)] shrink-0" />
                       {/if}
-                      <span>{step.label}</span>
+                      <span class="break-words">{step.label}</span>
                       {#if step.detail}
                         <span class="text-[10px] text-[var(--text-muted)]">· {step.detail}</span>
                       {/if}
@@ -732,7 +758,7 @@
 
               {#if msg.text}
                 <div
-                  class="ai-markdown w-full rounded-xl border border-[var(--border-color)]/70 bg-[var(--bg-secondary)]/70 px-4 py-3 text-xs font-sans text-[var(--text-primary)] leading-relaxed"
+                  class="ai-markdown w-full rounded-xl border border-[var(--border-color)]/70 bg-[var(--bg-secondary)]/70 px-3.5 py-3 text-xs font-sans text-[var(--text-primary)] leading-relaxed break-words"
                 >
                   {@html renderMarkdown(msg.text)}
                 </div>
@@ -741,18 +767,18 @@
               <!-- Rencana Pembelajaran / Silabus Card dari function call propose_topic_plan -->
               {#if msg.syllabus}
                 <div
-                  class="w-full rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-4 shadow-lg flex flex-col gap-3.5"
+                  class="w-full rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-3.5 shadow-lg flex flex-col gap-3"
                 >
-                  <div class="flex items-start justify-between gap-3 border-b border-[var(--border-color)]/70 pb-3">
-                    <div>
+                  <div class="flex items-start justify-between gap-2.5 border-b border-[var(--border-color)]/70 pb-2.5">
+                    <div class="min-w-0">
                       <div class="flex items-center gap-2">
                         <Layers class="w-4 h-4 text-[var(--accent-blue)] shrink-0" />
-                        <h3 class="text-sm font-sans font-semibold text-[var(--text-primary)]">
+                        <h3 class="text-xs font-sans font-semibold text-[var(--text-primary)] break-words">
                           Rencana Bidang: {msg.syllabus.fieldName}
                         </h3>
                       </div>
                       {#if msg.syllabus.seConnection}
-                        <p class="text-xs text-[var(--text-secondary)] mt-1 leading-relaxed">
+                        <p class="text-[11px] text-[var(--text-secondary)] mt-1 leading-relaxed">
                           {msg.syllabus.seConnection}
                         </p>
                       {/if}
@@ -772,7 +798,7 @@
                     {/if}
                   </div>
 
-                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                  <div class="grid grid-cols-1 {isSidebarMode ? '' : 'sm:grid-cols-2'} gap-2 text-xs">
                     <div class="rounded-lg bg-[var(--bg-secondary)]/80 border border-[var(--border-color)]/60 px-3 py-2">
                       <span class="text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)] block">
                         Fokus & Preferensi
@@ -796,13 +822,13 @@
                       <div class="text-[11px] font-mono text-[var(--text-secondary)]">
                         Klaster Node Catatan Awal ({msg.syllabus.modules.length} node):
                       </div>
-                      <div class="grid grid-cols-1 gap-2">
+                      <div class="grid grid-cols-1 gap-1.5">
                         {#each msg.syllabus.modules as mod, mIdx (mIdx)}
                           <div
-                            class="rounded-lg border border-[var(--border-color)]/70 bg-[var(--bg-primary)]/70 px-3.5 py-2.5 flex items-start justify-between gap-3"
+                            class="rounded-lg border border-[var(--border-color)]/70 bg-[var(--bg-primary)]/70 px-3 py-2 flex items-start justify-between gap-2.5"
                           >
                             <div class="min-w-0">
-                              <div class="flex items-center gap-2 flex-wrap">
+                              <div class="flex items-center gap-1.5 flex-wrap">
                                 <span class="text-[11px] font-mono text-[var(--accent-blue)]">
                                   {String(mIdx + 1).padStart(2, '0')}
                                 </span>
@@ -819,7 +845,7 @@
                             <div class="flex flex-col items-end gap-1 shrink-0">
                               {#if mod.level}
                                 <span
-                                  class="text-[10px] font-mono px-2 py-0.5 rounded bg-[var(--bg-surface)] text-[var(--text-secondary)] border border-[var(--border-color)]"
+                                  class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--bg-surface)] text-[var(--text-secondary)] border border-[var(--border-color)]"
                                 >
                                   {mod.level}
                                 </span>
@@ -838,24 +864,24 @@
                     </div>
                   {/if}
 
-                  <div class="pt-1 flex items-center justify-end gap-2.5">
+                  <div class="pt-1 flex items-center justify-end gap-2">
                     {#if linkedTopicName}
                       <button
                         type="button"
-                        onclick={() => onOpenTopicPage(linkedTopicName)}
-                        class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-sans font-medium border border-[var(--accent-blue)]/50 bg-[var(--accent-blue)]/10 text-[var(--accent-blue)] hover:bg-[var(--accent-blue)]/20 transition-colors"
+                        onclick={() => onOpenRoadmap(linkedTopicName)}
+                        class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-sans font-medium border border-[var(--accent-blue)]/50 bg-[var(--accent-blue)]/10 text-[var(--accent-blue)] hover:bg-[var(--accent-blue)]/20 transition-colors"
                       >
                         <FolderOpen class="w-3.5 h-3.5" />
-                        <span>Buka Halaman Topik</span>
+                        <span>Buka Roadmap</span>
                       </button>
                     {:else}
                       <button
                         type="button"
                         onclick={() => handleConfirmTopicPlan(msg.syllabus.fieldName)}
                         disabled={isBusy}
-                        class="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 disabled:opacity-50 transition-opacity shadow-sm"
+                        class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 disabled:opacity-50 transition-opacity shadow-sm"
                       >
-                        <span>{isConfirmingPlan ? 'Membuat Bidang...' : 'Konfirmasi & Buat Bidang di Graf'}</span>
+                        <span>{isConfirmingPlan ? 'Membuat Bidang...' : 'Konfirmasi & Buat Bidang'}</span>
                         <ArrowUpRight class="w-3.5 h-3.5" />
                       </button>
                     {/if}
@@ -863,23 +889,23 @@
                 </div>
               {/if}
 
-              <!-- Banner Konfirmasi saat Topik Berhasil Dibuat & Ditautkan -->
+              <!-- Banner Konfirmasi saat Bidang Berhasil Dibuat -->
               {#if msg.createdTopicName}
                 <div
-                  class="w-full rounded-xl border border-[var(--accent-green)]/35 bg-[var(--accent-green)]/10 px-4 py-2.5 flex items-center justify-between gap-3"
+                  class="w-full rounded-xl border border-[var(--accent-green)]/35 bg-[var(--accent-green)]/10 px-3.5 py-2.5 flex items-center justify-between gap-2.5"
                 >
                   <div class="flex items-center gap-2 text-xs font-sans text-[var(--text-primary)] min-w-0">
                     <CheckCircle2 class="w-4 h-4 text-[var(--accent-green)] shrink-0" />
                     <span class="truncate">
-                      Topik <strong class="font-semibold">{msg.createdTopicName}</strong> tersambung dengan thread percakapan ini.
+                      Bidang <strong class="font-semibold">{msg.createdTopicName}</strong> siap dipelajari.
                     </span>
                   </div>
                   <button
                     type="button"
-                    onclick={() => onOpenTopicPage(msg.createdTopicName)}
-                    class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-sans font-medium bg-[var(--accent-green)] text-[#21252B] hover:opacity-90 transition-opacity shrink-0"
+                    onclick={() => onOpenRoadmap(msg.createdTopicName)}
+                    class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-sans font-medium bg-[var(--accent-green)] text-[#21252B] hover:opacity-90 transition-opacity shrink-0"
                   >
-                    <span>Buka Topik</span>
+                    <span>Buka Roadmap</span>
                     <ArrowUpRight class="w-3 h-3" />
                   </button>
                 </div>
@@ -888,7 +914,7 @@
           {/if}
         {/each}
 
-        <!-- Optimistic User Message (ditampilkan segera sebelum IPC selesai) -->
+        <!-- Optimistic User Message -->
         {#if optimisticUserMsg}
           <div class="flex flex-col items-end">
             {#if optimisticUserMsg.badge}
@@ -897,17 +923,17 @@
               </span>
             {/if}
             <div
-              class="max-w-[82%] min-w-[180px] rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] px-4 py-2.5 text-xs font-mono text-[var(--text-primary)] shadow-sm leading-relaxed whitespace-pre-wrap"
+              class="{isSidebarMode ? 'max-w-[92%]' : 'max-w-[82%] min-w-[180px]'} rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] px-3.5 py-2.5 text-xs font-mono text-[var(--text-primary)] shadow-sm leading-relaxed whitespace-pre-wrap break-words"
             >
               {optimisticUserMsg.text}
             </div>
           </div>
         {/if}
 
-        <!-- Live Activity Steps & Function Calling / ACP Streaming Indicator -->
+        <!-- Live Activity Steps & Streaming Indicator -->
         {#if isThinking}
           <div class="flex flex-col items-start gap-2 w-full">
-            <div class="w-full flex items-start justify-between gap-3 pl-1">
+            <div class="w-full flex items-start justify-between gap-2.5 pl-1">
               <div class="flex flex-col items-start gap-1.5 min-w-0">
                 {#if inFlightSteps.length > 0}
                   {#each inFlightSteps as step (step.id)}
@@ -919,7 +945,7 @@
                       {:else}
                         <CheckCircle2 class="w-3.5 h-3.5 text-[var(--accent-green)] shrink-0" />
                       {/if}
-                      <span>{step.label}</span>
+                      <span class="break-words">{step.label}</span>
                       {#if step.detail}
                         <span class="text-[10px] text-[var(--text-muted)]">· {step.detail}</span>
                       {/if}
@@ -928,7 +954,9 @@
                 {:else}
                   <div class="flex items-center gap-2 text-xs font-mono text-[var(--text-secondary)]">
                     <Loader2 class="w-3.5 h-3.5 text-[var(--accent-blue)] animate-spin shrink-0" />
-                    <span>Memproses dengan {activeExternalAgent ? `${activeExternalAgent.name} (${selectedModel})` : selectedModel}...</span>
+                    <span class="break-words">
+                      Memproses dengan {activeExternalAgent ? activeExternalAgent.name : selectedModel}...
+                    </span>
                   </div>
                 {/if}
               </div>
@@ -938,7 +966,7 @@
                   type="button"
                   disabled={isCancelingTurn}
                   onclick={handleCancelAcpTurn}
-                  class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-sans font-medium border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--accent-red)] hover:bg-[var(--accent-red)]/10 disabled:opacity-50 transition-colors shrink-0"
+                  class="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-sans font-medium border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--accent-red)] hover:bg-[var(--accent-red)]/10 disabled:opacity-50 transition-colors shrink-0"
                 >
                   <Square class="w-2.5 h-2.5 fill-current" />
                   <span>{isCancelingTurn ? 'Menghentikan...' : 'Hentikan'}</span>
@@ -961,7 +989,7 @@
 
             {#if streamingText}
               <div
-                class="ai-markdown w-full rounded-xl border border-[var(--accent-blue)]/40 bg-[var(--bg-secondary)]/70 px-4 py-3 text-xs font-sans text-[var(--text-primary)] leading-relaxed"
+                class="ai-markdown w-full rounded-xl border border-[var(--accent-blue)]/40 bg-[var(--bg-secondary)]/70 px-3.5 py-3 text-xs font-sans text-[var(--text-primary)] leading-relaxed break-words"
               >
                 {@html renderMarkdown(streamingText)}
               </div>
@@ -973,15 +1001,19 @@
   </div>
 
   <!-- Bottom Interactive Area -->
-  <div class="w-full max-w-[700px] mx-auto px-6 pb-5 pt-2 shrink-0 select-none flex flex-col gap-2.5">
+  <div
+    class="{isSidebarMode
+      ? 'w-full px-3.5 pb-3.5 pt-2'
+      : 'w-full max-w-[700px] mx-auto px-6 pb-5 pt-2'} shrink-0 select-none flex flex-col gap-2"
+  >
     <!-- Transparent Error Banner (Zero-Fallback Policy) -->
     {#if activeError}
       <div
         role="alert"
-        class="rounded-xl border border-[var(--accent-red)]/45 bg-[var(--accent-red)]/10 px-4 py-3 flex flex-col gap-2.5 shadow-lg select-text"
+        class="rounded-xl border border-[var(--accent-red)]/45 bg-[var(--accent-red)]/10 px-3.5 py-3 flex flex-col gap-2.5 shadow-lg select-text"
       >
-        <div class="flex items-start justify-between gap-3">
-          <div class="flex items-start gap-2.5 min-w-0">
+        <div class="flex items-start justify-between gap-2.5">
+          <div class="flex items-start gap-2 min-w-0">
             <AlertCircle class="w-4 h-4 text-[var(--accent-red)] shrink-0 mt-0.5" />
             <div class="min-w-0">
               <div class="flex items-center gap-2 flex-wrap">
@@ -998,7 +1030,7 @@
                   </span>
                 {/if}
               </div>
-              <p class="text-xs font-sans text-[var(--text-secondary)] mt-1 leading-relaxed">
+              <p class="text-xs font-sans text-[var(--text-secondary)] mt-1 leading-relaxed break-words">
                 {activeError.message}
               </p>
             </div>
@@ -1014,7 +1046,7 @@
         </div>
 
         {#if isAuthenticatingAcp && acpAuthProgress}
-          <div class="ml-6 rounded-lg border border-[var(--accent-blue)]/40 bg-[var(--bg-surface)] px-3 py-2.5 flex flex-col gap-2">
+          <div class="rounded-lg border border-[var(--accent-blue)]/40 bg-[var(--bg-surface)] px-3 py-2 flex flex-col gap-2">
             <div class="flex items-center justify-between gap-2 text-xs text-[var(--text-primary)]">
               <div class="flex items-center gap-2 min-w-0">
                 <Loader2 class="w-3.5 h-3.5 text-[var(--accent-blue)] animate-spin shrink-0" />
@@ -1043,20 +1075,20 @@
           </div>
         {/if}
 
-        <div class="flex items-center flex-wrap gap-2 pl-6">
+        <div class="flex items-center flex-wrap gap-2">
           {#if canUseOAuthPersonal(activeError)}
             <button
               type="button"
               disabled={isAuthenticatingAcp}
               onclick={() => handleAuthenticateAcpFromChat(activeError.agentId, 'oauth-personal')}
-              class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 disabled:opacity-50 transition-opacity"
+              class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 disabled:opacity-50 transition-opacity"
             >
               {#if isAuthenticatingAcp}
                 <Loader2 class="w-3.5 h-3.5 animate-spin" />
-                <span>Menunggu Login Google...</span>
+                <span>Menunggu Login...</span>
               {:else}
                 <LogIn class="w-3.5 h-3.5" />
-                <span>Login dengan Google (oauth-personal)</span>
+                <span>Login Google</span>
               {/if}
             </button>
           {/if}
@@ -1065,12 +1097,12 @@
               type="button"
               disabled={isAuthenticatingAcp}
               onclick={onOpenAiSettings}
-              class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-sans font-medium {canUseOAuthPersonal(activeError)
+              class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-sans font-medium {canUseOAuthPersonal(activeError)
                 ? 'border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
                 : 'bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90'} disabled:opacity-50 transition-colors"
             >
               <Settings class="w-3.5 h-3.5" />
-              <span>Buka Setelan AI</span>
+              <span>Setelan AI</span>
             </button>
           {/if}
           {#if activeError.retryPayload}
@@ -1078,7 +1110,7 @@
               type="button"
               onclick={handleRetry}
               disabled={isBusy}
-              class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-sans font-medium border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50 transition-colors"
+              class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-sans font-medium border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50 transition-colors"
             >
               <RotateCcw class="w-3.5 h-3.5" />
               <span>Coba Lagi</span>
@@ -1088,42 +1120,40 @@
       </div>
     {/if}
 
-    <!-- Interactive ACP Permission Request Card (session/request_permission) -->
+    <!-- Interactive ACP Permission Request Card -->
     {#if pendingPermission}
       <div
         role="alertdialog"
         aria-label="Permintaan Izin Agen Eksternal"
-        class="rounded-xl border border-[var(--accent-yellow)]/50 bg-[var(--bg-secondary)]/95 backdrop-blur-md p-4 shadow-2xl flex flex-col gap-3 select-text"
+        class="rounded-xl border border-[var(--accent-yellow)]/50 bg-[var(--bg-secondary)]/95 backdrop-blur-md p-3.5 shadow-2xl flex flex-col gap-2.5 select-text"
       >
-        <div class="flex items-start justify-between gap-3">
-          <div class="flex items-start gap-2.5 min-w-0">
-            <ShieldAlert class="w-4 h-4 text-[var(--accent-yellow)] shrink-0 mt-0.5" />
-            <div class="min-w-0">
-              <div class="flex items-center gap-2 flex-wrap">
-                <span class="text-xs font-sans font-semibold text-[var(--text-primary)]">
-                  Permintaan Izin Agen Eksternal
+        <div class="flex items-start gap-2.5 min-w-0">
+          <ShieldAlert class="w-4 h-4 text-[var(--accent-yellow)] shrink-0 mt-0.5" />
+          <div class="min-w-0">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="text-xs font-sans font-semibold text-[var(--text-primary)]">
+                Permintaan Izin Agen Eksternal
+              </span>
+              {#if pendingPermission.agentName}
+                <span
+                  class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--accent-purple)]/15 text-[var(--accent-purple)]"
+                >
+                  {pendingPermission.agentName}
                 </span>
-                {#if pendingPermission.agentName}
-                  <span
-                    class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--accent-purple)]/15 text-[var(--accent-purple)]"
-                  >
-                    {pendingPermission.agentName}
-                  </span>
-                {/if}
-              </div>
-              <p class="text-xs font-sans text-[var(--text-primary)] mt-1 leading-snug">
-                {pendingPermission.title}
-              </p>
-              {#if pendingPermission.description}
-                <p class="text-[11px] font-mono text-[var(--text-secondary)] mt-1 break-all">
-                  {pendingPermission.description}
-                </p>
               {/if}
             </div>
+            <p class="text-xs font-sans text-[var(--text-primary)] mt-1 leading-snug">
+              {pendingPermission.title}
+            </p>
+            {#if pendingPermission.description}
+              <p class="text-[11px] font-mono text-[var(--text-secondary)] mt-1 break-all">
+                {pendingPermission.description}
+              </p>
+            {/if}
           </div>
         </div>
 
-        <div class="flex items-center flex-wrap gap-2 pl-6">
+        <div class="flex items-center flex-wrap gap-2">
           {#each pendingPermission.options || [] as opt (opt.optionId)}
             {@const isAllow = String(opt.kind || '').startsWith('allow')}
             <button
@@ -1150,9 +1180,9 @@
     {/if}
 
     {#if pendingQuestion}
-      <!-- Interactive Question / Probing Card dari function call ask_user_question -->
+      <!-- Interactive Question / Probing Card -->
       <div
-        class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)]/95 backdrop-blur-md p-4 shadow-2xl flex flex-col gap-2.5"
+        class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)]/95 backdrop-blur-md p-3.5 shadow-2xl flex flex-col gap-2.5"
       >
         <div class="flex items-start justify-between gap-2 mb-0.5">
           <span class="text-xs font-mono font-medium text-[var(--text-primary)] leading-snug">
@@ -1167,15 +1197,14 @@
           {/if}
         </div>
 
-        <!-- Daftar Opsi A / B / C / D -->
         {#if Array.isArray(pendingQuestion.options) && pendingQuestion.options.length > 0}
-          <div class="flex flex-col gap-2">
+          <div class="flex flex-col gap-1.5">
             {#each pendingQuestion.options as opt (opt.key)}
               <button
                 type="button"
                 onclick={() => handleSelectOption(opt)}
                 disabled={isBusy}
-                class="group w-full text-left rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] hover:border-[var(--accent-blue)]/60 px-3.5 py-2.5 transition-all flex items-start gap-3 focus:outline-none focus:border-[var(--accent-blue)] disabled:opacity-50"
+                class="group w-full text-left rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] hover:border-[var(--accent-blue)]/60 px-3 py-2 transition-all flex items-start gap-2.5 focus:outline-none focus:border-[var(--accent-blue)] disabled:opacity-50"
               >
                 <span
                   class="w-5 h-5 rounded text-[11px] font-mono font-semibold flex items-center justify-center bg-[var(--bg-secondary)] text-[var(--text-secondary)] group-hover:bg-[var(--accent-blue)] group-hover:text-[#21252B] transition-colors shrink-0 mt-0.5"
@@ -1200,27 +1229,28 @@
                 type="button"
                 onclick={handleSelectIDontKnow}
                 disabled={isBusy}
-                class="w-full text-left rounded-lg border border-dashed border-[var(--border-color)] bg-transparent hover:bg-[var(--bg-surface)]/60 px-3.5 py-2 transition-colors flex items-center justify-between text-xs font-mono text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-50"
+                class="w-full text-left rounded-lg border border-dashed border-[var(--border-color)] bg-transparent hover:bg-[var(--bg-surface)]/60 px-3 py-2 transition-colors flex items-center justify-between gap-2 text-xs font-mono text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-50"
               >
                 <span>Saya belum tahu bagian ini</span>
-                <span class="text-[10px] font-sans text-[var(--text-muted)]">Identifikasi sebagai fokus dasar</span>
+                {#if !isSidebarMode}
+                  <span class="text-[10px] font-sans text-[var(--text-muted)]">Identifikasi sebagai fokus dasar</span>
+                {/if}
               </button>
             {/if}
           </div>
         {/if}
 
-        <!-- Input "Tulis pilihan custom.." -->
         {#if pendingQuestion.allowCustom}
           <form onsubmit={handleCustomAnswerSubmit} class="mt-0.5">
             <div
-              class="h-10 flex items-center gap-2 rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] px-3.5 focus-within:border-[var(--accent-blue)] transition-colors"
+              class="h-10 flex items-center gap-2 rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] px-3 focus-within:border-[var(--accent-blue)] transition-colors"
             >
               <input
                 type="text"
                 bind:value={customAnswerInput}
                 disabled={isBusy}
                 placeholder={pendingQuestion.customPlaceholder || 'Tulis pilihan custom..'}
-                class="flex-1 bg-transparent text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none"
+                class="flex-1 min-w-0 bg-transparent text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none"
               />
               {#if customAnswerInput.trim()}
                 <button
@@ -1237,10 +1267,10 @@
         {/if}
       </div>
     {:else}
-      <!-- Bottom Input Bar (tinggi konsisten h-11 baik saat kosong maupun ada teks) -->
+      <!-- Bottom Input Bar -->
       <form onsubmit={handleFollowUpSubmit}>
         <div
-          class="h-11 flex items-center gap-2.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)]/95 backdrop-blur-md px-4 shadow-2xl focus-within:border-[var(--accent-blue)] transition-colors"
+          class="h-11 flex items-center gap-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)]/95 backdrop-blur-md px-3.5 shadow-lg focus-within:border-[var(--accent-blue)] transition-colors"
         >
           <Sparkles class="w-4 h-4 text-[var(--accent-blue)] shrink-0" />
           <input
@@ -1248,11 +1278,11 @@
             bind:value={followUpInput}
             disabled={isBusy}
             placeholder={linkedTopicName
-              ? `Lanjutkan diskusi tentang ${linkedTopicName}...`
+              ? `Tanya tentang ${linkedTopicName}...`
               : activeThread?.proposedPlan
-                ? 'Tulis revisi rencana belajar atau ketik konfirmasi...'
-                : 'Buat Bidang yang ingin dipelajari'}
-            class="flex-1 bg-transparent text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none"
+                ? 'Tulis revisi rencana belajar atau konfirmasi...'
+                : 'Tanya AI atau buat bidang baru...'}
+            class="flex-1 min-w-0 bg-transparent text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none"
           />
           {#if followUpInput.trim()}
             <button
@@ -1268,9 +1298,9 @@
       </form>
     {/if}
 
-    <!-- Baris Bawah: Kiri = Indikator Agen Eksternal, Kanan = Pilihan Model AI & Level Thinking -->
-    <div class="flex items-center justify-between gap-4 px-1.5 text-xs font-mono text-[var(--text-secondary)]">
-      <!-- Selector & Indikator Agen Eksternal (Kiri Bawah) -->
+    <!-- Baris Bawah: Kiri = Agen Eksekutor, Kanan = Model AI & Thinking Level -->
+    <div class="flex items-center justify-between gap-2 px-1 text-[11px] font-mono text-[var(--text-secondary)]">
+      <!-- Selector Agen Eksternal / Bawaan -->
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div
         class="relative min-w-0"
@@ -1285,7 +1315,7 @@
             isThinkingDropdownOpen = false
             if (nextOpen) onRefreshModels()
           }}
-          class="inline-flex items-center gap-1.5 max-w-[280px] transition-colors focus:outline-none {activeExternalAgent
+          class="inline-flex items-center gap-1 max-w-[140px] transition-colors focus:outline-none {activeExternalAgent
             ? 'text-[var(--accent-purple)] hover:opacity-85'
             : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
           title={activeExternalAgent
@@ -1294,14 +1324,14 @@
         >
           <Plug class="w-3 h-3 shrink-0" />
           <span class="truncate">
-            {activeExternalAgent ? `${activeExternalAgent.name} (External Agent)` : 'Agen Bawaan'}
+            {activeExternalAgent ? activeExternalAgent.name : 'Agen Bawaan'}
           </span>
           <ChevronDown class="w-3 h-3 opacity-70 shrink-0" />
         </button>
 
         {#if isExternalAgentDropdownOpen}
           <div
-            class="absolute left-0 bottom-full mb-2 w-64 max-h-72 overflow-y-auto rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] py-1.5 shadow-2xl z-50"
+            class="absolute left-0 bottom-full mb-2 w-60 max-h-72 overflow-y-auto rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] py-1.5 shadow-2xl z-50"
           >
             <div class="px-3 py-1 text-[10px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)]">
               Agen Eksekutor
@@ -1332,7 +1362,7 @@
                     ? 'text-[var(--accent-purple)] font-medium'
                     : 'text-[var(--text-primary)]'}"
                 >
-                  <span class="truncate pr-2" title={agent.name}>{agent.name} (External Agent)</span>
+                  <span class="truncate pr-2" title={agent.name}>{agent.name}</span>
                   {#if selectedExternalAgentId === agent.id}
                     <Check class="w-3.5 h-3.5 text-[var(--accent-purple)] shrink-0" />
                   {/if}
@@ -1356,104 +1386,105 @@
       </div>
 
       <!-- Kanan: Pilihan Model AI & Level Thinking -->
-      <div class="flex items-center gap-4 shrink-0">
-      <!-- Selector Model AI -->
-      <!-- svelte-ignore a11y_no_static_element_interactions -->
-      <div
-        class="relative"
-        onclick={(e) => e.stopPropagation()}
-      >
-        <button
-          type="button"
-          onclick={() => {
-            const nextOpen = !isModelDropdownOpen
-            isModelDropdownOpen = nextOpen
-            isThinkingDropdownOpen = false
-            isExternalAgentDropdownOpen = false
-            if (nextOpen) onRefreshModels()
-          }}
-          class="inline-flex items-center gap-1 hover:text-[var(--text-primary)] transition-colors focus:outline-none"
+      <div class="flex items-center gap-2.5 shrink-0">
+        <!-- Selector Model AI -->
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div
+          class="relative"
+          onclick={(e) => e.stopPropagation()}
         >
-          <span>{getModelTriggerLabel(selectedModel)}</span>
-          <ChevronDown class="w-3 h-3 opacity-70" />
-        </button>
-
-        {#if isModelDropdownOpen}
-          <div
-            class="absolute right-0 bottom-full mb-2 w-56 max-h-64 overflow-y-auto rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] py-1.5 shadow-2xl z-50"
+          <button
+            type="button"
+            onclick={() => {
+              const nextOpen = !isModelDropdownOpen
+              isModelDropdownOpen = nextOpen
+              isThinkingDropdownOpen = false
+              isExternalAgentDropdownOpen = false
+              if (nextOpen) onRefreshModels()
+            }}
+            class="inline-flex items-center gap-1 max-w-[140px] hover:text-[var(--text-primary)] transition-colors focus:outline-none"
+            title={selectedModel}
           >
-            <div class="px-3 py-1 text-[10px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              Pilih Model AI
-            </div>
-            {#each aiModels as modelName (modelName)}
-              <button
-                type="button"
-                onclick={() => {
-                  selectedModel = modelName
-                  isModelDropdownOpen = false
-                }}
-                class="w-full px-3 py-1.5 text-left text-xs font-mono flex items-center justify-between hover:bg-[var(--bg-hover)] transition-colors {selectedModel ===
-                modelName
-                  ? 'text-[var(--accent-blue)] font-medium'
-                  : 'text-[var(--text-primary)]'}"
-              >
-                <span class="truncate pr-2" title={modelName}>{modelName}</span>
-                {#if selectedModel === modelName}
-                  <Check class="w-3.5 h-3.5 text-[var(--accent-blue)] shrink-0" />
-                {/if}
-              </button>
-            {/each}
-          </div>
-        {/if}
-      </div>
+            <span class="truncate">{getModelTriggerLabel(selectedModel)}</span>
+            <ChevronDown class="w-3 h-3 opacity-70 shrink-0" />
+          </button>
 
-      <!-- Selector Level Thinking -->
-      <!-- svelte-ignore a11y_no_static_element_interactions -->
-      <div
-        class="relative"
-        onclick={(e) => e.stopPropagation()}
-      >
-        <button
-          type="button"
-          onclick={() => {
-            isThinkingDropdownOpen = !isThinkingDropdownOpen
-            isModelDropdownOpen = false
-            isExternalAgentDropdownOpen = false
-          }}
-          class="inline-flex items-center gap-1 hover:text-[var(--text-primary)] transition-colors focus:outline-none"
+          {#if isModelDropdownOpen}
+            <div
+              class="absolute right-0 bottom-full mb-2 w-56 max-h-64 overflow-y-auto rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] py-1.5 shadow-2xl z-50"
+            >
+              <div class="px-3 py-1 text-[10px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                Pilih Model AI
+              </div>
+              {#each aiModels as modelName (modelName)}
+                <button
+                  type="button"
+                  onclick={() => {
+                    selectedModel = modelName
+                    isModelDropdownOpen = false
+                  }}
+                  class="w-full px-3 py-1.5 text-left text-xs font-mono flex items-center justify-between hover:bg-[var(--bg-hover)] transition-colors {selectedModel ===
+                  modelName
+                    ? 'text-[var(--accent-blue)] font-medium'
+                    : 'text-[var(--text-primary)]'}"
+                >
+                  <span class="truncate pr-2" title={modelName}>{modelName}</span>
+                  {#if selectedModel === modelName}
+                    <Check class="w-3.5 h-3.5 text-[var(--accent-blue)] shrink-0" />
+                  {/if}
+                </button>
+              {/each}
+            </div>
+          {/if}
+        </div>
+
+        <!-- Selector Level Thinking -->
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div
+          class="relative"
+          onclick={(e) => e.stopPropagation()}
         >
-          <span>{selectedThinking}</span>
-          <ChevronDown class="w-3 h-3 opacity-70" />
-        </button>
-
-        {#if isThinkingDropdownOpen}
-          <div
-            class="absolute right-0 bottom-full mb-2 w-36 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] py-1.5 shadow-2xl z-50"
+          <button
+            type="button"
+            onclick={() => {
+              isThinkingDropdownOpen = !isThinkingDropdownOpen
+              isModelDropdownOpen = false
+              isExternalAgentDropdownOpen = false
+            }}
+            class="inline-flex items-center gap-1 hover:text-[var(--text-primary)] transition-colors focus:outline-none"
           >
-            <div class="px-3 py-1 text-[10px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              Thinking Level
+            <span>{selectedThinking}</span>
+            <ChevronDown class="w-3 h-3 opacity-70" />
+          </button>
+
+          {#if isThinkingDropdownOpen}
+            <div
+              class="absolute right-0 bottom-full mb-2 w-36 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] py-1.5 shadow-2xl z-50"
+            >
+              <div class="px-3 py-1 text-[10px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                Thinking Level
+              </div>
+              {#each thinkingLevels as lvl (lvl)}
+                <button
+                  type="button"
+                  onclick={() => {
+                    selectedThinking = lvl
+                    isThinkingDropdownOpen = false
+                  }}
+                  class="w-full px-3 py-1.5 text-left text-xs font-mono flex items-center justify-between hover:bg-[var(--bg-hover)] transition-colors {selectedThinking ===
+                  lvl
+                    ? 'text-[var(--accent-blue)] font-medium'
+                    : 'text-[var(--text-primary)]'}"
+                >
+                  <span>{lvl}</span>
+                  {#if selectedThinking === lvl}
+                    <Check class="w-3.5 h-3.5 text-[var(--accent-blue)]" />
+                  {/if}
+                </button>
+              {/each}
             </div>
-            {#each thinkingLevels as lvl (lvl)}
-              <button
-                type="button"
-                onclick={() => {
-                  selectedThinking = lvl
-                  isThinkingDropdownOpen = false
-                }}
-                class="w-full px-3 py-1.5 text-left text-xs font-mono flex items-center justify-between hover:bg-[var(--bg-hover)] transition-colors {selectedThinking ===
-                lvl
-                  ? 'text-[var(--accent-blue)] font-medium'
-                  : 'text-[var(--text-primary)]'}"
-              >
-                <span>{lvl}</span>
-                {#if selectedThinking === lvl}
-                  <Check class="w-3.5 h-3.5 text-[var(--accent-blue)]" />
-                {/if}
-              </button>
-            {/each}
-          </div>
-        {/if}
-      </div>
+          {/if}
+        </div>
       </div>
     </div>
   </div>

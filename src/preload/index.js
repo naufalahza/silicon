@@ -47,7 +47,10 @@ const api = {
     loadData: (workspacePath) => ipcRenderer.invoke('workspace:load-data', workspacePath),
     createField: (payload) => ipcRenderer.invoke('workspace:create-field', payload),
     createNote: (payload) => ipcRenderer.invoke('workspace:create-note', payload),
-    readNote: (filePath) => ipcRenderer.invoke('workspace:read-note', filePath)
+    readNote: (filePath) => ipcRenderer.invoke('workspace:read-note', filePath),
+    saveRoadmap: (payload) => ipcRenderer.invoke('workspace:save-roadmap', payload),
+    importSourceFiles: (payload) => ipcRenderer.invoke('workspace:import-source-files', payload),
+    openExternalUrl: (url) => ipcRenderer.invoke('workspace:open-external-url', url)
   },
   ai: {
     listModels: () => ipcRenderer.invoke('ai:list-models'),

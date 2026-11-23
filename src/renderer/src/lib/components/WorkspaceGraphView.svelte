@@ -10,7 +10,7 @@
   } from 'd3-force'
   import {
     FolderTree,
-    PanelLeft,
+    LayoutGrid,
     FilePlus2,
     ListChecks,
     ChevronDown,
@@ -27,7 +27,7 @@
   } from 'lucide-svelte'
   import FileTreeItem from './FileTreeItem.svelte'
   import AiFieldCreationChat from './AiFieldCreationChat.svelte'
-  import TopicDashboardView from './TopicDashboardView.svelte'
+  import FieldRoadmapView from './FieldRoadmapView.svelte'
 
   let {
     workspace,
@@ -68,12 +68,13 @@
 
   const THINKING_LEVELS = ['Low', 'Medium', 'High']
 
-  // Activity Rail & Dual Sidebar states
+  // Activity Rail & Sidebar states
   let isFileTreeOpen = $state(false)
-  let isTopicSidebarOpen = $state(false)
   let fileTreeWidth = $state(230)
-  let topicSidebarWidth = $state(220)
-  let activeResizer = $state(null) // 'filetree' | 'topic' | null
+  let isAiChatOpen = $state(false)
+  let isAiChatExpanded = $state(false)
+  let aiChatSidebarWidth = $state(390)
+  let activeResizer = $state(null) // 'filetree' | 'aichat' | null
   let hoveredRailId = $state(null)
 
   // Data Workspace
@@ -82,6 +83,7 @@
   let fields = $state([])
   let rawNodes = $state([])
   let rawLinks = $state([])
+  let roadmaps = $state({})
 
   // Graph Simulation State (d3-force)
   let simNodes = $state([])
@@ -102,10 +104,10 @@
 
   let hoveredNodeId = $state(null)
   let selectedFieldName = $state(null)
+  let activeRoadmapField = $state(null)
 
-  // Mode tampilan tengah: 'graph' | 'topic' | 'ai-chat'
+  // Mode tampilan tengah: 'graph' | 'field-menu'
   let activeMainPane = $state('graph')
-  let chatReturnPane = $state('graph')
   let aiChatRef = $state(null)
 
   // Floating AI Prompt Bar State (Buat Bidang yang ingin dipelajari)
@@ -126,7 +128,7 @@
     {
       id: 'topic-menu',
       label: 'Menu Bidang',
-      icon: PanelLeft
+      icon: LayoutGrid
     },
     {
       id: 'new-note',
@@ -148,10 +150,6 @@
     { hex: '#98C379', rgb: '152, 195, 121' }, // Accent Green
     { hex: '#E5C07B', rgb: '229, 192, 123' } // Accent Yellow
   ]
-
-  let selectedFieldNodes = $derived(
-    selectedFieldName ? rawNodes.filter((n) => n.field === selectedFieldName) : []
-  )
 
   function getFieldColor(fieldName) {
     if (!fieldName) return CLUSTER_COLORS[0]
@@ -255,7 +253,6 @@
       const cx = memberNodes.reduce((acc, n) => acc + n.x, 0) / count
       const cy = memberNodes.reduce((acc, n) => acc + n.y, 0) / count
 
-      // Hitung arah sumbu utama klaster dengan kovariansi (PCA 2D) agar elips aura mengikuti orientasi node
       let sxx = 0
       let syy = 0
       let sxy = 0
@@ -290,7 +287,6 @@
       const ry = Math.max(115, maxPerp + 85)
       const color = getFieldColor(f.name)
 
-      // Bagi judul panjang menjadi maksimal 2 baris agar rapi seperti "Organisasi dan / Arsitektur Komputer"
       const words = f.name.split(/\s+/)
       let line1 = f.name
       let line2 = ''
@@ -344,7 +340,6 @@
     const prevPos = new Map(simNodes.map((n) => [n.id, { x: n.x, y: n.y }]))
     const fieldCenters = computeFieldCenters(fieldList)
 
-    // Penempatan awal terstruktur
     const standaloneOffsets = [
       { x: -120, y: -70 },
       { x: -200, y: 80 },
@@ -352,11 +347,11 @@
       { x: -150, y: 155 }
     ]
     const clusterRingOffsets = [
-      { x: 110, y: -20 }, // Hub utama
-      { x: -50, y: -110 }, // Cabang atas-kiri
-      { x: 190, y: -155 }, // Cabang kanan-atas
-      { x: -125, y: 30 }, // Cabang tengah-kiri
-      { x: -235, y: 145 } // Cabang bawah-kiri
+      { x: 110, y: -20 },
+      { x: -50, y: -110 },
+      { x: 190, y: -155 },
+      { x: -125, y: 30 },
+      { x: -235, y: 145 }
     ]
 
     let standaloneIdx = 0
@@ -471,6 +466,7 @@
         fields = data.fields || []
         rawNodes = data.nodes || []
         rawLinks = data.links || []
+        roadmaps = data.roadmaps || {}
         if (data.settings?.aiDefaults) {
           const wsModel = data.settings.aiDefaults.model
           selectedModel = wsModel && !String(wsModel).startsWith('acp:') ? wsModel : 'Gemini 3.8 Flash'
@@ -491,30 +487,40 @@
     panY = canvasHeight / 2 - 20
   }
 
-  function openTopicPage(fieldName) {
+  function openFieldRoadmapPage(fieldName = null) {
     selectedFieldName = fieldName
-    activeMainPane = 'topic'
-  }
-
-  function focusNodeInGraph(node) {
-    if (!node) return
-    activeMainPane = 'graph'
-    selectedFieldName = node.field || null
-    const targetSimNode = simNodes.find((n) => n.id === node.id)
-    if (targetSimNode && Number.isFinite(targetSimNode.x) && Number.isFinite(targetSimNode.y)) {
-      scale = 1.15
-      panX = canvasWidth / 2 - targetSimNode.x * scale
-      panY = canvasHeight / 2 - targetSimNode.y * scale - 20
-      hoveredNodeId = node.id
-    }
+    activeRoadmapField = fieldName
+    activeMainPane = 'field-menu'
+    isAiChatExpanded = false
   }
 
   function handleActivityRailClick(actionId) {
     if (actionId === 'file-tree') {
       isFileTreeOpen = !isFileTreeOpen
     } else if (actionId === 'topic-menu') {
-      isTopicSidebarOpen = !isTopicSidebarOpen
+      isAiChatExpanded = false
+      if (activeMainPane === 'field-menu') {
+        if (activeRoadmapField) {
+          activeRoadmapField = null
+        } else {
+          activeMainPane = 'graph'
+        }
+      } else {
+        activeRoadmapField = null
+        activeMainPane = 'field-menu'
+      }
     }
+  }
+
+  // Menekan ribbon kanan "Chat AI" selalu membuka/menutup panel Chat AI sebagai sidebar kanan
+  function handleRightAiRailClick() {
+    if (isAiChatOpen) {
+      isAiChatOpen = false
+      isAiChatExpanded = false
+      return
+    }
+    isAiChatExpanded = false
+    isAiChatOpen = true
   }
 
   // Canvas Mouse Interactions (Pan, Zoom, Node Drag)
@@ -559,10 +565,10 @@
       fileTreeWidth = nextW
       return
     }
-    if (activeResizer === 'topic') {
-      const offsetLeft = 44 + (isFileTreeOpen ? fileTreeWidth : 0)
-      const nextW = Math.min(380, Math.max(170, e.clientX - offsetLeft))
-      topicSidebarWidth = nextW
+
+    if (activeResizer === 'aichat') {
+      const nextW = Math.min(680, Math.max(300, window.innerWidth - e.clientX - 44))
+      aiChatSidebarWidth = nextW
       return
     }
 
@@ -603,7 +609,7 @@
     isPanning = false
   }
 
-  // Membuka antarmuka Chat AI pembuatan bidang saat user mengirim prompt dari Floating Bar
+  // Membuka sidebar Chat AI pembuatan bidang saat user mengirim prompt dari Floating Bar
   async function handleCreateFieldSubmit(e) {
     e?.preventDefault()
     const clean = fieldPromptText.trim()
@@ -613,28 +619,32 @@
     isModelDropdownOpen = false
     isThinkingDropdownOpen = false
     fieldPromptText = ''
-    chatReturnPane = 'graph'
-    activeMainPane = 'ai-chat'
+    isAiChatOpen = true
+    isAiChatExpanded = false
     await tick()
     aiChatRef?.startNewFieldThread?.(clean)
   }
 
-  // Membuka Chat AI kontekstual dari halaman Topik (tersambung dengan thread pembentukan topik)
-  async function handleOpenTopicAiChat(fieldName) {
-    const nodesInField = rawNodes.filter((n) => n.field === fieldName)
-    chatReturnPane = 'topic'
-    activeMainPane = 'ai-chat'
+  // Memulai pembuatan bidang baru dari Kartu "+" di halaman Menu Bidang
+  async function handleCreateNewFieldFromRoadmapMenu(promptName) {
+    const clean = String(promptName || '').trim()
+    if (!clean) return
+    isAiChatOpen = true
+    isAiChatExpanded = false
     await tick()
-    aiChatRef?.openLinkedTopicThread?.(fieldName, nodesInField)
+    aiChatRef?.startNewFieldThread?.(clean)
   }
 
-  // Sinkronisasi Graph View & File Tree ketika AI membuat bidang/catatan melalui function calling atau konfirmasi
+  // Sinkronisasi Graph View, File Tree, & Roadmaps ketika AI membuat bidang/catatan
   function handleAiWorkspaceDataUpdated({ workspaceData, linkedTopic, notifyTitle, notifySubtitle } = {}) {
     if (workspaceData) {
       fileTree = workspaceData.fileTree || fileTree
       fields = workspaceData.fields || fields
       rawNodes = workspaceData.nodes || rawNodes
       rawLinks = workspaceData.links || rawLinks
+      if (workspaceData.roadmaps) {
+        roadmaps = workspaceData.roadmaps
+      }
       initOrUpdateForceSimulation(rawNodes, rawLinks, fields)
     }
     if (linkedTopic) {
@@ -645,7 +655,7 @@
     }
   }
 
-  // Membuat node catatan baru dari halaman Topik
+  // Membuat node catatan baru dari halaman Roadmap
   async function handleCreateTopicNote(payload) {
     if (!workspace?.path || !payload?.title || isCreatingNote) return
     isCreatingNote = true
@@ -661,13 +671,24 @@
         fields = res.fields || fields
         rawNodes = res.nodes || rawNodes
         rawLinks = res.links || rawLinks
+        if (res.roadmaps) {
+          roadmaps = res.roadmaps
+        }
         initOrUpdateForceSimulation(rawNodes, rawLinks, fields)
-        onNotify(`Catatan "${payload.title}" ditambahkan`, `Disimpan di topik ${payload.field}`)
+        onNotify(`Catatan "${payload.title}" ditambahkan`, `Disimpan di bidang ${payload.field}`)
       }
     } catch (err) {
       onNotify('Gagal membuat catatan', err?.message || 'Terjadi kesalahan saat menyimpan catatan.')
     } finally {
       isCreatingNote = false
+    }
+  }
+
+  function handleRoadmapUpdated(fieldName, updatedRoadmap) {
+    if (!fieldName || !updatedRoadmap) return
+    roadmaps = {
+      ...roadmaps,
+      [fieldName]: updatedRoadmap
     }
   }
 
@@ -755,7 +776,7 @@
         {@const IconComponent = item.icon}
         {@const isActive =
           (item.id === 'file-tree' && isFileTreeOpen) ||
-          (item.id === 'topic-menu' && isTopicSidebarOpen)}
+          (item.id === 'topic-menu' && activeMainPane === 'field-menu' && !(isAiChatOpen && isAiChatExpanded))}
         <div class="relative w-full flex justify-center">
           {#if isActive}
             <span
@@ -796,6 +817,7 @@
       <button
         type="button"
         onclick={() => {
+          isAiChatExpanded = false
           activeMainPane = 'graph'
           resetCameraView()
         }}
@@ -830,7 +852,7 @@
     </div>
   </aside>
 
-  <!-- 2. Collapsible & Resizable File Tree Sidebar (.app disembunyikan) -->
+  <!-- 2. Collapsible & Resizable File Tree Sidebar -->
   {#if isFileTreeOpen}
     <section
       aria-label="Pohon File Workspace"
@@ -891,106 +913,23 @@
     ></div>
   {/if}
 
-  <!-- 3. Collapsible & Resizable Topik / Menu Bidang Sidebar -->
-  {#if isTopicSidebarOpen}
-    <section
-      aria-label="Daftar Topik dan Bidang"
-      style="width: {topicSidebarWidth}px"
-      class="shrink-0 h-full bg-[var(--bg-secondary)] border-r border-[var(--border-color)] flex flex-col select-none z-20"
-    >
-      <div class="h-9 px-3 border-b border-[var(--border-color)] flex items-center justify-between shrink-0">
-        <span class="text-xs font-sans font-medium text-[var(--text-primary)]">
-          Topik
-        </span>
-        <span class="text-[11px] font-mono px-1.5 py-0.5 rounded bg-[var(--bg-surface)] text-[var(--text-secondary)]">
-          {fields.length}
-        </span>
-      </div>
-
-      <div class="flex-1 overflow-y-auto divide-y divide-[var(--border-color)]/50">
-        {#if fields.length === 0}
-          <div class="px-3 py-6 text-center text-xs text-[var(--text-muted)]">
-            Belum ada topik bidang. Gunakan bar di bawah untuk membuat bidang baru.
-          </div>
-        {:else}
-          {#each fields as field (field.name)}
-            {@const isSelectedField = selectedFieldName === field.name}
-            <button
-              type="button"
-              onclick={() => openTopicPage(field.name)}
-              class="group relative w-full text-left px-3.5 py-3 transition-colors focus:outline-none {isSelectedField
-                ? 'bg-[var(--bg-surface)] text-[var(--text-primary)]'
-                : 'hover:bg-[var(--bg-surface)]/60 text-[var(--text-primary)]'}"
-            >
-              {#if isSelectedField}
-                <span
-                  class="absolute left-0 top-0 bottom-0 w-[3px] bg-[var(--accent-blue)]"
-                  aria-hidden="true"
-                ></span>
-              {/if}
-              <div class="flex items-center justify-between gap-2">
-                <span
-                  class="text-xs font-sans font-medium leading-snug {isSelectedField
-                    ? 'text-[var(--accent-blue)]'
-                    : 'text-[var(--text-primary)] group-hover:text-[var(--accent-blue)]'} transition-colors"
-                >
-                  {field.name}
-                </span>
-              </div>
-              <div class="mt-1 flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)]">
-                <span>{field.nodeCount} node catatan</span>
-              </div>
-            </button>
-          {/each}
-        {/if}
-      </div>
-    </section>
-
-    <!-- Resize Sash Topik Sidebar -->
-    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-    <div
-      role="separator"
-      aria-orientation="vertical"
-      onmousedown={() => (activeResizer = 'topic')}
-      class="w-1 h-full cursor-col-resize bg-transparent hover:bg-[var(--accent-blue)]/60 active:bg-[var(--accent-blue)] transition-colors shrink-0 z-20"
-    ></div>
-  {/if}
-
-  <!-- 4. Area Utama: Halaman Khusus Topik ATAU Chat AI ATAU Kanvas Graph View -->
-  {#if activeMainPane === 'topic' && selectedFieldName}
-    <TopicDashboardView
-      fieldName={selectedFieldName}
-      fieldNodes={selectedFieldNodes}
-      isSubmittingNote={isCreatingNote}
-      onBackToGraph={() => (activeMainPane = 'graph')}
-      onOpenAiChat={handleOpenTopicAiChat}
-      onOpenRoadmap={(topicName) =>
-        onNotify(`Roadmap "${topicName}"`, 'Tampilan peta kurikulum interaktif siap dikembangkan pada tahap berikutnya.')}
-      onOpenPractice={(topicName) =>
-        onNotify(`Latihan "${topicName}"`, 'Katalog soal latihan topik siap dikembangkan pada tahap berikutnya.')}
-      onAddSource={(topicName) =>
-        onNotify(`Tambahkan Sumber untuk "${topicName}"`, 'Impor referensi eksternal siap dikembangkan pada tahap berikutnya.')}
-      onFocusNodeInGraph={focusNodeInGraph}
-      onCreateNote={handleCreateTopicNote}
-    />
-  {/if}
-
-  {#if activeMainPane === 'ai-chat'}
-    <AiFieldCreationChat
-      bind:this={aiChatRef}
+  <!-- 3. Area Utama: Halaman Menu Bidang & Roadmap ATAU Kanvas Graph View -->
+  {#if activeMainPane === 'field-menu' && !(isAiChatOpen && isAiChatExpanded)}
+    <FieldRoadmapView
       workspacePath={workspace?.path || ''}
-      backLabel={chatReturnPane === 'topic' ? 'Kembali ke Topik' : 'Kembali ke Graf'}
-      bind:selectedModel
-      bind:selectedThinking
-      bind:selectedExternalAgentId
-      aiModels={availableModels}
-      {acpAgents}
-      thinkingLevels={THINKING_LEVELS}
-      onRefreshModels={refreshAvailableModels}
-      onBackToGraph={() => (activeMainPane = chatReturnPane)}
-      onOpenAiSettings={() => onOpenSettings('ai')}
-      onWorkspaceDataUpdated={handleAiWorkspaceDataUpdated}
-      onOpenTopicPage={(topicName) => openTopicPage(topicName)}
+      {fields}
+      {roadmaps}
+      bind:activeField={activeRoadmapField}
+      onSelectField={(fieldName) => {
+        selectedFieldName = fieldName
+      }}
+      onCreateNewFieldPrompt={handleCreateNewFieldFromRoadmapMenu}
+      onCreateNoteInWorkspace={handleCreateTopicNote}
+      onRoadmapUpdated={handleRoadmapUpdated}
+      onFileTreeUpdated={(nextTree) => {
+        fileTree = nextTree
+      }}
+      {onNotify}
     />
   {/if}
 
@@ -1001,7 +940,8 @@
     onmousedown={handleCanvasMouseDown}
     role="application"
     aria-label="Graph View Workspace"
-    class="flex-1 h-full relative overflow-hidden bg-[var(--bg-primary)] {activeMainPane !== 'graph'
+    class="flex-1 h-full relative overflow-hidden bg-[var(--bg-primary)] {activeMainPane !== 'graph' ||
+    (isAiChatOpen && isAiChatExpanded)
       ? 'hidden'
       : ''} {isPanning ? 'cursor-grabbing' : 'cursor-grab'}"
   >
@@ -1090,7 +1030,6 @@
             class="cursor-pointer transition-opacity duration-150"
             style="opacity: {isDimmed ? 0.25 : 1}"
           >
-            <!-- Halo luar saat node di-hover -->
             {#if isHovered}
               <circle
                 r={17}
@@ -1099,7 +1038,6 @@
               />
             {/if}
 
-            <!-- Lingkaran utama node tanpa outline -->
             <circle
               r={isHovered ? 12 : 10.5}
               fill={isHovered ? 'var(--accent-blue)' : 'var(--text-secondary)'}
@@ -1108,9 +1046,17 @@
           </g>
         {/each}
 
-        <!-- Layer 4: Label Nama Field di Depan Node -->
+        <!-- Layer 4: Label Nama Field di Depan Node (Klik untuk membuka Roadmap Bidang) -->
         {#each fieldClusters as cluster (cluster.name)}
-          <g class="select-none pointer-events-none">
+          <!-- svelte-ignore a11y_click_events_have_key_events -->
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          <g
+            onclick={(e) => {
+              e.stopPropagation()
+              openFieldRoadmapPage(cluster.name)
+            }}
+            class="select-none cursor-pointer hover:opacity-100"
+          >
             <text
               x={cluster.cx + 22}
               y={cluster.cy + 14}
@@ -1229,7 +1175,6 @@
       class="absolute bottom-5 left-1/2 -translate-x-1/2 z-30 w-full max-w-[650px] px-4"
     >
       <form onsubmit={handleCreateFieldSubmit} class="flex flex-col">
-        <!-- Kotak Input Utama "Buat Bidang yang ingin dipelajari" (Tinggi konsisten h-11 baik saat kosong maupun ada teks) -->
         <div
           class="h-11 flex items-center gap-2.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)]/95 backdrop-blur-md px-4 shadow-2xl focus-within:border-[var(--accent-blue)] transition-colors"
         >
@@ -1255,7 +1200,6 @@
 
         <!-- Baris Bawah: Kiri = Indikator Agen Eksternal, Kanan = Pilihan Model AI & Level Thinking -->
         <div class="flex items-center justify-between gap-4 mt-1.5 px-1.5 text-xs font-mono text-[var(--text-secondary)]">
-          <!-- Selector & Indikator Agen Eksternal (Kiri Bawah) -->
           <div class="relative min-w-0">
             <button
               type="button"
@@ -1338,98 +1282,178 @@
 
           <!-- Kanan: Pilihan Model AI & Level Thinking -->
           <div class="flex items-center gap-4 shrink-0">
-          <!-- Selector Model AI -->
-          <div class="relative">
-            <button
-              type="button"
-              onclick={() => {
-                const nextOpen = !isModelDropdownOpen
-                isModelDropdownOpen = nextOpen
-                isThinkingDropdownOpen = false
-                isExternalAgentDropdownOpen = false
-                if (nextOpen) refreshAvailableModels()
-              }}
-              class="inline-flex items-center gap-1 hover:text-[var(--text-primary)] transition-colors focus:outline-none"
-            >
-              <span>{getModelTriggerLabel(selectedModel)}</span>
-              <ChevronDown class="w-3 h-3 opacity-70" />
-            </button>
-
-            {#if isModelDropdownOpen}
-              <div
-                class="absolute right-0 bottom-full mb-2 w-56 max-h-64 overflow-y-auto rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] py-1.5 shadow-2xl z-50"
+            <div class="relative">
+              <button
+                type="button"
+                onclick={() => {
+                  const nextOpen = !isModelDropdownOpen
+                  isModelDropdownOpen = nextOpen
+                  isThinkingDropdownOpen = false
+                  isExternalAgentDropdownOpen = false
+                  if (nextOpen) refreshAvailableModels()
+                }}
+                class="inline-flex items-center gap-1 hover:text-[var(--text-primary)] transition-colors focus:outline-none"
               >
-                <div class="px-3 py-1 text-[10px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                  Pilih Model AI
+                <span>{getModelTriggerLabel(selectedModel)}</span>
+                <ChevronDown class="w-3 h-3 opacity-70" />
+              </button>
+
+              {#if isModelDropdownOpen}
+                <div
+                  class="absolute right-0 bottom-full mb-2 w-56 max-h-64 overflow-y-auto rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] py-1.5 shadow-2xl z-50"
+                >
+                  <div class="px-3 py-1 text-[10px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                    Pilih Model AI
+                  </div>
+                  {#each availableModels as modelName (modelName)}
+                    <button
+                      type="button"
+                      onclick={() => {
+                        selectedModel = modelName
+                        isModelDropdownOpen = false
+                      }}
+                      class="w-full px-3 py-1.5 text-left text-xs font-mono flex items-center justify-between hover:bg-[var(--bg-hover)] transition-colors {selectedModel ===
+                      modelName
+                        ? 'text-[var(--accent-blue)] font-medium'
+                        : 'text-[var(--text-primary)]'}"
+                    >
+                      <span class="truncate pr-2" title={modelName}>{modelName}</span>
+                      {#if selectedModel === modelName}
+                        <Check class="w-3.5 h-3.5 text-[var(--accent-blue)] shrink-0" />
+                      {/if}
+                    </button>
+                  {/each}
                 </div>
-                {#each availableModels as modelName (modelName)}
-                  <button
-                    type="button"
-                    onclick={() => {
-                      selectedModel = modelName
-                      isModelDropdownOpen = false
-                    }}
-                    class="w-full px-3 py-1.5 text-left text-xs font-mono flex items-center justify-between hover:bg-[var(--bg-hover)] transition-colors {selectedModel ===
-                    modelName
-                      ? 'text-[var(--accent-blue)] font-medium'
-                      : 'text-[var(--text-primary)]'}"
-                  >
-                    <span class="truncate pr-2" title={modelName}>{modelName}</span>
-                    {#if selectedModel === modelName}
-                      <Check class="w-3.5 h-3.5 text-[var(--accent-blue)] shrink-0" />
-                    {/if}
-                  </button>
-                {/each}
-              </div>
-            {/if}
-          </div>
+              {/if}
+            </div>
 
-          <!-- Selector Level Thinking -->
-          <div class="relative">
-            <button
-              type="button"
-              onclick={() => {
-                isThinkingDropdownOpen = !isThinkingDropdownOpen
-                isModelDropdownOpen = false
-                isExternalAgentDropdownOpen = false
-              }}
-              class="inline-flex items-center gap-1 hover:text-[var(--text-primary)] transition-colors focus:outline-none"
-            >
-              <span>{selectedThinking}</span>
-              <ChevronDown class="w-3 h-3 opacity-70" />
-            </button>
-
-            {#if isThinkingDropdownOpen}
-              <div
-                class="absolute right-0 bottom-full mb-2 w-36 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] py-1.5 shadow-2xl z-50"
+            <div class="relative">
+              <button
+                type="button"
+                onclick={() => {
+                  isThinkingDropdownOpen = !isThinkingDropdownOpen
+                  isModelDropdownOpen = false
+                  isExternalAgentDropdownOpen = false
+                }}
+                class="inline-flex items-center gap-1 hover:text-[var(--text-primary)] transition-colors focus:outline-none"
               >
-                <div class="px-3 py-1 text-[10px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                  Thinking Level
+                <span>{selectedThinking}</span>
+                <ChevronDown class="w-3 h-3 opacity-70" />
+              </button>
+
+              {#if isThinkingDropdownOpen}
+                <div
+                  class="absolute right-0 bottom-full mb-2 w-36 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] py-1.5 shadow-2xl z-50"
+                >
+                  <div class="px-3 py-1 text-[10px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                    Thinking Level
+                  </div>
+                  {#each THINKING_LEVELS as lvl (lvl)}
+                    <button
+                      type="button"
+                      onclick={() => {
+                        selectedThinking = lvl
+                        isThinkingDropdownOpen = false
+                      }}
+                      class="w-full px-3 py-1.5 text-left text-xs font-mono flex items-center justify-between hover:bg-[var(--bg-hover)] transition-colors {selectedThinking ===
+                      lvl
+                        ? 'text-[var(--accent-blue)] font-medium'
+                        : 'text-[var(--text-primary)]'}"
+                    >
+                      <span>{lvl}</span>
+                      {#if selectedThinking === lvl}
+                        <Check class="w-3.5 h-3.5 text-[var(--accent-blue)]" />
+                      {/if}
+                    </button>
+                  {/each}
                 </div>
-                {#each THINKING_LEVELS as lvl (lvl)}
-                  <button
-                    type="button"
-                    onclick={() => {
-                      selectedThinking = lvl
-                      isThinkingDropdownOpen = false
-                    }}
-                    class="w-full px-3 py-1.5 text-left text-xs font-mono flex items-center justify-between hover:bg-[var(--bg-hover)] transition-colors {selectedThinking ===
-                    lvl
-                      ? 'text-[var(--accent-blue)] font-medium'
-                      : 'text-[var(--text-primary)]'}"
-                  >
-                    <span>{lvl}</span>
-                    {#if selectedThinking === lvl}
-                      <Check class="w-3.5 h-3.5 text-[var(--accent-blue)]" />
-                    {/if}
-                  </button>
-                {/each}
-              </div>
-            {/if}
-          </div>
+              {/if}
+            </div>
           </div>
         </div>
       </form>
     </div>
   </div>
+
+  <!-- 8. Docked / Expandable Right AI Chat Sidebar -->
+  {#if isAiChatOpen}
+    {#if !isAiChatExpanded}
+      <!-- Resize Sash AI Chat Sidebar -->
+      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        onmousedown={() => (activeResizer = 'aichat')}
+        class="w-1 h-full cursor-col-resize bg-transparent hover:bg-[var(--accent-blue)]/60 active:bg-[var(--accent-blue)] transition-colors shrink-0 z-20"
+      ></div>
+    {/if}
+
+    <section
+      aria-label="Sidebar Chat AI"
+      style={isAiChatExpanded ? '' : `width: ${aiChatSidebarWidth}px`}
+      class="{isAiChatExpanded
+        ? 'flex-1 min-w-0'
+        : 'shrink-0 border-l border-[var(--border-color)]'} h-full flex flex-col z-20 bg-[var(--bg-primary)]"
+    >
+      <AiFieldCreationChat
+        bind:this={aiChatRef}
+        workspacePath={workspace?.path || ''}
+        isSidebarMode={!isAiChatExpanded}
+        isExpanded={isAiChatExpanded}
+        bind:selectedModel
+        bind:selectedThinking
+        bind:selectedExternalAgentId
+        aiModels={availableModels}
+        {acpAgents}
+        thinkingLevels={THINKING_LEVELS}
+        onRefreshModels={refreshAvailableModels}
+        onToggleExpand={() => (isAiChatExpanded = !isAiChatExpanded)}
+        onClose={() => {
+          isAiChatOpen = false
+          isAiChatExpanded = false
+        }}
+        onOpenAiSettings={() => onOpenSettings('ai')}
+        onWorkspaceDataUpdated={handleAiWorkspaceDataUpdated}
+        onOpenRoadmap={(topicName) => openFieldRoadmapPage(topicName)}
+      />
+    </section>
+  {/if}
+
+  <!-- 9. Right Activity Rail (AI Assistant Sidebar Toggle) -->
+  <aside
+    aria-label="Panel Asisten AI"
+    class="w-11 shrink-0 h-full bg-[var(--bg-secondary)] border-l border-[var(--border-color)] flex flex-col items-center justify-between py-2.5 z-30 select-none"
+  >
+    <div class="relative w-full flex justify-center">
+      {#if isAiChatOpen}
+        <span
+          class="absolute right-0 top-1.5 bottom-1.5 w-[2px] rounded-l bg-[var(--accent-blue)]"
+          aria-hidden="true"
+        ></span>
+      {/if}
+      <button
+        type="button"
+        onclick={handleRightAiRailClick}
+        onmouseenter={() => (hoveredRailId = 'ai-assistant')}
+        onmouseleave={() => {
+          if (hoveredRailId === 'ai-assistant') hoveredRailId = null
+        }}
+        aria-label="Chat AI"
+        class="w-8 h-8 rounded-md flex items-center justify-center transition-colors focus:outline-none {isAiChatOpen
+          ? 'bg-[var(--bg-hover)] text-[var(--accent-blue)]'
+          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
+      >
+        <Sparkles class="w-4 h-4 stroke-[1.85]" />
+      </button>
+
+      {#if hoveredRailId === 'ai-assistant'}
+        <div
+          role="tooltip"
+          class="pointer-events-none absolute right-full mr-2 top-1/2 -translate-y-1/2 px-2.5 py-1 rounded-md bg-[var(--bg-surface)] border border-[var(--border-color)] text-xs font-sans font-medium text-[var(--text-primary)] shadow-lg whitespace-nowrap z-50"
+        >
+          Chat AI
+        </div>
+      {/if}
+    </div>
+  </aside>
 </div>

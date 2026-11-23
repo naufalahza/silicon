@@ -39,6 +39,11 @@ import {
   cancelActiveAcpTurn,
   disposeAllAcpClients
 } from './acpService.js'
+import {
+  loadAllWorkspaceRoadmaps,
+  saveWorkspaceFieldRoadmap,
+  importFilesToFieldSources
+} from './roadmapService.js'
 
 let mainWindow = null
 let settingsWindow = null
@@ -995,11 +1000,14 @@ async function buildWorkspaceGraphData(workspacePath) {
     }
   }
 
+  const roadmaps = await loadAllWorkspaceRoadmaps(workspacePath, fields, nodes)
+
   return {
     settings,
     fields,
     nodes,
-    links
+    links,
+    roadmaps
   }
 }
 
@@ -1336,7 +1344,7 @@ app.whenReady().then(() => {
     return updated
   })
 
-  // Memuat data lengkap Workspace untuk halaman Graph View (File Tree tanpa .app + Graph Nodes/Links)
+  // Memuat data lengkap Workspace untuk halaman Graph View (File Tree tanpa .app + Graph Nodes/Links + Roadmaps)
   ipcMain.handle('workspace:load-data', async (_event, workspacePath) => {
     if (!workspacePath) {
       throw new Error('Path workspace wajib disertakan.')
@@ -1488,6 +1496,41 @@ app.whenReady().then(() => {
   // Membuat Node Catatan Markdown baru di dalam Workspace
   ipcMain.handle('workspace:create-note', async (_event, payload) => {
     return await createNoteInWorkspace(payload || {})
+  })
+
+  // Menyimpan pembaruan Roadmap untuk sebuah Bidang (progres, catatan subtopik, latihan soal/coding, sumber web)
+  ipcMain.handle('workspace:save-roadmap', async (_event, payload) => {
+    const { workspacePath, fieldName, roadmap } = payload || {}
+    return await saveWorkspaceFieldRoadmap(workspacePath, fieldName, roadmap)
+  })
+
+  // Mengimpor file referensi eksternal ke dalam folder sources/<Field>/
+  ipcMain.handle('workspace:import-source-files', async (_event, payload) => {
+    const { workspacePath, fieldName } = payload || {}
+    if (!mainWindow || !workspacePath || !fieldName) return null
+    const picked = await dialog.showOpenDialog(mainWindow, {
+      title: `Impor File Sumber untuk ${fieldName}`,
+      properties: ['openFile', 'multiSelections']
+    })
+    if (picked.canceled || !picked.filePaths.length) {
+      return null
+    }
+    const importRes = await importFilesToFieldSources(workspacePath, fieldName, picked.filePaths)
+    const fileTree = await readWorkspaceFileTree(workspacePath)
+    return {
+      ...importRes,
+      fileTree
+    }
+  })
+
+  // Membuka URL referensi web eksternal di browser default
+  ipcMain.handle('workspace:open-external-url', async (_event, rawUrl) => {
+    const url = String(rawUrl || '').trim()
+    if (!url.startsWith('http://') && !url.startsWith('https://')) {
+      return { ok: false }
+    }
+    await shell.openExternal(url)
+    return { ok: true }
   })
 
   // AI Topic Creation & Topic-Linked Chat IPC
