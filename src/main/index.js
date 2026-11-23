@@ -42,8 +42,29 @@ import {
 import {
   loadAllWorkspaceRoadmaps,
   saveWorkspaceFieldRoadmap,
+  saveFieldRoadmapFromPlan,
   importFilesToFieldSources
 } from './roadmapService.js'
+import {
+  createNoteFile,
+  readNoteFile,
+  saveNoteFile,
+  deleteNoteFile
+} from './noteService.js'
+import { deleteFieldResources } from './fieldService.js'
+import {
+  listPracticeItems,
+  readPracticeItem,
+  deletePracticeItem,
+  generateQuestionPractice,
+  generateCodingPractice,
+  importPracticeFromFiles,
+  evaluateQuestionAnswer,
+  resetQuestionAnswer,
+  saveCodingDraft,
+  runCodingTests,
+  submitCodingSolution
+} from './practiceService.js'
 
 let mainWindow = null
 let settingsWindow = null
@@ -104,414 +125,6 @@ const CAREER_TEMPLATES = {
   }
 }
 
-/**
- * Definisi node catatan awal per Field agar setiap Field memiliki klaster graf
- * yang terhubung secara bermakna di dalam direktori notes/<Field>/.
- */
-const FIELD_STARTER_GRAPH = {
-  'Organisasi dan Arsitektur Komputer': [
-    {
-      title: 'MIPS',
-      mastery: 'MAHIR',
-      links: ['ISA & Assembly', 'Mikroarsitektur & Datapath', 'Pipelining 5-Tahap'],
-      summary:
-        'Arsitektur set instruksi RISC klasik dengan format instruksi R-type, I-type, dan J-type serta 32 register serbaguna.'
-    },
-    {
-      title: 'ISA & Assembly',
-      mastery: 'MAHIR',
-      links: ['MIPS'],
-      summary:
-        'Jembatan antara perangkat lunak dan perangkat keras: perbandingan CISC vs RISC, addressing modes, dan calling convention.'
-    },
-    {
-      title: 'Pipelining 5-Tahap',
-      mastery: 'MENENGAH',
-      links: ['MIPS'],
-      summary:
-        'Tahapan Fetch, Decode, Execute, Memory, dan Write-Back beserta penanganan data hazard dan branch prediction.'
-    },
-    {
-      title: 'Mikroarsitektur & Datapath',
-      mastery: 'MAHIR',
-      links: ['MIPS', 'ALU & Logika Digital'],
-      summary:
-        'Perancangan jalur data single-cycle dan multi-cycle yang menghubungkan Register File, ALU, dan Control Unit.'
-    },
-    {
-      title: 'ALU & Logika Digital',
-      mastery: 'MAHIR',
-      links: ['Mikroarsitektur & Datapath'],
-      summary:
-        'Rangkaian kombinasional dan sekuensial, gerbang logika dasar, multiplexer, dan unit aritmetika-logika.'
-    }
-  ],
-  'Arsitektur & Desain Perangkat Lunak': [
-    {
-      title: 'Clean Architecture',
-      mastery: 'MAHIR',
-      links: ['Prinsip SOLID', 'Domain-Driven Design', 'Microservices & Event-Driven'],
-      summary:
-        'Pemisahan lapisan domain bisnis dari detail infrastruktur dan framework agar sistem mudah diuji.'
-    },
-    {
-      title: 'Prinsip SOLID',
-      mastery: 'MAHIR',
-      links: ['Clean Architecture'],
-      summary:
-        'Lima prinsip perancangan berorientasi objek untuk menjaga kohesi tinggi dan kopling rendah.'
-    },
-    {
-      title: 'Domain-Driven Design',
-      mastery: 'MENENGAH',
-      links: ['Clean Architecture'],
-      summary:
-        'Pemodelan perangkat lunak berbasis Bounded Context, Aggregate Root, Entity, dan Value Object.'
-    },
-    {
-      title: 'Microservices & Event-Driven',
-      mastery: 'PEMULA',
-      links: ['Clean Architecture'],
-      summary:
-        'Komunikasi asinkron antar-layanan menggunakan message broker, pola Saga, dan eventual consistency.'
-    }
-  ],
-  'Sistem Basis Data': [
-    {
-      title: 'Indeks B-Tree & LSM-Tree',
-      mastery: 'MAHIR',
-      links: ['Transaksi ACID & MVCC', 'Optimasi Query & Execution Plan'],
-      summary:
-        'Struktur data penyimpanan internal mesin basis data untuk mempercepat pencarian dan penulisan disk.'
-    },
-    {
-      title: 'Transaksi ACID & MVCC',
-      mastery: 'MAHIR',
-      links: ['Indeks B-Tree & LSM-Tree', 'Replikasi & Sharding'],
-      summary:
-        'Isolasi konkurensi menggunakan Multi-Version Concurrency Control dan Write-Ahead Logging (WAL).'
-    },
-    {
-      title: 'Optimasi Query & Execution Plan',
-      mastery: 'MENENGAH',
-      links: ['Indeks B-Tree & LSM-Tree'],
-      summary:
-        'Analisis cost-based optimizer, pembacaan EXPLAIN ANALYZE, dan pemilihan strategi join.'
-    },
-    {
-      title: 'Replikasi & Sharding',
-      mastery: 'PEMULA',
-      links: ['Transaksi ACID & MVCC'],
-      summary:
-        'Distribusi data horizontal, konsistensi leader-follower, dan teorema CAP pada basis data terdistribusi.'
-    }
-  ],
-  'Jaringan Komputer': [
-    {
-      title: 'TCP/IP & Congestion Control',
-      mastery: 'MAHIR',
-      links: ['HTTP/2, HTTP/3 & QUIC', 'DNS & Routing BGP'],
-      summary:
-        'Three-way handshake, sliding window, flow control, dan algoritma pengendalian kemacetan jaringan.'
-    },
-    {
-      title: 'HTTP/2, HTTP/3 & QUIC',
-      mastery: 'MENENGAH',
-      links: ['TCP/IP & Congestion Control', 'TLS 1.3 & Kriptografi Transpor'],
-      summary:
-        'Multiplexing stream di atas protokol TCP dan evolusi transpor berbasis UDP dengan latensi rendah.'
-    },
-    {
-      title: 'DNS & Routing BGP',
-      mastery: 'MAHIR',
-      links: ['TCP/IP & Congestion Control'],
-      summary:
-        'Resolusi nama domain hierarkis, caching TTL, serta pertukaran rute antar Autonomous System.'
-    },
-    {
-      title: 'TLS 1.3 & Kriptografi Transpor',
-      mastery: 'MENENGAH',
-      links: ['HTTP/2, HTTP/3 & QUIC'],
-      summary:
-        'Pertukaran kunci Diffie-Hellman kurva eliptik, verifikasi sertifikat X.509, dan enkripsi simetris AEAD.'
-    }
-  ],
-  'Keamanan Web': [
-    {
-      title: 'OAuth 2.1, OIDC & JWT',
-      mastery: 'MAHIR',
-      links: ['Mitigasi XSS & CSRF', 'SQL Injection & Parameterized Query'],
-      summary:
-        'Arsitektur autentikasi dan otorisasi modern menggunakan alur PKCE, token sesi, dan tanda tangan kriptografis.'
-    },
-    {
-      title: 'Mitigasi XSS & CSRF',
-      mastery: 'MAHIR',
-      links: ['OAuth 2.1, OIDC & JWT'],
-      summary:
-        'Perlindungan sisi klien melalui Content Security Policy (CSP), sanitasi DOM, dan atribut cookie SameSite.'
-    },
-    {
-      title: 'SQL Injection & Parameterized Query',
-      mastery: 'MAHIR',
-      links: ['OAuth 2.1, OIDC & JWT'],
-      summary:
-        'Pemisahan struktur perintah query dari payload data input pengguna menggunakan prepared statements.'
-    }
-  ],
-  'Bahasa Pemrograman Go': [
-    {
-      title: 'Goroutine & GMP Scheduler',
-      mastery: 'MAHIR',
-      links: ['Channel & Pola Konkurensi', 'Manajemen Memori & Escape Analysis'],
-      summary:
-        'Penjadwalan kooperatif M:N runtime Go yang memetakan ribuan goroutine ringan ke thread OS.'
-    },
-    {
-      title: 'Channel & Pola Konkurensi',
-      mastery: 'MAHIR',
-      links: ['Goroutine & GMP Scheduler'],
-      summary:
-        'Sinkronisasi komunikasi antar-goroutine menggunakan buffered/unbuffered channel, select, dan context cancellation.'
-    },
-    {
-      title: 'Manajemen Memori & Escape Analysis',
-      mastery: 'MENENGAH',
-      links: ['Goroutine & GMP Scheduler'],
-      summary:
-        'Alokasi stack vs heap oleh compiler Go serta cara kerja concurrent tri-color mark-and-sweep GC.'
-    }
-  ],
-  'Sistem Operasi': [
-    {
-      title: 'Penjadwalan Proses & Thread',
-      mastery: 'MAHIR',
-      links: ['Virtual Memory & Page Table', 'Sinkronisasi Mutex & Semaphore'],
-      summary:
-        'Context switching, Completely Fair Scheduler (CFS), dan isolasi ruang alamat proses di kernel.'
-    },
-    {
-      title: 'Virtual Memory & Page Table',
-      mastery: 'MENENGAH',
-      links: ['Penjadwalan Proses & Thread', 'Sistem File & I/O Asinkron (epoll/io_uring)'],
-      summary:
-        'Translasi alamat virtual ke fisik, penanganan page fault, copy-on-write, dan pemetaan memori mmap.'
-    },
-    {
-      title: 'Sinkronisasi Mutex & Semaphore',
-      mastery: 'MAHIR',
-      links: ['Penjadwalan Proses & Thread'],
-      summary:
-        'Pencegahan race condition dan deadlock menggunakan futex, spinlock, dan operasi atomik perangkat keras.'
-    },
-    {
-      title: 'Sistem File & I/O Asinkron (epoll/io_uring)',
-      mastery: 'PEMULA',
-      links: ['Virtual Memory & Page Table'],
-      summary:
-        'Arsitektur VFS, inode, page cache, dan antarmuka I/O non-blocking berkinerja tinggi di Linux.'
-    }
-  ],
-  'Kalkulus Variabel Tunggal': [
-    {
-      title: 'Limit & Kontinuitas Fungsi',
-      mastery: 'MAHIR',
-      links: ['Turunan & Optimasi Gradien', 'Integral & Teorema Dasar Kalkulus'],
-      summary:
-        'Definisi formal epsilon-delta, analisis perilaku asimtotik, dan kekontinuitas fungsi bernilai riil.'
-    },
-    {
-      title: 'Turunan & Optimasi Gradien',
-      mastery: 'MAHIR',
-      links: ['Limit & Kontinuitas Fungsi', 'Deret Taylor & Aproksimasi Numerik'],
-      summary:
-        'Laju perubahan sesaat, aturan rantai (chain rule), dan pencarian titik ekstrem pada fungsi objektif.'
-    },
-    {
-      title: 'Integral & Teorema Dasar Kalkulus',
-      mastery: 'MENENGAH',
-      links: ['Limit & Kontinuitas Fungsi'],
-      summary:
-        'Jumlah Riemann, hubungan balik antara diferensiasi dan integrasi, serta metode integrasi numerik.'
-    },
-    {
-      title: 'Deret Taylor & Aproksimasi Numerik',
-      mastery: 'MENENGAH',
-      links: ['Turunan & Optimasi Gradien'],
-      summary:
-        'Representasi fungsi analitik sebagai polinomial pangkat dan estimasi galat pemotongan (truncation error).'
-    }
-  ],
-  'Matematika Diskrit': [
-    {
-      title: 'Teori Graf & Lintasan',
-      mastery: 'MAHIR',
-      links: ['Logika Proposisional & Pembuktian', 'Kombinatorika & Rekurensi'],
-      summary:
-        'Representasi matriks/daftar ketetanggaan, graf berarah/tak berarah, pohon rentang, dan pewarnaan graf.'
-    },
-    {
-      title: 'Logika Proposisional & Pembuktian',
-      mastery: 'MAHIR',
-      links: ['Teori Graf & Lintasan'],
-      summary:
-        'Aljabar Boole, kuantor predikat, induksi matematika kuat, dan pembuktian melalui kontradiksi.'
-    },
-    {
-      title: 'Kombinatorika & Rekurensi',
-      mastery: 'MENENGAH',
-      links: ['Teori Graf & Lintasan'],
-      summary:
-        'Prinsip inklusi-eksklusi, fungsi pembangkit, dan penyelesaian relasi rekurensi algoritma.'
-    }
-  ],
-  'Struktur Data dan Algoritma': [
-    {
-      title: 'Hash Table & Resolusi Kolisi',
-      mastery: 'MAHIR',
-      links: ['Pohon Seimbang (AVL & Red-Black)', 'Graf: BFS, DFS & Dijkstra'],
-      summary:
-        'Fungsi hash universal, open addressing (Robin Hood hashing), separate chaining, dan faktor muat.'
-    },
-    {
-      title: 'Pohon Seimbang (AVL & Red-Black)',
-      mastery: 'MENENGAH',
-      links: ['Hash Table & Resolusi Kolisi', 'Priority Queue & Binary Heap'],
-      summary:
-        'Rotasi pohon pencarian biner untuk menjamin kompleksitas waktu O(log n) pada operasi baca dan tulis.'
-    },
-    {
-      title: 'Graf: BFS, DFS & Dijkstra',
-      mastery: 'MAHIR',
-      links: ['Hash Table & Resolusi Kolisi'],
-      summary:
-        'Penelusuran graf sistematis, pengurutan topologis (topological sort), dan pencarian jalur terpendek.'
-    },
-    {
-      title: 'Priority Queue & Binary Heap',
-      mastery: 'MAHIR',
-      links: ['Pohon Seimbang (AVL & Red-Black)'],
-      summary:
-        'Representasi array pohon biner lengkap untuk penjadwalan tugas dan algoritma graf rakus.'
-    }
-  ],
-  'Desain dan Analisis Algoritma': [
-    {
-      title: 'Dynamic Programming & Memoization',
-      mastery: 'MAHIR',
-      links: ['Divide and Conquer & Master Theorem', 'Algoritma Greedy & Matroid'],
-      summary:
-        'Substruktur optimal dan submasalah tumpang tindih untuk optimasi kombinatorial berkinerja tinggi.'
-    },
-    {
-      title: 'Divide and Conquer & Master Theorem',
-      mastery: 'MAHIR',
-      links: ['Dynamic Programming & Memoization'],
-      summary:
-        'Pemecahan masalah rekursif dan analisis batas asimtotik ketat T(n) = aT(n/b) + f(n).'
-    },
-    {
-      title: 'Algoritma Greedy & Matroid',
-      mastery: 'MENENGAH',
-      links: ['Dynamic Programming & Memoization'],
-      summary:
-        'Pembuktian sifat pilihan rakus (greedy choice property) pada pengkodean Huffman dan Minimum Spanning Tree.'
-    }
-  ],
-  'Bahasa Pemrograman C++': [
-    {
-      title: 'RAII & Smart Pointers',
-      mastery: 'MAHIR',
-      links: ['Move Semantics & Rvalue Reference', 'Template Metaprogramming & Constexpr'],
-      summary:
-        'Manajemen siklus hidup sumber daya deterministik menggunakan std::unique_ptr dan std::shared_ptr.'
-    },
-    {
-      title: 'Move Semantics & Rvalue Reference',
-      mastery: 'MENENGAH',
-      links: ['RAII & Smart Pointers'],
-      summary:
-        'Transfer kepemilikan memori tanpa penyalinan mahal (zero-copy) menggunakan std::move dan perfect forwarding.'
-    },
-    {
-      title: 'Template Metaprogramming & Constexpr',
-      mastery: 'PEMULA',
-      links: ['RAII & Smart Pointers'],
-      summary:
-        'Komputasi saat kompilasi (compile-time evaluation), Concepts C++20, dan polimorfisme statis Zero-Overhead.'
-    }
-  ],
-  'Kecerdasan Buatan dalam Pengembangan Perangkat Lunak': [
-    {
-      title: 'Arsitektur Transformer & Attention',
-      mastery: 'MAHIR',
-      links: ['RAG & Vector Embeddings', 'Orkestrasi AI Agent & Tool Calling'],
-      summary:
-        'Mekanisme Scaled Dot-Product Self-Attention, positional encoding, dan inferensi autoregresif token.'
-    },
-    {
-      title: 'RAG & Vector Embeddings',
-      mastery: 'MAHIR',
-      links: ['Arsitektur Transformer & Attention'],
-      summary:
-        'Pencarian kemiripan semantik di ruang vektor berdimensi tinggi untuk memperkaya konteks model bahasa.'
-    },
-    {
-      title: 'Orkestrasi AI Agent & Tool Calling',
-      mastery: 'MENENGAH',
-      links: ['Arsitektur Transformer & Attention'],
-      summary:
-        'Siklus penalaran ReAct, eksekusi fungsi terstruktur, dan evaluasi keandalan agen otonom.'
-    }
-  ],
-  'Bahasa Pemrograman Python': [
-    {
-      title: 'Model Data Python & Dunder Methods',
-      mastery: 'MAHIR',
-      links: ['Asyncio & Event Loop', 'Manajemen Memori, GIL & C Extensions'],
-      summary:
-        'Protokol objek internal Python, iterator, generator, descriptor, dan context manager.'
-    },
-    {
-      title: 'Asyncio & Event Loop',
-      mastery: 'MENENGAH',
-      links: ['Model Data Python & Dunder Methods'],
-      summary:
-        'Konkurensi kooperatif berbasis coroutine async/await untuk layanan I/O-bound berkapasitas tinggi.'
-    },
-    {
-      title: 'Manajemen Memori, GIL & C Extensions',
-      mastery: 'MENENGAH',
-      links: ['Model Data Python & Dunder Methods'],
-      summary:
-        'Reference counting, pendeteksi siklus sampah, Global Interpreter Lock, dan vektorisasi NumPy/Cython.'
-    }
-  ],
-  'Pemrograman Berorientasi Objek': [
-    {
-      title: 'Polimorfisme & Virtual Method Table (vtable)',
-      mastery: 'MAHIR',
-      links: ['Enkapsulasi & Invarian Kelas', 'Komposisi vs Pewarisan (Composition over Inheritance)'],
-      summary:
-        'Mekanisme dynamic dispatch tingkat memori saat memanggil metode virtual pada hierarki kelas.'
-    },
-    {
-      title: 'Enkapsulasi & Invarian Kelas',
-      mastery: 'MAHIR',
-      links: ['Polimorfisme & Virtual Method Table (vtable)'],
-      summary:
-        'Penyembunyian representasi state internal untuk menjaga konsistensi objek sepanjang siklus hidupnya.'
-    },
-    {
-      title: 'Komposisi vs Pewarisan (Composition over Inheritance)',
-      mastery: 'MAHIR',
-      links: ['Polimorfisme & Virtual Method Table (vtable)'],
-      summary:
-        'Perancangan sistem modular berbasis antarmuka (interface) dan delegasi komponen untuk mencegah fragile base class.'
-    }
-  ]
-}
-
 function getRecentWorkspacesFilePath() {
   return join(app.getPath('userData'), 'recent-workspaces.json')
 }
@@ -554,100 +167,6 @@ async function saveRecentWorkspace(workspaceEntry) {
 
 function sanitizeFileName(rawName) {
   return rawName.replace(/[<>:"/\\|?*]/g, '-').trim()
-}
-
-function buildStarterNodesForField(fieldName) {
-  if (FIELD_STARTER_GRAPH[fieldName]) {
-    return FIELD_STARTER_GRAPH[fieldName]
-  }
-  return [
-    {
-      title: `Konsep Inti ${fieldName}`,
-      mastery: 'MAHIR',
-      links: [`Arsitektur & Pola ${fieldName}`, `Implementasi ${fieldName} di SE`],
-      summary: `Fondasi teoretis dan prinsip utama dalam bidang ${fieldName} serta keterkaitannya dengan rekayasa perangkat lunak.`
-    },
-    {
-      title: `Arsitektur & Pola ${fieldName}`,
-      mastery: 'MENENGAH',
-      links: [`Konsep Inti ${fieldName}`],
-      summary: `Struktur sistem, abstraksi utama, dan pola desain yang digunakan pada ${fieldName}.`
-    },
-    {
-      title: `Implementasi ${fieldName} di SE`,
-      mastery: 'PEMULA',
-      links: [`Konsep Inti ${fieldName}`, `Optimasi & Evaluasi ${fieldName}`],
-      summary: `Penerapan praktis ${fieldName} dalam pengembangan sistem perangkat lunak skala produksi.`
-    },
-    {
-      title: `Optimasi & Evaluasi ${fieldName}`,
-      mastery: 'BELUM DIUJI',
-      links: [`Implementasi ${fieldName} di SE`],
-      summary: `Pengukuran performa, analisis bottleneck, dan pengujian keandalan pada ${fieldName}.`
-    }
-  ]
-}
-
-function serializeNoteMarkdown({ title, field, mastery = 'MAHIR', links = [], summary = '' }) {
-  const tagsYaml = field ? `  - ${field}\n` : '  - Umum\n'
-  const linksYaml =
-    Array.isArray(links) && links.length > 0
-      ? `links:\n${links.map((l) => `  - "${l}"`).join('\n')}\n`
-      : ''
-  const wikilinksLine =
-    Array.isArray(links) && links.length > 0
-      ? `\n**Koneksi Konsep:** ${links.map((l) => `[[${l}]]`).join(' · ')}\n`
-      : ''
-
-  return `---\ntitle: "${title}"\ntags:\n${tagsYaml}mastery: ${mastery}\n${linksYaml}---\n\n# ${title}\n\n${summary || 'Catatan ringkasan pembelajaran dan eksplorasi konsep.'}\n${wikilinksLine}`
-}
-
-async function seedFieldStarterNotes(workspacePath, fieldName) {
-  const fieldDir = join(workspacePath, 'notes', fieldName)
-  await fs.mkdir(fieldDir, { recursive: true })
-
-  let existingEntries = []
-  try {
-    existingEntries = await fs.readdir(fieldDir)
-  } catch {
-    existingEntries = []
-  }
-
-  const hasMdFiles = existingEntries.some((entry) => entry.toLowerCase().endsWith('.md'))
-  if (hasMdFiles) {
-    return
-  }
-
-  const starterNodes = buildStarterNodesForField(fieldName)
-  for (const node of starterNodes) {
-    const fileName = `${sanitizeFileName(node.title)}.md`
-    const filePath = join(fieldDir, fileName)
-    if (!existsSync(filePath)) {
-      const content = serializeNoteMarkdown({
-        title: node.title,
-        field: fieldName,
-        mastery: node.mastery,
-        links: node.links,
-        summary: node.summary
-      })
-      await fs.writeFile(filePath, content, 'utf-8')
-    }
-  }
-}
-
-async function countMarkdownFilesRecursive(dirPath) {
-  if (!existsSync(dirPath)) return 0
-  let count = 0
-  const entries = await fs.readdir(dirPath, { withFileTypes: true })
-  for (const entry of entries) {
-    const full = join(dirPath, entry.name)
-    if (entry.isDirectory()) {
-      count += await countMarkdownFilesRecursive(full)
-    } else if (entry.isFile() && entry.name.toLowerCase().endsWith('.md')) {
-      count += 1
-    }
-  }
-  return count
 }
 
 /**
@@ -1367,7 +886,7 @@ app.whenReady().then(() => {
     fieldName,
     model = 'Gemini 3.8 Flash',
     thinkingLevel = 'Medium',
-    notes = []
+    roadmapPlan = null
   }) {
     if (!workspacePath || !fieldName || !fieldName.trim()) {
       throw new Error('Nama bidang yang ingin dipelajari wajib diisi.')
@@ -1393,32 +912,12 @@ app.whenReady().then(() => {
     }
     await fs.writeFile(settingsPath, JSON.stringify(settings, null, 2), 'utf-8')
 
+    // Hanya buat folder bidang di notes/ tanpa menulis file catatan (.md) otomatis
     const fieldDir = join(workspacePath, 'notes', cleanField)
     await fs.mkdir(fieldDir, { recursive: true })
 
-    let createdNotesCount = 0
-    const validNotes = Array.isArray(notes) ? notes.filter((n) => n && n.title && String(n.title).trim()) : []
-    if (validNotes.length > 0) {
-      for (const note of validNotes) {
-        const cleanTitle = String(note.title).trim()
-        const fileName = `${sanitizeFileName(cleanTitle)}.md`
-        const filePath = join(fieldDir, fileName)
-        const content = serializeNoteMarkdown({
-          title: cleanTitle,
-          field: cleanField,
-          mastery: note.mastery || 'PEMULA',
-          links: Array.isArray(note.links) ? note.links : [],
-          summary:
-            note.summary ||
-            `Panduan eksplorasi mandiri untuk konsep **${cleanTitle}** pada bidang *${cleanField}*.`
-        })
-        await fs.writeFile(filePath, content, 'utf-8')
-        createdNotesCount += 1
-      }
-    } else {
-      await seedFieldStarterNotes(workspacePath, cleanField)
-      createdNotesCount = await countMarkdownFilesRecursive(fieldDir)
-    }
+    // Simpan rancangan roadmap pembelajaran dari silabus (dengan notes: [] pada tiap subtopik)
+    await saveFieldRoadmapFromPlan(workspacePath, cleanField, roadmapPlan)
 
     const [fileTree, graphData] = await Promise.all([
       readWorkspaceFileTree(workspacePath),
@@ -1426,7 +925,7 @@ app.whenReady().then(() => {
     ])
     return {
       createdField: cleanField,
-      createdNotesCount,
+      createdNotesCount: 0,
       fileTree,
       ...graphData
     }
@@ -1436,38 +935,41 @@ app.whenReady().then(() => {
     workspacePath,
     title,
     field = null,
+    tags = [],
     mastery = 'PEMULA',
     links = [],
-    summary = ''
+    summary = '',
+    body = null,
+    openIfExists = false,
+    syncTitleToFileName = false
   }) {
-    if (!workspacePath || !title || !title.trim()) {
-      throw new Error('Judul catatan wajib diisi.')
-    }
-    const cleanTitle = title.trim()
-    const cleanFileName = `${sanitizeFileName(cleanTitle)}.md`
-    const targetDir = field
-      ? join(workspacePath, 'notes', sanitizeFileName(field))
-      : join(workspacePath, 'notes')
-    await fs.mkdir(targetDir, { recursive: true })
-
-    const targetFilePath = join(targetDir, cleanFileName)
-    const content = serializeNoteMarkdown({
-      title: cleanTitle,
-      field: field || null,
+    const created = await createNoteFile({
+      workspacePath,
+      title,
+      field,
+      tags,
       mastery,
       links,
-      summary:
-        summary ||
-        `Catatan pembelajaran untuk topik **${cleanTitle}**${field ? ` pada bidang *${field}*` : ''}.`
+      summary,
+      body,
+      openIfExists,
+      syncTitleToFileName
     })
-    await fs.writeFile(targetFilePath, content, 'utf-8')
 
     const [fileTree, graphData] = await Promise.all([
       readWorkspaceFileTree(workspacePath),
       buildWorkspaceGraphData(workspacePath)
     ])
     return {
-      createdNotePath: targetFilePath,
+      createdNotePath: created.path,
+      note: {
+        path: created.path,
+        relativePath: created.relativePath,
+        fileName: created.fileName,
+        title: created.title,
+        content: created.content,
+        existed: created.existed
+      },
       fileTree,
       ...graphData
     }
@@ -1491,6 +993,22 @@ app.whenReady().then(() => {
   // Membuat Field (Bidang Ilmu) baru beserta klaster node awalnya (FR-02-04)
   ipcMain.handle('workspace:create-field', async (_event, payload) => {
     return await createFieldWithNotesInWorkspace(payload || {})
+  })
+
+  // Menghapus Field (Bidang Ilmu) beserta catatan, sumber, dan roadmap-nya
+  ipcMain.handle('workspace:delete-field', async (_event, payload) => {
+    const { workspacePath, fieldName } = payload || {}
+    const wsPath = workspacePath || activeWorkspaceContext.path
+    const deleted = await deleteFieldResources(wsPath, fieldName)
+    const [fileTree, graphData] = await Promise.all([
+      readWorkspaceFileTree(wsPath),
+      buildWorkspaceGraphData(wsPath)
+    ])
+    return {
+      ...deleted,
+      fileTree,
+      ...graphData
+    }
   })
 
   // Membuat Node Catatan Markdown baru di dalam Workspace
@@ -1831,15 +1349,213 @@ app.whenReady().then(() => {
     return await cancelActiveAcpTurn(agentId, workspacePath, threadId)
   })
 
+  // Membuka atau membuat catatan berdasarkan judul/bidang (untuk tautan wikilink & roadmap)
+  ipcMain.handle('workspace:open-or-create-note', async (_event, payload) => {
+    return await createNoteInWorkspace({
+      ...(payload || {}),
+      openIfExists: true
+    })
+  })
+
   // Membaca isi file catatan Markdown
-  ipcMain.handle('workspace:read-note', async (_event, filePath) => {
-    if (!filePath || !existsSync(filePath)) {
-      throw new Error('File catatan tidak ditemukan.')
-    }
-    const content = await fs.readFile(filePath, 'utf-8')
+  ipcMain.handle('workspace:read-note', async (_event, filePathOrPayload) => {
+    const payload =
+      typeof filePathOrPayload === 'string'
+        ? { filePath: filePathOrPayload, workspacePath: activeWorkspaceContext.path }
+        : filePathOrPayload || {}
+    return await readNoteFile({
+      workspacePath: payload.workspacePath || activeWorkspaceContext.path,
+      filePath: payload.filePath
+    })
+  })
+
+  // Menyimpan pembaruan isi file catatan Markdown dan menyinkronkan pohon folder & graf
+  ipcMain.handle('workspace:save-note', async (_event, payload) => {
+    const { workspacePath, filePath, content, newTitle = null, renameFile = false } = payload || {}
+    const wsPath = workspacePath || activeWorkspaceContext.path
+    const saved = await saveNoteFile({
+      workspacePath: wsPath,
+      filePath,
+      content,
+      newTitle,
+      renameFile
+    })
+    const [fileTree, graphData] = await Promise.all([
+      readWorkspaceFileTree(wsPath),
+      buildWorkspaceGraphData(wsPath)
+    ])
     return {
-      path: filePath,
-      content
+      note: saved,
+      fileTree,
+      ...graphData
+    }
+  })
+
+  // Menghapus file catatan Markdown dari workspace
+  ipcMain.handle('workspace:delete-note', async (_event, payload) => {
+    const { workspacePath, filePath } = payload || {}
+    const wsPath = workspacePath || activeWorkspaceContext.path
+    const deleted = await deleteNoteFile({
+      workspacePath: wsPath,
+      filePath
+    })
+    const [fileTree, graphData] = await Promise.all([
+      readWorkspaceFileTree(wsPath),
+      buildWorkspaceGraphData(wsPath)
+    ])
+    return {
+      ...deleted,
+      fileTree,
+      ...graphData
+    }
+  })
+
+  // =========================================================================
+  // Practice (Latihan Soal, Studi Kasus, & Latihan Coding) IPC
+  // =========================================================================
+  const serializePracticeError = (err) => ({
+    message: err?.message || 'Terjadi kesalahan saat memproses latihan.',
+    code: err?.code || 'PRACTICE_ERROR',
+    needsSettings: Boolean(err?.needsSettings),
+    isRateLimit: Boolean(err?.isRateLimit)
+  })
+
+  ipcMain.handle('practice:list', async (_event, workspacePath) => {
+    const wsPath = workspacePath || activeWorkspaceContext.path
+    return await listPracticeItems(wsPath)
+  })
+
+  ipcMain.handle('practice:read', async (_event, payload) => {
+    const { workspacePath, filePath } = payload || {}
+    const wsPath = workspacePath || activeWorkspaceContext.path
+    return await readPracticeItem(wsPath, filePath)
+  })
+
+  ipcMain.handle('practice:delete', async (_event, payload) => {
+    const { workspacePath, filePath } = payload || {}
+    const wsPath = workspacePath || activeWorkspaceContext.path
+    const deleted = await deletePracticeItem(wsPath, filePath)
+    const [list, fileTree] = await Promise.all([
+      listPracticeItems(wsPath),
+      readWorkspaceFileTree(wsPath)
+    ])
+    return {
+      ok: true,
+      ...deleted,
+      list,
+      fileTree
+    }
+  })
+
+  ipcMain.handle('practice:generate-questions', async (_event, payload) => {
+    const wsPath = payload?.workspacePath || activeWorkspaceContext.path
+    try {
+      const res = await generateQuestionPractice({
+        ...(payload || {}),
+        workspacePath: wsPath
+      })
+      const fileTree = await readWorkspaceFileTree(wsPath)
+      return { ok: true, ...res, fileTree }
+    } catch (err) {
+      return { ok: false, error: serializePracticeError(err) }
+    }
+  })
+
+  ipcMain.handle('practice:generate-coding', async (_event, payload) => {
+    const wsPath = payload?.workspacePath || activeWorkspaceContext.path
+    try {
+      const res = await generateCodingPractice({
+        ...(payload || {}),
+        workspacePath: wsPath
+      })
+      const fileTree = await readWorkspaceFileTree(wsPath)
+      return { ok: true, ...res, fileTree }
+    } catch (err) {
+      return { ok: false, error: serializePracticeError(err) }
+    }
+  })
+
+  ipcMain.handle('practice:pick-import-files', async () => {
+    if (!mainWindow) return []
+    const picked = await dialog.showOpenDialog(mainWindow, {
+      title: 'Pilih File Soal atau Materi untuk Diimpor',
+      properties: ['openFile', 'multiSelections'],
+      filters: [
+        { name: 'Dokumen Soal & Teks', extensions: ['md', 'txt', 'json', 'yaml', 'yml', 'py', 'js', 'ts', 'cpp', 'c', 'go', 'java', 'rs'] },
+        { name: 'Semua File', extensions: ['*'] }
+      ]
+    })
+    if (picked.canceled || !picked.filePaths.length) {
+      return []
+    }
+    return picked.filePaths.map((fp) => ({
+      path: fp,
+      name: basename(fp)
+    }))
+  })
+
+  ipcMain.handle('practice:import-files', async (_event, payload) => {
+    const wsPath = payload?.workspacePath || activeWorkspaceContext.path
+    try {
+      const res = await importPracticeFromFiles({
+        ...(payload || {}),
+        workspacePath: wsPath
+      })
+      const fileTree = await readWorkspaceFileTree(wsPath)
+      return { ok: true, ...res, fileTree }
+    } catch (err) {
+      return { ok: false, error: serializePracticeError(err) }
+    }
+  })
+
+  ipcMain.handle('practice:evaluate-question', async (_event, payload) => {
+    const wsPath = payload?.workspacePath || activeWorkspaceContext.path
+    try {
+      const res = await evaluateQuestionAnswer({
+        ...(payload || {}),
+        workspacePath: wsPath
+      })
+      return { ok: true, ...res }
+    } catch (err) {
+      return { ok: false, error: serializePracticeError(err) }
+    }
+  })
+
+  ipcMain.handle('practice:reset-question', async (_event, payload) => {
+    const wsPath = payload?.workspacePath || activeWorkspaceContext.path
+    const res = await resetQuestionAnswer({
+      ...(payload || {}),
+      workspacePath: wsPath
+    })
+    return { ok: true, ...res }
+  })
+
+  ipcMain.handle('practice:save-coding-draft', async (_event, payload) => {
+    const wsPath = payload?.workspacePath || activeWorkspaceContext.path
+    return await saveCodingDraft({
+      ...(payload || {}),
+      workspacePath: wsPath
+    })
+  })
+
+  ipcMain.handle('practice:run-coding-tests', async (_event, payload) => {
+    const wsPath = payload?.workspacePath || activeWorkspaceContext.path
+    return await runCodingTests({
+      ...(payload || {}),
+      workspacePath: wsPath
+    })
+  })
+
+  ipcMain.handle('practice:submit-coding', async (_event, payload) => {
+    const wsPath = payload?.workspacePath || activeWorkspaceContext.path
+    try {
+      const res = await submitCodingSolution({
+        ...(payload || {}),
+        workspacePath: wsPath
+      })
+      return { ok: true, ...res }
+    } catch (err) {
+      return { ok: false, error: serializePracticeError(err) }
     }
   })
 

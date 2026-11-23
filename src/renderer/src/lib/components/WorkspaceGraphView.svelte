@@ -23,11 +23,17 @@
     Check,
     ArrowUpRight,
     Settings,
-    Plug
+    Plug,
+    FileText,
+    Plus,
+    Share2
   } from 'lucide-svelte'
   import FileTreeItem from './FileTreeItem.svelte'
   import AiFieldCreationChat from './AiFieldCreationChat.svelte'
   import FieldRoadmapView from './FieldRoadmapView.svelte'
+  import CreateNoteModal from './CreateNoteModal.svelte'
+  import NoteWysiwygEditor from './NoteWysiwygEditor.svelte'
+  import PracticeHubView from './practice/PracticeHubView.svelte'
 
   let {
     workspace,
@@ -106,9 +112,19 @@
   let selectedFieldName = $state(null)
   let activeRoadmapField = $state(null)
 
-  // Mode tampilan tengah: 'graph' | 'field-menu'
+  // Mode tampilan tengah: 'graph' | 'field-menu' | 'note' | 'practice'
   let activeMainPane = $state('graph')
   let aiChatRef = $state(null)
+  let noteEditorRef = $state(null)
+  let practiceHubRef = $state(null)
+
+  // Multi-tab Catatan & Modal Tambah Catatan
+  let openNoteTabs = $state([])
+  let activeNotePath = $state(null)
+  let activeNoteTab = $derived(openNoteTabs.find((t) => t.path === activeNotePath) || null)
+  let isCreateNoteModalOpen = $state(false)
+  let createNoteDefaultField = $state(null)
+  let nodeDragOrigin = { x: 0, y: 0, moved: false }
 
   // Floating AI Prompt Bar State (Buat Bidang yang ingin dipelajari)
   let fieldPromptText = $state('')
@@ -494,6 +510,270 @@
     isAiChatExpanded = false
   }
 
+  function syncWorkspaceDataSnapshot(data) {
+    if (!data) return
+    if (data.fileTree) fileTree = data.fileTree
+    if (data.fields) fields = data.fields
+    if (data.nodes) rawNodes = data.nodes
+    if (data.links) rawLinks = data.links
+    if (data.roadmaps) roadmaps = data.roadmaps
+    initOrUpdateForceSimulation(rawNodes, rawLinks, fields)
+  }
+
+  function openCreateNoteModal(defaultField = null) {
+    createNoteDefaultField = defaultField ?? activeRoadmapField ?? selectedFieldName ?? null
+    isCreateNoteModalOpen = true
+  }
+
+  function openNoteTabFromPayload(noteObj) {
+    if (!noteObj?.path) return
+    const existingIdx = openNoteTabs.findIndex((t) => t.path === noteObj.path)
+    const fallbackTitle = (noteObj.fileName || 'Catatan').replace(/.md$/i, '')
+    if (existingIdx !== -1) {
+      const existing = openNoteTabs[existingIdx]
+      if (!existing.isDirty && typeof noteObj.content === 'string') {
+        const nextTabs = [...openNoteTabs]
+        nextTabs[existingIdx] = {
+          ...existing,
+          fileName: noteObj.fileName || existing.fileName,
+          relativePath: noteObj.relativePath || existing.relativePath,
+          title: noteObj.title || existing.title || fallbackTitle,
+          content: noteObj.content
+        }
+        openNoteTabs = nextTabs
+      }
+    } else {
+      openNoteTabs = [
+        ...openNoteTabs,
+        {
+          path: noteObj.path,
+          relativePath: noteObj.relativePath || noteObj.fileName || '',
+          fileName: noteObj.fileName || 'Catatan.md',
+          title: noteObj.title || fallbackTitle,
+          content: noteObj.content || '',
+          isDirty: false
+        }
+      ]
+    }
+    activeNotePath = noteObj.path
+    activeMainPane = 'note'
+    isAiChatExpanded = false
+  }
+
+  async function openNoteByFilePath(filePath) {
+    if (!filePath || !workspace?.path) return
+    await noteEditorRef?.flushSave?.()
+    const existing = openNoteTabs.find((t) => t.path === filePath)
+    if (existing) {
+      activeNotePath = existing.path
+      activeMainPane = 'note'
+      isAiChatExpanded = false
+      return
+    }
+    try {
+      const readRes = await window.api?.workspace?.readNote({
+        workspacePath: workspace.path,
+        filePath
+      })
+      if (readRes?.path) {
+        openNoteTabFromPayload(readRes)
+      }
+    } catch (err) {
+      onNotify('Gagal membuka catatan', err?.message || 'File catatan tidak dapat dibaca.')
+    }
+  }
+
+  async function openOrCreateNoteByTitle({ title, field = null, subtopic = null } = {}) {
+    if (!workspace?.path || !title) return
+    await noteEditorRef?.flushSave?.()
+    try {
+      const res = await window.api?.workspace?.openOrCreateNote({
+        workspacePath: workspace.path,
+        title,
+        field: field || null,
+        summary: subtopic
+          ? `Catatan materi untuk subtopik **${subtopic}**${field ? ` pada bidang *${field}*` : ''}.`
+          : ''
+      })
+      if (res) {
+        syncWorkspaceDataSnapshot(res)
+        if (res.note) {
+          openNoteTabFromPayload({ ...res.note, title })
+        }
+      }
+    } catch (err) {
+      onNotify('Gagal membuka catatan', err?.message || 'Tidak dapat membuka atau membuat catatan.')
+    }
+  }
+
+  async function handleQuickCreateBlankNote() {
+    if (!workspace?.path || isCreatingNote) return
+    isCreatingNote = true
+    try {
+      await noteEditorRef?.flushSave?.()
+      const res = await window.api?.workspace?.createNote({
+        workspacePath: workspace.path,
+        title: 'Catatan Baru',
+        field: null,
+        tags: [],
+        mastery: 'BELUM DIUJI',
+        body: '',
+        syncTitleToFileName: true
+      })
+      if (res) {
+        syncWorkspaceDataSnapshot(res)
+        if (res.note) {
+          openNoteTabFromPayload(res.note)
+        }
+      }
+    } catch (err) {
+      onNotify('Gagal membuat catatan', err?.message || 'Terjadi kesalahan saat membuat catatan baru.')
+    } finally {
+      isCreatingNote = false
+    }
+  }
+
+  async function handleCreateNoteFromModal({ title, field = null, tags = [], body = '' }) {
+    if (!workspace?.path || !title || isCreatingNote) return
+    isCreatingNote = true
+    try {
+      await noteEditorRef?.flushSave?.()
+      const res = await window.api?.workspace?.createNote({
+        workspacePath: workspace.path,
+        title,
+        field,
+        tags,
+        body
+      })
+      if (res) {
+        syncWorkspaceDataSnapshot(res)
+        isCreateNoteModalOpen = false
+        if (res.note) {
+          openNoteTabFromPayload({ ...res.note, title })
+        }
+        onNotify(
+          `Catatan "${title}" dibuat`,
+          res.note?.relativePath || (field ? `Disimpan di bidang ${field}` : 'Disimpan di folder notes')
+        )
+      }
+    } finally {
+      isCreatingNote = false
+    }
+  }
+
+  async function openPracticeFileFromTree(filePath) {
+    await noteEditorRef?.flushSave?.()
+    isAiChatExpanded = false
+    activeMainPane = 'practice'
+    await tick()
+    practiceHubRef?.openPracticeFile?.(filePath)
+  }
+
+  async function openPracticeFromRoadmap({ mode = 'questions', field = '', subtopic = '' } = {}) {
+    await noteEditorRef?.flushSave?.()
+    isAiChatExpanded = false
+    activeMainPane = 'practice'
+    await tick()
+    practiceHubRef?.openCreateWithPreset?.({ mode, field, subtopic })
+  }
+
+  function handlePracticeNotify(payloadOrTitle, maybeMsg) {
+    if (typeof payloadOrTitle === 'object' && payloadOrTitle !== null) {
+      const title = payloadOrTitle.title || (payloadOrTitle.type === 'error' ? 'Latihan' : 'Info Latihan')
+      onNotify(title, payloadOrTitle.message || '')
+    } else {
+      onNotify(payloadOrTitle, maybeMsg)
+    }
+  }
+
+  function handleFileTreeSelect(item) {
+    if (!item || item.type !== 'file') return
+    if (item.extension === '.md' || item.name?.toLowerCase().endsWith('.md')) {
+      const rel = String(item.relativePath || '').replace(/\\/g, '/').toLowerCase()
+      if (rel.startsWith('practice/')) {
+        openPracticeFileFromTree(item.path)
+        return
+      }
+      openNoteByFilePath(item.path)
+    }
+  }
+
+  async function closeNoteTab(tabPath, e) {
+    e?.stopPropagation()
+    if (tabPath === activeNotePath) {
+      await noteEditorRef?.flushSave?.()
+    }
+    const idx = openNoteTabs.findIndex((t) => t.path === tabPath)
+    if (idx === -1) return
+    const nextTabs = openNoteTabs.filter((t) => t.path !== tabPath)
+    openNoteTabs = nextTabs
+
+    if (activeNotePath === tabPath) {
+      if (nextTabs.length > 0) {
+        const nextIdx = Math.min(idx, nextTabs.length - 1)
+        activeNotePath = nextTabs[nextIdx].path
+        activeMainPane = 'note'
+      } else {
+        activeNotePath = null
+        activeMainPane = 'graph'
+      }
+    }
+  }
+
+  function handleNoteSaved({ previousPath, note, workspaceData }) {
+    if (note) {
+      openNoteTabs = openNoteTabs.map((t) =>
+        t.path === previousPath || t.path === note.path
+          ? {
+              ...t,
+              path: note.path,
+              relativePath: note.relativePath,
+              fileName: note.fileName,
+              title: note.title || t.title,
+              content: note.content,
+              isDirty: false
+            }
+          : t
+      )
+      if (activeNotePath === previousPath) {
+        activeNotePath = note.path
+      }
+    }
+    if (workspaceData) {
+      syncWorkspaceDataSnapshot(workspaceData)
+    }
+  }
+
+  function handleNoteDirtyChange(tabPath, dirty) {
+    openNoteTabs = openNoteTabs.map((t) => (t.path === tabPath ? { ...t, isDirty: dirty } : t))
+  }
+
+  function handleNoteDeleted({ deletedPath, workspaceData }) {
+    const idx = openNoteTabs.findIndex((t) => t.path === deletedPath)
+    const nextTabs = openNoteTabs.filter((t) => t.path !== deletedPath)
+    openNoteTabs = nextTabs
+    if (activeNotePath === deletedPath) {
+      if (nextTabs.length > 0) {
+        activeNotePath = nextTabs[Math.min(Math.max(idx, 0), nextTabs.length - 1)].path
+        activeMainPane = 'note'
+      } else {
+        activeNotePath = null
+        activeMainPane = 'graph'
+      }
+    }
+    if (workspaceData) {
+      syncWorkspaceDataSnapshot(workspaceData)
+    }
+    onNotify('Catatan dihapus', 'File catatan telah dihapus dari workspace.')
+  }
+
+  function handleWorkspaceKeydown(e) {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'n') {
+      e.preventDefault()
+      openCreateNoteModal()
+    }
+  }
+
   function handleActivityRailClick(actionId) {
     if (actionId === 'file-tree') {
       isFileTreeOpen = !isFileTreeOpen
@@ -508,6 +788,16 @@
       } else {
         activeRoadmapField = null
         activeMainPane = 'field-menu'
+      }
+    } else if (actionId === 'new-note') {
+      handleQuickCreateBlankNote()
+    } else if (actionId === 'practice') {
+      isAiChatExpanded = false
+      if (activeMainPane === 'practice') {
+        activeMainPane = 'graph'
+      } else {
+        noteEditorRef?.flushSave?.()
+        activeMainPane = 'practice'
       }
     }
   }
@@ -552,6 +842,7 @@
     e.stopPropagation()
     if (e.button !== 0) return
     draggedNodeId = node.id
+    nodeDragOrigin = { x: e.clientX, y: e.clientY, moved: false }
     if (simulation) {
       simulation.alphaTarget(0.25).restart()
     }
@@ -573,6 +864,12 @@
     }
 
     if (draggedNodeId && canvasContainer) {
+      if (
+        !nodeDragOrigin.moved &&
+        Math.hypot(e.clientX - nodeDragOrigin.x, e.clientY - nodeDragOrigin.y) > 5
+      ) {
+        nodeDragOrigin.moved = true
+      }
       const node = simNodes.find((n) => n.id === draggedNodeId)
       if (node) {
         const rect = canvasContainer.getBoundingClientRect()
@@ -597,6 +894,7 @@
     }
     if (draggedNodeId) {
       const node = simNodes.find((n) => n.id === draggedNodeId)
+      const wasClick = !nodeDragOrigin.moved
       if (node) {
         node.fx = null
         node.fy = null
@@ -605,6 +903,9 @@
         simulation.alphaTarget(0)
       }
       draggedNodeId = null
+      if (wasClick && node?.path) {
+        openNoteByFilePath(node.path)
+      }
     }
     isPanning = false
   }
@@ -675,6 +976,9 @@
           roadmaps = res.roadmaps
         }
         initOrUpdateForceSimulation(rawNodes, rawLinks, fields)
+        if (payload.openAfterCreate && res.note) {
+          openNoteTabFromPayload({ ...res.note, title: payload.title })
+        }
         onNotify(`Catatan "${payload.title}" ditambahkan`, `Disimpan di bidang ${payload.field}`)
       }
     } catch (err) {
@@ -690,6 +994,76 @@
       ...roadmaps,
       [fieldName]: updatedRoadmap
     }
+  }
+
+  function sanitizeFolderName(rawName) {
+    return String(rawName || '')
+      .replace(/[<>:"/\\|?*]/g, '-')
+      .trim()
+  }
+
+  function isNoteInsideDeletedField(tab, fieldName) {
+    const rel = String(tab?.relativePath || '').replace(/\\/g, '/').toLowerCase()
+    const clean = String(fieldName || '').trim().toLowerCase()
+    const sanitized = sanitizeFolderName(fieldName).toLowerCase()
+    if (clean && rel.startsWith(`notes/${clean}/`)) return true
+    if (sanitized && rel.startsWith(`notes/${sanitized}/`)) return true
+    return false
+  }
+
+  async function handleDeleteField(fieldName) {
+    const cleanField = String(fieldName || '').trim()
+    if (!workspace?.path || !cleanField) return
+
+    const res = await window.api?.workspace?.deleteField({
+      workspacePath: workspace.path,
+      fieldName: cleanField
+    })
+
+    const lowerField = cleanField.toLowerCase()
+    const removedDirs = (res?.removedNoteDirs || []).map((d) =>
+      String(d).replace(/\\/g, '/').toLowerCase()
+    )
+
+    const shouldCloseTab = (tab) => {
+      if (isNoteInsideDeletedField(tab, cleanField)) return true
+      const tabPath = String(tab?.path || '').replace(/\\/g, '/').toLowerCase()
+      return removedDirs.some((dir) => tabPath.startsWith(`${dir}/`))
+    }
+
+    const remainingTabs = openNoteTabs.filter((tab) => !shouldCloseTab(tab))
+    if (remainingTabs.length !== openNoteTabs.length) {
+      const activeWasRemoved = activeNotePath && !remainingTabs.some((t) => t.path === activeNotePath)
+      openNoteTabs = remainingTabs
+      if (activeWasRemoved) {
+        if (remainingTabs.length > 0) {
+          activeNotePath = remainingTabs[0].path
+        } else {
+          activeNotePath = null
+          if (activeMainPane === 'note') {
+            activeMainPane = 'graph'
+          }
+        }
+      }
+    }
+
+    if (selectedFieldName && selectedFieldName.trim().toLowerCase() === lowerField) {
+      selectedFieldName = null
+    }
+    if (activeRoadmapField && activeRoadmapField.trim().toLowerCase() === lowerField) {
+      activeRoadmapField = null
+    }
+
+    if (res) {
+      syncWorkspaceDataSnapshot(res)
+    }
+
+    aiChatRef?.handleFieldDeleted?.(cleanField)
+
+    onNotify(
+      `Bidang "${cleanField}" dihapus`,
+      'Bidang beserta catatan, sumber belajar, dan roadmap telah dihapus.'
+    )
   }
 
   let resizeObserver = null
@@ -738,6 +1112,9 @@
 
   $effect(() => {
     if (workspace?.path) {
+      openNoteTabs = []
+      activeNotePath = null
+      activeMainPane = 'graph'
       loadWorkspaceGraph()
     }
   })
@@ -763,7 +1140,7 @@
   })
 </script>
 
-<svelte:window onmousemove={handleGlobalMouseMove} onmouseup={handleGlobalMouseUp} />
+<svelte:window onmousemove={handleGlobalMouseMove} onmouseup={handleGlobalMouseUp} onkeydown={handleWorkspaceKeydown} />
 
 <div class="flex-1 w-full h-full flex overflow-hidden bg-[var(--bg-primary)] text-[var(--text-primary)] relative">
   <!-- 1. Left Activity Rail (44px) -->
@@ -776,7 +1153,8 @@
         {@const IconComponent = item.icon}
         {@const isActive =
           (item.id === 'file-tree' && isFileTreeOpen) ||
-          (item.id === 'topic-menu' && activeMainPane === 'field-menu' && !(isAiChatOpen && isAiChatExpanded))}
+          (item.id === 'topic-menu' && activeMainPane === 'field-menu' && !(isAiChatOpen && isAiChatExpanded)) ||
+          (item.id === 'practice' && activeMainPane === 'practice' && !(isAiChatOpen && isAiChatExpanded))}
         <div class="relative w-full flex justify-center">
           {#if isActive}
             <span
@@ -866,6 +1244,14 @@
         <div class="flex items-center gap-1">
           <button
             type="button"
+            onclick={() => openCreateNoteModal()}
+            title="Tambah Catatan Baru (Ctrl+N)"
+            class="p-1 rounded text-[var(--text-muted)] hover:text-[var(--accent-blue)] hover:bg-[var(--bg-hover)] transition-colors"
+          >
+            <Plus class="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
             onclick={loadWorkspaceGraph}
             title="Muat ulang pohon folder"
             class="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
@@ -896,7 +1282,8 @@
           {#each fileTree as item (item.relativePath)}
             <FileTreeItem
               {item}
-              selectedPath={null}
+              selectedPath={activeMainPane === 'note' ? activeNoteTab?.relativePath || null : null}
+              onSelectFile={handleFileTreeSelect}
             />
           {/each}
         {/if}
@@ -913,38 +1300,168 @@
     ></div>
   {/if}
 
-  <!-- 3. Area Utama: Halaman Menu Bidang & Roadmap ATAU Kanvas Graph View -->
-  {#if activeMainPane === 'field-menu' && !(isAiChatOpen && isAiChatExpanded)}
-    <FieldRoadmapView
-      workspacePath={workspace?.path || ''}
-      {fields}
-      {roadmaps}
-      bind:activeField={activeRoadmapField}
-      onSelectField={(fieldName) => {
-        selectedFieldName = fieldName
-      }}
-      onCreateNewFieldPrompt={handleCreateNewFieldFromRoadmapMenu}
-      onCreateNoteInWorkspace={handleCreateTopicNote}
-      onRoadmapUpdated={handleRoadmapUpdated}
-      onFileTreeUpdated={(nextTree) => {
-        fileTree = nextTree
-      }}
-      {onNotify}
-    />
-  {/if}
-
-  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+  <!-- 3. Area Utama Tengah: Workspace Tab Bar + Editor Catatan / Menu Bidang / Graph View -->
   <div
-    bind:this={canvasContainer}
-    onwheel={handleCanvasWheel}
-    onmousedown={handleCanvasMouseDown}
-    role="application"
-    aria-label="Graph View Workspace"
-    class="flex-1 h-full relative overflow-hidden bg-[var(--bg-primary)] {activeMainPane !== 'graph' ||
-    (isAiChatOpen && isAiChatExpanded)
+    class="flex-1 h-full flex flex-col min-w-0 min-h-0 overflow-hidden bg-[var(--bg-primary)] {isAiChatOpen &&
+    isAiChatExpanded
       ? 'hidden'
-      : ''} {isPanning ? 'cursor-grabbing' : 'cursor-grab'}"
+      : ''}"
   >
+    {#if openNoteTabs.length > 0}
+      <div
+        role="tablist"
+        aria-label="Tab Workspace"
+        class="h-9 bg-[var(--bg-secondary)] border-b border-[var(--border-color)] flex items-stretch overflow-x-auto shrink-0 select-none"
+      >
+        <!-- Tab Graf -->
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeMainPane === 'graph'}
+          onclick={async () => {
+            await noteEditorRef?.flushSave?.()
+            activeMainPane = 'graph'
+          }}
+          class="inline-flex items-center gap-1.5 px-3 border-r border-[var(--border-color)] text-xs font-sans transition-colors shrink-0 {activeMainPane ===
+          'graph'
+            ? 'bg-[var(--bg-primary)] text-[var(--text-primary)] font-medium border-t-2 border-t-[var(--accent-blue)]'
+            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/60 border-t-2 border-t-transparent'}"
+        >
+          <Share2 class="w-3.5 h-3.5 text-[var(--accent-blue)]" />
+          <span>Graf</span>
+        </button>
+
+        <!-- Tab Catatan Terbuka -->
+        {#each openNoteTabs as tab (tab.path)}
+          {@const isTabActive = activeMainPane === 'note' && activeNotePath === tab.path}
+          <div
+            role="tab"
+            tabindex="0"
+            aria-selected={isTabActive}
+            onclick={async () => {
+              if (activeNotePath !== tab.path) {
+                await noteEditorRef?.flushSave?.()
+              }
+              activeNotePath = tab.path
+              activeMainPane = 'note'
+            }}
+            onkeydown={async (e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault()
+                if (activeNotePath !== tab.path) {
+                  await noteEditorRef?.flushSave?.()
+                }
+                activeNotePath = tab.path
+                activeMainPane = 'note'
+              }
+            }}
+            onauxclick={(e) => {
+              if (e.button === 1) closeNoteTab(tab.path, e)
+            }}
+            class="group inline-flex items-center gap-2 pl-3 pr-2 border-r border-[var(--border-color)] text-xs font-mono cursor-pointer transition-colors shrink-0 max-w-[220px] {isTabActive
+              ? 'bg-[var(--bg-primary)] text-[var(--text-primary)] font-medium border-t-2 border-t-[var(--accent-blue)]'
+              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/60 border-t-2 border-t-transparent'}"
+          >
+            <FileText
+              class="w-3.5 h-3.5 shrink-0 {isTabActive
+                ? 'text-[var(--accent-blue)]'
+                : 'text-[var(--text-muted)]'}"
+            />
+            <span class="truncate" title={tab.relativePath || tab.fileName}>{tab.fileName}</span>
+            {#if tab.isDirty}
+              <span
+                class="w-1.5 h-1.5 rounded-full bg-[var(--accent-blue)] shrink-0"
+                title="Perubahan belum tersimpan"
+              ></span>
+            {/if}
+            <button
+              type="button"
+              onclick={(e) => closeNoteTab(tab.path, e)}
+              title="Tutup tab"
+              aria-label="Tutup tab {tab.fileName}"
+              class="p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors shrink-0"
+            >
+              <X class="w-3 h-3" />
+            </button>
+          </div>
+        {/each}
+
+        <!-- Tombol Cepat Tambah Catatan di Tab Bar -->
+        <button
+          type="button"
+          onclick={() => openCreateNoteModal()}
+          title="Tambah Catatan Baru (Ctrl+N)"
+          aria-label="Tambah Catatan Baru"
+          class="px-2.5 flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--accent-blue)] hover:bg-[var(--bg-hover)]/60 transition-colors shrink-0"
+        >
+          <Plus class="w-3.5 h-3.5" />
+        </button>
+      </div>
+    {/if}
+
+    <div class="flex-1 flex min-h-0 min-w-0 overflow-hidden relative">
+      {#if activeMainPane === 'note' && activeNoteTab}
+        <NoteWysiwygEditor
+          bind:this={noteEditorRef}
+          note={activeNoteTab}
+          workspacePath={workspace?.path || ''}
+          {fields}
+          allNotes={rawNodes}
+          onSaved={handleNoteSaved}
+          onDirtyChange={handleNoteDirtyChange}
+          onOpenWikilink={(targetTitle, fieldHint) =>
+            openOrCreateNoteByTitle({ title: targetTitle, field: fieldHint })}
+          onDeleted={handleNoteDeleted}
+          {onNotify}
+        />
+      {:else if activeMainPane === 'field-menu'}
+        <FieldRoadmapView
+          workspacePath={workspace?.path || ''}
+          {fields}
+          {roadmaps}
+          bind:activeField={activeRoadmapField}
+          onSelectField={(fieldName) => {
+            selectedFieldName = fieldName
+          }}
+          onCreateNewFieldPrompt={handleCreateNewFieldFromRoadmapMenu}
+          onDeleteField={handleDeleteField}
+          onCreateNoteInWorkspace={handleCreateTopicNote}
+          onOpenNoteInEditor={openOrCreateNoteByTitle}
+          onRoadmapUpdated={handleRoadmapUpdated}
+          onFileTreeUpdated={(nextTree) => {
+            fileTree = nextTree
+          }}
+          onOpenPractice={openPracticeFromRoadmap}
+          {onNotify}
+        />
+      {:else if activeMainPane === 'practice'}
+        <PracticeHubView
+          bind:this={practiceHubRef}
+          workspacePath={workspace?.path || ''}
+          {fields}
+          allNotes={rawNodes}
+          {selectedModel}
+          {selectedThinking}
+          {selectedExternalAgentId}
+          onFileTreeUpdated={(nextTree) => {
+            fileTree = nextTree
+          }}
+          {onOpenSettings}
+          onNotify={handlePracticeNotify}
+        />
+      {/if}
+
+      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+      <div
+        bind:this={canvasContainer}
+        onwheel={handleCanvasWheel}
+        onmousedown={handleCanvasMouseDown}
+        role="application"
+        aria-label="Graph View Workspace"
+        class="flex-1 h-full relative overflow-hidden bg-[var(--bg-primary)] {activeMainPane !== 'graph'
+          ? 'hidden'
+          : ''} {isPanning ? 'cursor-grabbing' : 'cursor-grab'}"
+      >
     <!-- Subtle Dot Grid Pattern khas Obsidian / Miro -->
     <svg class="w-full h-full block pointer-events-auto">
       <defs>
@@ -1084,6 +1601,37 @@
         <p class="mt-1 text-xs font-sans text-[var(--text-muted)]">
           Mulai dengan membuat Bidang yang ingin dipelajari di bawah.
         </p>
+      </div>
+    {:else if !isLoading && simNodes.length === 0 && fields.length > 0}
+      {@const targetField = selectedFieldName || fields[0]?.name}
+      <div class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center pb-20 text-center px-6">
+        <p class="text-sm font-sans font-medium text-[var(--text-secondary)]">
+          Belum ada catatan pada graf
+        </p>
+        <p class="mt-1 max-w-md text-xs font-sans text-[var(--text-muted)] leading-relaxed">
+          {fields.length} bidang sudah siap ({fields.map((f) => f.name).slice(0, 3).join(', ')}{fields.length > 3 ? ', ...' : ''}). Buka Roadmap untuk mempelajari sumber dan membuat catatan pertamamu.
+        </p>
+        <div class="pointer-events-auto mt-3.5 flex items-center gap-2">
+          {#if targetField}
+            <button
+              type="button"
+              onclick={() => openFieldRoadmapPage(targetField)}
+              class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--accent-blue)] text-[#21252B] text-xs font-sans font-medium hover:opacity-90 transition-opacity shadow-sm"
+            >
+              <span>Buka Roadmap {targetField}</span>
+            </button>
+          {/if}
+          <button
+            type="button"
+            onclick={() => {
+              activeRoadmapField = null
+              activeMainPane = 'field-menu'
+            }}
+            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border-color)] bg-[var(--bg-secondary)]/90 text-xs font-sans font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+          >
+            <span>Menu Bidang</span>
+          </button>
+        </div>
       </div>
     {/if}
 
@@ -1375,6 +1923,9 @@
     </div>
   </div>
 
+    </div>
+  </div>
+
   <!-- 8. Docked / Expandable Right AI Chat Sidebar -->
   {#if isAiChatOpen}
     {#if !isAiChatExpanded}
@@ -1456,4 +2007,14 @@
       {/if}
     </div>
   </aside>
+
+  {#if isCreateNoteModalOpen}
+    <CreateNoteModal
+      {fields}
+      defaultField={createNoteDefaultField}
+      isSubmitting={isCreatingNote}
+      onClose={() => (isCreateNoteModalOpen = false)}
+      onCreate={handleCreateNoteFromModal}
+    />
+  {/if}
 </div>

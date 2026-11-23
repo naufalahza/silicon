@@ -204,6 +204,18 @@
     isLinkedFromCreation = false
   }
 
+  export function handleFieldDeleted(fieldName) {
+    const clean = String(fieldName || '').trim().toLowerCase()
+    if (!clean || !activeThread?.topicName) return
+    if (activeThread.topicName.trim().toLowerCase() === clean) {
+      if (!isBusy) {
+        startFreshIdleThread()
+      } else {
+        activeThread = { ...activeThread, topicName: null }
+      }
+    }
+  }
+
   export async function startNewFieldThread(promptText) {
     const cleanPrompt = String(promptText || '').trim()
     if (!cleanPrompt || !workspacePath) return
@@ -820,7 +832,7 @@
                   {#if Array.isArray(msg.syllabus.modules) && msg.syllabus.modules.length > 0}
                     <div class="space-y-2">
                       <div class="text-[11px] font-mono text-[var(--text-secondary)]">
-                        Klaster Node Catatan Awal ({msg.syllabus.modules.length} node):
+                        Subtopik Roadmap Awal ({msg.syllabus.modules.length} subtopik):
                       </div>
                       <div class="grid grid-cols-1 gap-1.5">
                         {#each msg.syllabus.modules as mod, mIdx (mIdx)}

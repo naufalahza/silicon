@@ -308,7 +308,7 @@ const AI_TOOLS = [
   {
     name: 'propose_topic_plan',
     description:
-      'Menampilkan kartu rancangan kurikulum/silabus dan daftar klaster node catatan awal untuk ditinjau, direvisi, atau dikonfirmasi oleh pelajar sebelum bidang dibuat di workspace.',
+      'Menampilkan kartu rancangan kurikulum/silabus dan daftar subtopik roadmap pembelajaran untuk ditinjau, direvisi, atau dikonfirmasi oleh pelajar sebelum bidang dibuat di workspace. Fungsi ini TIDAK membuat file catatan.',
     parameters: {
       type: 'object',
       properties: {
@@ -330,11 +330,11 @@ const AI_TOOLS = [
         },
         modules: {
           type: 'array',
-          description: 'Daftar 3-6 node catatan awal yang saling terhubung sesuai silabus perguruan tinggi.',
+          description: 'Daftar 3-6 subtopik kurikulum untuk roadmap bidang sesuai silabus perguruan tinggi (bukan file catatan otomatis).',
           items: {
             type: 'object',
             properties: {
-              title: { type: 'string', description: 'Judul node catatan' },
+              title: { type: 'string', description: 'Judul subtopik roadmap' },
               level: {
                 type: 'string',
                 description: 'Tahap kurikulum, mis. Fondasi, Inti, Terapan, Lanjutan'
@@ -351,7 +351,7 @@ const AI_TOOLS = [
               links: {
                 type: 'array',
                 items: { type: 'string' },
-                description: 'Judul node lain dalam bidang ini yang berkaitan.'
+                description: 'Judul subtopik lain dalam bidang ini yang berkaitan.'
               }
             },
             required: ['title', 'level', 'mastery', 'description']
@@ -364,7 +364,7 @@ const AI_TOOLS = [
   {
     name: 'create_topic_field',
     description:
-      'Membuat bidang/topik baru secara nyata di workspace (membuat folder topik dan node-node catatan awal) serta menautkan thread percakapan ini dengan halaman topik tersebut. Panggil setelah pelajar mengonfirmasi rancangan atau meminta langsung dibuatkan.',
+      'Membuat bidang/topik baru beserta struktur roadmap pembelajaran di workspace (HANYA folder bidang dan roadmap subtopik, TANPA membuat file catatan Markdown apa pun) serta menautkan thread percakapan ini dengan halaman topik tersebut. Panggil setelah pelajar mengonfirmasi rancangan atau meminta langsung dibuatkan.',
     parameters: {
       type: 'object',
       properties: {
@@ -376,38 +376,39 @@ const AI_TOOLS = [
           type: 'string',
           description: 'Kaitan bidang dengan Software Engineering.'
         },
-        notes: {
+        modules: {
           type: 'array',
-          description: 'Daftar node catatan awal yang akan dibuatkan file Markdown-nya.',
+          description: 'Daftar opsional subtopik untuk menyusun roadmap awal bidang (TIDAK membuat file catatan .md). Jika propose_topic_plan sudah dipanggil, subtopik dari rancangan tersebut akan digunakan otomatis.',
           items: {
             type: 'object',
             properties: {
-              title: { type: 'string', description: 'Judul node catatan' },
+              title: { type: 'string', description: 'Judul subtopik roadmap' },
+              level: { type: 'string', description: 'Tahap kurikulum, mis. Fondasi, Inti, Terapan, Lanjutan' },
               mastery: {
                 type: 'string',
                 enum: ['PEMULA', 'MENENGAH', 'MAHIR', 'BELUM DIUJI']
               },
-              summary: {
+              description: {
                 type: 'string',
-                description: 'Ringkasan panduan eksplorasi dan rekomendasi bacaan/topik kunci untuk dicatat mandiri oleh pelajar.'
+                description: 'Ringkasan cakupan subtopik & arahan sumber belajar untuk roadmap.'
               },
               links: {
                 type: 'array',
                 items: { type: 'string' },
-                description: 'Daftar judul node lain yang terhubung.'
+                description: 'Daftar judul subtopik lain yang terhubung di roadmap.'
               }
             },
-            required: ['title', 'mastery', 'summary']
+            required: ['title']
           }
         }
       },
-      required: ['field_name', 'notes']
+      required: ['field_name']
     }
   },
   {
     name: 'write_topic_note',
     description:
-      'Membuat atau memperbarui sebuah node catatan Markdown baru di dalam topik yang sudah ada untuk memandu eksplorasi belajar mandiri pelajar.',
+      'Membuat atau memperbarui sebuah node catatan Markdown baru di dalam topik yang SUDAH ada (hanya tersedia setelah bidang terbentuk dan jika pelajar memintanya secara eksplisit).',
     parameters: {
       type: 'object',
       properties: {
@@ -437,6 +438,14 @@ const AI_TOOLS = [
     }
   }
 ]
+
+export function getActiveToolsForThread(thread) {
+  if (thread?.topicName) {
+    return AI_TOOLS
+  }
+  // Saat pembentukan bidang baru, AI dilarang membuat file catatan apa pun
+  return AI_TOOLS.filter((t) => t.name !== 'write_topic_note')
+}
 
 // =============================================================================
 // 2. TOOL EXECUTION HELPERS
@@ -628,8 +637,8 @@ function getFriendlyStepLabel(toolName, args = {}) {
         : 'Membuat rencana pembelajaran...'
     case 'create_topic_field':
       return args?.field_name
-        ? `Membuat bidang "${args.field_name}" dan klaster node catatan...`
-        : 'Membuat bidang baru di workspace...'
+        ? `Membuat bidang "${args.field_name}" dan roadmap pembelajaran...`
+        : 'Membuat bidang baru dan roadmap di workspace...'
     case 'write_topic_note':
       return args?.title
         ? `Menyimpan catatan "${args.title}"...`
@@ -719,9 +728,9 @@ Ikuti alur pedagogis berikut secara alami dan terstruktur:
 2. Sebelum menyusun rencana final, gunakan function call \`ask_user_question\` untuk menanyakan:
    - Klarifikasi preferensi belajar (misalnya bahasa pemrograman/ekosistem atau fokus pendekatan) dengan \`kind: "preference"\` dan \`allow_custom: true\`.
    - Evaluasi pemahaman awal (*probing*) sebanyak 3–5 soal dasar secara bertahap (SATU pertanyaan per giliran menggunakan \`ask_user_question\` dengan \`kind: "probing"\` dan \`show_idontknow: true\`) untuk memetakan tingkat pemahaman dan celah pengetahuan pelajar.
-3. Setelah mendapatkan gambaran preferensi dan pemahaman awal pelajar, panggil \`propose_topic_plan\` untuk menampilkan kartu rancangan silabus setara perguruan tinggi beserta daftar klaster node catatan awal (beserta estimasi tingkat penguasaan \`PEMULA\`/\`MENENGAH\`/\`MAHIR\`/\`BELUM DIUJI\` sesuai jawaban probing) agar pelajar dapat meninjau, meminta revisi, atau mengonfirmasi.
-4. Jika pelajar mengonfirmasi rancangan (atau secara eksplisit meminta langsung dibuatkan tanpa menunggu lagi), panggil \`create_topic_field\` untuk benar-benar membuat folder topik dan file-file catatan awal di workspace!
-5. Setelah \`create_topic_field\` berhasil, sampaikan secara ringkas bahwa topik telah ditambahkan ke Graph View dan percakapan ini tersambung dengan halaman topik tersebut.`
+3. Setelah mendapatkan gambaran preferensi dan pemahaman awal pelajar, panggil \`propose_topic_plan\` untuk menampilkan kartu rancangan silabus setara perguruan tinggi beserta daftar subtopik roadmap pembelajaran (beserta estimasi tingkat penguasaan \`PEMULA\`/\`MENENGAH\`/\`MAHIR\`/\`BELUM DIUJI\` sesuai jawaban probing) agar pelajar dapat meninjau, meminta revisi, atau mengonfirmasi.
+4. Jika pelajar mengonfirmasi rancangan (atau secara eksplisit meminta langsung dibuatkan tanpa menunggu lagi), panggil \`create_topic_field\` untuk membuat bidang dan struktur roadmap pembelajaran di workspace — TANPA membuat file catatan Markdown apa pun!
+5. Setelah \`create_topic_field\` berhasil, sampaikan secara ringkas bahwa bidang beserta roadmap pembelajarannya telah siap, percakapan ini tersambung dengan topik tersebut, dan arahkan pelajar untuk mulai menelusuri sumber belajar lalu membuat catatannya sendiri.`
 
   return `Kamu adalah Tutor & Kurikulum AI untuk Aplikasi Pembelajaran Software Engineering.
 Gunakan Bahasa Indonesia yang jelas, natural, profesional, dan akademis (setara pendidikan perguruan tinggi).
@@ -730,6 +739,7 @@ ${topicContext}
 
 Aturan Penting:
 - Pendekatan Discovery-Based Learning: Jangan menuliskan buku teks/materi panjang menggantikan proses belajar mandiri pelajar. Pandu pelajar mencari referensi terpercaya, memahami konsep kunci, dan merangkum catatan sendiri.
+- Larangan Membuat Catatan Saat Membentuk Bidang: Saat membuat atau menginisiasi bidang baru, AI DILARANG KERAS membuat file catatan (.md) secara otomatis. AI hanya boleh membuat bidang dan roadmap-nya; catatan dibuat mandiri oleh pelajar.
 - Batasan Topik: Tolak secara sopan permintaan yang sama sekali tidak berkaitan dengan pembelajaran ilmu komputer, matematika/sains pendukung, atau Software Engineering.
 - Privasi Internal: Jangan pernah menyebut kode spesifikasi internal, nama file konfigurasi sistem, atau struktur direktori tersembunyi kepada pengguna.
 - Saat memanggil \`ask_user_question\`, cukup panggil SATU kali per giliran dan jangan mengulang daftar opsi A/B/C dalam teks balasan biasa karena UI akan merender kartu interaktif secara otomatis.${skillsSection}`
@@ -1069,7 +1079,8 @@ async function callGoogleGemini({
   omitTemperature = false,
   thinkingLevel,
   systemPrompt,
-  llmHistory
+  llmHistory,
+  tools = AI_TOOLS
 }) {
   const contents = []
   let i = 0
@@ -1145,15 +1156,19 @@ async function callGoogleGemini({
       parts: [{ text: systemPrompt }]
     },
     contents,
-    tools: [
-      {
-        functionDeclarations: AI_TOOLS.map((t) => ({
-          name: t.name,
-          description: t.description,
-          parameters: sanitizeSchemaForGemini(t.parameters)
-        }))
-      }
-    ],
+    ...(Array.isArray(tools) && tools.length > 0
+      ? {
+          tools: [
+            {
+              functionDeclarations: tools.map((t) => ({
+                name: t.name,
+                description: t.description,
+                parameters: sanitizeSchemaForGemini(t.parameters)
+              }))
+            }
+          ]
+        }
+      : {}),
     ...(Object.keys(generationConfig).length > 0 ? { generationConfig } : {})
   }
 
@@ -1211,7 +1226,7 @@ async function callGoogleGemini({
   }
 }
 
-async function callAnthropic({ apiKey, apiModel, supportsAdaptiveEffort = true, thinkingLevel, systemPrompt, llmHistory }) {
+async function callAnthropic({ apiKey, apiModel, supportsAdaptiveEffort = true, thinkingLevel, systemPrompt, llmHistory, tools = AI_TOOLS }) {
   const messages = []
   let i = 0
   while (i < llmHistory.length) {
@@ -1264,11 +1279,15 @@ async function callAnthropic({ apiKey, apiModel, supportsAdaptiveEffort = true, 
     model: apiModel,
     max_tokens: 4096,
     system: systemPrompt,
-    tools: AI_TOOLS.map((t) => ({
-      name: t.name,
-      description: t.description,
-      input_schema: t.parameters
-    })),
+    ...(Array.isArray(tools) && tools.length > 0
+      ? {
+          tools: tools.map((t) => ({
+            name: t.name,
+            description: t.description,
+            input_schema: t.parameters
+          }))
+        }
+      : {}),
     messages,
     ...(supportsAdaptiveEffort
       ? { output_config: { effort: normalizeThinkingLevelString(thinkingLevel) } }
@@ -1317,7 +1336,7 @@ async function callAnthropic({ apiKey, apiModel, supportsAdaptiveEffort = true, 
   }
 }
 
-async function callOpenAICompatible({ endpoint, apiKey = '', apiModel, providerLabel, systemPrompt, llmHistory }) {
+async function callOpenAICompatible({ endpoint, apiKey = '', apiModel, providerLabel, systemPrompt, llmHistory, tools = AI_TOOLS }) {
   const messages = [{ role: 'system', content: systemPrompt }]
 
   for (const msg of llmHistory) {
@@ -1356,15 +1375,19 @@ async function callOpenAICompatible({ endpoint, apiKey = '', apiModel, providerL
   const body = {
     model: apiModel,
     messages,
-    tools: AI_TOOLS.map((t) => ({
-      type: 'function',
-      function: {
-        name: t.name,
-        description: t.description,
-        parameters: t.parameters
-      }
-    })),
-    tool_choice: 'auto'
+    ...(Array.isArray(tools) && tools.length > 0
+      ? {
+          tools: tools.map((t) => ({
+            type: 'function',
+            function: {
+              name: t.name,
+              description: t.description,
+              parameters: t.parameters
+            }
+          })),
+          tool_choice: 'auto'
+        }
+      : {})
   }
 
   const res = await fetch(endpoint, {
@@ -1413,7 +1436,7 @@ async function callOpenAICompatible({ endpoint, apiKey = '', apiModel, providerL
   }
 }
 
-async function callOllama({ baseUrl, apiModel, systemPrompt, llmHistory }) {
+async function callOllama({ baseUrl, apiModel, systemPrompt, llmHistory, tools = AI_TOOLS }) {
   const messages = [{ role: 'system', content: systemPrompt }]
 
   for (const msg of llmHistory) {
@@ -1448,14 +1471,18 @@ async function callOllama({ baseUrl, apiModel, systemPrompt, llmHistory }) {
       model: apiModel,
       stream: false,
       messages,
-      tools: AI_TOOLS.map((t) => ({
-        type: 'function',
-        function: {
-          name: t.name,
-          description: t.description,
-          parameters: t.parameters
-        }
-      }))
+      ...(Array.isArray(tools) && tools.length > 0
+        ? {
+            tools: tools.map((t) => ({
+              type: 'function',
+              function: {
+                name: t.name,
+                description: t.description,
+                parameters: t.parameters
+              }
+            }))
+          }
+        : {})
     })
   })
 
@@ -1500,7 +1527,7 @@ async function callOllama({ baseUrl, apiModel, systemPrompt, llmHistory }) {
   }
 }
 
-async function invokeProviderModel({ modelDisplayName, thinkingLevel, systemPrompt, llmHistory }) {
+async function invokeProviderModel({ modelDisplayName, thinkingLevel, systemPrompt, llmHistory, tools = AI_TOOLS }) {
   const appSettings = await readAppSettings()
   const resolved = await resolveProviderConfig(modelDisplayName, appSettings)
 
@@ -1526,7 +1553,8 @@ async function invokeProviderModel({ modelDisplayName, thinkingLevel, systemProm
           omitTemperature: Boolean(resolved.omitTemperature),
           thinkingLevel,
           systemPrompt,
-          llmHistory
+          llmHistory,
+          tools
         })
       }
       if (resolved.providerId === 'anthropic') {
@@ -1536,7 +1564,8 @@ async function invokeProviderModel({ modelDisplayName, thinkingLevel, systemProm
           supportsAdaptiveEffort: resolved.supportsAdaptiveEffort !== false,
           thinkingLevel,
           systemPrompt,
-          llmHistory
+          llmHistory,
+          tools
         })
       }
       return await callOpenAICompatible({
@@ -1545,7 +1574,8 @@ async function invokeProviderModel({ modelDisplayName, thinkingLevel, systemProm
         apiModel: resolved.apiModel,
         providerLabel: resolved.providerLabel,
         systemPrompt,
-        llmHistory
+        llmHistory,
+        tools
       })
     } catch (err) {
       if (err instanceof AiServiceError) throw err
@@ -1563,7 +1593,8 @@ async function invokeProviderModel({ modelDisplayName, thinkingLevel, systemProm
         baseUrl: resolved.baseUrl,
         apiModel: resolved.apiModel,
         systemPrompt,
-        llmHistory
+        llmHistory,
+        tools
       })
     }
     return await callOpenAICompatible({
@@ -1572,7 +1603,8 @@ async function invokeProviderModel({ modelDisplayName, thinkingLevel, systemProm
       apiModel: resolved.apiModel,
       providerLabel: resolved.providerLabel,
       systemPrompt,
-      llmHistory
+      llmHistory,
+      tools
     })
   } catch (err) {
     if (err instanceof AiServiceError) throw err
@@ -1649,16 +1681,35 @@ async function executeInteractiveToolCall({
         message:
           'Rancangan topik berhasil ditampilkan kepada pelajar. Sampaikan ringkasan singkat dan tanyakan apakah pelajar ingin merevisi atau mengonfirmasi pembuatan bidang.'
       }
-      updateStep(step, 'done', `${plan.modules.length} node catatan dirancang`)
+      updateStep(step, 'done', `${plan.modules.length} subtopik roadmap dirancang`)
     } else if (toolName === 'create_topic_field') {
       const fieldName = String(args?.field_name || thread.proposedPlan?.fieldName || '').trim()
-      const notes = Array.isArray(args?.notes) ? args.notes : []
+      const hasArgModules = Array.isArray(args?.modules) && args.modules.length > 0
+      const roadmapPlan = hasArgModules
+        ? normalizeProposedPlan({
+            field_name: fieldName,
+            se_connection: args?.se_connection || thread.proposedPlan?.seConnection || '',
+            focus_summary: thread.proposedPlan?.focusSummary || '',
+            baseline_summary: thread.proposedPlan?.baselineSummary || '',
+            modules: args.modules
+          })
+        : thread.proposedPlan
+          ? {
+              ...thread.proposedPlan,
+              fieldName: fieldName || thread.proposedPlan.fieldName,
+              seConnection: args?.se_connection || thread.proposedPlan.seConnection || ''
+            }
+          : args?.se_connection
+            ? { fieldName, seConnection: String(args.se_connection).trim(), modules: [] }
+            : null
+
       const createdRes = await workspaceCallbacks.createFieldWithNotes({
         workspacePath,
         fieldName,
         model: thread.model,
         thinkingLevel: thread.thinkingLevel,
-        notes
+        notes: [],
+        roadmapPlan
       })
       turnState.createdTopicName = createdRes.createdField
       thread.topicName = createdRes.createdField
@@ -1670,10 +1721,19 @@ async function executeInteractiveToolCall({
         ok: true,
         created: true,
         field_name: createdRes.createdField,
-        note_count: createdRes.createdNotesCount
+        note_count: 0,
+        roadmap_subtopics: roadmapPlan?.modules?.length || 0,
+        message:
+          'Bidang dan struktur roadmap berhasil dibuat tanpa file catatan otomatis. Arahkan pelajar membuka Roadmap untuk mulai belajar dan membuat catatan mandiri.'
       }
-      updateStep(step, 'done', `Bidang "${createdRes.createdField}" dibuat`)
+      updateStep(step, 'done', `Bidang "${createdRes.createdField}" & roadmap dibuat`)
     } else if (toolName === 'write_topic_note') {
+      if (!thread?.topicName) {
+        const errorMsg =
+          'AI tidak diperbolehkan membuat file catatan saat membentuk bidang baru. Gunakan create_topic_field untuk membuat bidang dan roadmap saja; catatan dibuat mandiri oleh pelajar.'
+        updateStep(step, 'error', 'Ditolak: catatan tidak dibuat saat membentuk bidang')
+        return { ok: false, error: errorMsg }
+      }
       const fieldName = String(args?.field_name || thread.topicName || '').trim()
       const title = String(args?.title || '').trim()
       const noteRes = await workspaceCallbacks.createNote({
@@ -1751,7 +1811,8 @@ async function runAgentLoop({
       modelDisplayName: thread.model,
       thinkingLevel: thread.thinkingLevel,
       systemPrompt,
-      llmHistory: thread.llmHistory
+      llmHistory: thread.llmHistory,
+      tools: getActiveToolsForThread(thread)
     })
 
     const assistantEntry = {
@@ -1872,11 +1933,18 @@ async function runAgentLoop({
 
 async function buildAcpSystemPrompt(workspacePath, thread) {
   const basePrompt = await buildSystemPrompt(workspacePath, thread)
+  const isTopicLinked = Boolean(thread?.topicName)
+  const allowedMcpList = isTopicLinked
+    ? '`read_workspace_files`, `web_search`, `ask_user_question`, `propose_topic_plan`, `create_topic_field`, dan `write_topic_note`'
+    : '`read_workspace_files`, `web_search`, `ask_user_question`, `propose_topic_plan`, dan `create_topic_field`'
+  const noteConstraintLine = isTopicLinked
+    ? ''
+    : '\n- LARANGAN CATATAN OTOMATIS: Saat membentuk bidang baru, DILARANG keras membuat atau menulis file catatan (.md) apa pun (baik melalui alat maupun fs/write_text_file). Hanya buat bidang & roadmap melalui `create_topic_field`.'
   return `${basePrompt}
 
 INSTRUKSI KHUSUS LINGKUNGAN APLIKASI (WAJIB DIPATUHI):
 - Kamu sedang berjalan di dalam aplikasi pembelajaran Software Engineering melalui server MCP \`notebook_app\`.
-- JANGAN menjalankan perintah shell/terminal (\`dir\`, \`ls\`, \`pwd\`, \`find\`, dll.) atau membuat file secara manual untuk mengelola topik atau catatan. Gunakan HANYA alat MCP dari \`notebook_app\`: \`read_workspace_files\`, \`web_search\`, \`ask_user_question\`, \`propose_topic_plan\`, \`create_topic_field\`, dan \`write_topic_note\`.
+- JANGAN menjalankan perintah shell/terminal (\`dir\`, \`ls\`, \`pwd\`, \`find\`, dll.) atau membuat file secara manual untuk mengelola topik atau catatan. Gunakan HANYA alat MCP dari \`notebook_app\`: ${allowedMcpList}.${noteConstraintLine}
 - Ketika pelajar menyebutkan bidang atau topik baru yang ingin dipelajari (misalnya "Python", "Sistem Operasi", "Kalkulus", dll.):
   1) Jangan langsung menulis penjelasan materi panjang atau tutorial!
   2) Kamu boleh menelusuri referensi singkat dengan \`web_search\` atau mengecek topik yang sudah ada dengan \`read_workspace_files\`.
@@ -1954,7 +2022,8 @@ async function executeExternalAcpTurn({
     systemPreamble: acpSystemPrompt,
     model: thread.model,
     thinkingLevel: thread.thinkingLevel,
-    mcpTools: AI_TOOLS,
+    mcpTools: getActiveToolsForThread(thread),
+    allowNoteCreation: Boolean(thread?.topicName),
     onMcpToolCall: async (toolName, toolArgs, { pushStep, updateStep }) => {
       return await executeInteractiveToolCall({
         toolName,
@@ -2379,15 +2448,6 @@ export async function confirmAndLinkTopicFromThread({
     throw new Error('Nama bidang belum ditentukan.')
   }
 
-  const notes = Array.isArray(plan?.modules)
-    ? plan.modules.map((m) => ({
-        title: m.title,
-        mastery: m.mastery || 'PEMULA',
-        summary: m.description || '',
-        links: Array.isArray(m.links) ? m.links : []
-      }))
-    : []
-
   const createdRes = await workspaceCallbacks.createFieldWithNotes({
     workspacePath,
     fieldName: targetName,
@@ -2396,7 +2456,8 @@ export async function confirmAndLinkTopicFromThread({
       thread.model ||
       'Gemini 3.8 Flash',
     thinkingLevel: thinkingLevel || thread.thinkingLevel || 'Medium',
-    notes
+    notes: [],
+    roadmapPlan: plan || null
   })
 
   thread.topicName = createdRes.createdField
@@ -2412,17 +2473,17 @@ export async function confirmAndLinkTopicFromThread({
     role: 'assistant',
     steps: [
       {
-        label: `Bidang "${createdRes.createdField}" dibuat dengan ${createdRes.createdNotesCount} node catatan`,
+        label: `Bidang "${createdRes.createdField}" dan roadmap pembelajaran dibuat`,
         status: 'done'
       }
     ],
-    text: `Bidang **${createdRes.createdField}** telah ditambahkan ke Graph View dan ditautkan dengan thread percakapan ini. Kamu dapat melanjutkan diskusi kapan saja melalui tombol **Buka Chat AI** di halaman topik.`,
+    text: `Bidang **${createdRes.createdField}** beserta roadmap pembelajarannya telah dibuat (tanpa membuat file catatan otomatis agar kamu dapat merangkum pemahamanmu sendiri). Kamu dapat membuka Roadmap untuk melihat subtopik dan mulai membuat catatan, atau melanjutkan diskusi di sini.`,
     createdTopicName: createdRes.createdField
   })
 
   thread.llmHistory.push({
     role: 'user',
-    content: `[Sistem] Pelajar telah mengonfirmasi dan membuat bidang "${createdRes.createdField}" di workspace dengan ${createdRes.createdNotesCount} node catatan awal. Thread ini kini terhubung langsung dengan halaman topik "${createdRes.createdField}".`
+    content: `[Sistem] Pelajar telah mengonfirmasi dan membuat bidang "${createdRes.createdField}" beserta roadmap pembelajarannya di workspace (tanpa catatan otomatis). Thread ini kini terhubung langsung dengan halaman topik "${createdRes.createdField}".`
   })
   thread.llmHistory.push({
     role: 'assistant',
@@ -2436,5 +2497,106 @@ export async function confirmAndLinkTopicFromThread({
     thread,
     createdField: createdRes.createdField,
     workspaceData: createdRes
+  }
+}
+
+/**
+ * Menjalankan satu putaran inferensi AI terstruktur (tanpa chat tools) untuk
+ * pembuatan soal latihan, evaluasi jawaban, pembuatan latihan coding, dan review kode.
+ * Mendukung Cloud Providers (Google/Anthropic/OpenAI), Local AI (Ollama/llama.cpp), dan External ACP Agent.
+ * Mematuhi kebijakan Zero-Fallback: jika gagal, selalu melempar AiServiceError yang transparan.
+ */
+export async function runStructuredAiCompletion({
+  workspacePath = null,
+  model = null,
+  thinkingLevel = 'Medium',
+  externalAgentId = undefined,
+  systemPrompt = '',
+  userPrompt = ''
+} = {}) {
+  const cleanUserPrompt = String(userPrompt || '').trim()
+  if (!cleanUserPrompt) {
+    throw new AiServiceError('Prompt untuk AI tidak boleh kosong.', {
+      code: 'EMPTY_PROMPT'
+    })
+  }
+
+  const appSettings = await readAppSettings()
+  const resolvedModel =
+    (typeof model === 'string' && !model.toLowerCase().startsWith('acp:') && model.trim()) ||
+    appSettings?.ai?.defaultModel ||
+    'Gemini 3.8 Flash'
+  const resolvedThinking = thinkingLevel || appSettings?.ai?.defaultThinkingLevel || 'Medium'
+
+  const acpAgent = await resolveActiveAcpAgent({
+    externalAgentId,
+    model,
+    thread: null
+  })
+
+  if (acpAgent && workspacePath) {
+    try {
+      const acpRes = await runAcpPromptTurn({
+        agentEntry: acpAgent,
+        workspacePath,
+        threadId: generateId('practice_acp'),
+        existingSessionId: null,
+        promptText: cleanUserPrompt,
+        systemPreamble:
+          String(systemPrompt || '') +
+          '\n\nINSTRUKSI LINGKUNGAN: Jawab langsung sesuai format yang diminta dalam respons teks tanpa menjalankan perintah shell atau memodifikasi file workspace.',
+        model: resolvedModel,
+        thinkingLevel: resolvedThinking,
+        mcpTools: [],
+        allowNoteCreation: false
+      })
+      const text = String(acpRes?.text || '').trim()
+      if (!text) {
+        throw new AiServiceError(
+          `Agen eksternal ${acpAgent.name} tidak mengembalikan respons yang dapat diproses.`,
+          { code: 'EMPTY_RESPONSE', provider: acpAgent.name }
+        )
+      }
+      return {
+        text,
+        provider: acpAgent.name,
+        model: resolvedModel,
+        usedExternalAgent: true
+      }
+    } catch (err) {
+      if (err instanceof AiServiceError) throw err
+      const isAcpErr = err instanceof AcpError || err?.name === 'AcpError'
+      throw new AiServiceError(
+        err?.message || `Gagal berkomunikasi dengan agen eksternal ${acpAgent.name}.`,
+        {
+          code: isAcpErr ? err.code || 'ACP_ERROR' : 'ACP_ERROR',
+          provider: acpAgent.name,
+          needsSettings: Boolean(err?.needsSettings)
+        }
+      )
+    }
+  }
+
+  const response = await invokeProviderModel({
+    modelDisplayName: resolvedModel,
+    thinkingLevel: resolvedThinking,
+    systemPrompt: String(systemPrompt || ''),
+    llmHistory: [{ role: 'user', content: cleanUserPrompt }],
+    tools: []
+  })
+
+  const text = String(response?.content || '').trim()
+  if (!text) {
+    throw new AiServiceError(
+      'Model AI tidak mengembalikan konten jawaban. Silakan coba kembali atau periksa konfigurasi AI di Setelan.',
+      { code: 'EMPTY_RESPONSE', needsSettings: true }
+    )
+  }
+
+  return {
+    text,
+    provider: resolvedModel,
+    model: resolvedModel,
+    usedExternalAgent: false
   }
 }

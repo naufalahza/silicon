@@ -965,6 +965,121 @@ export async function saveWorkspaceFieldRoadmap(workspacePath, fieldName, update
 }
 
 /**
+ * Menyimpan struktur roadmap awal dari rencana pembelajaran AI (tanpa membuat file catatan otomatis)
+ */
+export async function saveFieldRoadmapFromPlan(workspacePath, fieldName, plan = null) {
+  if (!workspacePath || !fieldName) {
+    throw new Error('Workspace dan nama bidang wajib diisi.')
+  }
+
+  const savedMap = await readSavedRoadmaps(workspacePath)
+  const existing = savedMap[fieldName]
+  const slug = sanitizeFolder(fieldName).toLowerCase().replace(/[^a-z0-9]+/g, '_') || 'field'
+  const modules = Array.isArray(plan?.modules)
+    ? plan.modules.filter((m) => m && String(m.title || '').trim())
+    : []
+
+  let roadmapObj = null
+
+  if (modules.length > 0) {
+    const rawItems = modules.map((m, idx) => {
+      const cleanTitle = String(m.title).trim()
+      const levelLower = String(m.level || '').toLowerCase()
+      const difficulty =
+        levelLower.includes('fondasi') || levelLower.includes('dasar') || idx === 0
+          ? 'Mudah'
+          : levelLower.includes('lanjutan') || idx === modules.length - 1
+            ? 'Sulit'
+            : 'Sedang'
+
+      return {
+        id: `${slug}_node_${idx}`,
+        title: cleanTitle,
+        level: String(m.level || 'Inti').trim(),
+        description: String(m.description || '').trim(),
+        completed: false,
+        notes: [],
+        questions: [
+          {
+            id: `q_${slug}_${idx}_1`,
+            title: `Evaluasi Konsep ${cleanTitle}`,
+            difficulty,
+            completed: false
+          }
+        ],
+        coding: []
+      }
+    })
+
+    const { nodes, edges } = layoutNodesAsDag(rawItems)
+
+    const nodeByTitle = new Map(nodes.map((n) => [String(n.title || '').toLowerCase(), n]))
+    const edgeSet = new Set(edges.map((e) => `${e.source}->${e.target}`))
+    modules.forEach((m, idx) => {
+      const sourceNode = nodes[idx]
+      if (!sourceNode || !Array.isArray(m.links)) return
+      for (const targetTitle of m.links) {
+        const targetNode = nodeByTitle.get(String(targetTitle || '').trim().toLowerCase())
+        if (!targetNode || targetNode.id === sourceNode.id) continue
+        const forwardKey = `${sourceNode.id}->${targetNode.id}`
+        const reverseKey = `${targetNode.id}->${sourceNode.id}`
+        if (!edgeSet.has(forwardKey) && !edgeSet.has(reverseKey)) {
+          edgeSet.add(forwardKey)
+          edges.push({
+            id: `e_${sourceNode.id}_${targetNode.id}`,
+            source: sourceNode.id,
+            target: targetNode.id
+          })
+        }
+      }
+    })
+
+    roadmapObj = {
+      schemaVersion: 2,
+      fieldName,
+      description:
+        String(plan?.seConnection || plan?.description || '').trim() ||
+        `Peta pembelajaran terstruktur untuk menguasai ${fieldName} beserta penerapannya dalam rekayasa perangkat lunak.`,
+      webSources:
+        Array.isArray(existing?.webSources) && existing.webSources.length > 0
+          ? existing.webSources
+          : [
+              {
+                id: `web_${slug}_1`,
+                title: `${fieldName} - Referensi Dokumentasi Teknis`,
+                url: `https://en.wikipedia.org/wiki/Special:Search?search=${encodeURIComponent(fieldName)}`,
+                domain: 'wikipedia.org/wiki/Special:Search'
+              }
+            ],
+      nodes,
+      edges
+    }
+  } else if (existing && existing.schemaVersion === 2 && Array.isArray(existing.nodes) && existing.nodes.length > 0) {
+    roadmapObj = existing
+  } else if (FIELD_ROADMAP_TEMPLATES[fieldName]) {
+    const fresh = JSON.parse(JSON.stringify({ fieldName, ...FIELD_ROADMAP_TEMPLATES[fieldName] }))
+    fresh.nodes = (fresh.nodes || []).map((n) => ({
+      ...n,
+      completed: false,
+      notes: []
+    }))
+    if (plan?.seConnection) {
+      fresh.description = String(plan.seConnection).trim()
+    }
+    roadmapObj = fresh
+  } else {
+    roadmapObj = buildDynamicRoadmapForField(fieldName, [])
+    if (plan?.seConnection) {
+      roadmapObj.description = String(plan.seConnection).trim()
+    }
+  }
+
+  savedMap[fieldName] = roadmapObj
+  await writeSavedRoadmaps(workspacePath, savedMap)
+  return roadmapObj
+}
+
+/**
  * Mengimpor file eksternal ke dalam folder sources/<Field>/ di Workspace
  */
 export async function importFilesToFieldSources(workspacePath, fieldName, sourceFilePaths = []) {

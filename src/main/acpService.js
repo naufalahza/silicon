@@ -1217,6 +1217,17 @@ class AcpClientProcess {
         err.rpcCode = -32602
         throw err
       }
+      const relLower = String(check.relativePath || '').replace(/\\/g, '/').toLowerCase()
+      if (
+        this.activeTurnContext?.allowNoteCreation === false &&
+        (relLower === 'notes' || relLower.startsWith('notes/'))
+      ) {
+        const err = new Error(
+          'Pembuatan file catatan saat membentuk bidang baru tidak diizinkan. Gunakan alat create_topic_field hanya untuk membuat bidang dan roadmap pembelajaran.'
+        )
+        err.rpcCode = -32602
+        throw err
+      }
       const parentDir = resolve(check.resolved, '..')
       await fs.mkdir(parentDir, { recursive: true })
       await fs.writeFile(check.resolved, String(params.content ?? ''), 'utf-8')
@@ -1852,6 +1863,7 @@ export async function runAcpPromptTurn({
   model = '',
   thinkingLevel = '',
   mcpTools = [],
+  allowNoteCreation = true,
   onMcpToolCall = null,
   onProgress = () => {},
   onPermissionRequest = () => {},
@@ -1971,6 +1983,7 @@ export async function runAcpPromptTurn({
   client.activeTurnContext = {
     threadId,
     sessionId,
+    allowNoteCreation: Boolean(allowNoteCreation),
     onWorkspaceWrite: () => {
       workspaceModified = true
     },

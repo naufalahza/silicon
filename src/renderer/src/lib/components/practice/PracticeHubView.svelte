@@ -1,0 +1,1043 @@
+<script>
+  import {
+    Search,
+    ArrowUpDown,
+    Filter,
+    Plus,
+    Upload,
+    CheckCircle2,
+    CircleDot,
+    Circle,
+    Trash2,
+    X,
+    Code2,
+    ClipboardCheck,
+    Briefcase,
+    Layers,
+    Loader2,
+    RotateCcw,
+    ArrowUp,
+    ArrowDown,
+    Sparkles
+  } from 'lucide-svelte'
+  import QuestionPracticeSolver from './QuestionPracticeSolver.svelte'
+  import CodingPracticeWorkspace from './CodingPracticeWorkspace.svelte'
+  import CreatePracticeModal from './CreatePracticeModal.svelte'
+  import ImportPracticeModal from './ImportPracticeModal.svelte'
+  import {
+    CODING_LANGUAGES,
+    getCategoryMeta,
+    getDifficultyMeta,
+    getFieldBadgeStyle,
+    formatRelativeTime
+  } from './practiceUtils.js'
+
+  let {
+    workspacePath = null,
+    fields = [],
+    allNotes = [],
+    selectedModel = null,
+    selectedThinking = 'Medium',
+    selectedExternalAgentId = undefined,
+    onFileTreeUpdated = () => {},
+    onOpenSettings = () => {},
+    onNotify = () => {}
+  } = $props()
+
+  let items = $state([])
+  let isLoadingList = $state(false)
+  let activeItem = $state(null)
+  let isLoadingItem = $state(false)
+
+  // Filter & Sort state
+  let activeCategory = $state('all') // 'all' | 'questions' | 'coding' | 'study_cases'
+  let searchQuery = $state('')
+  let sortBy = $state('default') // 'default' | 'difficulty' | 'status' | 'title' | 'lastSubmitted'
+  let sortDir = $state('desc') // 'asc' | 'desc'
+  let showFieldTags = $state(true)
+  let showSortPopover = $state(false)
+
+  let showFilterPopover = $state(false)
+  let filterMatchMode = $state('all') // 'all' | 'any'
+  let filterRules = $state([]) // [{ id, field, operator, value }]
+
+  // Modals
+  let showCreateModal = $state(false)
+  let createPreset = $state({ mode: 'questions', field: '', subtopic: '' })
+  let showImportModal = $state(false)
+  let pendingDeleteItem = $state(null)
+  let isDeleting = $state(false)
+
+  let lastLoadedWorkspace = $state('')
+
+  // Muat daftar latihan setiap kali workspace aktif berubah
+  $effect(() => {
+    if (workspacePath && workspacePath !== lastLoadedWorkspace) {
+      lastLoadedWorkspace = workspacePath
+      activeItem = null
+      refreshList()
+    }
+  })
+
+  export async function refreshList() {
+    if (!workspacePath || !window.api?.practice?.list) return
+    isLoadingList = true
+    try {
+      const list = await window.api.practice.list(workspacePath)
+      items = Array.isArray(list) ? list : []
+    } catch (err) {
+      onNotify({ type: 'error', message: err?.message || 'Gagal memuat daftar latihan.' })
+    } finally {
+      isLoadingList = false
+    }
+  }
+
+  export async function openPracticeFile(filePath) {
+    if (!workspacePath || !filePath || !window.api?.practice?.read) return
+    isLoadingItem = true
+    try {
+      const doc = await window.api.practice.read({ workspacePath, filePath })
+      activeItem = doc
+      // Pastikan katalog juga sinkron
+      if (items.length === 0) {
+        refreshList()
+      }
+    } catch (err) {
+      onNotify({ type: 'error', message: err?.message || 'Gagal membuka berkas latihan.' })
+    } finally {
+      isLoadingItem = false
+    }
+  }
+
+  export function openCreateWithPreset(preset = {}) {
+    activeItem = null
+    createPreset = {
+      mode: preset.mode || 'questions',
+      field: preset.field || '',
+      subtopic: preset.subtopic || ''
+    }
+    showCreateModal = true
+  }
+
+  export function applyFieldFilter(fieldName) {
+    activeItem = null
+    if (!fieldName) return
+    filterMatchMode = 'all'
+    filterRules = [
+      {
+        id: `f-${Date.now()}`,
+        field: 'field',
+        operator: 'is',
+        value: fieldName
+      }
+    ]
+  }
+
+  const availableFieldNames = $derived.by(() => {
+    const set = new Set()
+    for (const f of fields || []) {
+      if (f?.name) set.add(f.name)
+    }
+    for (const it of items) {
+      if (it?.field) set.add(it.field)
+    }
+    return [...set].sort((a, b) => a.localeCompare(b))
+  })
+
+  const categoryCounts = $derived.by(() => {
+    const counts = { all: items.length, questions: 0, coding: 0, study_cases: 0 }
+    for (const it of items) {
+      if (it.category === 'coding') counts.coding += 1
+      else if (it.category === 'study_cases') counts.study_cases += 1
+      else counts.questions += 1
+    }
+    return counts
+  })
+
+  function evaluateRule(item, rule) {
+    if (!rule || !rule.value) return true
+    let match = false
+    if (rule.field === 'status') {
+      match = (item.status || 'unanswered') === rule.value
+    } else if (rule.field === 'category') {
+      match = (item.category || 'questions') === rule.value
+    } else if (rule.field === 'field') {
+      match = String(item.field || '').toLowerCase() === String(rule.value).toLowerCase()
+    } else if (rule.field === 'language') {
+      match = String(item.language || '').toLowerCase() === String(rule.value).toLowerCase()
+    } else if (rule.field === 'difficulty') {
+      const d = Number(item.difficulty || 2)
+      if (rule.value === 'normal') match = d >= 1 && d <= 5
+      else if (rule.value === 'masokis') match = d >= 6 && d <= 10
+      else match = d === Number(rule.value)
+    }
+    return rule.operator === 'is_not' ? !match : match
+  }
+
+  const filteredAndSortedItems = $derived.by(() => {
+    const q = searchQuery.trim().toLowerCase()
+    const activeRules = filterRules.filter((r) => Boolean(r.value))
+
+    const filtered = items.filter((item) => {
+      if (activeCategory !== 'all' && item.category !== activeCategory) return false
+
+      if (q) {
+        const hay = `${item.title || ''} ${item.field || ''} ${item.subtopic || ''} ${item.language || ''}`.toLowerCase()
+        if (!hay.includes(q)) return false
+      }
+
+      if (activeRules.length > 0) {
+        if (filterMatchMode === 'all') {
+          if (!activeRules.every((r) => evaluateRule(item, r))) return false
+        } else {
+          if (!activeRules.some((r) => evaluateRule(item, r))) return false
+        }
+      }
+
+      return true
+    })
+
+    const statusRank = { solved: 2, attempted: 1, unanswered: 0 }
+    const dirMul = sortDir === 'asc' ? 1 : -1
+
+    return [...filtered].sort((a, b) => {
+      if (sortBy === 'difficulty') {
+        return ((a.difficulty || 2) - (b.difficulty || 2)) * dirMul
+      }
+      if (sortBy === 'status') {
+        return ((statusRank[a.status] ?? 0) - (statusRank[b.status] ?? 0)) * dirMul
+      }
+      if (sortBy === 'title') {
+        return String(a.title || '').localeCompare(String(b.title || '')) * dirMul
+      }
+      if (sortBy === 'lastSubmitted') {
+        const ta = new Date(a.lastSubmittedAt || 0).getTime()
+        const tb = new Date(b.lastSubmittedAt || 0).getTime()
+        return (ta - tb) * dirMul
+      }
+      // Default: terbaru dibuat
+      const ta = new Date(a.createdAt || 0).getTime()
+      const tb = new Date(b.createdAt || 0).getTime()
+      return (ta - tb) * dirMul
+    })
+  })
+
+  const solvedSummary = $derived.by(() => {
+    const scope = activeCategory === 'all' ? items : items.filter((i) => i.category === activeCategory)
+    const solved = scope.filter((i) => i.status === 'solved').length
+    const total = scope.length
+    const pct = total > 0 ? Math.round((solved / total) * 100) : 0
+    return { solved, total, pct }
+  })
+
+  const activeFilterCount = $derived(filterRules.filter((r) => Boolean(r.value)).length)
+
+  function addFilterRule() {
+    filterRules = [
+      ...filterRules,
+      {
+        id: `rule-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        field: 'status',
+        operator: 'is',
+        value: 'unanswered'
+      }
+    ]
+  }
+
+  function updateFilterRule(id, patch) {
+    filterRules = filterRules.map((r) => {
+      if (r.id !== id) return r
+      const next = { ...r, ...patch }
+      if (patch.field && patch.field !== r.field) {
+        if (patch.field === 'status') next.value = 'unanswered'
+        else if (patch.field === 'difficulty') next.value = 'normal'
+        else if (patch.field === 'category') next.value = 'questions'
+        else if (patch.field === 'language') next.value = CODING_LANGUAGES[0]
+        else if (patch.field === 'field') next.value = availableFieldNames[0] || ''
+      }
+      return next
+    })
+  }
+
+  function removeFilterRule(id) {
+    filterRules = filterRules.filter((r) => r.id !== id)
+  }
+
+  function resetFilters() {
+    filterRules = []
+    searchQuery = ''
+  }
+
+  function selectSortOption(nextSort) {
+    if (sortBy === nextSort) {
+      sortDir = sortDir === 'asc' ? 'desc' : 'asc'
+    } else {
+      sortBy = nextSort
+      sortDir = nextSort === 'title' ? 'asc' : 'desc'
+    }
+  }
+
+  function formatRuleLabel(rule) {
+    const fieldLabels = {
+      status: 'Status',
+      difficulty: 'Kesulitan',
+      field: 'Bidang',
+      language: 'Bahasa',
+      category: 'Kategori'
+    }
+    const valLabels = {
+      solved: 'Selesai',
+      attempted: 'Dicoba',
+      unanswered: 'Belum Dijawab',
+      normal: 'Normal (1–5)',
+      masokis: 'Masokis (6–10)',
+      questions: 'Latihan Soal',
+      coding: 'Latihan Coding',
+      study_cases: 'Studi Kasus'
+    }
+    const op = rule.operator === 'is_not' ? '≠' : '='
+    return `${fieldLabels[rule.field] || rule.field} ${op} ${valLabels[rule.value] || rule.value}`
+  }
+
+  function handlePracticeCreated(item, list, fileTree) {
+    if (Array.isArray(list)) items = list
+    if (fileTree) onFileTreeUpdated(fileTree)
+    if (item) activeItem = item
+    onNotify({ type: 'success', message: `Latihan "${item?.meta?.title || 'Baru'}" berhasil dibuat.` })
+  }
+
+  function handlePracticeImported(item, list, fileTree, importedDirectly) {
+    if (Array.isArray(list)) items = list
+    if (fileTree) onFileTreeUpdated(fileTree)
+    if (item) activeItem = item
+    onNotify({
+      type: 'success',
+      message: importedDirectly
+        ? `Soal "${item?.meta?.title || ''}" berhasil diimpor langsung.`
+        : `Berkas berhasil dikonversi menjadi latihan "${item?.meta?.title || ''}".`
+    })
+  }
+
+  function handleActiveItemUpdated(nextItem, nextList) {
+    if (nextItem) activeItem = nextItem
+    if (Array.isArray(nextList)) items = nextList
+  }
+
+  async function confirmDeleteItem() {
+    if (!pendingDeleteItem || isDeleting || !window.api?.practice?.delete) return
+    isDeleting = true
+    try {
+      const res = await window.api.practice.delete({
+        workspacePath,
+        filePath: pendingDeleteItem.path
+      })
+      if (Array.isArray(res?.list)) items = res.list
+      if (res?.fileTree) onFileTreeUpdated(res.fileTree)
+      if (activeItem?.path === pendingDeleteItem.path) activeItem = null
+      onNotify({ type: 'info', message: `Latihan "${pendingDeleteItem.title}" telah dihapus.` })
+      pendingDeleteItem = null
+    } catch (err) {
+      onNotify({ type: 'error', message: err?.message || 'Gagal menghapus latihan.' })
+    } finally {
+      isDeleting = false
+    }
+  }
+</script>
+
+<svelte:window
+  onclick={(e) => {
+    const target = e.target
+    if (showSortPopover && target && !target.closest?.('[data-practice-sort-popover]')) {
+      showSortPopover = false
+    }
+    if (showFilterPopover && target && !target.closest?.('[data-practice-filter-popover]')) {
+      showFilterPopover = false
+    }
+  }}
+/>
+
+<div class="h-full w-full flex flex-col bg-[var(--bg-primary)] overflow-hidden relative">
+  {#if isLoadingItem}
+    <div class="flex-1 flex flex-col items-center justify-center gap-2 text-xs text-[var(--text-secondary)]">
+      <Loader2 class="w-5 h-5 animate-spin text-[var(--accent-blue)]" />
+      <span>Membuka latihan...</span>
+    </div>
+  {:else if activeItem}
+    {#if activeItem.category === 'coding'}
+      <CodingPracticeWorkspace
+        item={activeItem}
+        {workspacePath}
+        {selectedModel}
+        {selectedThinking}
+        {selectedExternalAgentId}
+        onBack={() => {
+          activeItem = null
+          refreshList()
+        }}
+        onItemUpdated={handleActiveItemUpdated}
+        {onOpenSettings}
+        {onNotify}
+      />
+    {:else}
+      <QuestionPracticeSolver
+        item={activeItem}
+        {workspacePath}
+        {selectedModel}
+        {selectedThinking}
+        {selectedExternalAgentId}
+        onBack={() => {
+          activeItem = null
+          refreshList()
+        }}
+        onItemUpdated={handleActiveItemUpdated}
+        {onOpenSettings}
+        {onNotify}
+      />
+    {/if}
+  {:else}
+    <!-- Katalog Latihan Utama -->
+    <div class="flex-1 flex flex-col min-h-0 overflow-hidden">
+      <!-- Header Katalog -->
+      <header class="shrink-0 px-6 pt-5 pb-4 border-b border-[var(--border-color)] bg-[var(--bg-secondary)]/55">
+        <div class="max-w-6xl mx-auto space-y-4">
+          <div class="flex flex-wrap items-start justify-between gap-4">
+            <div class="space-y-1">
+              <h1 class="text-lg font-semibold text-[var(--text-primary)] tracking-tight">
+                Latihan
+              </h1>
+              <p class="text-xs text-[var(--text-secondary)]">
+                Uji pemahaman konsep, analisis studi kasus, dan selesaikan tantangan coding berbasis catatan belajarmu.
+              </p>
+            </div>
+
+            <div class="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onclick={() => (showImportModal = true)}
+                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+              >
+                <Upload class="w-3.5 h-3.5" />
+                <span>Impor Soal</span>
+              </button>
+
+              <button
+                type="button"
+                onclick={() => {
+                  createPreset = {
+                    mode: activeCategory === 'all' ? 'questions' : activeCategory,
+                    field: '',
+                    subtopic: ''
+                  }
+                  showCreateModal = true
+                }}
+                class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-[var(--accent-blue)] text-[#1E222A] hover:brightness-110 transition-all"
+              >
+                <Plus class="w-3.5 h-3.5" />
+                <span>Buat Latihan</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Tabs Kategori -->
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="flex flex-wrap items-center gap-1.5">
+              {#each [
+                { id: 'all', label: 'Semua', icon: Layers, count: categoryCounts.all },
+                { id: 'questions', label: 'Latihan Soal', icon: ClipboardCheck, count: categoryCounts.questions },
+                { id: 'coding', label: 'Latihan Coding', icon: Code2, count: categoryCounts.coding },
+                { id: 'study_cases', label: 'Studi Kasus', icon: Briefcase, count: categoryCounts.study_cases }
+              ] as tab (tab.id)}
+                {@const TabIcon = tab.icon}
+                {@const isActive = activeCategory === tab.id}
+                <button
+                  type="button"
+                  onclick={() => (activeCategory = tab.id)}
+                  class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors
+                    {isActive
+                      ? 'border-[var(--accent-blue)]/45 bg-[var(--accent-blue)]/14 text-[var(--accent-blue)]'
+                      : 'border-transparent bg-[var(--bg-surface)]/50 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
+                >
+                  <TabIcon class="w-3.5 h-3.5" />
+                  <span>{tab.label}</span>
+                  <span
+                    class="text-[10.5px] font-mono px-1.5 py-0.2 rounded-full
+                      {isActive
+                        ? 'bg-[var(--accent-blue)]/20 text-[var(--accent-blue)]'
+                        : 'bg-[var(--bg-primary)]/70 text-[var(--text-muted)]'}"
+                  >
+                    {tab.count}
+                  </span>
+                </button>
+              {/each}
+            </div>
+
+            <!-- Indikator Progres X/Y Terselesaikan -->
+            <div class="flex items-center gap-3 shrink-0">
+              <div class="text-xs font-medium text-[var(--text-secondary)]">
+                <span class="font-mono font-semibold text-[var(--text-primary)]">
+                  {solvedSummary.solved}/{solvedSummary.total}
+                </span>
+                <span> Terselesaikan</span>
+              </div>
+              <div class="w-24 h-2 rounded-full bg-[var(--bg-primary)] border border-[var(--border-subtle)] overflow-hidden">
+                <div
+                  class="h-full rounded-full transition-all duration-300"
+                  style={`width: ${solvedSummary.pct}%; background-color: var(--accent-green);`}
+                ></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Toolbar Search, Sort Popover, Multi-Filter Builder -->
+          <div class="flex flex-wrap items-center gap-2">
+            <!-- Pencarian -->
+            <div class="relative flex-1 min-w-[220px] max-w-md">
+              <Search class="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                bind:value={searchQuery}
+                placeholder="Cari soal, bidang, atau bahasa..."
+                class="w-full pl-8 pr-8 py-1.5 rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)] transition-colors"
+              />
+              {#if searchQuery}
+                <button
+                  type="button"
+                  onclick={() => (searchQuery = '')}
+                  class="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                >
+                  <X class="w-3.5 h-3.5" />
+                </button>
+              {/if}
+            </div>
+
+            <!-- Tombol Sort + Popover -->
+            <div class="relative" data-practice-sort-popover>
+              <button
+                type="button"
+                onclick={() => {
+                  showSortPopover = !showSortPopover
+                  showFilterPopover = false
+                }}
+                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors
+                  {showSortPopover || sortBy !== 'default'
+                    ? 'border-[var(--accent-blue)]/45 bg-[var(--accent-blue)]/12 text-[var(--accent-blue)]'
+                    : 'border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
+              >
+                <ArrowUpDown class="w-3.5 h-3.5" />
+                <span>Urutkan</span>
+              </button>
+
+              {#if showSortPopover}
+                <div
+                  class="absolute left-0 mt-1.5 w-60 rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)] shadow-xl p-2 z-30 space-y-1"
+                >
+                  <div class="px-2 py-1 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                    Urutkan Berdasarkan
+                  </div>
+                  {#each [
+                    { id: 'default', label: 'Default (Terbaru)' },
+                    { id: 'difficulty', label: 'Kesulitan' },
+                    { id: 'status', label: 'Status Penguasaan' },
+                    { id: 'title', label: 'Judul (A–Z)' },
+                    { id: 'lastSubmitted', label: 'Terakhir Dikerjakan' }
+                  ] as opt (opt.id)}
+                    {@const active = sortBy === opt.id}
+                    <button
+                      type="button"
+                      onclick={() => selectSortOption(opt.id)}
+                      class="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs transition-colors
+                        {active
+                          ? 'bg-[var(--accent-blue)]/14 text-[var(--accent-blue)] font-medium'
+                          : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
+                    >
+                      <span>{opt.label}</span>
+                      {#if active}
+                        {#if sortDir === 'asc'}
+                          <ArrowUp class="w-3.5 h-3.5" />
+                        {:else}
+                          <ArrowDown class="w-3.5 h-3.5" />
+                        {/if}
+                      {/if}
+                    </button>
+                  {/each}
+
+                  <div class="my-1 border-t border-[var(--border-subtle)]"></div>
+
+                  <button
+                    type="button"
+                    onclick={() => (showFieldTags = !showFieldTags)}
+                    class="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+                  >
+                    <span>Tampilkan Tag Bidang</span>
+                    <span
+                      class="w-8 h-4 rounded-full p-0.5 transition-colors flex items-center {showFieldTags
+                        ? 'bg-[var(--accent-blue)] justify-end'
+                        : 'bg-[var(--bg-surface)] border border-[var(--border-color)] justify-start'}"
+                    >
+                      <span class="w-3 h-3 rounded-full bg-white shadow-sm"></span>
+                    </span>
+                  </button>
+                </div>
+              {/if}
+            </div>
+
+            <!-- Tombol Filter + Multi-Filter Builder Popover -->
+            <div class="relative" data-practice-filter-popover>
+              <button
+                type="button"
+                onclick={() => {
+                  showFilterPopover = !showFilterPopover
+                  showSortPopover = false
+                  if (showFilterPopover && filterRules.length === 0) {
+                    addFilterRule()
+                  }
+                }}
+                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors
+                  {showFilterPopover || activeFilterCount > 0
+                    ? 'border-[var(--accent-blue)]/45 bg-[var(--accent-blue)]/12 text-[var(--accent-blue)]'
+                    : 'border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
+              >
+                <Filter class="w-3.5 h-3.5" />
+                <span>Filter</span>
+                {#if activeFilterCount > 0}
+                  <span
+                    class="text-[10px] font-mono font-semibold px-1.5 py-0.2 rounded-full bg-[var(--accent-blue)] text-[#1E222A]"
+                  >
+                    {activeFilterCount}
+                  </span>
+                {/if}
+              </button>
+
+              {#if showFilterPopover}
+                <div
+                  class="absolute left-0 mt-1.5 w-[440px] max-w-[90vw] rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)] shadow-xl p-3.5 z-30 space-y-3"
+                >
+                  <div class="flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
+                      <span>Cocokkan</span>
+                      <select
+                        bind:value={filterMatchMode}
+                        class="px-2 py-1 rounded-md border border-[var(--border-color)] bg-[var(--bg-primary)] text-xs font-medium text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)]"
+                      >
+                        <option value="all">Semua</option>
+                        <option value="any">Salah Satu</option>
+                      </select>
+                      <span>kriteria berikut:</span>
+                    </div>
+
+                    {#if filterRules.length > 0}
+                      <button
+                        type="button"
+                        onclick={() => (filterRules = [])}
+                        class="inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      >
+                        <RotateCcw class="w-3 h-3" />
+                        <span>Reset</span>
+                      </button>
+                    {/if}
+                  </div>
+
+                  <div class="space-y-2 max-h-56 overflow-y-auto">
+                    {#each filterRules as rule (rule.id)}
+                      <div class="flex items-center gap-1.5">
+                        <!-- Field -->
+                        <select
+                          value={rule.field}
+                          onchange={(e) => updateFilterRule(rule.id, { field: e.currentTarget.value })}
+                          class="w-32 px-2 py-1.5 rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)]"
+                        >
+                          <option value="status">Status</option>
+                          <option value="difficulty">Kesulitan</option>
+                          <option value="field">Bidang</option>
+                          <option value="language">Bahasa</option>
+                          <option value="category">Kategori</option>
+                        </select>
+
+                        <!-- Operator -->
+                        <select
+                          value={rule.operator}
+                          onchange={(e) => updateFilterRule(rule.id, { operator: e.currentTarget.value })}
+                          class="w-24 px-2 py-1.5 rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)]"
+                        >
+                          <option value="is">adalah</option>
+                          <option value="is_not">bukan</option>
+                        </select>
+
+                        <!-- Value -->
+                        <select
+                          value={rule.value}
+                          onchange={(e) => updateFilterRule(rule.id, { value: e.currentTarget.value })}
+                          class="flex-1 min-w-0 px-2 py-1.5 rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)]"
+                        >
+                          {#if rule.field === 'status'}
+                            <option value="unanswered">Belum Dijawab</option>
+                            <option value="attempted">Dicoba</option>
+                            <option value="solved">Selesai</option>
+                          {:else if rule.field === 'difficulty'}
+                            <option value="normal">Normal (1–5)</option>
+                            <option value="masokis">Masokis (6–10)</option>
+                            {#each [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as lv (lv)}
+                              <option value={String(lv)}>Level {lv}</option>
+                            {/each}
+                          {:else if rule.field === 'category'}
+                            <option value="questions">Latihan Soal</option>
+                            <option value="coding">Latihan Coding</option>
+                            <option value="study_cases">Studi Kasus</option>
+                          {:else if rule.field === 'language'}
+                            {#each CODING_LANGUAGES as lang (lang)}
+                              <option value={lang}>{lang}</option>
+                            {/each}
+                          {:else}
+                            {#if availableFieldNames.length === 0}
+                              <option value="">(Belum ada bidang)</option>
+                            {:else}
+                              {#each availableFieldNames as fName (fName)}
+                                <option value={fName}>{fName}</option>
+                              {/each}
+                            {/if}
+                          {/if}
+                        </select>
+
+                        <button
+                          type="button"
+                          onclick={() => removeFilterRule(rule.id)}
+                          class="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--accent-red)] hover:bg-[var(--bg-hover)]"
+                        >
+                          <X class="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    {/each}
+                  </div>
+
+                  <div class="pt-2 border-t border-[var(--border-subtle)] flex items-center justify-between">
+                    <button
+                      type="button"
+                      onclick={addFilterRule}
+                      class="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent-blue)] hover:underline"
+                    >
+                      <Plus class="w-3.5 h-3.5" />
+                      <span>Tambah Filter</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onclick={() => (showFilterPopover = false)}
+                      class="px-3 py-1 rounded-md text-xs font-medium bg-[var(--bg-surface)] border border-[var(--border-color)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                    >
+                      Selesai
+                    </button>
+                  </div>
+                </div>
+              {/if}
+            </div>
+
+            <!-- Active Filter Chips -->
+            {#if activeFilterCount > 0}
+              <div class="flex flex-wrap items-center gap-1.5">
+                {#each filterRules.filter((r) => Boolean(r.value)) as rule (rule.id)}
+                  <span
+                    class="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] bg-[var(--accent-blue)]/12 text-[var(--accent-blue)] border border-[var(--accent-blue)]/30"
+                  >
+                    <span>{formatRuleLabel(rule)}</span>
+                    <button
+                      type="button"
+                      onclick={() => removeFilterRule(rule.id)}
+                      class="hover:text-[var(--text-primary)]"
+                    >
+                      <X class="w-3 h-3" />
+                    </button>
+                  </span>
+                {/each}
+              </div>
+            {/if}
+          </div>
+        </div>
+      </header>
+
+      <!-- Tabel Katalog Latihan (Rata Kiri ala LeetCode / IDE) -->
+      <div class="flex-1 overflow-y-auto px-6 py-4">
+        <div class="max-w-6xl mx-auto">
+          {#if isLoadingList}
+            <div class="py-16 flex flex-col items-center justify-center gap-2 text-xs text-[var(--text-secondary)]">
+              <Loader2 class="w-5 h-5 animate-spin text-[var(--accent-blue)]" />
+              <span>Memuat katalog latihan...</span>
+            </div>
+          {:else if items.length === 0}
+            <!-- Empty State Awal -->
+            <div
+              class="my-8 rounded-2xl border border-dashed border-[var(--border-color)] bg-[var(--bg-secondary)]/45 p-10 text-center max-w-lg mx-auto space-y-4"
+            >
+              <div
+                class="w-12 h-12 mx-auto rounded-xl bg-[var(--accent-blue)]/12 border border-[var(--accent-blue)]/30 flex items-center justify-center text-[var(--accent-blue)]"
+              >
+                <Sparkles class="w-6 h-6" />
+              </div>
+              <div class="space-y-1.5">
+                <h2 class="text-sm font-semibold text-[var(--text-primary)]">
+                  Belum Ada Latihan di Workspace Ini
+                </h2>
+                <p class="text-xs text-[var(--text-secondary)] leading-relaxed">
+                  Buat latihan soal, studi kasus, atau tantangan coding secara otomatis dari catatan belajarmu, atau impor berkas soal yang sudah kamu miliki.
+                </p>
+              </div>
+              <div class="flex items-center justify-center gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onclick={() => (showImportModal = true)}
+                  class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                >
+                  <Upload class="w-3.5 h-3.5" />
+                  <span>Impor Soal</span>
+                </button>
+                <button
+                  type="button"
+                  onclick={() => {
+                    createPreset = { mode: 'questions', field: '', subtopic: '' }
+                    showCreateModal = true
+                  }}
+                  class="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-[var(--accent-blue)] text-[#1E222A] hover:brightness-110"
+                >
+                  <Plus class="w-3.5 h-3.5" />
+                  <span>Buat Latihan Pertama</span>
+                </button>
+              </div>
+            </div>
+          {:else if filteredAndSortedItems.length === 0}
+            <!-- Empty State Filter -->
+            <div
+              class="my-8 rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)]/40 p-10 text-center space-y-3"
+            >
+              <p class="text-sm font-medium text-[var(--text-primary)]">
+                Tidak ada latihan yang cocok dengan pencarian atau filter saat ini.
+              </p>
+              <button
+                type="button"
+                onclick={() => {
+                  resetFilters()
+                  activeCategory = 'all'
+                }}
+                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+              >
+                <RotateCcw class="w-3.5 h-3.5" />
+                <span>Reset Semua Filter</span>
+              </button>
+            </div>
+          {:else}
+            <div class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)]/60 overflow-hidden">
+              <div class="overflow-x-auto">
+                <table class="w-full text-left border-collapse">
+                  <thead>
+                    <tr
+                      class="border-b border-[var(--border-color)] bg-[var(--bg-surface)]/45 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]"
+                    >
+                      <th class="py-2.5 pl-4 pr-2 w-10">Status</th>
+                      <th class="py-2.5 px-3">Judul</th>
+                      {#if showFieldTags}
+                        <th class="py-2.5 px-3 w-44">Bidang</th>
+                      {/if}
+                      <th class="py-2.5 px-3 w-36">Bahasa Pmrgmn.</th>
+                      <th class="py-2.5 px-3 w-32">Kesulitan</th>
+                      <th class="py-2.5 pl-2 pr-4 w-28 text-right">Aktivitas</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-[var(--border-subtle)] text-xs">
+                    {#each filteredAndSortedItems as item (item.id)}
+                      {@const diff = getDifficultyMeta(item.difficulty)}
+                      {@const cat = getCategoryMeta(item.category)}
+                      <tr
+                        onclick={() => openPracticeFile(item.path)}
+                        class="group cursor-pointer hover:bg-[var(--bg-hover)]/80 transition-colors"
+                      >
+                        <!-- Status -->
+                        <td class="py-3 pl-4 pr-2 align-middle">
+                          {#if item.status === 'solved'}
+                            <span title="Selesai">
+                              <CheckCircle2 class="w-4 h-4 text-[var(--accent-green)]" />
+                            </span>
+                          {:else if item.status === 'attempted'}
+                            <span title="Dicoba">
+                              <CircleDot class="w-4 h-4 text-[var(--accent-yellow)]" />
+                            </span>
+                          {:else}
+                            <span title="Belum Dijawab">
+                              <Circle class="w-4 h-4 text-[var(--text-muted)]/55" />
+                            </span>
+                          {/if}
+                        </td>
+
+                        <!-- Judul & Subinfo -->
+                        <td class="py-3 px-3 align-middle">
+                          <div class="flex items-center gap-2 min-w-0">
+                            <span
+                              class="font-medium text-[13px] text-[var(--text-primary)] group-hover:text-[var(--accent-blue)] transition-colors truncate"
+                            >
+                              {item.title}
+                            </span>
+                            {#if activeCategory === 'all'}
+                              <span
+                                class="shrink-0 text-[10px] px-1.5 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-muted)]"
+                              >
+                                {cat.shortLabel}
+                              </span>
+                            {/if}
+                          </div>
+                          <div class="text-[11px] text-[var(--text-muted)] mt-0.5 flex items-center gap-2">
+                            {#if item.category === 'coding'}
+                              <span>{item.totalParts || 0} test case</span>
+                            {:else}
+                              <span>{item.questionCount || 0} soal</span>
+                            {/if}
+                            {#if item.subtopic}
+                              <span>· {item.subtopic}</span>
+                            {/if}
+                            {#if item.score !== null && item.score !== undefined}
+                              <span class="font-mono text-[var(--text-secondary)]">· Skor {item.score}%</span>
+                            {/if}
+                          </div>
+                        </td>
+
+                        <!-- Bidang -->
+                        {#if showFieldTags}
+                          <td class="py-3 px-3 align-middle">
+                            <span
+                              class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium border max-w-[160px] truncate"
+                              style={getFieldBadgeStyle(item.field)}
+                              title={item.field}
+                            >
+                              {item.field || 'Umum'}
+                            </span>
+                          </td>
+                        {/if}
+
+                        <!-- Bahasa Pemrograman -->
+                        <td class="py-3 px-3 align-middle">
+                          {#if item.language}
+                            <span
+                              class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-mono border"
+                              style="background-color: color-mix(in srgb, var(--accent-cyan) 12%, transparent); color: var(--accent-cyan); border-color: color-mix(in srgb, var(--accent-cyan) 28%, transparent);"
+                            >
+                              <Code2 class="w-3 h-3" />
+                              {item.language}
+                            </span>
+                          {:else}
+                            <span class="text-[var(--text-muted)]">—</span>
+                          {/if}
+                        </td>
+
+                        <!-- Kesulitan -->
+                        <td class="py-3 px-3 align-middle">
+                          <span
+                            class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium border"
+                            style={diff.badgeStyle}
+                            title={`${diff.label} (${diff.mode === 'masokis' ? 'Masokis' : 'Normal'})`}
+                          >
+                            <span class="font-mono font-semibold">{diff.level}</span>
+                            <span class="opacity-85">· {diff.shortLabel}</span>
+                          </span>
+                        </td>
+
+                        <!-- Aktivitas + Hapus -->
+                        <td class="py-3 pl-2 pr-4 align-middle text-right">
+                          <div class="inline-flex items-center justify-end gap-2">
+                            <span class="text-[11px] text-[var(--text-muted)]">
+                              {formatRelativeTime(item.lastSubmittedAt || item.createdAt)}
+                            </span>
+                            <button
+                              type="button"
+                              title="Hapus latihan"
+                              onclick={(e) => {
+                                e.stopPropagation()
+                                pendingDeleteItem = item
+                              }}
+                              class="p-1 rounded-md text-[var(--text-muted)] opacity-0 group-hover:opacity-100 hover:text-[var(--accent-red)] hover:bg-[var(--accent-red)]/12 transition-all"
+                            >
+                              <Trash2 class="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    {/each}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          {/if}
+        </div>
+      </div>
+    </div>
+  {/if}
+
+  <!-- Modal Buat Latihan (Wizard 3 Langkah) -->
+  <CreatePracticeModal
+    open={showCreateModal}
+    {workspacePath}
+    {fields}
+    {allNotes}
+    initialMode={createPreset.mode}
+    initialField={createPreset.field}
+    initialSubtopic={createPreset.subtopic}
+    {selectedModel}
+    {selectedThinking}
+    {selectedExternalAgentId}
+    onClose={() => (showCreateModal = false)}
+    onCreated={handlePracticeCreated}
+    {onOpenSettings}
+  />
+
+  <!-- Modal Impor Soal -->
+  <ImportPracticeModal
+    open={showImportModal}
+    {workspacePath}
+    {fields}
+    {selectedModel}
+    {selectedThinking}
+    {selectedExternalAgentId}
+    onClose={() => (showImportModal = false)}
+    onImported={handlePracticeImported}
+    {onOpenSettings}
+  />
+
+  <!-- Modal Konfirmasi Hapus Latihan -->
+  {#if pendingDeleteItem}
+    <div
+      class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-[2px]"
+      role="dialog"
+      aria-modal="true"
+    >
+      <div
+        class="w-full max-w-sm rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)] shadow-2xl p-5 space-y-4"
+      >
+        <div class="space-y-1.5">
+          <h3 class="text-sm font-semibold text-[var(--text-primary)]">Hapus Latihan?</h3>
+          <p class="text-xs text-[var(--text-secondary)] leading-relaxed">
+            Latihan <span class="font-medium text-[var(--text-primary)]">"{pendingDeleteItem.title}"</span> beserta riwayat jawabannya akan dihapus secara permanen dari workspace.
+          </p>
+        </div>
+        <div class="flex items-center justify-end gap-2">
+          <button
+            type="button"
+            onclick={() => (pendingDeleteItem = null)}
+            disabled={isDeleting}
+            class="px-3 py-1.5 rounded-lg text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+          >
+            Batal
+          </button>
+          <button
+            type="button"
+            onclick={confirmDeleteItem}
+            disabled={isDeleting}
+            class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-[var(--accent-red)] text-[#1E222A] hover:brightness-110 disabled:opacity-50"
+          >
+            {#if isDeleting}
+              <Loader2 class="w-3.5 h-3.5 animate-spin" />
+              <span>Menghapus...</span>
+            {:else}
+              <Trash2 class="w-3.5 h-3.5" />
+              <span>Hapus</span>
+            {/if}
+          </button>
+        </div>
+      </div>
+    </div>
+  {/if}
+</div>

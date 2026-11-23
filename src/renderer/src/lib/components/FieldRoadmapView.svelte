@@ -15,7 +15,8 @@
     ExternalLink,
     FileText,
     Upload,
-    Sparkles
+    Sparkles,
+    Trash2
   } from 'lucide-svelte'
   import FileTreeItem from './FileTreeItem.svelte'
   import RoadmapFlowNode from './RoadmapFlowNode.svelte'
@@ -31,9 +32,12 @@
     activeField = $bindable(null),
     onSelectField = () => {},
     onCreateNewFieldPrompt = () => {},
+    onDeleteField = async () => {},
     onCreateNoteInWorkspace = async () => {},
+    onOpenNoteInEditor = async () => {},
     onRoadmapUpdated = () => {},
     onFileTreeUpdated = () => {},
+    onOpenPractice = () => {},
     onNotify = () => {}
   } = $props()
 
@@ -67,8 +71,9 @@
   let isNewFieldModalOpen = $state(false)
   let newFieldInput = $state('')
 
-  // Modal pratinjau catatan saat item catatan diklik
-  let previewNote = $state(null)
+  // Modal konfirmasi hapus bidang
+  let fieldPendingDelete = $state(null)
+  let isDeletingField = $state(false)
 
   // State Svelte Flow (wajib $state.raw untuk @xyflow/svelte v2)
   let flowNodes = $state.raw([])
@@ -305,7 +310,8 @@
       await onCreateNoteInWorkspace({
         title: cleanTitle,
         field: activeField,
-        summary: `Catatan materi untuk subtopik **${selectedNode?.title || cleanTitle}** pada bidang *${activeField}*.`
+        summary: `Catatan materi untuk subtopik **${selectedNode?.title || cleanTitle}** pada bidang *${activeField}*.`,
+        openAfterCreate: true
       })
 
       const next = JSON.parse(JSON.stringify(currentRoadmap))
@@ -438,6 +444,24 @@
     newFieldInput = ''
     onCreateNewFieldPrompt(clean)
   }
+
+  async function confirmDeleteField() {
+    const targetField = fieldPendingDelete
+    if (!targetField || isDeletingField) return
+    isDeletingField = true
+    try {
+      await onDeleteField(targetField)
+      if (activeField && activeField.trim().toLowerCase() === targetField.trim().toLowerCase()) {
+        activeField = null
+        selectedNodeId = null
+      }
+      fieldPendingDelete = null
+    } catch (err) {
+      onNotify('Gagal menghapus bidang', err?.message || 'Terjadi kesalahan saat menghapus bidang.')
+    } finally {
+      isDeletingField = false
+    }
+  }
 </script>
 
 <div class="flex-1 h-full flex flex-col bg-[var(--bg-primary)] text-[var(--text-primary)] overflow-hidden select-none min-w-0">
@@ -462,6 +486,19 @@
                   <h2 class="text-base font-mono font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent-blue)] transition-colors leading-snug">
                     {field.name}
                   </h2>
+                  <button
+                    type="button"
+                    onclick={(e) => {
+                      e.stopPropagation()
+                      fieldPendingDelete = field.name
+                    }}
+                    onkeydown={(e) => e.stopPropagation()}
+                    title="Hapus bidang {field.name}"
+                    aria-label="Hapus bidang {field.name}"
+                    class="p-1.5 -mr-1.5 -mt-1 rounded-lg text-[var(--text-muted)] opacity-0 group-hover:opacity-100 focus:opacity-100 hover:text-[var(--accent-red)] hover:bg-[var(--accent-red)]/10 transition-all shrink-0"
+                  >
+                    <Trash2 class="w-3.5 h-3.5" />
+                  </button>
                 </div>
                 <p class="mt-2.5 text-xs font-mono text-[var(--text-secondary)] leading-relaxed line-clamp-2">
                   {meta.description}
@@ -678,16 +715,29 @@
             </h1>
           </div>
 
-          <!-- Legenda Status Ringkas -->
-          <div class="hidden sm:flex items-center gap-3 text-[11px] font-mono text-[var(--text-secondary)] pb-0.5 shrink-0">
-            <span class="inline-flex items-center gap-1.5">
-              <span class="w-2.5 h-2.5 rounded-sm bg-[#245a44] border border-[#358865]"></span>
-              <span>Selesai</span>
-            </span>
-            <span class="inline-flex items-center gap-1.5">
-              <span class="w-2.5 h-2.5 rounded-sm bg-[#465184] border border-[#6b78ba]"></span>
-              <span>Belum Selesai</span>
-            </span>
+          <div class="flex items-center gap-3.5 pb-0.5 shrink-0">
+            <!-- Legenda Status Ringkas -->
+            <div class="hidden sm:flex items-center gap-3 text-[11px] font-mono text-[var(--text-secondary)]">
+              <span class="inline-flex items-center gap-1.5">
+                <span class="w-2.5 h-2.5 rounded-sm bg-[#245a44] border border-[#358865]"></span>
+                <span>Selesai</span>
+              </span>
+              <span class="inline-flex items-center gap-1.5">
+                <span class="w-2.5 h-2.5 rounded-sm bg-[#465184] border border-[#6b78ba]"></span>
+                <span>Belum Selesai</span>
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onclick={() => (fieldPendingDelete = activeField)}
+              title="Hapus bidang {activeField}"
+              aria-label="Hapus bidang {activeField}"
+              class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] text-xs font-mono text-[var(--text-secondary)] hover:text-[var(--accent-red)] hover:border-[var(--accent-red)]/40 hover:bg-[var(--accent-red)]/10 transition-colors"
+            >
+              <Trash2 class="w-3.5 h-3.5" />
+              <span>Hapus Bidang</span>
+            </button>
           </div>
         </div>
 
@@ -838,7 +888,7 @@
                       <button
                         type="button"
                         onclick={() =>
-                          (previewNote = {
+                          onOpenNoteInEditor({
                             title: note.title,
                             subtopic: selectedNode.title,
                             field: activeField
@@ -874,17 +924,33 @@
                   <span>Latihan Soal</span>
                 </button>
 
-                <button
-                  type="button"
-                  onclick={() => {
-                    isQuestionsSectionOpen = true
-                    isAddingQuestion = !isAddingQuestion
-                  }}
-                  title="Tambah latihan soal"
-                  class="p-1 rounded text-[var(--text-secondary)] hover:text-[var(--accent-blue)] hover:bg-[var(--bg-hover)] transition-colors"
-                >
-                  <Plus class="w-3.5 h-3.5" />
-                </button>
+                <div class="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onclick={() =>
+                      onOpenPractice({
+                        mode: 'questions',
+                        field: activeField || '',
+                        subtopic: selectedNode?.title || ''
+                      })}
+                    title="Buat latihan soal interaktif dengan AI"
+                    class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10.5px] font-medium text-[var(--accent-blue)] hover:bg-[var(--accent-blue)]/14 transition-colors"
+                  >
+                    <Sparkles class="w-3 h-3" />
+                    <span>Uji AI</span>
+                  </button>
+                  <button
+                    type="button"
+                    onclick={() => {
+                      isQuestionsSectionOpen = true
+                      isAddingQuestion = !isAddingQuestion
+                    }}
+                    title="Tambah target latihan soal"
+                    class="p-1 rounded text-[var(--text-secondary)] hover:text-[var(--accent-blue)] hover:bg-[var(--bg-hover)] transition-colors"
+                  >
+                    <Plus class="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
 
               {#if isQuestionsSectionOpen}
@@ -989,17 +1055,33 @@
                   <span>Latihan Coding</span>
                 </button>
 
-                <button
-                  type="button"
-                  onclick={() => {
-                    isCodingSectionOpen = true
-                    isAddingCoding = !isAddingCoding
-                  }}
-                  title="Tambah latihan coding"
-                  class="p-1 rounded text-[var(--text-secondary)] hover:text-[var(--accent-blue)] hover:bg-[var(--bg-hover)] transition-colors"
-                >
-                  <Plus class="w-3.5 h-3.5" />
-                </button>
+                <div class="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onclick={() =>
+                      onOpenPractice({
+                        mode: 'coding',
+                        field: activeField || '',
+                        subtopic: selectedNode?.title || ''
+                      })}
+                    title="Buat latihan coding interaktif dengan AI"
+                    class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10.5px] font-medium text-[var(--accent-cyan)] hover:bg-[var(--accent-cyan)]/14 transition-colors"
+                  >
+                    <Sparkles class="w-3 h-3" />
+                    <span>Uji AI</span>
+                  </button>
+                  <button
+                    type="button"
+                    onclick={() => {
+                      isCodingSectionOpen = true
+                      isAddingCoding = !isAddingCoding
+                    }}
+                    title="Tambah target latihan coding"
+                    class="p-1 rounded text-[var(--text-secondary)] hover:text-[var(--accent-blue)] hover:bg-[var(--bg-hover)] transition-colors"
+                  >
+                    <Plus class="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
 
               {#if isCodingSectionOpen}
@@ -1149,50 +1231,69 @@
     </div>
   {/if}
 
-  <!-- Modal Ringkas Pratinjau Catatan Subtopik -->
-  {#if previewNote}
+  <!-- Modal Konfirmasi Hapus Bidang -->
+  {#if fieldPendingDelete}
     <!-- svelte-ignore a11y_click_events_have_key_events -->
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
-      onclick={() => (previewNote = null)}
+      onclick={() => {
+        if (!isDeletingField) fieldPendingDelete = null
+      }}
       class="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
     >
       <div
+        role="dialog"
+        tabindex="-1"
+        aria-modal="true"
+        aria-labelledby="delete-field-modal-title"
         onclick={(e) => e.stopPropagation()}
-        class="w-full max-w-lg rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-6 shadow-2xl"
+        class="w-full max-w-md rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-6 shadow-2xl"
       >
         <div class="flex items-start justify-between gap-3 mb-3">
-          <div>
-            <span class="text-[11px] font-mono text-[var(--accent-blue)]">
-              {previewNote.field} · {previewNote.subtopic}
-            </span>
-            <h3 class="text-base font-mono font-bold text-[var(--text-primary)] mt-0.5">
-              {previewNote.title}
+          <div class="flex items-center gap-2.5 min-w-0">
+            <div class="w-8 h-8 rounded-lg bg-[var(--accent-red)]/15 border border-[var(--accent-red)]/30 flex items-center justify-center text-[var(--accent-red)] shrink-0">
+              <Trash2 class="w-4 h-4" />
+            </div>
+            <h3 id="delete-field-modal-title" class="text-sm font-mono font-semibold text-[var(--text-primary)] truncate">
+              Hapus Bidang "{fieldPendingDelete}"?
             </h3>
           </div>
           <button
             type="button"
-            onclick={() => (previewNote = null)}
-            class="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+            disabled={isDeletingField}
+            onclick={() => (fieldPendingDelete = null)}
+            aria-label="Tutup dialog konfirmasi"
+            class="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] disabled:opacity-50"
           >
             <X class="w-4 h-4" />
           </button>
         </div>
-        <p class="text-xs font-sans text-[var(--text-secondary)] leading-relaxed mb-5">
-          Catatan ini terhubung dengan subtopik <span class="font-mono text-[var(--text-primary)]">{previewNote.subtopic}</span> pada roadmap <span class="font-mono text-[var(--text-primary)]">{previewNote.field}</span>.
+        <p class="text-xs font-sans text-[var(--text-secondary)] mb-5 leading-relaxed">
+          Tindakan ini akan menghapus bidang <span class="font-mono font-medium text-[var(--text-primary)]">{fieldPendingDelete}</span> beserta seluruh catatan, file sumber belajar, dan data roadmap terkait secara permanen dari workspace.
         </p>
-        <div class="flex justify-end gap-2">
+        <div class="flex items-center justify-end gap-2">
           <button
             type="button"
-            onclick={() => (previewNote = null)}
-            class="px-3.5 py-1.5 rounded-lg bg-[var(--accent-blue)] text-[#21252B] text-xs font-sans font-medium"
+            disabled={isDeletingField}
+            onclick={() => (fieldPendingDelete = null)}
+            class="px-3.5 py-2 rounded-lg text-xs font-sans text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-50 transition-colors"
           >
-            Tutup
+            Batal
+          </button>
+          <button
+            type="button"
+            disabled={isDeletingField}
+            onclick={confirmDeleteField}
+            class="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-sans font-medium bg-[var(--accent-red)] text-[#21252B] hover:opacity-90 disabled:opacity-60 transition-opacity"
+          >
+            <Trash2 class="w-3.5 h-3.5" />
+            <span>{isDeletingField ? 'Menghapus...' : 'Hapus Bidang'}</span>
           </button>
         </div>
       </div>
     </div>
   {/if}
+
 </div>
 
 <style>
