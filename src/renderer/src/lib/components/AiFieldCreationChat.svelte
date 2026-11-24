@@ -166,7 +166,9 @@
     onClose = () => {},
     onOpenAiSettings = () => {},
     onWorkspaceDataUpdated = () => {},
-    onOpenRoadmap = () => {}
+    onOpenRoadmap = () => {},
+    onThreadsUpdated = () => {},
+    onActiveThreadChanged = () => {}
   } = $props()
 
   let chatScrollContainer = $state(null)
@@ -302,6 +304,7 @@
 
     if (res?.thread) {
       activeThread = res.thread
+      onThreadsUpdated()
     }
 
     if (res?.ok === false) {
@@ -330,6 +333,10 @@
 
     scrollToBottom()
   }
+
+  $effect(() => {
+    onActiveThreadChanged(activeThread?.id || null)
+  })
 
   export function startFreshIdleThread() {
     if (isBusy) return
@@ -383,6 +390,7 @@
         initialTitle: cleanPrompt.slice(0, 64)
       })
       activeThread = created
+      onThreadsUpdated()
     } catch (err) {
       activeError = {
         code: 'THREAD_CREATE_ERROR',
@@ -426,12 +434,50 @@
       if (res?.thread) {
         activeThread = res.thread
         isLinkedFromCreation = Boolean(res.isLinkedFromCreation)
+        onThreadsUpdated()
       }
     } catch (err) {
       activeError = {
         code: 'THREAD_LOAD_ERROR',
         provider: '',
         message: err?.message || `Gagal memuat riwayat percakapan untuk bidang "${cleanName}".`,
+        needsSettings: false
+      }
+    } finally {
+      isLoadingThread = false
+      await scrollToBottom(false)
+    }
+  }
+
+  export async function openThreadById(threadId) {
+    const cleanId = String(threadId || '').trim()
+    if (!cleanId || !workspacePath) return
+
+    activeError = null
+    inFlightSteps = []
+    streamingText = ''
+    pendingPermission = null
+    isCancelingTurn = false
+    optimisticUserMsg = null
+    optimisticProbingResult = null
+    customAnswerInput = ''
+    followUpInput = ''
+    isLoadingThread = true
+
+    try {
+      const loaded = await window.api?.ai?.getThread({
+        workspacePath,
+        threadId: cleanId
+      })
+      if (loaded?.id) {
+        activeThread = loaded
+        isLinkedFromCreation = Boolean(loaded.topicName)
+      }
+    } catch (err) {
+      activeError = {
+        code: 'THREAD_LOAD_ERROR',
+        provider: '',
+        message: err?.message || 'Gagal memuat riwayat percakapan thread.',
         needsSettings: false
       }
     } finally {
@@ -595,6 +641,7 @@
       })
       if (res?.thread) {
         activeThread = res.thread
+        onThreadsUpdated()
       }
       if (res?.workspaceData) {
         onWorkspaceDataUpdated({
@@ -1555,14 +1602,14 @@
         {#if pendingQuestion.allowCustom}
           <form onsubmit={handleCustomAnswerSubmit} class="mt-0.5">
             <div
-              class="h-10 flex items-center gap-2 rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] px-3 focus-within:border-[var(--accent-blue)] transition-colors"
+              class="h-10 flex items-center rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] focus-within:border-[var(--accent-blue)] transition-colors {customAnswerInput.trim() ? 'pr-2' : ''}"
             >
               <input
                 type="text"
                 bind:value={customAnswerInput}
                 disabled={isBusy}
                 placeholder={pendingQuestion.customPlaceholder || 'Tulis pilihan custom..'}
-                class="flex-1 min-w-0 bg-transparent text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none"
+                class="flex-1 min-w-0 h-full bg-transparent pl-3 {customAnswerInput.trim() ? 'pr-2' : 'pr-3'} text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none"
               />
               {#if customAnswerInput.trim()}
                 <button
@@ -1582,9 +1629,8 @@
       <!-- Bottom Input Bar -->
       <form onsubmit={handleFollowUpSubmit}>
         <div
-          class="h-11 flex items-center gap-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)]/95 backdrop-blur-md px-3.5 shadow-lg focus-within:border-[var(--accent-blue)] transition-colors"
+          class="h-11 flex items-center rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)]/95 backdrop-blur-md shadow-lg focus-within:border-[var(--accent-blue)] transition-colors {followUpInput.trim() ? 'pr-2' : ''}"
         >
-          <Sparkles class="w-4 h-4 text-[var(--accent-blue)] shrink-0" />
           <input
             type="text"
             bind:value={followUpInput}
@@ -1594,7 +1640,7 @@
               : activeThread?.proposedPlan
                 ? 'Tulis revisi rencana belajar atau konfirmasi...'
                 : 'Tanya AI atau buat bidang baru...'}
-            class="flex-1 min-w-0 bg-transparent text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none"
+            class="flex-1 min-w-0 h-full bg-transparent pl-3.5 {followUpInput.trim() ? 'pr-2' : 'pr-3.5'} text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none"
           />
           {#if followUpInput.trim()}
             <button

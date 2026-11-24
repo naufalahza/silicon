@@ -33,7 +33,13 @@
     FolderOpen,
     Copy,
     ClipboardCopy,
-    ExternalLink
+    ExternalLink,
+    MessagesSquare,
+    MessageSquare,
+    Search,
+    Layers,
+    HelpCircle,
+    Loader2
   } from 'lucide-svelte'
   import FileTreeItem from './FileTreeItem.svelte'
   import AiFieldCreationChat from './AiFieldCreationChat.svelte'
@@ -86,9 +92,28 @@
   let fileTreeWidth = $state(230)
   let isAiChatOpen = $state(false)
   let isAiChatExpanded = $state(false)
+  let rightSidebarTab = $state('chat') // 'chat' | 'threads'
   let aiChatSidebarWidth = $state(390)
   let activeResizer = $state(null) // 'filetree' | 'aichat' | null
   let hoveredRailId = $state(null)
+
+  // Daftar semua thread AI pada workspace
+  let workspaceThreads = $state([])
+  let isLoadingThreads = $state(false)
+  let threadSearchQuery = $state('')
+  let activeAiThreadId = $state(null)
+  let confirmDeleteThreadId = $state(null)
+  let filteredThreads = $derived.by(() => {
+    const q = threadSearchQuery.trim().toLowerCase()
+    if (!q) return workspaceThreads
+    return workspaceThreads.filter((t) => {
+      const haystack = [t.title, t.topicName, t.lastMessagePreview]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase()
+      return haystack.includes(q)
+    })
+  })
 
   // Data Workspace
   let isLoading = $state(true)
@@ -162,24 +187,19 @@
 
   const ACTIVITY_ITEMS = [
     {
-      id: 'graph-view',
-      label: 'Tampilan Graf',
-      icon: Share2
-    },
-    {
       id: 'file-tree',
       label: 'Buka Pohon Folder',
       icon: FolderTree
     },
     {
+      id: 'graph-view',
+      label: 'Tampilan Graf',
+      icon: Share2
+    },
+    {
       id: 'topic-menu',
       label: 'Menu Bidang',
       icon: LayoutGrid
-    },
-    {
-      id: 'new-note',
-      label: 'Catatan Baru',
-      icon: FilePlus2
     },
     {
       id: 'practice',
@@ -633,33 +653,6 @@
       }
     } catch (err) {
       onNotify('Gagal membuka catatan', err?.message || 'Tidak dapat membuka atau membuat catatan.')
-    }
-  }
-
-  async function handleQuickCreateBlankNote() {
-    if (!workspace?.path || isCreatingNote) return
-    isCreatingNote = true
-    try {
-      await noteEditorRef?.flushSave?.()
-      const res = await window.api?.workspace?.createNote({
-        workspacePath: workspace.path,
-        title: 'Catatan Baru',
-        field: null,
-        tags: [],
-        mastery: 'BELUM DIUJI',
-        body: '',
-        syncTitleToFileName: true
-      })
-      if (res) {
-        syncWorkspaceDataSnapshot(res)
-        if (res.note) {
-          openNoteTabFromPayload(res.note)
-        }
-      }
-    } catch (err) {
-      onNotify('Gagal membuat catatan', err?.message || 'Terjadi kesalahan saat membuat catatan baru.')
-    } finally {
-      isCreatingNote = false
     }
   }
 
@@ -1253,8 +1246,6 @@
         activeRoadmapField = null
         activeMainPane = 'field-menu'
       }
-    } else if (actionId === 'new-note') {
-      handleQuickCreateBlankNote()
     } else if (actionId === 'practice') {
       isAiChatExpanded = false
       if (activeMainPane === 'practice') {
@@ -1266,15 +1257,93 @@
     }
   }
 
-  // Menekan ribbon kanan "Chat AI" selalu membuka/menutup panel Chat AI sebagai sidebar kanan
+  async function loadWorkspaceThreads() {
+    if (!workspace?.path) {
+      workspaceThreads = []
+      return
+    }
+    isLoadingThreads = true
+    try {
+      const list = await window.api?.ai?.listThreads?.(workspace.path)
+      workspaceThreads = Array.isArray(list) ? list : []
+    } catch {
+      workspaceThreads = []
+    } finally {
+      isLoadingThreads = false
+    }
+  }
+
+  // Menekan ribbon kanan "Chat AI" membuka/menutup tab Chat AI di sidebar kanan
   function handleRightAiRailClick() {
-    if (isAiChatOpen) {
+    if (isAiChatOpen && rightSidebarTab === 'chat') {
       isAiChatOpen = false
       isAiChatExpanded = false
       return
     }
+    rightSidebarTab = 'chat'
     isAiChatExpanded = false
     isAiChatOpen = true
+  }
+
+  // Menekan ribbon kanan "Semua Thread" membuka/menutup sidebar kanan daftar semua thread
+  function handleRightThreadsRailClick() {
+    if (isAiChatOpen && rightSidebarTab === 'threads' && !isAiChatExpanded) {
+      isAiChatOpen = false
+      return
+    }
+    confirmDeleteThreadId = null
+    rightSidebarTab = 'threads'
+    isAiChatExpanded = false
+    isAiChatOpen = true
+    loadWorkspaceThreads()
+  }
+
+  async function openThreadFromSidebar(threadId) {
+    if (!threadId) return
+    confirmDeleteThreadId = null
+    rightSidebarTab = 'chat'
+    isAiChatExpanded = false
+    isAiChatOpen = true
+    await tick()
+    await aiChatRef?.openThreadById?.(threadId)
+  }
+
+  async function startFreshThreadFromSidebar() {
+    confirmDeleteThreadId = null
+    rightSidebarTab = 'chat'
+    isAiChatExpanded = false
+    isAiChatOpen = true
+    await tick()
+    aiChatRef?.startFreshIdleThread?.()
+  }
+
+  async function handleDeleteThreadFromSidebar(threadId) {
+    if (!workspace?.path || !threadId) return
+    try {
+      await window.api?.ai?.deleteThread?.({ workspacePath: workspace.path, threadId })
+      workspaceThreads = workspaceThreads.filter((t) => t.id !== threadId)
+      if (activeAiThreadId === threadId) {
+        aiChatRef?.startFreshIdleThread?.()
+      }
+    } catch {
+      // Abaikan kegagalan penghapusan
+    } finally {
+      confirmDeleteThreadId = null
+    }
+  }
+
+  function formatThreadRelativeTime(isoStr) {
+    const ts = Date.parse(isoStr || '')
+    if (!Number.isFinite(ts)) return ''
+    const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000))
+    if (diffSec < 60) return 'Baru saja'
+    const diffMin = Math.floor(diffSec / 60)
+    if (diffMin < 60) return `${diffMin} mnt`
+    const diffHr = Math.floor(diffMin / 60)
+    if (diffHr < 24) return `${diffHr} jam`
+    const diffDay = Math.floor(diffHr / 24)
+    if (diffDay < 7) return `${diffDay} hr`
+    return new Date(ts).toLocaleDateString('id-ID', { day: 'numeric', month: 'short' })
   }
 
   // Canvas Mouse Interactions (Pan, Zoom, Node Drag)
@@ -1384,6 +1453,7 @@
     isModelDropdownOpen = false
     isThinkingDropdownOpen = false
     fieldPromptText = ''
+    rightSidebarTab = 'chat'
     isAiChatOpen = true
     isAiChatExpanded = false
     await tick()
@@ -1394,6 +1464,7 @@
   async function handleCreateNewFieldFromRoadmapMenu(promptName) {
     const clean = String(promptName || '').trim()
     if (!clean) return
+    rightSidebarTab = 'chat'
     isAiChatOpen = true
     isAiChatExpanded = false
     await tick()
@@ -1579,7 +1650,10 @@
       openNoteTabs = []
       activeNotePath = null
       activeMainPane = 'graph'
+      threadSearchQuery = ''
+      confirmDeleteThreadId = null
       loadWorkspaceGraph()
+      loadWorkspaceThreads()
     }
   })
 
@@ -1657,19 +1731,6 @@
     </div>
 
     <div class="flex flex-col items-center gap-1.5 w-full">
-      <button
-        type="button"
-        onclick={() => {
-          isAiChatExpanded = false
-          activeMainPane = 'graph'
-          resetCameraView()
-        }}
-        title="Pusatkan tampilan Graph View"
-        aria-label="Pusatkan tampilan Graph View"
-        class="w-8 h-8 rounded-md flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
-      >
-        <Maximize2 class="w-3.5 h-3.5" />
-      </button>
       <div class="relative w-full flex justify-center">
         <button
           type="button"
@@ -2207,15 +2268,14 @@
     >
       <form onsubmit={handleCreateFieldSubmit} class="flex flex-col">
         <div
-          class="h-11 flex items-center gap-2.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)]/95 backdrop-blur-md px-4 shadow-2xl focus-within:border-[var(--accent-blue)] transition-colors"
+          class="h-11 flex items-center rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)]/95 backdrop-blur-md shadow-2xl focus-within:border-[var(--accent-blue)] transition-colors {fieldPromptText.trim() ? 'pr-2' : ''}"
         >
-          <Sparkles class="w-4 h-4 text-[var(--accent-blue)] shrink-0" />
           <input
             type="text"
             bind:value={fieldPromptText}
             disabled={isCreatingField}
             placeholder="Buat Bidang yang ingin dipelajari"
-            class="flex-1 bg-transparent text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none"
+            class="flex-1 min-w-0 h-full bg-transparent pl-4 {fieldPromptText.trim() ? 'pr-2' : 'pr-4'} text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none"
           />
           {#if fieldPromptText.trim()}
             <button
@@ -2423,71 +2483,320 @@
     {/if}
 
     <section
-      aria-label="Sidebar Chat AI"
+      aria-label={rightSidebarTab === 'threads' && !isAiChatExpanded ? 'Sidebar Semua Thread' : 'Sidebar Chat AI'}
       style={isAiChatExpanded ? '' : `width: ${aiChatSidebarWidth}px`}
       class="{isAiChatExpanded
         ? 'flex-1 min-w-0'
         : 'shrink-0 border-l border-[var(--border-color)]'} h-full flex flex-col z-20 bg-[var(--bg-primary)]"
     >
-      <AiFieldCreationChat
-        bind:this={aiChatRef}
-        workspacePath={workspace?.path || ''}
-        isSidebarMode={!isAiChatExpanded}
-        isExpanded={isAiChatExpanded}
-        bind:selectedModel
-        bind:selectedThinking
-        bind:selectedExternalAgentId
-        aiModels={availableModels}
-        {acpAgents}
-        thinkingLevels={THINKING_LEVELS}
-        onRefreshModels={refreshAvailableModels}
-        onToggleExpand={() => (isAiChatExpanded = !isAiChatExpanded)}
-        onClose={() => {
-          isAiChatOpen = false
-          isAiChatExpanded = false
-        }}
-        onOpenAiSettings={() => onOpenSettings('ai')}
-        onWorkspaceDataUpdated={handleAiWorkspaceDataUpdated}
-        onOpenRoadmap={(topicName) => openFieldRoadmapPage(topicName)}
-      />
+      <div class={rightSidebarTab === 'chat' || isAiChatExpanded ? 'flex-1 min-h-0 flex flex-col' : 'hidden'}>
+        <AiFieldCreationChat
+          bind:this={aiChatRef}
+          workspacePath={workspace?.path || ''}
+          isSidebarMode={!isAiChatExpanded}
+          isExpanded={isAiChatExpanded}
+          bind:selectedModel
+          bind:selectedThinking
+          bind:selectedExternalAgentId
+          aiModels={availableModels}
+          {acpAgents}
+          thinkingLevels={THINKING_LEVELS}
+          onRefreshModels={refreshAvailableModels}
+          onToggleExpand={() => (isAiChatExpanded = !isAiChatExpanded)}
+          onClose={() => {
+            isAiChatOpen = false
+            isAiChatExpanded = false
+          }}
+          onOpenAiSettings={() => onOpenSettings('ai')}
+          onWorkspaceDataUpdated={handleAiWorkspaceDataUpdated}
+          onOpenRoadmap={(topicName) => openFieldRoadmapPage(topicName)}
+          onThreadsUpdated={loadWorkspaceThreads}
+          onActiveThreadChanged={(id) => (activeAiThreadId = id)}
+        />
+      </div>
+
+      {#if rightSidebarTab === 'threads' && !isAiChatExpanded}
+        <div class="flex-1 min-h-0 flex flex-col bg-[var(--bg-primary)] text-[var(--text-primary)] select-none">
+          <!-- Header Sidebar Daftar Thread -->
+          <div class="h-9 px-3 border-b border-[var(--border-color)] bg-[var(--bg-secondary)] flex items-center justify-between gap-2 shrink-0">
+            <div class="flex items-center gap-2 min-w-0">
+              <MessagesSquare class="w-3.5 h-3.5 text-[var(--accent-blue)] shrink-0" />
+              <span class="text-[11px] font-sans font-semibold uppercase tracking-wider text-[var(--text-secondary)] truncate">
+                Semua Thread
+              </span>
+              {#if workspaceThreads.length > 0}
+                <span class="text-[10px] font-mono px-1.5 py-0.2 rounded bg-[var(--bg-surface)] text-[var(--text-muted)] border border-[var(--border-color)]/70">
+                  {workspaceThreads.length}
+                </span>
+              {/if}
+            </div>
+            <div class="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onclick={startFreshThreadFromSidebar}
+                title="Thread Baru"
+                aria-label="Thread Baru"
+                class="p-1 rounded text-[var(--text-muted)] hover:text-[var(--accent-blue)] hover:bg-[var(--bg-hover)] transition-colors"
+              >
+                <Plus class="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onclick={loadWorkspaceThreads}
+                title="Muat ulang daftar thread"
+                aria-label="Muat ulang daftar thread"
+                class="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+              >
+                <RefreshCw class="w-3 h-3 {isLoadingThreads ? 'animate-spin' : ''}" />
+              </button>
+              <button
+                type="button"
+                onclick={() => {
+                  isAiChatOpen = false
+                  isAiChatExpanded = false
+                }}
+                title="Tutup Daftar Thread"
+                aria-label="Tutup Daftar Thread"
+                class="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+              >
+                <X class="w-3 h-3" />
+              </button>
+            </div>
+          </div>
+
+          <!-- Search Bar Thread -->
+          <div class="p-2.5 border-b border-[var(--border-color)]/70 bg-[var(--bg-secondary)]/40 shrink-0">
+            <div class="h-8 flex items-center rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] focus-within:border-[var(--accent-blue)] transition-colors">
+              <Search class="w-3.5 h-3.5 text-[var(--text-muted)] ml-2.5 shrink-0 pointer-events-none" />
+              <input
+                type="text"
+                bind:value={threadSearchQuery}
+                placeholder="Cari thread atau topik..."
+                class="flex-1 min-w-0 h-full bg-transparent px-2 text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+              />
+              {#if threadSearchQuery}
+                <button
+                  type="button"
+                  onclick={() => (threadSearchQuery = '')}
+                  aria-label="Bersihkan pencarian"
+                  class="p-1 mr-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
+                >
+                  <X class="w-3 h-3" />
+                </button>
+              {/if}
+            </div>
+          </div>
+
+          <!-- Daftar Thread -->
+          <div class="flex-1 overflow-y-auto p-2.5 space-y-2">
+            {#if isLoadingThreads && workspaceThreads.length === 0}
+              <div class="py-12 flex flex-col items-center justify-center gap-2 text-xs font-mono text-[var(--text-secondary)]">
+                <Loader2 class="w-4 h-4 text-[var(--accent-blue)] animate-spin" />
+                <span>Memuat daftar thread...</span>
+              </div>
+            {:else if filteredThreads.length === 0}
+              <div class="py-12 px-4 flex flex-col items-center justify-center text-center gap-2.5">
+                <div class="w-9 h-9 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] flex items-center justify-center text-[var(--text-muted)]">
+                  <MessagesSquare class="w-4 h-4" />
+                </div>
+                <div class="text-xs font-sans font-medium text-[var(--text-primary)]">
+                  {threadSearchQuery ? 'Thread tidak ditemukan' : 'Belum ada thread percakapan'}
+                </div>
+                <p class="text-[11px] font-sans text-[var(--text-secondary)] leading-relaxed max-w-[230px]">
+                  {threadSearchQuery
+                    ? 'Coba kata kunci lain atau bersihkan kolom pencarian.'
+                    : 'Mulai percakapan baru dengan AI untuk membuat bidang belajar atau mendiskusikan topik.'}
+                </p>
+                {#if !threadSearchQuery}
+                  <button
+                    type="button"
+                    onclick={startFreshThreadFromSidebar}
+                    class="mt-1 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 transition-opacity"
+                  >
+                    <Plus class="w-3.5 h-3.5" />
+                    <span>Buat Thread Baru</span>
+                  </button>
+                {/if}
+              </div>
+            {:else}
+              {#each filteredThreads as thread (thread.id)}
+                {@const isCurrent = thread.id === activeAiThreadId}
+                <div
+                  class="group relative rounded-xl border transition-colors {isCurrent
+                    ? 'border-[var(--accent-blue)]/60 bg-[var(--accent-blue)]/10'
+                    : 'border-[var(--border-color)]/75 bg-[var(--bg-secondary)]/65 hover:bg-[var(--bg-hover)] hover:border-[var(--border-color)]'}"
+                >
+                  <button
+                    type="button"
+                    onclick={() => openThreadFromSidebar(thread.id)}
+                    class="w-full text-left px-3 py-2.5 flex flex-col gap-1.5 focus:outline-none rounded-xl"
+                  >
+                    <div class="flex items-center justify-between gap-2 min-w-0 pr-6">
+                      <div class="flex items-center gap-1.5 min-w-0">
+                        {#if thread.topicName}
+                          <Layers class="w-3.5 h-3.5 shrink-0 {isCurrent ? 'text-[var(--accent-blue)]' : 'text-[var(--accent-green)]'}" />
+                        {:else if thread.acpAgentId}
+                          <Plug class="w-3.5 h-3.5 shrink-0 text-[var(--accent-purple)]" />
+                        {:else}
+                          <MessageSquare class="w-3.5 h-3.5 shrink-0 {isCurrent ? 'text-[var(--accent-blue)]' : 'text-[var(--text-secondary)]'}" />
+                        {/if}
+                        <span
+                          class="text-xs font-mono font-medium truncate {isCurrent
+                            ? 'text-[var(--accent-blue)]'
+                            : 'text-[var(--text-primary)]'}"
+                          title={thread.title}
+                        >
+                          {thread.title}
+                        </span>
+                      </div>
+                      <span class="text-[10px] font-mono text-[var(--text-muted)] shrink-0">
+                        {formatThreadRelativeTime(thread.updatedAt)}
+                      </span>
+                    </div>
+
+                    {#if thread.lastMessagePreview}
+                      <p class="text-[11px] font-sans text-[var(--text-secondary)] line-clamp-2 leading-snug break-words">
+                        {thread.lastMessagePreview}
+                      </p>
+                    {/if}
+
+                    <div class="flex items-center gap-1.5 flex-wrap pt-0.5">
+                      {#if thread.topicName}
+                        <span class="text-[10px] font-mono px-1.5 py-0.5 rounded border border-[var(--accent-green)]/30 bg-[var(--accent-green)]/10 text-[var(--accent-green)] truncate max-w-[160px]">
+                          {thread.topicName}
+                        </span>
+                      {:else}
+                        <span class="text-[10px] font-mono px-1.5 py-0.5 rounded border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-secondary)]">
+                          Pembuatan Bidang
+                        </span>
+                      {/if}
+                      <span class="text-[10px] font-mono text-[var(--text-muted)]">
+                        {thread.messageCount} pesan
+                      </span>
+                      {#if thread.hasPendingQuestion}
+                        <span class="inline-flex items-center gap-0.5 text-[10px] font-mono text-[var(--accent-yellow)]">
+                          <HelpCircle class="w-2.5 h-2.5" />
+                          <span>Menunggu</span>
+                        </span>
+                      {/if}
+                    </div>
+                  </button>
+
+                  <!-- Aksi Hapus Thread -->
+                  {#if confirmDeleteThreadId === thread.id}
+                    <div class="px-3 pb-2.5 pt-1 border-t border-[var(--border-color)]/60 flex items-center justify-between gap-2">
+                      <span class="text-[10px] font-sans text-[var(--accent-red)]">Hapus thread ini?</span>
+                      <div class="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onclick={() => (confirmDeleteThreadId = null)}
+                          class="px-2 py-0.5 rounded text-[10px] font-sans text-[var(--text-secondary)] hover:bg-[var(--bg-surface)] transition-colors"
+                        >
+                          Batal
+                        </button>
+                        <button
+                          type="button"
+                          onclick={() => handleDeleteThreadFromSidebar(thread.id)}
+                          class="px-2 py-0.5 rounded text-[10px] font-sans font-medium bg-[var(--accent-red)] text-[#21252B] hover:opacity-90 transition-opacity"
+                        >
+                          Hapus
+                        </button>
+                      </div>
+                    </div>
+                  {:else}
+                    <button
+                      type="button"
+                      onclick={(e) => {
+                        e.stopPropagation()
+                        confirmDeleteThreadId = thread.id
+                      }}
+                      title="Hapus thread"
+                      aria-label="Hapus thread"
+                      class="absolute top-2 right-2 p-1 rounded opacity-0 group-hover:opacity-100 text-[var(--text-muted)] hover:text-[var(--accent-red)] hover:bg-[var(--bg-surface)] transition-all"
+                    >
+                      <Trash2 class="w-3 h-3" />
+                    </button>
+                  {/if}
+                </div>
+              {/each}
+            {/if}
+          </div>
+        </div>
+      {/if}
     </section>
   {/if}
 
-  <!-- 9. Right Activity Rail (AI Assistant Sidebar Toggle) -->
+  <!-- 9. Right Activity Rail (AI Assistant & Thread History Toggles) -->
   <aside
     aria-label="Panel Asisten AI"
     class="w-11 shrink-0 h-full bg-[var(--bg-secondary)] border-l border-[var(--border-color)] flex flex-col items-center justify-between py-2.5 z-30 select-none"
   >
-    <div class="relative w-full flex justify-center">
-      {#if isAiChatOpen}
-        <span
-          class="absolute right-0 top-1.5 bottom-1.5 w-[2px] rounded-l bg-[var(--accent-blue)]"
-          aria-hidden="true"
-        ></span>
-      {/if}
-      <button
-        type="button"
-        onclick={handleRightAiRailClick}
-        onmouseenter={() => (hoveredRailId = 'ai-assistant')}
-        onmouseleave={() => {
-          if (hoveredRailId === 'ai-assistant') hoveredRailId = null
-        }}
-        aria-label="Chat AI"
-        class="w-8 h-8 rounded-md flex items-center justify-center transition-colors focus:outline-none {isAiChatOpen
-          ? 'bg-[var(--bg-hover)] text-[var(--accent-blue)]'
-          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
-      >
-        <Sparkles class="w-4 h-4 stroke-[1.85]" />
-      </button>
-
-      {#if hoveredRailId === 'ai-assistant'}
-        <div
-          role="tooltip"
-          class="pointer-events-none absolute right-full mr-2 top-1/2 -translate-y-1/2 px-2.5 py-1 rounded-md bg-[var(--bg-surface)] border border-[var(--border-color)] text-xs font-sans font-medium text-[var(--text-primary)] shadow-lg whitespace-nowrap z-50"
+    <div class="flex flex-col items-center gap-1.5 w-full">
+      <!-- Chat AI -->
+      <div class="relative w-full flex justify-center">
+        {#if isAiChatOpen && (rightSidebarTab === 'chat' || isAiChatExpanded)}
+          <span
+            class="absolute right-0 top-1.5 bottom-1.5 w-[2px] rounded-l bg-[var(--accent-blue)]"
+            aria-hidden="true"
+          ></span>
+        {/if}
+        <button
+          type="button"
+          onclick={handleRightAiRailClick}
+          onmouseenter={() => (hoveredRailId = 'ai-assistant')}
+          onmouseleave={() => {
+            if (hoveredRailId === 'ai-assistant') hoveredRailId = null
+          }}
+          aria-label="Chat AI"
+          class="w-8 h-8 rounded-md flex items-center justify-center transition-colors focus:outline-none {isAiChatOpen && (rightSidebarTab === 'chat' || isAiChatExpanded)
+            ? 'bg-[var(--bg-hover)] text-[var(--accent-blue)]'
+            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
         >
-          Chat AI
-        </div>
-      {/if}
+          <Sparkles class="w-4 h-4 stroke-[1.85]" />
+        </button>
+
+        {#if hoveredRailId === 'ai-assistant'}
+          <div
+            role="tooltip"
+            class="pointer-events-none absolute right-full mr-2 top-1/2 -translate-y-1/2 px-2.5 py-1 rounded-md bg-[var(--bg-surface)] border border-[var(--border-color)] text-xs font-sans font-medium text-[var(--text-primary)] shadow-lg whitespace-nowrap z-50"
+          >
+            Chat AI
+          </div>
+        {/if}
+      </div>
+
+      <!-- Semua Thread (di bawah Chat AI) -->
+      <div class="relative w-full flex justify-center">
+        {#if isAiChatOpen && rightSidebarTab === 'threads' && !isAiChatExpanded}
+          <span
+            class="absolute right-0 top-1.5 bottom-1.5 w-[2px] rounded-l bg-[var(--accent-blue)]"
+            aria-hidden="true"
+          ></span>
+        {/if}
+        <button
+          type="button"
+          onclick={handleRightThreadsRailClick}
+          onmouseenter={() => (hoveredRailId = 'ai-threads')}
+          onmouseleave={() => {
+            if (hoveredRailId === 'ai-threads') hoveredRailId = null
+          }}
+          aria-label="Semua Thread"
+          class="w-8 h-8 rounded-md flex items-center justify-center transition-colors focus:outline-none {isAiChatOpen && rightSidebarTab === 'threads' && !isAiChatExpanded
+            ? 'bg-[var(--bg-hover)] text-[var(--accent-blue)]'
+            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
+        >
+          <MessagesSquare class="w-4 h-4 stroke-[1.85]" />
+        </button>
+
+        {#if hoveredRailId === 'ai-threads'}
+          <div
+            role="tooltip"
+            class="pointer-events-none absolute right-full mr-2 top-1/2 -translate-y-1/2 px-2.5 py-1 rounded-md bg-[var(--bg-surface)] border border-[var(--border-color)] text-xs font-sans font-medium text-[var(--text-primary)] shadow-lg whitespace-nowrap z-50"
+          >
+            Semua Thread
+          </div>
+        {/if}
+      </div>
     </div>
   </aside>
 

@@ -109,6 +109,96 @@ export async function writeThread(workspacePath, thread) {
   return thread
 }
 
+function extractThreadPreview(thread) {
+  const messages = Array.isArray(thread?.uiMessages) ? thread.uiMessages : []
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const m = messages[i]
+    if (!m) continue
+    if (m.role === 'probing_result' && m.probingResult?.prompt) {
+      const raw = String(m.probingResult.prompt).replace(/\s+/g, ' ').trim()
+      return raw.length > 90 ? `${raw.slice(0, 87)}...` : raw
+    }
+    if (m.text && String(m.text).trim()) {
+      const raw = String(m.text).replace(/\s+/g, ' ').trim()
+      return raw.length > 90 ? `${raw.slice(0, 87)}...` : raw
+    }
+    if (m.syllabus?.fieldName) {
+      return `Rencana bidang: ${m.syllabus.fieldName}`
+    }
+  }
+  return ''
+}
+
+export async function listWorkspaceThreads(workspacePath) {
+  if (!workspacePath) return []
+  const dir = getThreadsDir(workspacePath)
+  const index = await readThreadsIndex(workspacePath)
+  const idSet = new Set()
+
+  for (const item of index.threads || []) {
+    if (item?.id) idSet.add(item.id)
+  }
+
+  if (existsSync(dir)) {
+    try {
+      const entries = await fs.readdir(dir, { withFileTypes: true })
+      for (const entry of entries) {
+        if (entry.isFile() && entry.name.endsWith('.json') && entry.name !== 'index.json') {
+          idSet.add(entry.name.slice(0, -5))
+        }
+      }
+    } catch {
+      // Abaikan kegagalan readdir
+    }
+  }
+
+  const loaded = await Promise.all(
+    Array.from(idSet).map(async (id) => {
+      const thread = await readThread(workspacePath, id)
+      if (!thread?.id) return null
+      return {
+        id: thread.id,
+        title: thread.topicName || thread.proposedPlan?.fieldName || thread.title || 'Percakapan Baru',
+        topicName: thread.topicName || null,
+        mode: thread.mode || (thread.topicName ? 'topic-linked' : 'create-field'),
+        model: thread.model || null,
+        acpAgentId: thread.acpAgentId || null,
+        messageCount: Array.isArray(thread.uiMessages) ? thread.uiMessages.length : 0,
+        lastMessagePreview: extractThreadPreview(thread),
+        hasPendingQuestion: Boolean(thread.pendingQuestion),
+        hasProposedPlan: Boolean(thread.proposedPlan),
+        createdAt: thread.createdAt || null,
+        updatedAt: thread.updatedAt || thread.createdAt || null
+      }
+    })
+  )
+
+  return loaded
+    .filter(Boolean)
+    .sort((a, b) => (Date.parse(b.updatedAt || '') || 0) - (Date.parse(a.updatedAt || '') || 0))
+}
+
+export async function deleteWorkspaceThread(workspacePath, threadId) {
+  if (!workspacePath || !threadId) {
+    return { ok: false }
+  }
+  const filePath = getThreadFilePath(workspacePath, threadId)
+  if (existsSync(filePath)) {
+    await fs.unlink(filePath)
+  }
+  const index = await readThreadsIndex(workspacePath)
+  index.threads = (index.threads || []).filter((t) => t.id !== threadId)
+  if (index.topicToThread && typeof index.topicToThread === 'object') {
+    for (const [topic, mappedId] of Object.entries(index.topicToThread)) {
+      if (mappedId === threadId) {
+        delete index.topicToThread[topic]
+      }
+    }
+  }
+  await writeThreadsIndex(workspacePath, index)
+  return { ok: true, threadId }
+}
+
 export async function linkThreadToTopic(workspacePath, threadId, topicName) {
   if (!workspacePath || !threadId || !topicName) return null
   const thread = await readThread(workspacePath, threadId)

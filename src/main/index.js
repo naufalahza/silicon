@@ -18,6 +18,8 @@ import {
   createTopicCreationThread,
   getOrCreateTopicThread,
   readThread,
+  listWorkspaceThreads,
+  deleteWorkspaceThread,
   sendChatMessage,
   answerPendingQuestion,
   confirmAndLinkTopicFromThread,
@@ -1088,6 +1090,16 @@ app.whenReady().then(() => {
   ipcMain.handle('ai:get-thread', async (_event, payload) => {
     const { workspacePath, threadId } = payload || {}
     return await readThread(workspacePath, threadId)
+  })
+
+  ipcMain.handle('ai:list-threads', async (_event, payload) => {
+    const workspacePath = typeof payload === 'string' ? payload : payload?.workspacePath
+    return await listWorkspaceThreads(workspacePath)
+  })
+
+  ipcMain.handle('ai:delete-thread', async (_event, payload) => {
+    const { workspacePath, threadId } = payload || {}
+    return await deleteWorkspaceThread(workspacePath, threadId)
   })
 
   ipcMain.handle('ai:send-message', async (event, payload) => {

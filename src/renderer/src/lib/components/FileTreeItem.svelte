@@ -301,46 +301,30 @@
     {/if}
   </div>
 
-  {#if item.type === 'directory' && isExpanded && Array.isArray(item.children)}
-    {#if item.children.length === 0}
-      <!-- svelte-ignore a11y_no_static_element_interactions -->
-      <div
-        ondragover={handleDragOver}
-        ondragleave={handleDragLeave}
-        ondrop={handleDrop}
-        oncontextmenu={handleRowContextMenu}
-        style="padding-left: {(depth + 1) * 12 + 28}px"
-        class="py-1 text-[11px] font-sans italic text-[var(--text-muted)] rounded-md {isDropTarget
-          ? 'bg-[var(--accent-blue)]/10 text-[var(--accent-blue)]'
-          : ''}"
-      >
-        Kosong
-      </div>
-    {:else}
-      <div class="flex flex-col">
-        {#each item.children as child (child.relativePath)}
-          <FileTreeItem
-            item={child}
-            depth={depth + 1}
-            {activeOpenPath}
-            {selectedPath}
-            {renamingPath}
-            {draggedItem}
-            {dropTargetDirPath}
-            {onSelectItem}
-            {onOpenFile}
-            {onContextMenu}
-            {onStartRename}
-            {onCommitRename}
-            {onCancelRename}
-            {onDragStartItem}
-            {onDragEndItem}
-            {onDragOverTarget}
-            {onDragLeaveTarget}
-            {onDropOnTarget}
-          />
-        {/each}
-      </div>
-    {/if}
+  {#if item.type === 'directory' && isExpanded && Array.isArray(item.children) && item.children.length > 0}
+    <div class="flex flex-col">
+      {#each item.children as child (child.relativePath)}
+        <FileTreeItem
+          item={child}
+          depth={depth + 1}
+          {activeOpenPath}
+          {selectedPath}
+          {renamingPath}
+          {draggedItem}
+          {dropTargetDirPath}
+          {onSelectItem}
+          {onOpenFile}
+          {onContextMenu}
+          {onStartRename}
+          {onCommitRename}
+          {onCancelRename}
+          {onDragStartItem}
+          {onDragEndItem}
+          {onDragOverTarget}
+          {onDragLeaveTarget}
+          {onDropOnTarget}
+        />
+      {/each}
+    </div>
   {/if}
 </div>
