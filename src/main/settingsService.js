@@ -4,6 +4,13 @@ import fs from 'fs/promises'
 import { existsSync } from 'fs'
 import fontList from 'font-list'
 
+const VALID_ROADMAP_HOVER_EDGE_MODES = new Set(['both', 'initial', 'terminal'])
+
+function sanitizeRoadmapHoverEdgeMode(mode) {
+  const clean = String(mode || '').trim().toLowerCase()
+  return VALID_ROADMAP_HOVER_EDGE_MODES.has(clean) ? clean : 'both'
+}
+
 export const DEFAULT_APP_SETTINGS = {
   general: {
     autoSaveNotes: true,
@@ -16,7 +23,8 @@ export const DEFAULT_APP_SETTINGS = {
     fontSans: 'Roboto',
     fontMono: 'Cascadia Code',
     fontSize: 14,
-    compactInlineMathHover: true
+    compactInlineMathHover: true,
+    roadmapHoverEdgeMode: 'both'
   },
   ai: {
     defaultModel: 'Gemini 3.8 Flash',
@@ -83,7 +91,8 @@ function mergeAppSettings(raw = {}) {
     },
     appearance: {
       ...DEFAULT_APP_SETTINGS.appearance,
-      ...rawAppearance
+      ...rawAppearance,
+      roadmapHoverEdgeMode: sanitizeRoadmapHoverEdgeMode(rawAppearance.roadmapHoverEdgeMode)
     },
     ai: {
       ...DEFAULT_APP_SETTINGS.ai,
@@ -535,7 +544,8 @@ export async function saveAllSettings({ workspacePath = null, appSettings, works
         fontSans: savedApp.appearance.fontSans,
         fontMono: savedApp.appearance.fontMono,
         fontSize: savedApp.appearance.fontSize,
-        compactInlineMathHover: savedApp.appearance.compactInlineMathHover !== false
+        compactInlineMathHover: savedApp.appearance.compactInlineMathHover !== false,
+        roadmapHoverEdgeMode: sanitizeRoadmapHoverEdgeMode(savedApp.appearance.roadmapHoverEdgeMode)
       },
       aiDefaults: {
         model: savedApp.ai.defaultModel,

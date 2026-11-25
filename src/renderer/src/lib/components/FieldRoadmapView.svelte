@@ -4,8 +4,7 @@
     SvelteFlow,
     Background,
     BackgroundVariant,
-    Controls,
-    MarkerType
+    Controls
   } from '@xyflow/svelte'
   import '@xyflow/svelte/dist/style.css'
   import {
@@ -18,7 +17,12 @@
     FileText,
     Upload,
     Trash2,
-    ArrowUpRight
+    ArrowUpRight,
+    ArrowDownLeft,
+    ArrowRight,
+    GitFork,
+    Settings,
+    Sparkles
   } from 'lucide-svelte'
   import FileTreeItem from './FileTreeItem.svelte'
   import RoadmapFlowNode from './RoadmapFlowNode.svelte'
@@ -39,16 +43,20 @@
     onDeleteField = async () => {},
     onCreateNoteInWorkspace = async () => {},
     onOpenNoteInEditor = async () => {},
+    roadmapHoverEdgeMode = 'both',
     onRoadmapUpdated = () => {},
     onFileTreeUpdated = () => {},
     onOpenPractice = () => {},
+    onOpenSettings = () => {},
     onNotify = () => {}
   } = $props()
 
-  // Node subtopik yang sedang dipilih untuk ditampilkan pada sidebar kanan
+  // Node subtopik yang sedang dipilih atau di-hover pada kanvas roadmap
   let selectedNodeId = $state(null)
+  let hoveredNodeId = $state(null)
 
   // State accordion pada sidebar kanan subtopik
+  let isRelationsSectionOpen = $state(true)
   let isNotesSectionOpen = $state(true)
   let isQuestionsSectionOpen = $state(true)
   let isCodingSectionOpen = $state(true)
@@ -115,17 +123,69 @@
 
   let selectedNodeProgress = $derived(selectedNode ? computeNodeProgress(selectedNode) : null)
 
-  // Sinkronkan data DAG roadmap ke nodes & edges Svelte Flow sebelum mount/update DOM
+  let selectedNodeRelations = $derived.by(() => {
+    if (!currentRoadmap || !selectedNode) {
+      return { initialNodes: [], terminalNodes: [] }
+    }
+    const rawNodes = Array.isArray(currentRoadmap.nodes) ? currentRoadmap.nodes : []
+    const nodeById = new Map(rawNodes.map((n) => [n.id, n]))
+
+    const initialSeen = new Set()
+    const terminalSeen = new Set()
+    const initialNodes = []
+    const terminalNodes = []
+
+    const toRelationItem = (node) => {
+      const prog = computeNodeProgress(node)
+      return {
+        id: node.id,
+        title: node.title,
+        group: node.group || '',
+        isCompleted: prog.pct >= 100 || Boolean(node.completed),
+        pct: prog.pct
+      }
+    }
+
+    for (const edge of rawEdges) {
+      if (edge?.target === selectedNode.id && edge?.source && !initialSeen.has(edge.source)) {
+        const srcNode = nodeById.get(edge.source)
+        if (srcNode) {
+          initialSeen.add(edge.source)
+          initialNodes.push(toRelationItem(srcNode))
+        }
+      }
+      if (edge?.source === selectedNode.id && edge?.target && !terminalSeen.has(edge.target)) {
+        const dstNode = nodeById.get(edge.target)
+        if (dstNode) {
+          terminalSeen.add(edge.target)
+          terminalNodes.push(toRelationItem(dstNode))
+        }
+      }
+    }
+
+    return { initialNodes, terminalNodes }
+  })
+
+  let hoverEdgeModeLabel = $derived.by(() => {
+    if (roadmapHoverEdgeMode === 'initial') return 'Initial Node'
+    if (roadmapHoverEdgeMode === 'terminal') return 'Terminal Node'
+    return 'Initial & Terminal'
+  })
+
+  // Sinkronkan data DAG roadmap ke nodes Svelte Flow sebelum mount/update DOM
   $effect.pre(() => {
     const fieldKey = activeField || null
     if (!currentRoadmap) {
       lastSyncedField = null
+      hoveredNodeId = null
       flowNodes = []
-      flowEdges = []
       return
     }
 
     const isSameMountedField = fieldKey !== null && fieldKey === lastSyncedField
+    if (!isSameMountedField) {
+      hoveredNodeId = null
+    }
     const prevMeasuredById = isSameMountedField
       ? new Map(
           untrack(() => flowNodes)
@@ -204,22 +264,53 @@
 
     // Parent group nodes wajib diletakkan lebih dahulu sebelum child topic nodes
     flowNodes = [...groupFlowNodes, ...topicFlowNodes]
+  })
 
-    flowEdges = rawEdges.map((e) => ({
-      id: e.id,
-      source: e.source,
-      target: e.target,
-      type: 'default',
-      zIndex: 1,
-      markerEnd: {
-        type: MarkerType.ArrowClosed,
-        width: 14,
-        height: 14
-      },
-      selectable: false,
-      focusable: false,
-      style: 'stroke: var(--roadmap-edge-color, #64748b); stroke-width: 2.2px;'
-    }))
+  // Sinkronkan visibilitas edge agar hanya edge tetangga dari node yang di-hover yang terlihat
+  $effect.pre(() => {
+    if (!currentRoadmap) {
+      flowEdges = []
+      return
+    }
+
+    const rawEdges = Array.isArray(currentRoadmap.edges) ? currentRoadmap.edges : []
+    const mode = roadmapHoverEdgeMode || 'both'
+    const activeHoverId = hoveredNodeId
+
+    flowEdges = rawEdges.map((e) => {
+      const isIncoming = Boolean(activeHoverId && e.target === activeHoverId)
+      const isOutgoing = Boolean(activeHoverId && e.source === activeHoverId)
+      const isVisible =
+        Boolean(activeHoverId) &&
+        (mode === 'initial'
+          ? isIncoming
+          : mode === 'terminal'
+            ? isOutgoing
+            : isIncoming || isOutgoing)
+
+      const edgeClass = !isVisible
+        ? 'roadmap-edge-hidden'
+        : isIncoming
+          ? 'roadmap-edge-visible roadmap-edge-incoming'
+          : 'roadmap-edge-visible roadmap-edge-outgoing'
+
+      return {
+        id: e.id,
+        source: e.source,
+        target: e.target,
+        type: 'default',
+        zIndex: 1,
+        class: edgeClass,
+        markerEnd: isIncoming ? 'roadmap-arrow-initial' : 'roadmap-arrow-terminal',
+        selectable: false,
+        focusable: false,
+        style: isVisible
+          ? isIncoming
+            ? 'stroke: var(--accent-blue); stroke-width: 2.3px;'
+            : 'stroke: var(--accent-cyan); stroke-width: 2.3px;'
+          : 'stroke: var(--roadmap-edge-color); stroke-width: 2px;'
+      }
+    })
   })
 
   function getFieldCardMeta(fieldName) {
@@ -252,6 +343,7 @@
   function openFieldRoadmap(fieldName) {
     activeField = fieldName
     selectedNodeId = null
+    hoveredNodeId = null
     isAddingNote = false
     onSelectField(fieldName)
   }
@@ -259,6 +351,7 @@
   function closeFieldRoadmap() {
     activeField = null
     selectedNodeId = null
+    hoveredNodeId = null
     onSelectField(null)
   }
 
@@ -455,6 +548,7 @@
       if (activeField && activeField.trim().toLowerCase() === targetField.trim().toLowerCase()) {
         activeField = null
         selectedNodeId = null
+        hoveredNodeId = null
       }
       fieldPendingDelete = null
     } catch (err) {
@@ -513,7 +607,7 @@
                 </div>
                 <div class="h-2.5 w-full rounded-full bg-[var(--bg-secondary)] overflow-hidden border border-[var(--border-color)]/60">
                   <div
-                    class="h-full rounded-full bg-[#10b981] transition-all duration-300"
+                    class="h-full rounded-full bg-[var(--accent-green)] transition-all duration-300"
                     style="width: {meta.pct}%"
                   ></div>
                 </div>
@@ -573,7 +667,7 @@
           </div>
           <div class="h-3 w-full rounded-full bg-[var(--bg-secondary)] overflow-hidden border border-[var(--border-color)]">
             <div
-              class="h-full rounded-full bg-[#10b981] transition-all duration-300"
+              class="h-full rounded-full bg-[var(--accent-green)] transition-all duration-300"
               style="width: {progressPct}%"
             ></div>
           </div>
@@ -716,18 +810,34 @@
             </h1>
           </div>
 
-          <div class="flex items-center gap-3.5 pb-0.5 shrink-0">
-            <!-- Legenda Status Ringkas -->
+          <div class="flex items-center gap-3 pb-0.5 shrink-0 flex-wrap">
+            <!-- Legenda Status Ringkas (sesuai warna tema sistem) -->
             <div class="hidden sm:flex items-center gap-3 text-[11px] font-mono text-[var(--text-secondary)]">
               <span class="inline-flex items-center gap-1.5">
-                <span class="w-2.5 h-2.5 rounded-sm bg-[#245a44] border border-[#358865]"></span>
+                <span
+                  class="w-2.5 h-2.5 rounded-sm border"
+                  style="background-color: color-mix(in srgb, var(--accent-green) 26%, var(--bg-surface)); border-color: var(--accent-green);"
+                ></span>
                 <span>Selesai</span>
               </span>
               <span class="inline-flex items-center gap-1.5">
-                <span class="w-2.5 h-2.5 rounded-sm bg-[#465184] border border-[#6b78ba]"></span>
+                <span
+                  class="w-2.5 h-2.5 rounded-sm border"
+                  style="background-color: color-mix(in srgb, var(--accent-blue) 18%, var(--bg-surface)); border-color: color-mix(in srgb, var(--accent-blue) 55%, var(--border-color));"
+                ></span>
                 <span>Belum Selesai</span>
               </span>
             </div>
+
+            <button
+              type="button"
+              onclick={() => onOpenSettings('appearance')}
+              title="Ubah mode panah hover roadmap di Setelan"
+              class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] text-[11px] font-mono text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--accent-blue)]/50 transition-colors"
+            >
+              <Settings class="w-3 h-3 text-[var(--accent-blue)]" />
+              <span>Hover: {hoverEdgeModeLabel}</span>
+            </button>
 
             <button
               type="button"
@@ -744,6 +854,48 @@
 
         <!-- Kanvas Interaktif Svelte Flow -->
         <div class="roadmap-flow-wrapper mt-3.5 flex-1 min-h-0 relative rounded-2xl border border-[var(--border-color)] overflow-hidden">
+          <!-- Definisi panah SVG berbasis token warna tema sistem -->
+          <svg aria-hidden="true" class="pointer-events-none absolute w-0 h-0 overflow-hidden">
+            <defs>
+              <marker
+                id="roadmap-arrow-initial"
+                viewBox="-10 -10 20 20"
+                refX="0"
+                refY="0"
+                markerWidth="14"
+                markerHeight="14"
+                markerUnits="strokeWidth"
+                orient="auto-start-reverse"
+              >
+                <polyline
+                  points="-5,-4 0,0 -5,4 -5,-4"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  stroke-width="1"
+                  style="stroke: var(--accent-blue); fill: var(--accent-blue);"
+                />
+              </marker>
+              <marker
+                id="roadmap-arrow-terminal"
+                viewBox="-10 -10 20 20"
+                refX="0"
+                refY="0"
+                markerWidth="14"
+                markerHeight="14"
+                markerUnits="strokeWidth"
+                orient="auto-start-reverse"
+              >
+                <polyline
+                  points="-5,-4 0,0 -5,4 -5,-4"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  stroke-width="1"
+                  style="stroke: var(--accent-cyan); fill: var(--accent-cyan);"
+                />
+              </marker>
+            </defs>
+          </svg>
+
           {#key activeField}
             <SvelteFlow
               bind:nodes={flowNodes}
@@ -773,8 +925,21 @@
                   selectRoadmapNode(node.id)
                 }
               }}
+              onnodepointerenter={({ node }) => {
+                if (node?.type === 'roadmapTopic') {
+                  hoveredNodeId = node.id
+                }
+              }}
+              onnodepointerleave={({ node }) => {
+                if (node?.type === 'roadmapTopic' && hoveredNodeId === node.id) {
+                  hoveredNodeId = null
+                }
+              }}
               onnodedragstop={handleNodeDragStop}
-              onpaneclick={() => (selectedNodeId = null)}
+              onpaneclick={() => {
+                selectedNodeId = null
+                hoveredNodeId = null
+              }}
             >
               <Background
                 variant={BackgroundVariant.Dots}
@@ -786,9 +951,24 @@
             </SvelteFlow>
           {/key}
 
-          {#if !selectedNode}
+          {#if hoveredNodeId}
+            <div class="pointer-events-none absolute bottom-3.5 right-4 px-3 py-1.5 rounded-lg border border-[var(--border-color)] bg-[var(--bg-secondary)]/90 backdrop-blur-sm text-[11px] font-mono text-[var(--text-secondary)] shadow-sm flex items-center gap-3">
+              {#if roadmapHoverEdgeMode !== 'terminal'}
+                <span class="inline-flex items-center gap-1.5">
+                  <span class="w-2 h-2 rounded-full bg-[var(--accent-blue)]"></span>
+                  <span>Initial Node (Prasyarat)</span>
+                </span>
+              {/if}
+              {#if roadmapHoverEdgeMode !== 'initial'}
+                <span class="inline-flex items-center gap-1.5">
+                  <span class="w-2 h-2 rounded-full bg-[var(--accent-cyan)]"></span>
+                  <span>Terminal Node (Lanjutan)</span>
+                </span>
+              {/if}
+            </div>
+          {:else if !selectedNode}
             <div class="pointer-events-none absolute bottom-3.5 right-4 px-3 py-1.5 rounded-lg border border-[var(--border-color)] bg-[var(--bg-secondary)]/85 backdrop-blur-sm text-[11px] font-sans text-[var(--text-secondary)] shadow-sm">
-              Klik topik untuk membuka catatan & latihan
+              Arahkan kursor ke topik untuk melihat relasi · Klik untuk detail
             </div>
           {/if}
         </div>
@@ -846,6 +1026,131 @@
           </div>
 
           <div class="p-5 space-y-6 flex-1">
+            <!-- SEKSI 0: Relasi Prasyarat (Initial Node) & Lanjutan (Terminal Node) -->
+            <div>
+              <div class="flex items-center justify-between">
+                <button
+                  type="button"
+                  onclick={() => (isRelationsSectionOpen = !isRelationsSectionOpen)}
+                  class="inline-flex items-center gap-1.5 text-xs font-mono font-medium text-[var(--text-primary)] hover:text-[var(--accent-blue)] transition-colors"
+                >
+                  <ChevronDown
+                    class="w-3.5 h-3.5 transition-transform duration-150 {isRelationsSectionOpen
+                      ? 'rotate-0'
+                      : '-rotate-90'}"
+                  />
+                  <GitFork class="w-3.5 h-3.5 text-[var(--accent-blue)]" />
+                  <span>Relasi Topik</span>
+                </button>
+
+                <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--bg-surface)] text-[var(--text-secondary)] border border-[var(--border-color)]">
+                  {selectedNodeRelations.initialNodes.length + selectedNodeRelations.terminalNodes.length}
+                </span>
+              </div>
+
+              {#if isRelationsSectionOpen}
+                <div class="mt-2.5 space-y-3">
+                  <!-- Initial Nodes (Prasyarat) -->
+                  <div>
+                    <div class="flex items-center justify-between text-[11px] font-mono text-[var(--text-secondary)] mb-1.5">
+                      <span class="inline-flex items-center gap-1.5">
+                        <ArrowDownLeft class="w-3 h-3 text-[var(--accent-blue)]" />
+                        <span>Prasyarat (Initial Node)</span>
+                      </span>
+                      <span class="text-[10px] text-[var(--text-muted)]">
+                        {selectedNodeRelations.initialNodes.length}
+                      </span>
+                    </div>
+
+                    {#if selectedNodeRelations.initialNodes.length > 0}
+                      <div class="space-y-1">
+                        {#each selectedNodeRelations.initialNodes as rel (rel.id)}
+                          <button
+                            type="button"
+                            onclick={() => selectRoadmapNode(rel.id)}
+                            title="Buka detail topik prasyarat: {rel.title}"
+                            class="w-full text-left px-2.5 py-1.5 rounded-lg border border-[var(--border-color)]/70 bg-[var(--bg-surface)]/70 hover:bg-[var(--bg-surface)] hover:border-[var(--accent-blue)]/50 transition-colors flex items-center justify-between gap-2 group"
+                          >
+                            <div class="flex items-center gap-2 min-w-0">
+                              <span
+                                class="w-2 h-2 rounded-full shrink-0 {rel.isCompleted
+                                  ? 'bg-[var(--accent-green)]'
+                                  : 'bg-[var(--accent-blue)]'}"
+                              ></span>
+                              <div class="min-w-0">
+                                <div class="text-xs font-mono text-[var(--text-primary)] group-hover:text-[var(--accent-blue)] truncate">
+                                  {rel.title}
+                                </div>
+                                {#if rel.group}
+                                  <div class="text-[10px] font-mono text-[var(--text-muted)] truncate">
+                                    {rel.group}
+                                  </div>
+                                {/if}
+                              </div>
+                            </div>
+                            <ArrowUpRight class="w-3 h-3 text-[var(--text-muted)] opacity-0 group-hover:opacity-90 shrink-0 transition-opacity" />
+                          </button>
+                        {/each}
+                      </div>
+                    {:else}
+                      <div class="px-2.5 py-1.5 rounded-lg border border-dashed border-[var(--border-color)]/70 text-[11px] font-mono text-[var(--text-muted)]">
+                        Tidak ada prasyarat (topik dasar).
+                      </div>
+                    {/if}
+                  </div>
+
+                  <!-- Terminal Nodes (Node lain yang memiliki prasyarat node ini) -->
+                  <div>
+                    <div class="flex items-center justify-between text-[11px] font-mono text-[var(--text-secondary)] mb-1.5">
+                      <span class="inline-flex items-center gap-1.5">
+                        <ArrowRight class="w-3 h-3 text-[var(--accent-cyan)]" />
+                        <span>Topik Lanjutan (Terminal Node)</span>
+                      </span>
+                      <span class="text-[10px] text-[var(--text-muted)]">
+                        {selectedNodeRelations.terminalNodes.length}
+                      </span>
+                    </div>
+
+                    {#if selectedNodeRelations.terminalNodes.length > 0}
+                      <div class="space-y-1">
+                        {#each selectedNodeRelations.terminalNodes as rel (rel.id)}
+                          <button
+                            type="button"
+                            onclick={() => selectRoadmapNode(rel.id)}
+                            title="Buka detail topik lanjutan: {rel.title}"
+                            class="w-full text-left px-2.5 py-1.5 rounded-lg border border-[var(--border-color)]/70 bg-[var(--bg-surface)]/70 hover:bg-[var(--bg-surface)] hover:border-[var(--accent-cyan)]/50 transition-colors flex items-center justify-between gap-2 group"
+                          >
+                            <div class="flex items-center gap-2 min-w-0">
+                              <span
+                                class="w-2 h-2 rounded-full shrink-0 {rel.isCompleted
+                                  ? 'bg-[var(--accent-green)]'
+                                  : 'bg-[var(--accent-cyan)]'}"
+                              ></span>
+                              <div class="min-w-0">
+                                <div class="text-xs font-mono text-[var(--text-primary)] group-hover:text-[var(--accent-cyan)] truncate">
+                                  {rel.title}
+                                </div>
+                                {#if rel.group}
+                                  <div class="text-[10px] font-mono text-[var(--text-muted)] truncate">
+                                    {rel.group}
+                                  </div>
+                                {/if}
+                              </div>
+                            </div>
+                            <ArrowUpRight class="w-3 h-3 text-[var(--text-muted)] opacity-0 group-hover:opacity-90 shrink-0 transition-opacity" />
+                          </button>
+                        {/each}
+                      </div>
+                    {:else}
+                      <div class="px-2.5 py-1.5 rounded-lg border border-dashed border-[var(--border-color)]/70 text-[11px] font-mono text-[var(--text-muted)]">
+                        Belum ada topik yang membutuhkan prasyarat ini.
+                      </div>
+                    {/if}
+                  </div>
+                </div>
+              {/if}
+            </div>
+
             <!-- SEKSI 1: Catatan -->
             <div>
               <div class="flex items-center justify-between">
@@ -1003,7 +1308,7 @@
                             <span
                               title={q.completed ? 'Selesai' : q.status === 'attempted' ? 'Dicoba' : 'Belum dijawab'}
                               class="w-4 h-4 rounded border flex items-center justify-center {q.completed
-                                ? 'bg-[#10b981] border-[#10b981] text-[#052e16]'
+                                ? 'bg-[var(--accent-green)] border-[var(--accent-green)] text-[var(--bg-primary)]'
                                 : q.status === 'attempted'
                                   ? 'border-[var(--accent-yellow)] bg-[var(--accent-yellow)]/20 text-[var(--accent-yellow)]'
                                   : 'border-[var(--text-secondary)]/60 bg-transparent'}"
@@ -1114,7 +1419,7 @@
                             <span
                               title={c.completed ? 'Selesai' : c.status === 'attempted' ? 'Dicoba' : 'Belum dijawab'}
                               class="w-4 h-4 rounded border flex items-center justify-center {c.completed
-                                ? 'bg-[#10b981] border-[#10b981] text-[#052e16]'
+                                ? 'bg-[var(--accent-green)] border-[var(--accent-green)] text-[var(--bg-primary)]'
                                 : c.status === 'attempted'
                                   ? 'border-[var(--accent-yellow)] bg-[var(--accent-yellow)]/20 text-[var(--accent-yellow)]'
                                   : 'border-[var(--text-secondary)]/60 bg-transparent'}"
@@ -1279,22 +1584,23 @@
 
 <style>
   .roadmap-flow-wrapper {
-    --roadmap-canvas-bg: #f3f4f6;
-    --roadmap-dot-color: #cbd5e1;
-    --roadmap-edge-color: #64748b;
+    --roadmap-canvas-bg: color-mix(in srgb, var(--bg-secondary) 35%, var(--bg-primary));
+    --roadmap-dot-color: var(--border-color);
+    --roadmap-edge-color: var(--text-secondary);
     background-color: var(--roadmap-canvas-bg);
   }
 
-  :global(html.dark) .roadmap-flow-wrapper {
-    --roadmap-canvas-bg: #1e2127;
-    --roadmap-dot-color: #3a404d;
-    --roadmap-edge-color: #7c8596;
+  .roadmap-flow-wrapper :global(.svelte-flow__edge) {
+    transition: opacity 150ms ease;
+    pointer-events: none;
   }
 
-  .roadmap-flow-wrapper :global(.svelte-flow__arrowhead .arrowclosed),
-  .roadmap-flow-wrapper :global(.svelte-flow__arrowhead .arrow) {
-    stroke: var(--roadmap-edge-color, #64748b) !important;
-    fill: var(--roadmap-edge-color, #64748b) !important;
+  .roadmap-flow-wrapper :global(.svelte-flow__edge.roadmap-edge-hidden) {
+    opacity: 0;
+  }
+
+  .roadmap-flow-wrapper :global(.svelte-flow__edge.roadmap-edge-visible) {
+    opacity: 1;
   }
 
   .roadmap-flow-wrapper :global(.svelte-flow) {

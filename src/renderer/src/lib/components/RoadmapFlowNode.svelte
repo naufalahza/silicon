@@ -43,7 +43,9 @@
     width: 240px;
     border-radius: 10px;
     padding: 12px 16px 11px 16px;
-    border: 1.5px solid;
+    border: 1.5px solid var(--border-color);
+    background-color: var(--bg-surface);
+    color: var(--text-primary);
     cursor: pointer;
     user-select: none;
     transition:
@@ -51,50 +53,52 @@
       box-shadow 140ms ease,
       border-color 140ms ease,
       background-color 140ms ease;
-    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.1);
     position: relative;
+  }
+
+  :global(html.dark) .roadmap-flow-node {
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.34);
   }
 
   .roadmap-flow-node:hover {
     transform: translateY(-1px);
-    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.22);
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.18);
   }
 
-  /* Light Mode Palette */
+  :global(html.dark) .roadmap-flow-node:hover {
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.44);
+  }
+
+  /* Theme-aware Incomplete & Completed States (Atom One Dark / Light) */
   .roadmap-flow-node.is-incomplete {
-    background-color: #e0e7ff;
-    border-color: #818cf8;
-    color: #1e1b4b;
+    background-color: color-mix(in srgb, var(--accent-blue) 10%, var(--bg-surface));
+    border-color: color-mix(in srgb, var(--accent-blue) 42%, var(--border-color));
+    color: var(--text-primary);
+  }
+
+  .roadmap-flow-node.is-incomplete:hover {
+    background-color: color-mix(in srgb, var(--accent-blue) 16%, var(--bg-hover));
+    border-color: var(--accent-blue);
   }
 
   .roadmap-flow-node.is-completed {
-    background-color: #d1fae5;
-    border-color: #34d399;
-    color: #064e3b;
+    background-color: color-mix(in srgb, var(--accent-green) 16%, var(--bg-surface));
+    border-color: color-mix(in srgb, var(--accent-green) 52%, var(--border-color));
+    color: var(--text-primary);
   }
 
-  /* Dark Mode Palette */
-  :global(html.dark) .roadmap-flow-node {
-    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.38);
-  }
-
-  :global(html.dark) .roadmap-flow-node.is-incomplete {
-    background-color: #465184;
-    border-color: #6b78ba;
-    color: #f8fafc;
-  }
-
-  :global(html.dark) .roadmap-flow-node.is-completed {
-    background-color: #245a44;
-    border-color: #358865;
-    color: #f8fafc;
+  .roadmap-flow-node.is-completed:hover {
+    background-color: color-mix(in srgb, var(--accent-green) 22%, var(--bg-hover));
+    border-color: var(--accent-green);
   }
 
   .roadmap-flow-node.is-selected {
+    border-color: var(--accent-blue);
     box-shadow:
       0 0 0 2px var(--bg-primary),
       0 0 0 4px var(--accent-blue),
-      0 8px 22px rgba(0, 0, 0, 0.35);
+      0 8px 22px rgba(0, 0, 0, 0.28);
   }
 
   .node-title {
@@ -118,21 +122,17 @@
     width: 100%;
     border-radius: 9999px;
     overflow: hidden;
-    background-color: rgba(30, 27, 75, 0.14);
+    background-color: color-mix(in srgb, var(--border-color) 70%, var(--bg-primary));
   }
 
-  :global(html.dark) .progress-track {
-    background-color: rgba(255, 255, 255, 0.92);
-  }
-
-  :global(html.dark) .roadmap-flow-node.is-completed .progress-track {
-    background-color: rgba(16, 185, 129, 0.3);
+  .roadmap-flow-node.is-completed .progress-track {
+    background-color: color-mix(in srgb, var(--accent-green) 24%, var(--bg-primary));
   }
 
   .progress-fill {
     height: 100%;
     border-radius: 9999px;
-    background-color: #10b981;
+    background-color: var(--accent-green);
     transition: width 240ms ease;
   }
 

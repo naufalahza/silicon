@@ -2100,6 +2100,7 @@
           workspacePath={workspace?.path || ''}
           {fields}
           {roadmaps}
+          roadmapHoverEdgeMode={appSettings?.appearance?.roadmapHoverEdgeMode || 'both'}
           bind:activeField={activeRoadmapField}
           onSelectField={() => {}}
           onCreateNewFieldPrompt={handleCreateNewFieldFromRoadmapMenu}
@@ -2111,6 +2112,7 @@
             fileTree = nextTree
           }}
           onOpenPractice={openPracticeFromRoadmap}
+          {onOpenSettings}
           {onNotify}
         />
       {:else if activeMainPane === 'practice'}

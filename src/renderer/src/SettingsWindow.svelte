@@ -43,6 +43,24 @@
     { id: 'atom-one-light', label: 'Atom One Light' }
   ]
 
+  const ROADMAP_EDGE_MODE_OPTIONS = [
+    {
+      id: 'initial',
+      label: 'Initial Node (Prasyarat)',
+      description: 'Hanya memperlihatkan panah masuk dari node yang menjadi prasyarat.'
+    },
+    {
+      id: 'terminal',
+      label: 'Terminal Node (Lanjutan)',
+      description: 'Hanya memperlihatkan panah keluar menuju node yang membutuhkan topik ini.'
+    },
+    {
+      id: 'both',
+      label: 'Keduanya (Initial & Terminal)',
+      description: 'Memperlihatkan seluruh panah prasyarat dan lanjutan yang bertetangga.'
+    }
+  ]
+
   const BASE_CLOUD_MODELS = [
     'Gemini 4 Neon',
     'Gemini 4 Argon',
@@ -150,7 +168,8 @@
         fontSans: 'Roboto',
         fontMono: 'Cascadia Code',
         fontSize: 14,
-        compactInlineMathHover: true
+        compactInlineMathHover: true,
+        roadmapHoverEdgeMode: 'both'
       },
       ai: {
         defaultModel: 'Gemini 3.8 Flash',
@@ -304,6 +323,18 @@
         'perbesar',
         'latex',
         'rumus'
+      ),
+      appearanceRoadmap: match(
+        'appearance',
+        'roadmap',
+        'edge',
+        'panah',
+        'hover',
+        'initial',
+        'terminal',
+        'prasyarat',
+        'lanjutan',
+        'tetangga'
       ),
       aiGeneral: match(
         'ai',
@@ -922,7 +953,7 @@
               Tidak ada setelan yang cocok
             </p>
             <p class="text-xs text-[var(--text-muted)]">
-              Coba kata kunci lain seperti "tema", "font", "provider", "ollama", atau "skill".
+              Coba kata kunci lain seperti "tema", "font", "roadmap", "provider", "ollama", atau "skill".
             </p>
           </div>
         {:else}
@@ -1105,7 +1136,7 @@
           <!-- =========================================================
                SECTION: APPEARANCE
           ========================================================== -->
-          {#if (!searchQuery.trim() && activeTab === 'appearance') || searchMatches?.appearanceTheme || searchMatches?.appearanceFont || searchMatches?.appearanceMath}
+          {#if (!searchQuery.trim() && activeTab === 'appearance') || searchMatches?.appearanceTheme || searchMatches?.appearanceFont || searchMatches?.appearanceMath || searchMatches?.appearanceRoadmap}
             {#if !searchQuery.trim() || searchMatches?.appearanceTheme}
               <div class="space-y-3">
                 <div>
@@ -1344,6 +1375,73 @@
                           : 'translate-x-0'}"
                       ></span>
                     </button>
+                  </div>
+                </div>
+              </div>
+            {/if}
+
+            {#if !searchQuery.trim() || searchMatches?.appearanceRoadmap}
+              <div class="space-y-3">
+                <div>
+                  <h2 class="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                    Roadmap
+                  </h2>
+                  <p class="text-xs text-[var(--text-muted)] mt-0.5">
+                    Kontrol visibilitas panah (edge) antar-topik agar tampilan roadmap tetap bersih dan terbaca.
+                  </p>
+                </div>
+
+                <div
+                  class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-4 space-y-3"
+                >
+                  <div>
+                    <div class="text-xs font-medium text-[var(--text-primary)]">
+                      Relasi Tetangga Saat Hover Node
+                    </div>
+                    <div class="text-[11px] text-[var(--text-muted)] mt-0.5 leading-relaxed">
+                      Panah hanya ditampilkan saat kursor diarahkan ke sebuah node. Pilih arah relasi yang diperlihatkan:
+                    </div>
+                  </div>
+
+                  <div
+                    role="radiogroup"
+                    aria-label="Relasi Tetangga Saat Hover Node"
+                    class="grid grid-cols-1 sm:grid-cols-3 gap-2"
+                  >
+                    {#each ROADMAP_EDGE_MODE_OPTIONS as opt (opt.id)}
+                      {@const isSelected = (settings.appearance.roadmapHoverEdgeMode || 'both') === opt.id}
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={isSelected}
+                        onclick={() => (settings.appearance.roadmapHoverEdgeMode = opt.id)}
+                        class="text-left rounded-lg border p-3 transition-colors focus:outline-none {isSelected
+                          ? 'border-[var(--accent-blue)] bg-[var(--accent-blue)]/12'
+                          : 'border-[var(--border-color)] bg-[var(--bg-primary)] hover:bg-[var(--bg-hover)]/60'}"
+                      >
+                        <div class="flex items-center justify-between gap-2">
+                          <span
+                            class="text-xs font-medium {isSelected
+                              ? 'text-[var(--accent-blue)]'
+                              : 'text-[var(--text-primary)]'}"
+                          >
+                            {opt.label}
+                          </span>
+                          <span
+                            class="w-3.5 h-3.5 rounded-full border flex items-center justify-center shrink-0 {isSelected
+                              ? 'border-[var(--accent-blue)]'
+                              : 'border-[var(--text-muted)]'}"
+                          >
+                            {#if isSelected}
+                              <span class="w-1.5 h-1.5 rounded-full bg-[var(--accent-blue)]"></span>
+                            {/if}
+                          </span>
+                        </div>
+                        <p class="mt-1.5 text-[11px] text-[var(--text-muted)] leading-relaxed">
+                          {opt.description}
+                        </p>
+                      </button>
+                    {/each}
                   </div>
                 </div>
               </div>
