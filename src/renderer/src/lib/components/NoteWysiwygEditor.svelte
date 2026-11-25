@@ -47,6 +47,9 @@
     buildWikilinkHtml,
     computeNoteStats
   } from '$lib/markdown/noteSerializer.js'
+  import { renderEnhancedKatexHtml } from '$lib/markdown/mathUtils.js'
+  import { mathHoverPreview } from '$lib/markdown/mathHover.js'
+  import { getCompactInlineMathHover } from '$lib/stores/mathPreferences.svelte.js'
 
   let {
     note,
@@ -196,8 +199,44 @@
   })
 
   let noteStats = $derived(computeNoteStats(markdownBody))
-  let readHtml = $derived(editorMode === 'read' ? markdownToReadHtml(markdownBody) : '')
+  let readHtml = $derived(
+    editorMode === 'read'
+      ? markdownToReadHtml(markdownBody, {
+          compactInlineFractions: getCompactInlineMathHover()
+        })
+      : ''
+  )
   let isCanvasEmpty = $derived(!markdownBody.trim())
+
+  let lastAppliedCompactPref = null
+  $effect(() => {
+    const compactPref = getCompactInlineMathHover()
+    if (compactPref === lastAppliedCompactPref) return
+    lastAppliedCompactPref = compactPref
+    if (editorMode === 'visual' && editorEl) {
+      const inlineNodes = editorEl.querySelectorAll('.wysiwyg-math-inline')
+      for (const mathNode of inlineNodes) {
+        const rawLatex =
+          mathNode.getAttribute('data-latex') || mathNode.getAttribute('data-math-latex') || ''
+        if (rawLatex) {
+          mathNode.setAttribute('data-math-latex', rawLatex)
+          const res = renderEnhancedKatexHtml(rawLatex, {
+            displayMode: false,
+            compactInlineFractions: compactPref
+          })
+          if (res.html) {
+            mathNode.innerHTML = res.html
+            mathNode.classList.toggle('is-compacted-math', Boolean(res.wasCompacted))
+          } else {
+            mathNode.innerHTML = renderKatexHtml(rawLatex, false, {
+              compactInlineFractions: compactPref
+            })
+            mathNode.classList.remove('is-compacted-math')
+          }
+        }
+      }
+    }
+  })
 
   function getMasteryBadgeClass(mastery) {
     const m = String(mastery || '').toUpperCase()
@@ -214,7 +253,9 @@
   async function hydrateVisualDom() {
     await tick()
     if (editorEl && editorMode === 'visual') {
-      editorEl.innerHTML = markdownToEditorHtml(markdownBody)
+      editorEl.innerHTML = markdownToEditorHtml(markdownBody, {
+        compactInlineFractions: getCompactInlineMathHover()
+      })
     }
   }
 
@@ -668,11 +709,21 @@
         mathPopover.targetEl.remove()
       } else {
         mathPopover.targetEl.setAttribute('data-latex', cleanLatex)
+        mathPopover.targetEl.setAttribute('data-math-latex', cleanLatex)
         if (mathPopover.displayMode) {
           const holder = mathPopover.targetEl.querySelector('.wysiwyg-math-rendered')
           if (holder) holder.innerHTML = renderKatexHtml(cleanLatex, true)
         } else {
-          mathPopover.targetEl.innerHTML = renderKatexHtml(cleanLatex, false)
+          const res = renderEnhancedKatexHtml(cleanLatex, {
+            displayMode: false,
+            compactInlineFractions: getCompactInlineMathHover()
+          })
+          mathPopover.targetEl.innerHTML =
+            res.html ||
+            renderKatexHtml(cleanLatex, false, {
+              compactInlineFractions: getCompactInlineMathHover()
+            })
+          mathPopover.targetEl.classList.toggle('is-compacted-math', Boolean(res.wasCompacted))
         }
       }
     } else if (cleanLatex) {
@@ -685,7 +736,7 @@
         if (sel && sel.rangeCount > 0) {
           const range = sel.getRangeAt(0)
           const temp = document.createElement('span')
-          temp.innerHTML = buildInlineMathHtml(cleanLatex, true)
+          temp.innerHTML = buildInlineMathHtml(cleanLatex, true, getCompactInlineMathHover())
           const mathNode = temp.firstElementChild
           range.deleteContents()
           range.insertNode(mathNode)
@@ -1008,7 +1059,7 @@
         regex: /(?<!\$)\$([^$\n]+)\$$/,
         build: (m) => {
           const temp = document.createElement('span')
-          temp.innerHTML = buildInlineMathHtml(m[1], true)
+          temp.innerHTML = buildInlineMathHtml(m[1], true, getCompactInlineMathHover())
           return temp.firstElementChild
         }
       },
@@ -1339,7 +1390,9 @@
     // Jika teks tempelan mengandung sintaks Markdown terstruktur, render bersih ke WYSIWYG
     const looksLikeMarkdown = /(^#{1,6}\s|^[-*]\s|^\d+\.\s|\*\*[^*]+\*\*|```|\$\$|\[\[[^\]]+\]\])/m.test(plain)
     if (looksLikeMarkdown) {
-      const html = markdownToEditorHtml(plain)
+      const html = markdownToEditorHtml(plain, {
+        compactInlineFractions: getCompactInlineMathHover()
+      })
       document.execCommand('insertHTML', false, html)
     } else {
       document.execCommand('insertText', false, plain)
@@ -1861,6 +1914,7 @@
   <!-- 2. Main Scrollable Document Surface -->
   <div
     bind:this={editorScrollEl}
+    use:mathHoverPreview={getCompactInlineMathHover()}
     class="flex-1 overflow-y-auto relative min-h-0"
   >
     <div class="max-w-[780px] mx-auto px-8 sm:px-12 pt-9 pb-28">

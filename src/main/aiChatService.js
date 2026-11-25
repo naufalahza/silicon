@@ -439,11 +439,21 @@ const AI_TOOLS = [
         },
         modules: {
           type: 'array',
-          description: 'Daftar 3-6 subtopik kurikulum untuk roadmap bidang sesuai silabus perguruan tinggi (bukan file catatan otomatis).',
+          description:
+            'Daftar LENGKAP minimal 50 node materi spesifik untuk roadmap bidang (disarankan 50-70 node) yang tersusun progresif dari fondasi hingga lanjutan sesuai silabus perguruan tinggi. Setiap item WAJIB merepresentasikan SATU materi/konsep spesifik yang granular (bukan bab besar yang terlalu umum), tanpa membuat file catatan otomatis.',
           items: {
             type: 'object',
             properties: {
-              title: { type: 'string', description: 'Judul subtopik roadmap' },
+              title: {
+                type: 'string',
+                description:
+                  'Judul SATU materi spesifik pada roadmap (ringkas 3-7 kata, mis. "Stack vs Heap Allocation" atau "Move Constructor & std::move", bukan bab besar).'
+              },
+              group: {
+                type: 'string',
+                description:
+                  'WAJIB diisi: nama kelompok/tema subtopik yang menaungi node ini (ringkas 2-4 kata, mis. "Bit Manipulation", "Manajemen Memori", "Asinkron & Event Loop"). Kelompokkan 50-70 node menjadi 8-14 kelompok tematik (3-7 node per kelompok) sehingga node saling berdekatan tertata rapi dalam kotak kelompok.'
+              },
               level: {
                 type: 'string',
                 description: 'Tahap kurikulum, mis. Fondasi, Inti, Terapan, Lanjutan'
@@ -455,12 +465,19 @@ const AI_TOOLS = [
               },
               description: {
                 type: 'string',
-                description: 'Ringkasan cakupan & arahan sumber belajar (bukan materi lengkap).'
+                description: 'Ringkasan 1 kalimat padat tentang cakupan materi spesifik ini & arahan sumber belajar (bukan materi lengkap).'
               },
               links: {
                 type: 'array',
                 items: { type: 'string' },
-                description: 'Judul subtopik lain dalam bidang ini yang berkaitan.'
+                description:
+                  'WAJIB diisi untuk membentuk struktur pohon/DAG bercabang yang rapi: daftar judul node LANJUTAN yang langsung bergantung pada node ini (prasyarat -> lanjutan, tanpa siklus). Pecah tahap Inti dan Terapan menjadi 2-4 cabang jalur paralel (node fondasi/penghubung memiliki >1 target di links) lalu konvergen pada node integratif/lanjutan; HINDARI membuat rantai 1 jalur linear lurus ke bawah.'
+              },
+              prerequisites: {
+                type: 'array',
+                items: { type: 'string' },
+                description:
+                  'Opsional: daftar judul subtopik prasyarat yang harus diselesaikan sebelum subtopik ini.'
               }
             },
             required: ['title', 'level', 'mastery', 'description']
@@ -473,7 +490,7 @@ const AI_TOOLS = [
   {
     name: 'create_topic_field',
     description:
-      'Membuat bidang/topik baru beserta struktur roadmap pembelajaran di workspace (HANYA folder bidang dan roadmap subtopik, TANPA membuat file catatan Markdown apa pun) serta menautkan thread percakapan ini dengan halaman topik tersebut. Panggil setelah pelajar mengonfirmasi rancangan atau meminta langsung dibuatkan.',
+      'Membuat bidang/topik baru beserta struktur roadmap pembelajaran di workspace (HANYA mendaftarkan metadata bidang dan struktur roadmap di konfigurasi internal workspace, TANPA membuat folder maupun file catatan Markdown apa pun) serta menautkan thread percakapan ini dengan halaman topik tersebut. Panggil setelah pelajar mengonfirmasi rancangan atau meminta langsung dibuatkan.',
     parameters: {
       type: 'object',
       properties: {
@@ -487,11 +504,19 @@ const AI_TOOLS = [
         },
         modules: {
           type: 'array',
-          description: 'Daftar opsional subtopik untuk menyusun roadmap awal bidang (TIDAK membuat file catatan .md). Jika propose_topic_plan sudah dipanggil, subtopik dari rancangan tersebut akan digunakan otomatis.',
+          description:
+            'Daftar opsional minimal 50 node materi spesifik (disarankan 50-70 node) untuk menyusun roadmap awal bidang (TIDAK membuat file catatan .md). Setiap node merepresentasikan SATU materi/konsep spesifik. Jika propose_topic_plan sudah dipanggil, daftar node dari rancangan tersebut akan digunakan otomatis.',
           items: {
             type: 'object',
             properties: {
-              title: { type: 'string', description: 'Judul subtopik roadmap' },
+              title: {
+                type: 'string',
+                description: 'Judul SATU materi spesifik pada roadmap (ringkas 3-7 kata & fokus pada satu konsep).'
+              },
+              group: {
+                type: 'string',
+                description: 'Nama kelompok/tema subtopik yang menaungi node ini (ringkas 2-4 kata, 3-7 node per kelompok).'
+              },
               level: { type: 'string', description: 'Tahap kurikulum, mis. Fondasi, Inti, Terapan, Lanjutan' },
               mastery: {
                 type: 'string',
@@ -499,12 +524,19 @@ const AI_TOOLS = [
               },
               description: {
                 type: 'string',
-                description: 'Ringkasan cakupan subtopik & arahan sumber belajar untuk roadmap.'
+                description: 'Ringkasan 1 kalimat padat tentang cakupan materi spesifik & arahan sumber belajar untuk roadmap.'
               },
               links: {
                 type: 'array',
                 items: { type: 'string' },
-                description: 'Daftar judul subtopik lain yang terhubung di roadmap.'
+                description:
+                  'Daftar judul node lanjutan yang bergantung pada node ini (prasyarat -> lanjutan) agar roadmap tersusun sebagai graf pohon/DAG bercabang paralel yang rapi dan tidak 1 jalur linear.'
+              },
+              prerequisites: {
+                type: 'array',
+                items: { type: 'string' },
+                description:
+                  'Opsional: daftar judul subtopik prasyarat untuk subtopik ini.'
               }
             },
             required: ['title']
@@ -763,12 +795,14 @@ function normalizeProposedPlan(args = {}) {
         .filter((m) => m && m.title)
         .map((m) => ({
           title: String(m.title).trim(),
+          group: String(m.group || m.category || m.cluster || '').trim(),
           level: String(m.level || 'Inti').trim(),
           mastery: ['PEMULA', 'MENENGAH', 'MAHIR', 'BELUM DIUJI'].includes(String(m.mastery || '').toUpperCase())
             ? String(m.mastery).toUpperCase()
             : 'PEMULA',
           description: String(m.description || '').trim(),
-          links: Array.isArray(m.links) ? m.links.map((l) => String(l).trim()).filter(Boolean) : []
+          links: Array.isArray(m.links) ? m.links.map((l) => String(l).trim()).filter(Boolean) : [],
+          prerequisites: Array.isArray(m.prerequisites) ? m.prerequisites.map((p) => String(p).trim()).filter(Boolean) : []
         }))
     : []
 
@@ -914,8 +948,15 @@ Ikuti alur pedagogis berikut secara alami dan terstruktur:
 2. Sebelum menyusun rencana final, gunakan function call \`ask_user_question\` untuk menanyakan:
    - Klarifikasi preferensi belajar (misalnya bahasa pemrograman/ekosistem atau fokus pendekatan) dengan \`kind: "preference"\` dan \`allow_custom: true\`.
    - Evaluasi pemahaman awal (*probing*) sebanyak 3–5 soal dasar secara bertahap (SATU pertanyaan per giliran menggunakan \`ask_user_question\` dengan \`kind: "probing"\`, \`show_idontknow: true\`, WAJIB menyertakan \`correct_key\` sesuai kunci jawaban yang benar, dan \`explanation\` singkat 1-2 kalimat) agar sistem langsung menampilkan hasil benar/salah kepada pelajar setelah menjawab.
-3. Setelah mendapatkan gambaran preferensi dan pemahaman awal pelajar, panggil \`propose_topic_plan\` untuk menampilkan kartu rancangan silabus setara perguruan tinggi beserta daftar subtopik roadmap pembelajaran (beserta estimasi tingkat penguasaan \`PEMULA\`/\`MENENGAH\`/\`MAHIR\`/\`BELUM DIUJI\` sesuai jawaban probing) agar pelajar dapat meninjau, meminta revisi, atau mengonfirmasi.
-4. Jika pelajar mengonfirmasi rancangan (atau secara eksplisit meminta langsung dibuatkan tanpa menunggu lagi), panggil \`create_topic_field\` untuk membuat bidang dan struktur roadmap pembelajaran di workspace — TANPA membuat file catatan Markdown apa pun!
+3. Setelah mendapatkan gambaran preferensi dan pemahaman awal pelajar, panggil \`propose_topic_plan\` untuk menampilkan kartu rancangan silabus setara perguruan tinggi beserta roadmap pembelajaran yang **SANGAT LENGKAP** (beserta estimasi tingkat penguasaan \`PEMULA\`/\`MENENGAH\`/\`MAHIR\`/\`BELUM DIUJI\` sesuai jawaban probing) agar pelajar dapat meninjau, meminta revisi, atau mengonfirmasi.
+   - Kelengkapan & Granularitas Materi (WAJIB MINIMAL 50 NODE): Array \`modules\` **WAJIB berisi minimal 50 node materi spesifik** (disarankan **50–70 node**) yang tersusun progresif dari fondasi dasar hingga topik terapan & lanjutan setara kurikulum perguruan tinggi penuh. **Setiap node wajib mewakili SATU materi atau konsep spesifik**, BUKAN bab besar yang terlalu umum — misalnya alih-alih membuat 1 node "Manajemen Memori C++", pecah menjadi node-node materi spesifik seperti \`"Stack vs Heap Allocation"\`, \`"Pointer Aritmetik & Dereferencing"\`, \`"Alokasi Dinamis new & delete"\`, \`"Idiom RAII (Resource Acquisition Is Initialization)"\`, \`"std::unique_ptr & Ownership Tunggal"\`, \`"std::shared_ptr & Reference Counting"\`, \`"std::weak_ptr & Siklus Referensi"\`, dst. Jaga agar setiap \`title\` ringkas (3–7 kata) dan \`description\` padat 1 kalimat agar seluruh 50+ node termuat utuh.
+   - Pengelompokan Node & Struktur Roadmap Pohon/DAG Bercabang (TIDAK LINEAR 1 ARAH):
+     * **WAJIB kelompokkan node** menggunakan properti \`group\` pada setiap item di \`modules\` (nama kelompok ringkas 2–4 kata, misalnya \`"Bit Manipulation"\`, \`"Operators"\`, \`"Manajemen Memori"\`, \`"Asinkron & Event Loop"\`). Bagi 50–70 node menjadi **8–14 kelompok tematik** (masing-masing menaungi **3–7 node materi spesifik** yang saling berkaitan).
+     * Jangan menyusun seluruh roadmap atau kelompok menjadi rantai linear 1 jalur memanjang. Wajib gunakan \`links\` (prasyarat -> lanjutan, tanpa siklus) dan/atau \`prerequisites\` untuk membentuk **graf DAG bercabang paralel**:
+       - Mulai dari 1–2 kelompok pada tahap \`Fondasi\`, lalu **bercabang (fan-out)** menjadi **2–4 jalur kelompok paralel** pada tahap \`Inti\` dan \`Terapan\`, lalu **konvergen** pada kelompok integratif / \`Lanjutan\`.
+       - Di dalam kelompok pun diperbolehkan memiliki percabangan DAG (tidak harus linear 1 arah apabila konsepnya memang bercabang).
+     * Pastikan setiap node terhubung melalui \`links\` atau \`prerequisites\` yang merujuk PERSIS ke \`title\` node lain pada \`modules\`.
+4. Jika pelajar mengonfirmasi rancangan (atau secara eksplisit meminta langsung dibuatkan tanpa menunggu lagi), panggil \`create_topic_field\` untuk membuat bidang dan struktur roadmap pembelajaran di workspace — TANPA membuat folder maupun file catatan Markdown apa pun!
 5. Setelah \`create_topic_field\` berhasil, sampaikan secara ringkas bahwa bidang beserta roadmap pembelajarannya telah siap, percakapan ini tersambung dengan topik tersebut, dan arahkan pelajar untuk mulai menelusuri sumber belajar lalu membuat catatannya sendiri.`
 
   return `Kamu adalah Tutor & Kurikulum AI untuk Aplikasi Pembelajaran Software Engineering.
@@ -925,10 +966,10 @@ ${topicContext}
 
 Aturan Penting:
 - Pendekatan Discovery-Based Learning: Jangan menuliskan buku teks/materi panjang menggantikan proses belajar mandiri pelajar. Pandu pelajar mencari referensi terpercaya, memahami konsep kunci, dan merangkum catatan sendiri.
-- Larangan Membuat Catatan Saat Membentuk Bidang: Saat membuat atau menginisiasi bidang baru, AI DILARANG KERAS membuat file catatan (.md) secara otomatis. AI hanya boleh membuat bidang dan roadmap-nya; catatan dibuat mandiri oleh pelajar.
+- Larangan Membuat Folder & Catatan Saat Membentuk Bidang: Saat membuat atau menginisiasi bidang baru, AI DILARANG KERAS membuat folder (di notes/, sources/, dll.) maupun file catatan (.md) secara otomatis. AI hanya boleh mendaftarkan bidang dan roadmap-nya; folder baru dibuat otomatis saat pelajar menulis catatan.
 - Batasan Topik: Tolak secara sopan permintaan yang sama sekali tidak berkaitan dengan pembelajaran ilmu komputer, matematika/sains pendukung, atau Software Engineering.
 - Privasi Internal: Jangan pernah menyebut kode spesifikasi internal, nama file konfigurasi sistem, atau struktur direktori tersembunyi kepada pengguna.
-- Notasi Matematika (LaTeX): Jika menuliskan ekspresi, simbol variabel, rumus, persamaan, atau notasi kompleksitas matematika (baik pada chat biasa, pertanyaan probing, opsi jawaban, maupun penjelasan jawaban), WAJIB gunakan sintaks LaTeX (\`$...$\` untuk inline dan \`$$...$$\` untuk blok), misalnya \`$V - 1$\`, \`$\\frac{V(V - 1)}{2}$\`, atau \`$O(n \\log n)$\` — jangan menulis rumus sebagai teks polos.
+- Notasi Matematika (LaTeX): Jika menuliskan ekspresi, simbol variabel, rumus, persamaan, atau notasi kompleksitas matematika (baik pada chat biasa, pertanyaan probing, opsi jawaban, maupun penjelasan jawaban), WAJIB gunakan sintaks LaTeX (\`$...$\` untuk inline dan \`$...$\` untuk blok), misalnya \`$V - 1$\`, \`$V(V - 1)/2$\`, \`$dy/dx$\`, atau \`$O(n \\log n)$\`. Untuk pecahan singkat di dalam teks inline atau opsi pilihan ganda, prioritaskan notasi garis miring (mis. \`$dy/dx$\` atau \`$a/b$\`) agar tetap besar & mudah dibaca, dan gunakan blok \`$...$\` untuk persamaan bertingkat kompleks.
 - Saat memanggil \`ask_user_question\`, cukup panggil SATU kali per giliran dan jangan mengulang daftar opsi A/B/C dalam teks balasan biasa karena UI akan merender kartu interaktif secara otomatis. Untuk soal probing, hasil benar/salah sudah langsung ditampilkan pada kartu hasil di UI setelah pelajar menjawab.${skillsSection}`
 }
 
@@ -1334,7 +1375,8 @@ async function callGoogleGemini({
   }
   if (supportsThinkingLevel) {
     generationConfig.thinkingConfig = {
-      thinkingLevel: normalizeThinkingLevelString(thinkingLevel)
+      thinkingLevel: normalizeThinkingLevelString(thinkingLevel),
+      includeThoughts: true
     }
   }
 
@@ -1384,12 +1426,18 @@ async function callGoogleGemini({
     )
   }
 
+  const thoughtSegments = []
   const textSegments = []
   const toolCalls = []
   let textThoughtSignature = null
 
   for (const part of candidate.content.parts) {
-    if (part.thought) continue
+    if (part.thought) {
+      if (typeof part.text === 'string' && part.text.trim()) {
+        thoughtSegments.push(part.text.trim())
+      }
+      continue
+    }
     if (typeof part.text === 'string' && part.text.trim()) {
       textSegments.push(part.text)
       if (part.thoughtSignature) {
@@ -1408,6 +1456,7 @@ async function callGoogleGemini({
 
   return {
     content: textSegments.join('\n\n').trim(),
+    thoughtText: thoughtSegments.join('\n\n').trim(),
     toolCalls,
     ...(textThoughtSignature ? { textThoughtSignature } : {})
   }
@@ -1464,7 +1513,7 @@ async function callAnthropic({ apiKey, apiModel, supportsAdaptiveEffort = true, 
 
   const body = {
     model: apiModel,
-    max_tokens: 4096,
+    max_tokens: 16384,
     system: systemPrompt,
     ...(Array.isArray(tools) && tools.length > 0
       ? {
@@ -1498,6 +1547,7 @@ async function callAnthropic({ apiKey, apiModel, supportsAdaptiveEffort = true, 
 
   const data = await res.json()
   const blocks = Array.isArray(data?.content) ? data.content : []
+  const thoughtSegments = []
   const textSegments = []
   const toolCalls = []
   const thinkingBlocks = []
@@ -1505,6 +1555,9 @@ async function callAnthropic({ apiKey, apiModel, supportsAdaptiveEffort = true, 
   for (const block of blocks) {
     if (block.type === 'thinking' || block.type === 'redacted_thinking') {
       thinkingBlocks.push(block)
+      if (block.type === 'thinking' && typeof block.thinking === 'string' && block.thinking.trim()) {
+        thoughtSegments.push(block.thinking.trim())
+      }
     } else if (block.type === 'text' && block.text) {
       textSegments.push(block.text)
     } else if (block.type === 'tool_use') {
@@ -1518,6 +1571,7 @@ async function callAnthropic({ apiKey, apiModel, supportsAdaptiveEffort = true, 
 
   return {
     content: textSegments.join('\n\n').trim(),
+    thoughtText: thoughtSegments.join('\n\n').trim(),
     toolCalls,
     ...(thinkingBlocks.length > 0 ? { thinkingBlocks } : {})
   }
@@ -1619,6 +1673,7 @@ async function callOpenAICompatible({ endpoint, apiKey = '', apiModel, providerL
 
   return {
     content: String(message.content || '').trim(),
+    thoughtText: String(message.reasoning_content || message.reasoning || '').trim(),
     toolCalls: toolCalls.filter((t) => t.name)
   }
 }
@@ -1710,6 +1765,7 @@ async function callOllama({ baseUrl, apiModel, systemPrompt, llmHistory, tools =
 
   return {
     content: String(message.content || '').trim(),
+    thoughtText: String(message.thinking || message.reasoning || '').trim(),
     toolCalls
   }
 }
@@ -1852,23 +1908,90 @@ async function executeInteractiveToolCall({
       )
     } else if (toolName === 'read_workspace_files') {
       toolResult = await executeReadWorkspaceFiles(workspacePath, args?.relative_path)
-      updateStep(step, toolResult.ok ? 'done' : 'error')
+      const detail = toolResult.ok
+        ? toolResult.type === 'directory'
+          ? `${toolResult.items?.length || 0} item di ${toolResult.path}`
+          : toolResult.path
+        : toolResult.error
+      updateStep(step, toolResult.ok ? 'done' : 'error', detail)
     } else if (toolName === 'propose_topic_plan') {
       const plan = normalizeProposedPlan(args)
-      thread.proposedPlan = plan
-      if (!thread.topicName && plan.fieldName) {
-        thread.title = plan.fieldName
+      const titleSet = new Set(plan.modules.map((m) => m.title.toLowerCase()))
+      const outMap = new Map()
+      let explicitEdgeCount = 0
+      for (const m of plan.modules) {
+        const srcKey = m.title.toLowerCase()
+        for (const t of m.links || []) {
+          const dstKey = String(t || '').trim().toLowerCase()
+          if (dstKey && dstKey !== srcKey && titleSet.has(dstKey)) {
+            explicitEdgeCount += 1
+            if (!outMap.has(srcKey)) outMap.set(srcKey, new Set())
+            outMap.get(srcKey).add(dstKey)
+          }
+        }
+        for (const p of m.prerequisites || []) {
+          const pKey = String(p || '').trim().toLowerCase()
+          if (pKey && pKey !== srcKey && titleSet.has(pKey)) {
+            explicitEdgeCount += 1
+            if (!outMap.has(pKey)) outMap.set(pKey, new Set())
+            outMap.get(pKey).add(srcKey)
+          }
+        }
       }
-      turnState.turnSyllabus = plan
-      toolResult = {
-        ok: true,
-        status: 'plan_displayed',
-        field_name: plan.fieldName,
-        module_count: plan.modules.length,
-        message:
-          'Rancangan topik berhasil ditampilkan kepada pelajar. Sampaikan ringkasan singkat dan tanyakan apakah pelajar ingin merevisi atau mengonfirmasi pembuatan bidang.'
+      const fanOutCount = [...outMap.values()].filter((targets) => targets.size >= 2).length
+
+      if (plan.modules.length < 50 && (turnState.planNudgeCount || 0) < 1) {
+        turnState.planNudgeCount = (turnState.planNudgeCount || 0) + 1
+        const errMsg = `Jumlah node materi pada rancangan saat ini baru ${plan.modules.length}. Roadmap WAJIB lengkap dengan minimal 50 node materi spesifik (disarankan 50-70 node), di mana setiap node merepresentasikan satu materi atau konsep spesifik yang rinci. Pecah materi besar menjadi node-node spesifik dengan percabangan DAG (links/prerequisites) lalu panggil ulang propose_topic_plan.`
+        toolResult = {
+          ok: false,
+          error: errMsg,
+          current_count: plan.modules.length,
+          minimum_required: 50
+        }
+        updateStep(step, 'error', `Baru ${plan.modules.length} node — melengkapi hingga minimal 50 materi spesifik...`)
+      } else if (plan.modules.length >= 20 && (explicitEdgeCount === 0 || fanOutCount < 2) && (turnState.dagNudgeCount || 0) < 1) {
+        turnState.dagNudgeCount = (turnState.dagNudgeCount || 0) + 1
+        const errMsg = `Struktur roadmap saat ini masih linear 1 jalur (${explicitEdgeCount} sisi eksplisit, ${fanOutCount} percabangan) sehingga akan sangat panjang ke bawah. WAJIB susun sebagai graf pohon/DAG bercabang menggunakan 'links' (dan/atau 'prerequisites'): pecah tahap Inti & Terapan menjadi 2-4 jalur konsep paralel yang bercabang dari fondasi (minimal 2 node memiliki >=2 target di 'links') dan saling konvergen di tahap lanjutan. Sertakan juga 'group' pada setiap node, lalu panggil ulang propose_topic_plan.`
+        toolResult = {
+          ok: false,
+          error: errMsg,
+          explicit_edges: explicitEdgeCount,
+          branching_nodes: fanOutCount
+        }
+        updateStep(step, 'error', 'Rancangan masih 1 jalur linear — menyusun percabangan DAG...')
+      } else if (
+        plan.modules.length >= 15 &&
+        (() => {
+          const gNames = new Set(plan.modules.map((m) => String(m.group || '').trim().toLowerCase()).filter(Boolean))
+          const gFilled = plan.modules.filter((m) => String(m.group || '').trim().length > 0).length
+          return gNames.size < 3 || gFilled < Math.floor(plan.modules.length * 0.7)
+        })() &&
+        (turnState.groupNudgeCount || 0) < 1
+      ) {
+        turnState.groupNudgeCount = (turnState.groupNudgeCount || 0) + 1
+        const errMsg = `Node roadmap perlu pengelompokan tematik agar mudah dibaca. WAJIB isi properti 'group' (nama kelompok 2-4 kata) pada setiap modul di 'modules' menjadi 8-14 kelompok logis (3-7 node per kelompok) sambil tetap mempertahankan struktur DAG bercabang (tidak linear 1 arah), lalu panggil ulang propose_topic_plan.`
+        toolResult = {
+          ok: false,
+          error: errMsg
+        }
+        updateStep(step, 'error', 'Menyusun pengelompokan node roadmap...')
+      } else {
+        thread.proposedPlan = plan
+        if (!thread.topicName && plan.fieldName) {
+          thread.title = plan.fieldName
+        }
+        turnState.turnSyllabus = plan
+        toolResult = {
+          ok: true,
+          status: 'plan_displayed',
+          field_name: plan.fieldName,
+          module_count: plan.modules.length,
+          message:
+            'Rancangan topik berhasil ditampilkan kepada pelajar. Sampaikan ringkasan singkat dan tanyakan apakah pelajar ingin merevisi atau mengonfirmasi pembuatan bidang.'
+        }
+        updateStep(step, 'done', `${plan.modules.length} node materi roadmap dirancang`)
       }
-      updateStep(step, 'done', `${plan.modules.length} subtopik roadmap dirancang`)
     } else if (toolName === 'create_topic_field') {
       const fieldName = String(args?.field_name || thread.proposedPlan?.fieldName || '').trim()
       const hasArgModules = Array.isArray(args?.modules) && args.modules.length > 0
@@ -1911,7 +2034,7 @@ async function executeInteractiveToolCall({
         note_count: 0,
         roadmap_subtopics: roadmapPlan?.modules?.length || 0,
         message:
-          'Bidang dan struktur roadmap berhasil dibuat tanpa file catatan otomatis. Arahkan pelajar membuka Roadmap untuk mulai belajar dan membuat catatan mandiri.'
+          'Bidang dan struktur roadmap berhasil dibuat tanpa membuat folder maupun file catatan otomatis. Arahkan pelajar membuka Menu Bidang / Roadmap untuk mulai belajar dan membuat catatan mandiri.'
       }
       updateStep(step, 'done', `Bidang "${createdRes.createdField}" & roadmap dibuat`)
     } else if (toolName === 'write_topic_note') {
@@ -1975,14 +2098,27 @@ async function runAgentLoop({
     turnSyllabus: null,
     pendingQuestion: null,
     questionStepId: null,
-    askCount: 0
+    askCount: 0,
+    planNudgeCount: 0,
+    dagNudgeCount: 0,
+    groupNudgeCount: 0
   }
   let finalAssistantText = ''
+  const thinkingChunks = []
+
+  const emitProgress = () => {
+    onProgress({
+      threadId: thread.id,
+      steps: [...turnSteps],
+      streamingText: finalAssistantText,
+      streamingThinking: thinkingChunks.join('\n\n')
+    })
+  }
 
   const pushStep = (label, status = 'loading', detail = '') => {
     const step = { id: generateId('step'), label, status, detail }
     turnSteps.push(step)
-    onProgress({ threadId: thread.id, steps: [...turnSteps] })
+    emitProgress()
     return step
   }
 
@@ -1990,10 +2126,15 @@ async function runAgentLoop({
     if (!step) return
     step.status = status
     if (detail) step.detail = detail
-    onProgress({ threadId: thread.id, steps: [...turnSteps] })
+    emitProgress()
   }
 
   for (let iter = 0; iter < MAX_TOOL_ITERATIONS; iter++) {
+    const thinkStep = pushStep(
+      iter === 0 ? 'Sedang berpikir & menganalisis...' : 'Melanjutkan penalaran...',
+      'loading'
+    )
+
     const response = await invokeProviderModel({
       modelDisplayName: thread.model,
       thinkingLevel: thread.thinkingLevel,
@@ -2001,6 +2142,11 @@ async function runAgentLoop({
       llmHistory: thread.llmHistory,
       tools: getActiveToolsForThread(thread)
     })
+
+    if (response.thoughtText) {
+      thinkingChunks.push(response.thoughtText)
+    }
+    updateStep(thinkStep, 'done')
 
     const assistantEntry = {
       role: 'assistant',
@@ -2015,6 +2161,7 @@ async function runAgentLoop({
       finalAssistantText = finalAssistantText
         ? `${finalAssistantText}\n\n${response.content}`
         : response.content
+      emitProgress()
     }
 
     if (!response.toolCalls || response.toolCalls.length === 0) {
@@ -2069,12 +2216,14 @@ async function runAgentLoop({
         updateStep
       })
 
-      if (finalAssistantText || turnSteps.length > 0 || turnState.turnSyllabus) {
+      const combinedThinking = thinkingChunks.join('\n\n').trim()
+      if (finalAssistantText || turnSteps.length > 0 || turnState.turnSyllabus || combinedThinking) {
         thread.uiMessages.push({
           id: generateId('msg'),
           role: 'assistant',
           steps: turnSteps.filter((s) => s.id !== turnState.questionStepId || turnSteps.length === 1),
           text: finalAssistantText || '',
+          ...(combinedThinking ? { thinking: combinedThinking } : {}),
           ...(turnState.turnSyllabus ? { syllabus: turnState.turnSyllabus } : {}),
           ...(turnState.createdTopicName ? { createdTopicName: turnState.createdTopicName } : {})
         })
@@ -2091,7 +2240,8 @@ async function runAgentLoop({
     }
   }
 
-  if (finalAssistantText || turnSteps.length > 0 || turnState.turnSyllabus) {
+  const combinedThinking = thinkingChunks.join('\n\n').trim()
+  if (finalAssistantText || turnSteps.length > 0 || turnState.turnSyllabus || combinedThinking) {
     thread.uiMessages.push({
       id: generateId('msg'),
       role: 'assistant',
@@ -2099,6 +2249,7 @@ async function runAgentLoop({
       text:
         finalAssistantText ||
         (turnState.turnSyllabus ? 'Berikut rancangan rencana pembelajaran yang telah disusun:' : ''),
+      ...(combinedThinking ? { thinking: combinedThinking } : {}),
       ...(turnState.turnSyllabus ? { syllabus: turnState.turnSyllabus } : {}),
       ...(turnState.createdTopicName ? { createdTopicName: turnState.createdTopicName } : {})
     })
@@ -2126,7 +2277,7 @@ async function buildAcpSystemPrompt(workspacePath, thread) {
     : '`read_workspace_files`, `web_search`, `ask_user_question`, `propose_topic_plan`, dan `create_topic_field`'
   const noteConstraintLine = isTopicLinked
     ? ''
-    : '\n- LARANGAN CATATAN OTOMATIS: Saat membentuk bidang baru, DILARANG keras membuat atau menulis file catatan (.md) apa pun (baik melalui alat maupun fs/write_text_file). Hanya buat bidang & roadmap melalui `create_topic_field`.'
+    : '\n- LARANGAN FOLDER & CATATAN OTOMATIS: Saat membentuk bidang baru, DILARANG keras membuat folder (notes/, sources/, dll.) maupun file catatan (.md) apa pun (baik melalui alat, mkdir, maupun fs/write_text_file). Hanya daftarkan bidang & roadmap melalui `create_topic_field`.'
   return `${basePrompt}
 
 INSTRUKSI KHUSUS LINGKUNGAN APLIKASI (WAJIB DIPATUHI):
@@ -2136,7 +2287,8 @@ INSTRUKSI KHUSUS LINGKUNGAN APLIKASI (WAJIB DIPATUHI):
   1) Jangan langsung menulis penjelasan materi panjang atau tutorial!
   2) Kamu boleh menelusuri referensi singkat dengan \`web_search\` atau mengecek topik yang sudah ada dengan \`read_workspace_files\`.
   3) Panggil \`ask_user_question\` (SATU pertanyaan per giliran, \`kind: "preference"\`, \`allow_custom: true\`) untuk mengklarifikasi preferensi belajar pelajar terlebih dahulu, lalu lanjutkan 3-5 soal probing (\`kind: "probing"\`, \`show_idontknow: true\`, WAJIB isi \`correct_key\` dan \`explanation\` singkat) satu per giliran sebelum memanggil \`propose_topic_plan\`.
-- Saat membuat pertanyaan, opsi jawaban, penjelasan, atau balasan yang memuat sintaks/notasi/rumus matematika, WAJIB gunakan sintaks LaTeX (\`$...$\` inline atau \`$$...$$\` blok).
+  4) Saat memanggil \`propose_topic_plan\` (dan \`create_topic_field\`), WAJIB susun \`modules\` secara **lengkap minimal 50 node materi spesifik** (disarankan 50–70 node) dari fondasi sampai lanjutan. Setiap node harus mewakili SATU materi/konsep spesifik yang granular (bukan bab besar), dengan \`title\` ringkas (3–7 kata), \`description\` 1 kalimat padat, serta **struktur pohon/DAG bercabang yang rapi** (WAJIB isi \`links\` dan/atau \`prerequisites\` antar node untuk memecah tahap Inti & Terapan menjadi 2–4 cabang jalur konsep paralel dari fondasi hingga konvergen di tahap lanjutan — JANGAN buat 1 jalur linear lurus 50 node ke bawah).
+- Saat membuat pertanyaan, opsi jawaban, penjelasan, atau balasan yang memuat sintaks/notasi/rumus matematika, WAJIB gunakan sintaks LaTeX (\`$...$\` inline atau \`$...$\` blok); untuk pecahan inline singkat utamakan notasi garis miring seperti \`$dy/dx$\` atau \`$V(V-1)/2$\`.
 - Setelah memanggil \`ask_user_question\`, tulis maksimal satu kalimat pengantar singkat (jangan ulangi daftar opsi A/B/C/D di teks) lalu akhiri giliranmu agar kartu interaktif di UI tampil dan pelajar dapat menjawab.`
 }
 
@@ -2198,7 +2350,10 @@ async function executeExternalAcpTurn({
     turnSyllabus: null,
     pendingQuestion: null,
     questionStepId: null,
-    askCount: 0
+    askCount: 0,
+    planNudgeCount: 0,
+    dagNudgeCount: 0,
+    groupNudgeCount: 0
   }
 
   const acpRes = await runAcpPromptTurn({
@@ -2286,6 +2441,7 @@ async function executeExternalAcpTurn({
       agentName: acpAgent.name,
       steps: uiSteps,
       text: assistantText,
+      ...(acpRes.thinking ? { thinking: acpRes.thinking } : {}),
       ...(turnState.turnSyllabus ? { syllabus: turnState.turnSyllabus } : {}),
       ...(turnState.createdTopicName ? { createdTopicName: turnState.createdTopicName } : {})
     })
@@ -2705,7 +2861,7 @@ export async function confirmAndLinkTopicFromThread({
         status: 'done'
       }
     ],
-    text: `Bidang **${createdRes.createdField}** beserta roadmap pembelajarannya telah dibuat (tanpa membuat file catatan otomatis agar kamu dapat merangkum pemahamanmu sendiri). Kamu dapat membuka Roadmap untuk melihat subtopik dan mulai membuat catatan, atau melanjutkan diskusi di sini.`,
+    text: `Bidang **${createdRes.createdField}** beserta roadmap pembelajarannya telah dibuat (tanpa membuat folder maupun file catatan otomatis agar kamu dapat merangkum pemahamanmu sendiri). Kamu dapat membuka Roadmap untuk melihat subtopik dan mulai membuat catatan, atau melanjutkan diskusi di sini.`,
     createdTopicName: createdRes.createdField
   })
 

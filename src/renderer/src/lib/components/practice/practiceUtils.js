@@ -1,4 +1,5 @@
 import { markdownToReadHtml } from '$lib/markdown/noteSerializer.js'
+import { getCompactInlineMathHover } from '$lib/stores/mathPreferences.svelte.js'
 
 export const CODING_LANGUAGES = [
   'Python',
@@ -166,11 +167,15 @@ export function getFieldBadgeStyle(fieldName = '') {
 }
 
 export function renderPracticeMarkdown(mdText = '') {
-  return markdownToReadHtml(String(mdText || ''))
+  return markdownToReadHtml(String(mdText || ''), {
+    compactInlineFractions: getCompactInlineMathHover()
+  })
 }
 
 export function renderInlineMarkdown(mdText = '') {
-  const html = markdownToReadHtml(String(mdText || '').trim())
+  const html = markdownToReadHtml(String(mdText || '').trim(), {
+    compactInlineFractions: getCompactInlineMathHover()
+  })
   // Jika hanya satu paragraf <p>...</p>, buka pembungkus p agar rapi di dalam tombol opsi
   const singleP = html.trim().match(/^<p>([\s\S]*)<\/p>$/)
   if (singleP && !singleP[1].includes('</p>')) {

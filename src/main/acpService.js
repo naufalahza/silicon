@@ -1220,10 +1220,12 @@ class AcpClientProcess {
       const relLower = String(check.relativePath || '').replace(/\\/g, '/').toLowerCase()
       if (
         this.activeTurnContext?.allowNoteCreation === false &&
-        (relLower === 'notes' || relLower.startsWith('notes/'))
+        ['notes', 'sources', 'projects', 'practice', 'assets'].some(
+          (dir) => relLower === dir || relLower.startsWith(`${dir}/`),
+        )
       ) {
         const err = new Error(
-          'Pembuatan file catatan saat membentuk bidang baru tidak diizinkan. Gunakan alat create_topic_field hanya untuk membuat bidang dan roadmap pembelajaran.'
+          'Pembuatan folder atau file di workspace saat membentuk bidang baru tidak diizinkan. Gunakan alat create_topic_field untuk mendaftarkan bidang dan roadmap pembelajaran.'
         )
         err.rpcCode = -32602
         throw err
@@ -1873,6 +1875,7 @@ export async function runAcpPromptTurn({
   const toolStepById = new Map()
   const ignoredMcpToolCallIds = new Set()
   let thinkingStep = null
+  let thinkingChunks = []
   let textChunks = []
   let workspaceModified = false
 
@@ -1880,8 +1883,44 @@ export async function runAcpPromptTurn({
     onProgress({
       threadId,
       steps: [...turnSteps],
-      streamingText: textChunks.join('')
+      streamingText: textChunks.join(''),
+      streamingThinking: thinkingChunks.join('')
     })
+  }
+
+  const finishThinkingStep = () => {
+    if (thinkingStep && thinkingStep.status === 'loading') {
+      thinkingStep.status = 'done'
+    }
+  }
+
+  const formatAcpToolDetail = (update) => {
+    const locations = Array.isArray(update?.locations) ? update.locations : []
+    const firstPath = locations.find((l) => l?.path || typeof l === 'string')
+    if (firstPath) {
+      const rawP = typeof firstPath === 'string' ? firstPath : firstPath.path
+      if (rawP && !String(rawP).includes('.app')) {
+        return String(rawP).split(/[/\\]/).slice(-2).join('/')
+      }
+    }
+    const rawInput = update?.rawInput && typeof update.rawInput === 'object' ? update.rawInput : null
+    if (rawInput) {
+      const candidate =
+        rawInput.path ||
+        rawInput.file_path ||
+        rawInput.relative_path ||
+        rawInput.query ||
+        rawInput.command ||
+        rawInput.url ||
+        ''
+      if (candidate && !String(candidate).includes('.app')) {
+        return String(candidate).replace(/\s+/g, ' ').trim().slice(0, 64)
+      }
+    }
+    if (update?.kind && typeof update.kind === 'string' && update.kind !== 'other') {
+      return String(update.kind).trim().slice(0, 40)
+    }
+    return ''
   }
 
   const pushStep = (label, status = 'loading', detail = '') => {
@@ -1972,9 +2011,7 @@ export async function runAcpPromptTurn({
     registerMcpTurnHandler(threadId, {
       tools: Array.isArray(mcpTools) ? mcpTools : [],
       onToolCall: async (toolName, toolArgs) => {
-        if (thinkingStep && thinkingStep.status === 'loading') {
-          thinkingStep.status = 'done'
-        }
+        finishThinkingStep()
         return await onMcpToolCall(toolName, toolArgs, { pushStep, updateStep })
       }
     })
@@ -1997,9 +2034,7 @@ export async function runAcpPromptTurn({
       if (kind === 'agent_message_chunk' || kind === 'agent_message') {
         const piece = extractTextFromUpdateChunk(update)
         if (piece) {
-          if (thinkingStep && thinkingStep.status === 'loading') {
-            thinkingStep.status = 'done'
-          }
+          finishThinkingStep()
           textChunks.push(piece)
           emitProgress()
         }
@@ -2007,13 +2042,32 @@ export async function runAcpPromptTurn({
       }
 
       if (kind === 'agent_thought_chunk' || kind === 'agent_thought') {
-        if (!thinkingStep) {
-          thinkingStep = pushStep(`${agentEntry.name} sedang menganalisis...`, 'loading')
+        const thoughtPiece = extractTextFromUpdateChunk(update)
+        if (thoughtPiece) {
+          thinkingChunks.push(thoughtPiece)
+        }
+        const lastStep = turnSteps[turnSteps.length - 1]
+        if (!thinkingStep || thinkingStep.status !== 'loading') {
+          if (thinkingChunks.length > 0 && thinkingChunks[thinkingChunks.length - 1] !== '\n\n' && turnSteps.length > 0 && thinkingStep) {
+            thinkingChunks.push('\n\n')
+          }
+          if (!(lastStep && lastStep === thinkingStep && lastStep.status === 'loading')) {
+            const label =
+              turnSteps.some((s) => s.id && String(s.id).startsWith('acp_tool_')) || turnSteps.length > 1
+                ? `${agentEntry.name} melanjutkan penalaran...`
+                : `${agentEntry.name} sedang berpikir & menganalisis...`
+            thinkingStep = pushStep(label, 'loading')
+            return
+          }
+        }
+        if (thoughtPiece) {
+          emitProgress()
         }
         return
       }
 
       if (kind === 'tool_call' || kind === 'tool_call_update') {
+        finishThinkingStep()
         const callId = update.toolCallId || update.id || generateId('tool')
         const mcpMeta = update._meta?.mcp
         const rawTitle = String(update.title || update.name || update.kind || '').trim()
@@ -2031,11 +2085,12 @@ export async function runAcpPromptTurn({
         }
         const rawStatus = String(update.status || 'in_progress').toLowerCase()
         const mappedStatus =
-          rawStatus === 'completed' || rawStatus === 'done'
+          rawStatus === 'completed' || rawStatus === 'done' || rawStatus === 'success'
             ? 'done'
-            : rawStatus === 'failed' || rawStatus === 'error'
+            : rawStatus === 'failed' || rawStatus === 'error' || rawStatus === 'cancelled' || rawStatus === 'canceled'
               ? 'error'
               : 'loading'
+        const detail = formatAcpToolDetail(update)
 
         let step = toolStepById.get(callId)
         if (!step) {
@@ -2043,12 +2098,13 @@ export async function runAcpPromptTurn({
             id: `acp_tool_${callId}`,
             label: rawTitle || 'Menjalankan alat',
             status: mappedStatus,
-            detail: ''
+            detail
           }
           toolStepById.set(callId, step)
           turnSteps.push(step)
         } else {
-          if (update.title) step.label = String(update.title)
+          if (update.title || update.name) step.label = String(update.title || update.name)
+          if (detail) step.detail = detail
           step.status = mappedStatus
         }
         emitProgress()
@@ -2058,17 +2114,27 @@ export async function runAcpPromptTurn({
       if (kind === 'plan' && Array.isArray(update.entries) && update.entries.length > 0) {
         const activeEntry =
           update.entries.find((e) => e.status === 'in_progress') || update.entries[0]
+        const hasPending = update.entries.some(
+          (e) => e.status === 'in_progress' || e.status === 'pending'
+        )
+        const doneCount = update.entries.filter(
+          (e) => e.status === 'completed' || e.status === 'done'
+        ).length
         const planStepId = 'acp_plan_step'
         let planStep = toolStepById.get(planStepId)
         const label = activeEntry?.content
           ? `Rencana: ${String(activeEntry.content).slice(0, 90)}`
           : `Menyusun rencana (${update.entries.length} langkah)`
+        const detail = `${doneCount}/${update.entries.length} langkah`
+        const planStatus = hasPending ? 'loading' : 'done'
         if (!planStep) {
-          planStep = { id: planStepId, label, status: 'done', detail: '' }
+          planStep = { id: planStepId, label, status: planStatus, detail }
           toolStepById.set(planStepId, planStep)
           turnSteps.push(planStep)
         } else {
           planStep.label = label
+          planStep.status = planStatus
+          planStep.detail = detail
         }
         emitProgress()
       }
@@ -2103,9 +2169,11 @@ export async function runAcpPromptTurn({
     }
 
     const finalText = textChunks.join('').trim()
+    const finalThinking = thinkingChunks.join('').trim()
     return {
       sessionId,
       text: finalText,
+      thinking: finalThinking,
       steps: turnSteps,
       stopReason: promptRes?.stopReason || 'end_turn',
       workspaceModified

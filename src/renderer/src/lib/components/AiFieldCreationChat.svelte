@@ -1,10 +1,14 @@
 <script>
   import { onMount, tick } from 'svelte'
   import MarkdownIt from 'markdown-it'
-  import { renderKatexHtml } from '../markdown/noteSerializer.js'
+  import { renderEnhancedKatexHtml } from '../markdown/mathUtils.js'
+  import { mathHoverPreview } from '../markdown/mathHover.js'
+  import { getCompactInlineMathHover } from '$lib/stores/mathPreferences.svelte.js'
   import {
     Sparkles,
+    Brain,
     ChevronDown,
+    ChevronRight,
     Check,
     ArrowUpRight,
     Loader2,
@@ -51,10 +55,35 @@
     return defaultLinkOpen(tokens, idx, options, env, self)
   }
 
+  function escapeHtmlAttr(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;')
+  }
+
   function renderMathSafe(latex, displayMode = false) {
     const clean = String(latex || '').trim()
-    if (!clean) return ''
-    return renderKatexHtml(clean, displayMode)
+    if (!clean) return null
+    const compact = !displayMode && getCompactInlineMathHover()
+    const res = renderEnhancedKatexHtml(clean, {
+      displayMode,
+      compactInlineFractions: compact
+    })
+    if (!res.html) return null
+    return res
+  }
+
+  function buildChatMathTag(res, asBlock = false) {
+    if (!res) return ''
+    const escaped = escapeHtmlAttr(res.originalLatex)
+    if (asBlock) {
+      return `<div class="ai-math-block" data-math-latex="${escaped}">${res.html}</div>`
+    }
+    const compactCls = res.wasCompacted ? ' is-compacted-math' : ''
+    return `<span class="ai-math-inline${compactCls}" data-math-latex="${escaped}">${res.html}</span>`
   }
 
   function renderMarkdownWithKatex(rawText, { inline = false } = {}) {
@@ -82,18 +111,12 @@
     text = text.replace(/\$\$\s*\n([\s\S]*?)\n\s*\$\$/g, (_m, latex) => {
       const rendered = renderMathSafe(latex, !inline)
       if (!rendered) return _m
-      return makeToken(
-        inline ? `<span class="ai-math-inline">${rendered}</span>` : `<div class="ai-math-block">${rendered}</div>`,
-        !inline
-      )
+      return makeToken(buildChatMathTag(rendered, !inline), !inline)
     })
     text = text.replace(/\\\[\s*\n([\s\S]*?)\n\s*\\\]/g, (_m, latex) => {
       const rendered = renderMathSafe(latex, !inline)
       if (!rendered) return _m
-      return makeToken(
-        inline ? `<span class="ai-math-inline">${rendered}</span>` : `<div class="ai-math-block">${rendered}</div>`,
-        !inline
-      )
+      return makeToken(buildChatMathTag(rendered, !inline), !inline)
     })
 
     // 3. Lindungi inline code `...`
@@ -108,28 +131,22 @@
     text = text.replace(/(?<!\\)\$\$([^\n]+?)(?<!\\)\$\$/g, (_m, latex) => {
       const rendered = renderMathSafe(latex, !inline)
       if (!rendered) return _m
-      return makeToken(
-        inline ? `<span class="ai-math-inline">${rendered}</span>` : `<div class="ai-math-block">${rendered}</div>`,
-        !inline
-      )
+      return makeToken(buildChatMathTag(rendered, !inline), !inline)
     })
     text = text.replace(/\\\[([^\n]+?)\\\]/g, (_m, latex) => {
       const rendered = renderMathSafe(latex, !inline)
       if (!rendered) return _m
-      return makeToken(
-        inline ? `<span class="ai-math-inline">${rendered}</span>` : `<div class="ai-math-block">${rendered}</div>`,
-        !inline
-      )
+      return makeToken(buildChatMathTag(rendered, !inline), !inline)
     })
 
     // 5. Ekstrak inline math \(...\) dan $...$
     text = text.replace(/\\\(([^\n]+?)\\\)/g, (_m, latex) => {
       const rendered = renderMathSafe(latex, false)
-      return rendered ? makeToken(`<span class="ai-math-inline">${rendered}</span>`, false) : _m
+      return rendered ? makeToken(buildChatMathTag(rendered, false), false) : _m
     })
     text = text.replace(/(?<!\\)\$(?!\s|\$)([^\n$]+?)(?<!\s|\\)\$/g, (_m, latex) => {
       const rendered = renderMathSafe(latex, false)
-      return rendered ? makeToken(`<span class="ai-math-inline">${rendered}</span>`, false) : _m
+      return rendered ? makeToken(buildChatMathTag(rendered, false), false) : _m
     })
 
     // 6. Kembalikan inline code & fenced code sebelum markdown-it merender
@@ -184,7 +201,17 @@
   let isThinking = $state(false)
   let isConfirmingPlan = $state(false)
   let inFlightSteps = $state([])
+  let streamingThinking = $state('')
   let streamingText = $state('')
+  let expandedThinkingMap = $state({})
+
+  function toggleThinkingMessage(msgId) {
+    if (!msgId) return
+    expandedThinkingMap = {
+      ...expandedThinkingMap,
+      [msgId]: !expandedThinkingMap[msgId]
+    }
+  }
   let pendingPermission = $state(null)
   let isRespondingPermission = $state(false)
   let isCancelingTurn = $state(false)
@@ -298,6 +325,7 @@
     optimisticUserMsg = null
     optimisticProbingResult = null
     inFlightSteps = []
+    streamingThinking = ''
     streamingText = ''
     pendingPermission = null
     isCancelingTurn = false
@@ -343,6 +371,7 @@
     activeThread = null
     activeError = null
     inFlightSteps = []
+    streamingThinking = ''
     streamingText = ''
     pendingPermission = null
     isCancelingTurn = false
@@ -371,6 +400,7 @@
 
     activeError = null
     inFlightSteps = []
+    streamingThinking = ''
     streamingText = ''
     pendingPermission = null
     isCancelingTurn = false
@@ -413,6 +443,7 @@
 
     activeError = null
     inFlightSteps = []
+    streamingThinking = ''
     streamingText = ''
     pendingPermission = null
     isCancelingTurn = false
@@ -455,6 +486,7 @@
 
     activeError = null
     inFlightSteps = []
+    streamingThinking = ''
     streamingText = ''
     pendingPermission = null
     isCancelingTurn = false
@@ -491,6 +523,7 @@
 
     activeError = null
     inFlightSteps = []
+    streamingThinking = ''
     streamingText = ''
     pendingPermission = null
     isCancelingTurn = false
@@ -521,6 +554,7 @@
     } catch (err) {
       optimisticUserMsg = null
       inFlightSteps = []
+      streamingThinking = ''
       streamingText = ''
       pendingPermission = null
       isCancelingTurn = false
@@ -544,6 +578,8 @@
 
     activeError = null
     inFlightSteps = []
+    streamingThinking = ''
+    streamingText = ''
     isThinking = true
     if (currentQ?.kind === 'probing') {
       optimisticUserMsg = null
@@ -575,6 +611,8 @@
       optimisticUserMsg = null
       optimisticProbingResult = null
       inFlightSteps = []
+      streamingThinking = ''
+      streamingText = ''
       activeError = {
         code: 'IPC_ERROR',
         provider: selectedModel,
@@ -784,6 +822,9 @@
       if (!payload) return
       if (activeThread?.id && payload.threadId === activeThread.id) {
         inFlightSteps = Array.isArray(payload.steps) ? payload.steps : []
+        if (typeof payload.streamingThinking === 'string') {
+          streamingThinking = payload.streamingThinking
+        }
         if (typeof payload.streamingText === 'string') {
           streamingText = payload.streamingText
         }
@@ -820,6 +861,7 @@
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
+  use:mathHoverPreview={getCompactInlineMathHover()}
   onclick={() => {
     isExternalAgentDropdownOpen = false
     isModelDropdownOpen = false
@@ -1090,6 +1132,29 @@
                   <span>{msg.agentName}</span>
                 </span>
               {/if}
+              {#if msg.thinking}
+                {@const isThoughtOpen = Boolean(expandedThinkingMap[msg.id])}
+                <div class="w-full rounded-lg border border-[var(--border-color)]/70 bg-[var(--bg-secondary)]/50 overflow-hidden">
+                  <button
+                    type="button"
+                    onclick={() => toggleThinkingMessage(msg.id)}
+                    class="w-full px-3 py-1.5 flex items-center justify-between gap-2 text-left text-[11px] font-mono text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/60 transition-colors"
+                  >
+                    <span class="inline-flex items-center gap-1.5">
+                      <Brain class="w-3.5 h-3.5 text-[var(--accent-purple)] shrink-0" />
+                      <span>Proses Berpikir</span>
+                    </span>
+                    <ChevronRight
+                      class="w-3.5 h-3.5 transition-transform duration-150 {isThoughtOpen ? 'rotate-90' : ''}"
+                    />
+                  </button>
+                  {#if isThoughtOpen}
+                    <div class="px-3 pb-2.5 pt-1.5 border-t border-[var(--border-color)]/50 text-[11px] font-mono text-[var(--text-secondary)] leading-relaxed whitespace-pre-wrap break-words max-h-60 overflow-y-auto">
+                      {msg.thinking}
+                    </div>
+                  {/if}
+                </div>
+              {/if}
               {#if Array.isArray(msg.steps) && msg.steps.length > 0}
                 <div class="flex flex-col gap-1.5 pl-1">
                   {#each msg.steps as step, sIdx (step.id || sIdx)}
@@ -1174,9 +1239,9 @@
                   {#if Array.isArray(msg.syllabus.modules) && msg.syllabus.modules.length > 0}
                     <div class="space-y-2">
                       <div class="text-[11px] font-mono text-[var(--text-secondary)]">
-                        Subtopik Roadmap Awal ({msg.syllabus.modules.length} subtopik):
+                        Node Materi Roadmap ({msg.syllabus.modules.length} materi spesifik):
                       </div>
-                      <div class="grid grid-cols-1 gap-1.5">
+                      <div class="grid grid-cols-1 gap-1.5 max-h-[320px] overflow-y-auto pr-1">
                         {#each msg.syllabus.modules as mod, mIdx (mIdx)}
                           <div
                             class="rounded-lg border border-[var(--border-color)]/70 bg-[var(--bg-primary)]/70 px-3 py-2 flex items-start justify-between gap-2.5"
@@ -1189,6 +1254,11 @@
                                 <span class="text-xs font-sans font-medium text-[var(--text-primary)]">
                                   {mod.title}
                                 </span>
+                                {#if mod.group}
+                                  <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--bg-secondary)] text-[var(--text-secondary)] border border-[var(--border-color)]/70">
+                                    {mod.group}
+                                  </span>
+                                {/if}
                               </div>
                               {#if mod.description}
                                 <p class="text-[11px] text-[var(--text-secondary)] mt-0.5 leading-relaxed">
@@ -1291,30 +1361,41 @@
 
         <!-- Live Activity Steps & Streaming Indicator -->
         {#if isThinking}
+          {@const hasLoadingStep = inFlightSteps.some((s) => s.status === 'loading')}
           <div class="flex flex-col items-start gap-2 w-full">
             <div class="w-full flex items-start justify-between gap-2.5 pl-1">
               <div class="flex flex-col items-start gap-1.5 min-w-0">
                 {#if inFlightSteps.length > 0}
                   {#each inFlightSteps as step (step.id)}
-                    <div class="flex items-center gap-2 text-xs font-mono text-[var(--text-secondary)]">
+                    <div class="flex items-start gap-2 text-xs font-mono text-[var(--text-secondary)]">
                       {#if step.status === 'loading'}
-                        <Loader2 class="w-3.5 h-3.5 text-[var(--accent-blue)] animate-spin shrink-0" />
+                        <Loader2 class="w-3.5 h-3.5 text-[var(--accent-blue)] animate-spin shrink-0 mt-0.5" />
                       {:else if step.status === 'error'}
-                        <AlertCircle class="w-3.5 h-3.5 text-[var(--accent-yellow)] shrink-0" />
+                        <AlertCircle class="w-3.5 h-3.5 text-[var(--accent-yellow)] shrink-0 mt-0.5" />
                       {:else}
-                        <CheckCircle2 class="w-3.5 h-3.5 text-[var(--accent-green)] shrink-0" />
+                        <CheckCircle2 class="w-3.5 h-3.5 text-[var(--accent-green)] shrink-0 mt-0.5" />
                       {/if}
-                      <span class="break-words">{step.label}</span>
-                      {#if step.detail}
-                        <span class="text-[10px] text-[var(--text-muted)]">· {step.detail}</span>
-                      {/if}
+                      <div class="min-w-0 flex flex-wrap items-baseline gap-x-1.5">
+                        <span class="break-words">{step.label}</span>
+                        {#if step.detail}
+                          <span class="text-[10px] text-[var(--text-muted)] break-all">· {step.detail}</span>
+                        {/if}
+                      </div>
                     </div>
                   {/each}
+                  {#if !hasLoadingStep && !streamingText}
+                    <div class="flex items-center gap-2 text-xs font-mono text-[var(--text-secondary)]">
+                      <Loader2 class="w-3.5 h-3.5 text-[var(--accent-purple)] animate-spin shrink-0" />
+                      <span class="break-words">
+                        Menyusun respons dengan {activeExternalAgent ? activeExternalAgent.name : selectedModel}...
+                      </span>
+                    </div>
+                  {/if}
                 {:else}
                   <div class="flex items-center gap-2 text-xs font-mono text-[var(--text-secondary)]">
                     <Loader2 class="w-3.5 h-3.5 text-[var(--accent-blue)] animate-spin shrink-0" />
                     <span class="break-words">
-                      Memproses dengan {activeExternalAgent ? activeExternalAgent.name : selectedModel}...
+                      Berpikir & memproses dengan {activeExternalAgent ? activeExternalAgent.name : selectedModel}...
                     </span>
                   </div>
                 {/if}
@@ -1332,6 +1413,18 @@
                 </button>
               {/if}
             </div>
+
+            {#if streamingThinking}
+              <div class="w-full rounded-lg border border-[var(--accent-purple)]/30 bg-[var(--bg-secondary)]/65 px-3 py-2.5 flex flex-col gap-1.5">
+                <div class="flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-wider text-[var(--accent-purple)]">
+                  <Brain class="w-3.5 h-3.5 animate-pulse shrink-0" />
+                  <span>Proses Berpikir</span>
+                </div>
+                <div class="text-[11px] font-mono text-[var(--text-secondary)] leading-relaxed whitespace-pre-wrap break-words max-h-44 overflow-y-auto">
+                  {streamingThinking}
+                </div>
+              </div>
+            {/if}
 
             {#if acpAuthProgress?.authUrl}
               <div class="pl-1">
@@ -1543,17 +1636,19 @@
       <div
         class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)]/95 backdrop-blur-md p-3.5 shadow-2xl flex flex-col gap-2.5"
       >
-        <div class="flex items-start justify-between gap-2 mb-0.5">
-          <div class="ai-markdown ai-markdown-compact flex-1 min-w-0 text-xs font-mono font-medium text-[var(--text-primary)] leading-snug break-words">
+        <div class="flex flex-col gap-1.5 mb-0.5">
+          {#if pendingQuestion.badge}
+            <div class="flex items-center justify-between gap-2">
+              <span
+                class="inline-flex items-center text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded bg-[var(--accent-blue)]/15 text-[var(--accent-blue)] border border-[var(--accent-blue)]/25"
+              >
+                {pendingQuestion.badge}
+              </span>
+            </div>
+          {/if}
+          <div class="ai-markdown ai-markdown-compact w-full min-w-0 text-xs font-mono font-medium text-[var(--text-primary)] leading-snug break-words">
             {@html renderMarkdown(pendingQuestion.prompt)}
           </div>
-          {#if pendingQuestion.badge}
-            <span
-              class="text-[10px] font-mono px-2 py-0.5 rounded bg-[var(--accent-blue)]/15 text-[var(--accent-blue)] shrink-0"
-            >
-              {pendingQuestion.badge}
-            </span>
-          {/if}
         </div>
 
         {#if Array.isArray(pendingQuestion.options) && pendingQuestion.options.length > 0}

@@ -1,9 +1,11 @@
 <script>
+  import { untrack } from 'svelte'
   import {
     SvelteFlow,
     Background,
     BackgroundVariant,
-    Controls
+    Controls,
+    MarkerType
   } from '@xyflow/svelte'
   import '@xyflow/svelte/dist/style.css'
   import {
@@ -15,14 +17,16 @@
     ExternalLink,
     FileText,
     Upload,
-    Sparkles,
-    Trash2
+    Trash2,
+    ArrowUpRight
   } from 'lucide-svelte'
   import FileTreeItem from './FileTreeItem.svelte'
   import RoadmapFlowNode from './RoadmapFlowNode.svelte'
+  import RoadmapGroupNode from './RoadmapGroupNode.svelte'
 
   const nodeTypes = {
-    roadmapTopic: RoadmapFlowNode
+    roadmapTopic: RoadmapFlowNode,
+    roadmapGroup: RoadmapGroupNode
   }
 
   let {
@@ -54,13 +58,7 @@
   let newNoteTitle = $state('')
   let isSavingNote = $state(false)
 
-  let isAddingQuestion = $state(false)
-  let newQuestionTitle = $state('')
-  let newQuestionDifficulty = $state('Sedang')
-
-  let isAddingCoding = $state(false)
-  let newCodingTitle = $state('')
-  let newCodingDifficulty = $state('Mudah')
+  // Latihan soal & coding terhubung langsung ke halaman Latihan
 
   // Form inline untuk menambah Sumber Web di sidebar kiri Roadmap
   let isAddingWebSource = $state(false)
@@ -78,6 +76,7 @@
   // State Svelte Flow (wajib $state.raw untuk @xyflow/svelte v2)
   let flowNodes = $state.raw([])
   let flowEdges = $state.raw([])
+  let lastSyncedField = null
 
   let currentRoadmap = $derived(activeField && roadmaps?.[activeField] ? roadmaps[activeField] : null)
 
@@ -116,29 +115,85 @@
 
   let selectedNodeProgress = $derived(selectedNode ? computeNodeProgress(selectedNode) : null)
 
-  // Sinkronkan data DAG roadmap ke nodes & edges Svelte Flow
-  $effect(() => {
+  // Sinkronkan data DAG roadmap ke nodes & edges Svelte Flow sebelum mount/update DOM
+  $effect.pre(() => {
+    const fieldKey = activeField || null
     if (!currentRoadmap) {
+      lastSyncedField = null
       flowNodes = []
       flowEdges = []
       return
     }
 
+    const isSameMountedField = fieldKey !== null && fieldKey === lastSyncedField
+    const prevMeasuredById = isSameMountedField
+      ? new Map(
+          untrack(() => flowNodes)
+            .filter((fn) => fn?.measured?.width && fn?.measured?.height)
+            .map((fn) => [fn.id, fn.measured])
+        )
+      : new Map()
+    lastSyncedField = fieldKey
+
+    const rawGroups = Array.isArray(currentRoadmap.groups) ? currentRoadmap.groups : []
     const rawNodes = Array.isArray(currentRoadmap.nodes) ? currentRoadmap.nodes : []
     const rawEdges = Array.isArray(currentRoadmap.edges) ? currentRoadmap.edges : []
+    const validGroupIds = new Set(rawGroups.map((g) => g?.id).filter(Boolean))
 
-    flowNodes = rawNodes.map((n) => {
+    // Hitung progres per kelompok agar header group container menampilkan ringkasan selesai
+    const groupStats = new Map()
+    for (const n of rawNodes) {
+      if (!n.groupId || !validGroupIds.has(n.groupId)) continue
       const prog = computeNodeProgress(n)
+      const isDone = prog.pct >= 100 || Boolean(n.completed)
+      const prev = groupStats.get(n.groupId) || { completed: 0, total: 0 }
+      prev.total += 1
+      if (isDone) prev.completed += 1
+      groupStats.set(n.groupId, prev)
+    }
+
+    const groupFlowNodes = rawGroups.map((g) => {
+      const stats = groupStats.get(g.id) || { completed: 0, total: 0 }
+      return {
+        id: g.id,
+        type: 'roadmapGroup',
+        position: {
+          x: Number.isFinite(g.position?.x) ? g.position.x : 0,
+          y: Number.isFinite(g.position?.y) ? g.position.y : 0
+        },
+        width: Number.isFinite(g.width) ? g.width : 288,
+        height: Number.isFinite(g.height) ? g.height : 200,
+        zIndex: -1,
+        selectable: false,
+        connectable: false,
+        draggable: true,
+        data: {
+          title: g.title,
+          level: g.level || '',
+          completedNodes: stats.completed,
+          totalNodes: stats.total
+        }
+      }
+    })
+
+    const topicFlowNodes = rawNodes.map((n) => {
+      const prog = computeNodeProgress(n)
+      const preservedMeasured = prevMeasuredById.get(n.id)
+      const hasValidParent = Boolean(n.groupId && validGroupIds.has(n.groupId))
       return {
         id: n.id,
         type: 'roadmapTopic',
+        ...(hasValidParent ? { parentId: n.groupId, extent: 'parent' } : {}),
+        zIndex: 2,
         position: {
           x: Number.isFinite(n.position?.x) ? n.position.x : 0,
           y: Number.isFinite(n.position?.y) ? n.position.y : 0
         },
+        ...(preservedMeasured ? { measured: preservedMeasured } : {}),
         selected: n.id === selectedNodeId,
         data: {
           title: n.title,
+          group: n.group || '',
           progressPct: prog.pct,
           isCompleted: prog.pct >= 100 || Boolean(n.completed),
           completedCount: prog.completed,
@@ -147,14 +202,23 @@
       }
     })
 
+    // Parent group nodes wajib diletakkan lebih dahulu sebelum child topic nodes
+    flowNodes = [...groupFlowNodes, ...topicFlowNodes]
+
     flowEdges = rawEdges.map((e) => ({
       id: e.id,
       source: e.source,
       target: e.target,
       type: 'default',
+      zIndex: 1,
+      markerEnd: {
+        type: MarkerType.ArrowClosed,
+        width: 14,
+        height: 14
+      },
       selectable: false,
       focusable: false,
-      style: 'stroke: var(--roadmap-edge-color, #6b7280); stroke-width: 2.2px;'
+      style: 'stroke: var(--roadmap-edge-color, #64748b); stroke-width: 2.2px;'
     }))
   })
 
@@ -189,8 +253,6 @@
     activeField = fieldName
     selectedNodeId = null
     isAddingNote = false
-    isAddingQuestion = false
-    isAddingCoding = false
     onSelectField(fieldName)
   }
 
@@ -204,8 +266,6 @@
     if (!nodeId) return
     selectedNodeId = nodeId
     isAddingNote = false
-    isAddingQuestion = false
-    isAddingCoding = false
   }
 
   async function persistCurrentRoadmap(mutatedRoadmap) {
@@ -233,6 +293,19 @@
     let changed = false
     const next = JSON.parse(JSON.stringify(currentRoadmap))
 
+    for (const rGroup of next.groups || []) {
+      const newPos = posMap.get(rGroup.id)
+      if (!newPos) continue
+      const nx = Math.round(newPos.x)
+      const ny = Math.round(newPos.y)
+      const ox = Math.round(rGroup.position?.x ?? 0)
+      const oy = Math.round(rGroup.position?.y ?? 0)
+      if (Math.abs(nx - ox) > 2 || Math.abs(ny - oy) > 2) {
+        rGroup.position = { x: nx, y: ny }
+        changed = true
+      }
+    }
+
     for (const rNode of next.nodes || []) {
       const newPos = posMap.get(rNode.id)
       if (!newPos) continue
@@ -251,53 +324,25 @@
     }
   }
 
+
   async function toggleNodeCompleted(nodeId) {
     if (!currentRoadmap || !nodeId) return
     const next = JSON.parse(JSON.stringify(currentRoadmap))
     const target = (next.nodes || []).find((n) => n.id === nodeId)
     if (!target) return
 
-    const currentProg = computeNodeProgress(target)
-    const nextDone = currentProg.pct < 100
-
-    target.completed = nextDone
-    if (Array.isArray(target.questions)) {
-      target.questions = target.questions.map((q) => ({ ...q, completed: nextDone }))
+    const hasLinkedPractice =
+      (Array.isArray(target.questions) && target.questions.length > 0) ||
+      (Array.isArray(target.coding) && target.coding.length > 0)
+    if (hasLinkedPractice) {
+      onNotify(
+        'Progres subtopik mengikuti hasil latihan',
+        'Selesaikan latihan soal atau coding yang terhubung di halaman Latihan.'
+      )
+      return
     }
-    if (Array.isArray(target.coding)) {
-      target.coding = target.coding.map((c) => ({ ...c, completed: nextDone }))
-    }
 
-    await persistCurrentRoadmap(next)
-  }
-
-  async function toggleQuestionCompleted(qId) {
-    if (!currentRoadmap || !selectedNodeId) return
-    const next = JSON.parse(JSON.stringify(currentRoadmap))
-    const target = (next.nodes || []).find((n) => n.id === selectedNodeId)
-    if (!target) return
-
-    for (const q of target.questions || []) {
-      if (q.id === qId) {
-        q.completed = !q.completed
-      }
-    }
-    target.completed = computeNodeProgress(target).pct >= 100
-    await persistCurrentRoadmap(next)
-  }
-
-  async function toggleCodingCompleted(cId) {
-    if (!currentRoadmap || !selectedNodeId) return
-    const next = JSON.parse(JSON.stringify(currentRoadmap))
-    const target = (next.nodes || []).find((n) => n.id === selectedNodeId)
-    if (!target) return
-
-    for (const c of target.coding || []) {
-      if (c.id === cId) {
-        c.completed = !c.completed
-      }
-    }
-    target.completed = computeNodeProgress(target).pct >= 100
+    target.completed = !target.completed
     await persistCurrentRoadmap(next)
   }
 
@@ -331,50 +376,6 @@
     } finally {
       isSavingNote = false
     }
-  }
-
-  async function handleAddSubtopicQuestion(e) {
-    e?.preventDefault()
-    const cleanTitle = newQuestionTitle.trim()
-    if (!cleanTitle || !currentRoadmap || !selectedNodeId) return
-
-    const next = JSON.parse(JSON.stringify(currentRoadmap))
-    const target = (next.nodes || []).find((n) => n.id === selectedNodeId)
-    if (target) {
-      if (!Array.isArray(target.questions)) target.questions = []
-      target.questions.push({
-        id: `q_${Date.now()}`,
-        title: cleanTitle,
-        difficulty: newQuestionDifficulty,
-        completed: false
-      })
-      target.completed = computeNodeProgress(target).pct >= 100
-    }
-    await persistCurrentRoadmap(next)
-    newQuestionTitle = ''
-    isAddingQuestion = false
-  }
-
-  async function handleAddSubtopicCoding(e) {
-    e?.preventDefault()
-    const cleanTitle = newCodingTitle.trim()
-    if (!cleanTitle || !currentRoadmap || !selectedNodeId) return
-
-    const next = JSON.parse(JSON.stringify(currentRoadmap))
-    const target = (next.nodes || []).find((n) => n.id === selectedNodeId)
-    if (target) {
-      if (!Array.isArray(target.coding)) target.coding = []
-      target.coding.push({
-        id: `c_${Date.now()}`,
-        title: cleanTitle,
-        difficulty: newCodingDifficulty,
-        completed: false
-      })
-      target.completed = computeNodeProgress(target).pct >= 100
-    }
-    await persistCurrentRoadmap(next)
-    newCodingTitle = ''
-    isAddingCoding = false
   }
 
   async function handleAddWebSource(e) {
@@ -698,8 +699,8 @@
       </aside>
 
       <!-- 2. Area Tengah: Header & Kanvas Svelte Flow DAG -->
-      <div class="flex-1 h-full flex flex-col min-w-0 min-h-0 px-6 pt-4 pb-5">
-        <div class="flex items-end justify-between gap-4 shrink-0">
+      <div class="flex-1 h-full flex flex-col min-w-0 min-h-0 overflow-hidden px-5 pt-4 pb-5">
+        <div class="flex items-end justify-between gap-2.5 shrink-0 flex-wrap">
           <div class="min-w-0">
             <button
               type="button"
@@ -749,14 +750,29 @@
               bind:edges={flowEdges}
               {nodeTypes}
               fitView
-              fitViewOptions={{ padding: 0.22, maxZoom: 1.08 }}
-              minZoom={0.35}
+              fitViewOptions={(() => {
+                const groups = currentRoadmap?.groups || []
+                const topics = currentRoadmap?.nodes || []
+                if (topics.length > 12 && groups.length > 0) {
+                  const topGroupIds = [...groups]
+                    .sort((a, b) => (a.position?.y ?? 0) - (b.position?.y ?? 0) || (a.position?.x ?? 0) - (b.position?.x ?? 0))
+                    .slice(0, 4)
+                    .map((g) => ({ id: g.id }))
+                  return { padding: 0.18, maxZoom: 0.96, nodes: topGroupIds }
+                }
+                return { padding: 0.2, maxZoom: 1.04 }
+              })()}
+              minZoom={0.08}
               maxZoom={1.8}
               nodesConnectable={false}
               edgesFocusable={false}
               deleteKey={null}
               proOptions={{ hideAttribution: true }}
-              onnodeclick={({ node }) => selectRoadmapNode(node?.id)}
+              onnodeclick={({ node }) => {
+                if (node?.type === 'roadmapTopic') {
+                  selectRoadmapNode(node.id)
+                }
+              }}
               onnodedragstop={handleNodeDragStop}
               onpaneclick={() => (selectedNodeId = null)}
             >
@@ -782,11 +798,16 @@
       {#if selectedNode}
         <aside
           aria-label="Detail Subtopik Roadmap"
-          class="w-[330px] shrink-0 h-full border-l border-[var(--border-color)] bg-[var(--bg-secondary)]/80 flex flex-col overflow-y-auto"
+          class="relative z-10 w-[330px] shrink-0 h-full border-l border-[var(--border-color)] bg-[var(--bg-secondary)] flex flex-col overflow-y-auto"
         >
           <!-- Header Nama Subtopik -->
           <div class="px-5 pt-5 pb-3.5 border-b border-[var(--border-color)]/70 flex items-start justify-between gap-3">
             <div class="min-w-0 flex-1">
+              {#if selectedNode.group}
+                <span class="inline-block mb-1 text-[10px] font-mono uppercase tracking-wider px-1.5 py-0.5 rounded bg-[var(--bg-surface)] text-[var(--text-secondary)] border border-[var(--border-color)]">
+                  {selectedNode.group}
+                </span>
+              {/if}
               <h2 class="text-sm font-mono font-bold text-[var(--text-primary)] break-words">
                 {selectedNode.title}
               </h2>
@@ -914,7 +935,7 @@
                 <button
                   type="button"
                   onclick={() => (isQuestionsSectionOpen = !isQuestionsSectionOpen)}
-                  class="inline-flex items-center gap-1.5 text-xs font-mono font-medium text-[var(--text-primary)] hover:text-[var(--accent-blue)] transition-colors"
+                  class="inline-flex items-center gap-1.5 text-xs font-mono font-medium text-[var(--text-primary)] hover:text-[var(--accent-blue)] transition-colors whitespace-nowrap"
                 >
                   <ChevronDown
                     class="w-3.5 h-3.5 transition-transform duration-150 {isQuestionsSectionOpen
@@ -924,72 +945,23 @@
                   <span>Latihan Soal</span>
                 </button>
 
-                <div class="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onclick={() =>
-                      onOpenPractice({
-                        mode: 'questions',
-                        field: activeField || '',
-                        subtopic: selectedNode?.title || ''
-                      })}
-                    title="Buat latihan soal interaktif dengan AI"
-                    class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10.5px] font-medium text-[var(--accent-blue)] hover:bg-[var(--accent-blue)]/14 transition-colors"
-                  >
-                    <Sparkles class="w-3 h-3" />
-                    <span>Uji AI</span>
-                  </button>
-                  <button
-                    type="button"
-                    onclick={() => {
-                      isQuestionsSectionOpen = true
-                      isAddingQuestion = !isAddingQuestion
-                    }}
-                    title="Tambah target latihan soal"
-                    class="p-1 rounded text-[var(--text-secondary)] hover:text-[var(--accent-blue)] hover:bg-[var(--bg-hover)] transition-colors"
-                  >
-                    <Plus class="w-3.5 h-3.5" />
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onclick={() =>
+                    onOpenPractice({
+                      mode: 'questions',
+                      field: activeField || '',
+                      subtopic: selectedNode?.title || ''
+                    })}
+                  title="Buat latihan soal di halaman Latihan"
+                  aria-label="Buat latihan soal"
+                  class="p-1 rounded text-[var(--text-secondary)] hover:text-[var(--accent-blue)] hover:bg-[var(--bg-hover)] transition-colors"
+                >
+                  <Plus class="w-3.5 h-3.5" />
+                </button>
               </div>
 
               {#if isQuestionsSectionOpen}
-                {#if isAddingQuestion}
-                  <form onsubmit={handleAddSubtopicQuestion} class="mt-2.5 p-2.5 rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] space-y-2">
-                    <input
-                      type="text"
-                      bind:value={newQuestionTitle}
-                      placeholder="Judul latihan soal..."
-                      class="w-full px-2.5 py-1.5 rounded border border-[var(--border-color)] bg-[var(--bg-primary)] text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)]"
-                    />
-                    <div class="flex items-center justify-between gap-2">
-                      <select
-                        bind:value={newQuestionDifficulty}
-                        class="px-2 py-1 rounded border border-[var(--border-color)] bg-[var(--bg-primary)] text-[11px] font-mono text-[var(--text-primary)] focus:outline-none"
-                      >
-                        <option value="Mudah">Mudah</option>
-                        <option value="Sedang">Sedang</option>
-                        <option value="Sulit">Sulit</option>
-                      </select>
-                      <div class="flex gap-1.5">
-                        <button
-                          type="button"
-                          onclick={() => (isAddingQuestion = false)}
-                          class="px-2 py-1 rounded text-[11px] font-sans text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
-                        >
-                          Batal
-                        </button>
-                        <button
-                          type="submit"
-                          class="px-2.5 py-1 rounded text-[11px] font-sans font-medium bg-[var(--accent-blue)] text-[#21252B]"
-                        >
-                          Tambah
-                        </button>
-                      </div>
-                    </div>
-                  </form>
-                {/if}
-
                 <div class="mt-2.5">
                   <div class="grid grid-cols-[1fr_76px_52px] items-center gap-2 pb-1.5 border-b border-[var(--border-color)] text-[11px] font-mono text-[var(--text-secondary)]">
                     <span>Judul</span>
@@ -1000,9 +972,23 @@
                   {#if Array.isArray(selectedNode.questions) && selectedNode.questions.length > 0}
                     <div class="divide-y divide-[var(--border-color)]/40">
                       {#each selectedNode.questions as q (q.id)}
-                        <div class="grid grid-cols-[1fr_76px_52px] items-center gap-2 py-2 text-xs font-mono">
-                          <span class="text-[var(--text-primary)] truncate" title={q.title}>
-                            {q.title}
+                        <button
+                          type="button"
+                          onclick={() =>
+                            onOpenPractice({
+                              action: q.filePath ? 'open' : 'browse',
+                              filePath: q.filePath || '',
+                              mode: q.category || 'questions',
+                              category: q.category || 'questions',
+                              field: activeField || '',
+                              subtopic: selectedNode?.title || ''
+                            })}
+                          title="Buka latihan ini di halaman Latihan"
+                          class="w-full text-left grid grid-cols-[1fr_76px_52px] items-center gap-2 py-2 text-xs font-mono hover:bg-[var(--bg-surface)]/70 rounded px-1 -mx-1 transition-colors group"
+                        >
+                          <span class="flex items-center gap-1.5 min-w-0 text-[var(--text-primary)] group-hover:text-[var(--accent-blue)] transition-colors">
+                            <span class="truncate" title={q.title}>{q.title}</span>
+                            <ArrowUpRight class="w-3 h-3 opacity-0 group-hover:opacity-80 shrink-0 transition-opacity" />
                           </span>
                           <div class="flex justify-center">
                             <span
@@ -1014,25 +1000,40 @@
                             </span>
                           </div>
                           <div class="flex justify-end pr-1">
-                            <button
-                              type="button"
-                              onclick={() => toggleQuestionCompleted(q.id)}
-                              aria-label="Status selesai {q.title}"
-                              class="w-4 h-4 rounded border flex items-center justify-center transition-colors {q.completed
+                            <span
+                              title={q.completed ? 'Selesai' : q.status === 'attempted' ? 'Dicoba' : 'Belum dijawab'}
+                              class="w-4 h-4 rounded border flex items-center justify-center {q.completed
                                 ? 'bg-[#10b981] border-[#10b981] text-[#052e16]'
-                                : 'border-[var(--text-secondary)] bg-transparent hover:border-[var(--accent-blue)]'}"
+                                : q.status === 'attempted'
+                                  ? 'border-[var(--accent-yellow)] bg-[var(--accent-yellow)]/20 text-[var(--accent-yellow)]'
+                                  : 'border-[var(--text-secondary)]/60 bg-transparent'}"
                             >
                               {#if q.completed}
                                 <Check class="w-3 h-3 stroke-[2.5]" />
+                              {:else if q.status === 'attempted'}
+                                <span class="w-1.5 h-1.5 rounded-full bg-[var(--accent-yellow)]"></span>
                               {/if}
-                            </button>
+                            </span>
                           </div>
-                        </div>
+                        </button>
                       {/each}
                     </div>
                   {:else}
-                    <div class="py-2.5 text-[11px] font-mono text-[var(--text-muted)]">
-                      Belum ada latihan soal pada subtopik ini.
+                    <div class="py-2.5 flex items-center justify-between gap-2 text-[11px] font-mono text-[var(--text-muted)]">
+                      <span class="truncate">Belum ada latihan soal.</span>
+                      <button
+                        type="button"
+                        onclick={() =>
+                          onOpenPractice({
+                            action: 'browse',
+                            category: 'questions',
+                            field: activeField || '',
+                            subtopic: ''
+                          })}
+                        class="text-[var(--accent-blue)] hover:underline shrink-0 whitespace-nowrap"
+                      >
+                        Buka Latihan
+                      </button>
                     </div>
                   {/if}
                 </div>
@@ -1045,7 +1046,7 @@
                 <button
                   type="button"
                   onclick={() => (isCodingSectionOpen = !isCodingSectionOpen)}
-                  class="inline-flex items-center gap-1.5 text-xs font-mono font-medium text-[var(--text-primary)] hover:text-[var(--accent-blue)] transition-colors"
+                  class="inline-flex items-center gap-1.5 text-xs font-mono font-medium text-[var(--text-primary)] hover:text-[var(--accent-blue)] transition-colors whitespace-nowrap"
                 >
                   <ChevronDown
                     class="w-3.5 h-3.5 transition-transform duration-150 {isCodingSectionOpen
@@ -1055,72 +1056,23 @@
                   <span>Latihan Coding</span>
                 </button>
 
-                <div class="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onclick={() =>
-                      onOpenPractice({
-                        mode: 'coding',
-                        field: activeField || '',
-                        subtopic: selectedNode?.title || ''
-                      })}
-                    title="Buat latihan coding interaktif dengan AI"
-                    class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10.5px] font-medium text-[var(--accent-cyan)] hover:bg-[var(--accent-cyan)]/14 transition-colors"
-                  >
-                    <Sparkles class="w-3 h-3" />
-                    <span>Uji AI</span>
-                  </button>
-                  <button
-                    type="button"
-                    onclick={() => {
-                      isCodingSectionOpen = true
-                      isAddingCoding = !isAddingCoding
-                    }}
-                    title="Tambah target latihan coding"
-                    class="p-1 rounded text-[var(--text-secondary)] hover:text-[var(--accent-blue)] hover:bg-[var(--bg-hover)] transition-colors"
-                  >
-                    <Plus class="w-3.5 h-3.5" />
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onclick={() =>
+                    onOpenPractice({
+                      mode: 'coding',
+                      field: activeField || '',
+                      subtopic: selectedNode?.title || ''
+                    })}
+                  title="Buat latihan coding di halaman Latihan"
+                  aria-label="Buat latihan coding"
+                  class="p-1 rounded text-[var(--text-secondary)] hover:text-[var(--accent-blue)] hover:bg-[var(--bg-hover)] transition-colors"
+                >
+                  <Plus class="w-3.5 h-3.5" />
+                </button>
               </div>
 
               {#if isCodingSectionOpen}
-                {#if isAddingCoding}
-                  <form onsubmit={handleAddSubtopicCoding} class="mt-2.5 p-2.5 rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] space-y-2">
-                    <input
-                      type="text"
-                      bind:value={newCodingTitle}
-                      placeholder="Judul latihan coding..."
-                      class="w-full px-2.5 py-1.5 rounded border border-[var(--border-color)] bg-[var(--bg-primary)] text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)]"
-                    />
-                    <div class="flex items-center justify-between gap-2">
-                      <select
-                        bind:value={newCodingDifficulty}
-                        class="px-2 py-1 rounded border border-[var(--border-color)] bg-[var(--bg-primary)] text-[11px] font-mono text-[var(--text-primary)] focus:outline-none"
-                      >
-                        <option value="Mudah">Mudah</option>
-                        <option value="Sedang">Sedang</option>
-                        <option value="Sulit">Sulit</option>
-                      </select>
-                      <div class="flex gap-1.5">
-                        <button
-                          type="button"
-                          onclick={() => (isAddingCoding = false)}
-                          class="px-2 py-1 rounded text-[11px] font-sans text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
-                        >
-                          Batal
-                        </button>
-                        <button
-                          type="submit"
-                          class="px-2.5 py-1 rounded text-[11px] font-sans font-medium bg-[var(--accent-blue)] text-[#21252B]"
-                        >
-                          Tambah
-                        </button>
-                      </div>
-                    </div>
-                  </form>
-                {/if}
-
                 <div class="mt-2.5">
                   <div class="grid grid-cols-[1fr_76px_52px] items-center gap-2 pb-1.5 border-b border-[var(--border-color)] text-[11px] font-mono text-[var(--text-secondary)]">
                     <span>Judul</span>
@@ -1131,9 +1083,23 @@
                   {#if Array.isArray(selectedNode.coding) && selectedNode.coding.length > 0}
                     <div class="divide-y divide-[var(--border-color)]/40">
                       {#each selectedNode.coding as c (c.id)}
-                        <div class="grid grid-cols-[1fr_76px_52px] items-center gap-2 py-2 text-xs font-mono">
-                          <span class="text-[var(--text-primary)] truncate" title={c.title}>
-                            {c.title}
+                        <button
+                          type="button"
+                          onclick={() =>
+                            onOpenPractice({
+                              action: c.filePath ? 'open' : 'browse',
+                              filePath: c.filePath || '',
+                              mode: 'coding',
+                              category: 'coding',
+                              field: activeField || '',
+                              subtopic: selectedNode?.title || ''
+                            })}
+                          title="Buka latihan coding ini di halaman Latihan"
+                          class="w-full text-left grid grid-cols-[1fr_76px_52px] items-center gap-2 py-2 text-xs font-mono hover:bg-[var(--bg-surface)]/70 rounded px-1 -mx-1 transition-colors group"
+                        >
+                          <span class="flex items-center gap-1.5 min-w-0 text-[var(--text-primary)] group-hover:text-[var(--accent-cyan)] transition-colors">
+                            <span class="truncate" title={c.title}>{c.title}</span>
+                            <ArrowUpRight class="w-3 h-3 opacity-0 group-hover:opacity-80 shrink-0 transition-opacity" />
                           </span>
                           <div class="flex justify-center">
                             <span
@@ -1145,25 +1111,40 @@
                             </span>
                           </div>
                           <div class="flex justify-end pr-1">
-                            <button
-                              type="button"
-                              onclick={() => toggleCodingCompleted(c.id)}
-                              aria-label="Status selesai {c.title}"
-                              class="w-4 h-4 rounded border flex items-center justify-center transition-colors {c.completed
+                            <span
+                              title={c.completed ? 'Selesai' : c.status === 'attempted' ? 'Dicoba' : 'Belum dijawab'}
+                              class="w-4 h-4 rounded border flex items-center justify-center {c.completed
                                 ? 'bg-[#10b981] border-[#10b981] text-[#052e16]'
-                                : 'border-[var(--text-secondary)] bg-transparent hover:border-[var(--accent-blue)]'}"
+                                : c.status === 'attempted'
+                                  ? 'border-[var(--accent-yellow)] bg-[var(--accent-yellow)]/20 text-[var(--accent-yellow)]'
+                                  : 'border-[var(--text-secondary)]/60 bg-transparent'}"
                             >
                               {#if c.completed}
                                 <Check class="w-3 h-3 stroke-[2.5]" />
+                              {:else if c.status === 'attempted'}
+                                <span class="w-1.5 h-1.5 rounded-full bg-[var(--accent-yellow)]"></span>
                               {/if}
-                            </button>
+                            </span>
                           </div>
-                        </div>
+                        </button>
                       {/each}
                     </div>
                   {:else}
-                    <div class="py-2.5 text-[11px] font-mono text-[var(--text-muted)]">
-                      Belum ada latihan coding pada subtopik ini.
+                    <div class="py-2.5 flex items-center justify-between gap-2 text-[11px] font-mono text-[var(--text-muted)]">
+                      <span class="truncate">Belum ada latihan coding.</span>
+                      <button
+                        type="button"
+                        onclick={() =>
+                          onOpenPractice({
+                            action: 'browse',
+                            category: 'coding',
+                            field: activeField || '',
+                            subtopic: ''
+                          })}
+                        class="text-[var(--accent-blue)] hover:underline shrink-0 whitespace-nowrap"
+                      >
+                        Buka Latihan
+                      </button>
                     </div>
                   {/if}
                 </div>
@@ -1300,14 +1281,20 @@
   .roadmap-flow-wrapper {
     --roadmap-canvas-bg: #f3f4f6;
     --roadmap-dot-color: #cbd5e1;
-    --roadmap-edge-color: #94a3b8;
+    --roadmap-edge-color: #64748b;
     background-color: var(--roadmap-canvas-bg);
   }
 
   :global(html.dark) .roadmap-flow-wrapper {
     --roadmap-canvas-bg: #1e2127;
     --roadmap-dot-color: #3a404d;
-    --roadmap-edge-color: #6b7280;
+    --roadmap-edge-color: #7c8596;
+  }
+
+  .roadmap-flow-wrapper :global(.svelte-flow__arrowhead .arrowclosed),
+  .roadmap-flow-wrapper :global(.svelte-flow__arrowhead .arrow) {
+    stroke: var(--roadmap-edge-color, #64748b) !important;
+    fill: var(--roadmap-edge-color, #64748b) !important;
   }
 
   .roadmap-flow-wrapper :global(.svelte-flow) {

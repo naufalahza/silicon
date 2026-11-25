@@ -1,5 +1,5 @@
 import MarkdownIt from 'markdown-it'
-import katex from 'katex'
+import { renderEnhancedKatexHtml } from './mathUtils.js'
 
 export const CODE_LANGUAGES = [
   'plaintext',
@@ -205,21 +205,16 @@ export function serializeNoteDocument(frontmatter, body = '') {
 /**
  * Merender ekspresi LaTeX menggunakan KaTeX secara aman
  */
-export function renderKatexHtml(latex, displayMode = false) {
+export function renderKatexHtml(latex, displayMode = false, options = {}) {
   const clean = String(latex || '').trim()
   if (!clean) {
     return `<span class="wysiwyg-math-empty">${displayMode ? 'Klik untuk menulis rumus matematika...' : 'rumus'}</span>`
   }
-  try {
-    return katex.renderToString(clean, {
-      displayMode,
-      throwOnError: false,
-      strict: false,
-      trust: false
-    })
-  } catch {
-    return `<code class="wysiwyg-math-error">${escapeHtml(clean)}</code>`
-  }
+  const { html } = renderEnhancedKatexHtml(clean, {
+    displayMode,
+    compactInlineFractions: Boolean(options?.compactInlineFractions)
+  })
+  return html || `<code class="wysiwyg-math-error">${escapeHtml(clean)}</code>`
 }
 
 export function buildCodeBlockHtml(lang = 'plaintext', code = '', editable = true) {
@@ -242,14 +237,24 @@ export function buildMathBlockHtml(latex = '', editable = true) {
   const clean = String(latex || '').trim()
   const rendered = renderKatexHtml(clean, true)
   const ceAttr = editable ? ' contenteditable="false"' : ''
-  return `<div class="wysiwyg-math-block"${ceAttr} data-latex="${escapeHtml(clean)}" title="${editable ? 'Klik untuk menyunting rumus' : ''}"><div class="wysiwyg-math-rendered">${rendered}</div></div>`
+  const escaped = escapeHtml(clean)
+  return `<div class="wysiwyg-math-block"${ceAttr} data-latex="${escaped}" data-math-latex="${escaped}" title="${editable ? 'Klik untuk menyunting rumus' : ''}"><div class="wysiwyg-math-rendered">${rendered}</div></div>`
 }
 
-export function buildInlineMathHtml(latex = '', editable = true) {
+export function buildInlineMathHtml(latex = '', editable = true, compactInlineFractions = false) {
   const clean = String(latex || '').trim()
-  const rendered = renderKatexHtml(clean, false)
   const ceAttr = editable ? ' contenteditable="false"' : ''
-  return `<span class="wysiwyg-math-inline"${ceAttr} data-latex="${escapeHtml(clean)}" title="${editable ? 'Klik untuk menyunting rumus' : ''}">${rendered}</span>`
+  const escaped = escapeHtml(clean)
+  if (!clean) {
+    return `<span class="wysiwyg-math-inline"${ceAttr} data-latex="" data-math-latex="" title="${editable ? 'Klik untuk menyunting rumus' : ''}"><span class="wysiwyg-math-empty">rumus</span></span>`
+  }
+  const { html, wasCompacted } = renderEnhancedKatexHtml(clean, {
+    displayMode: false,
+    compactInlineFractions: Boolean(compactInlineFractions)
+  })
+  const rendered = html || `<code class="wysiwyg-math-error">${escaped}</code>`
+  const compactCls = wasCompacted ? ' is-compacted-math' : ''
+  return `<span class="wysiwyg-math-inline${compactCls}"${ceAttr} data-latex="${escaped}" data-math-latex="${escaped}" title="${editable ? 'Klik untuk menyunting rumus' : ''}">${rendered}</span>`
 }
 
 export function buildWikilinkHtml(target = '', alias = '', editable = true) {
@@ -303,7 +308,8 @@ function createMarkdownRenderer(editable = true) {
 /**
  * Melindungi blok kode & kode inline sebelum mengekstrak sintaks LaTeX dan [[Wikilink]]
  */
-function preprocessCustomSyntax(markdownBody, editable = true) {
+function preprocessCustomSyntax(markdownBody, editable = true, options = {}) {
+  const compactInlineFractions = Boolean(options?.compactInlineFractions)
   const placeholders = []
   const makeToken = (html, isBlock = false) => {
     const idx = placeholders.length
@@ -338,7 +344,7 @@ function preprocessCustomSyntax(markdownBody, editable = true) {
 
   // 4. Ekstrak inline math $...$ (hindari $$ atau spasi pembuka/penutup)
   text = text.replace(/(?<!\\)\$(?!\s|\$)([^\n$]+?)(?<!\s|\\)\$/g, (_m, latex) => {
-    return makeToken(buildInlineMathHtml(latex, editable), false)
+    return makeToken(buildInlineMathHtml(latex, editable, compactInlineFractions), false)
   })
 
   // 5. Ekstrak wikilinks [[Target]] atau [[Target|Alias]]
@@ -380,12 +386,12 @@ const readMd = createMarkdownRenderer(false)
 /**
  * Mengonversi isi Markdown catatan ke HTML siap-edit untuk kanvas WYSIWYG
  */
-export function markdownToEditorHtml(markdownBody = '') {
+export function markdownToEditorHtml(markdownBody = '', options = {}) {
   const trimmed = String(markdownBody || '').trim()
   if (!trimmed) {
     return '<p><br></p>'
   }
-  const { text, placeholders } = preprocessCustomSyntax(markdownBody, true)
+  const { text, placeholders } = preprocessCustomSyntax(markdownBody, true, options)
   const rendered = editableMd.render(text)
   const finalHtml = postprocessRenderedHtml(rendered, placeholders, true).trim()
   return finalHtml || '<p><br></p>'
@@ -394,12 +400,12 @@ export function markdownToEditorHtml(markdownBody = '') {
 /**
  * Mengonversi isi Markdown catatan ke HTML mode Baca (Pratinjau)
  */
-export function markdownToReadHtml(markdownBody = '') {
+export function markdownToReadHtml(markdownBody = '', options = {}) {
   const trimmed = String(markdownBody || '').trim()
   if (!trimmed) {
     return ''
   }
-  const { text, placeholders } = preprocessCustomSyntax(markdownBody, false)
+  const { text, placeholders } = preprocessCustomSyntax(markdownBody, false, options)
   const rendered = readMd.render(text)
   return postprocessRenderedHtml(rendered, placeholders, false)
 }

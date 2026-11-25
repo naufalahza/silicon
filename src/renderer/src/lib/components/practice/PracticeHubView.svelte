@@ -40,6 +40,7 @@
     selectedThinking = 'Medium',
     selectedExternalAgentId = undefined,
     onFileTreeUpdated = () => {},
+    onPracticeUpdated = () => {},
     onOpenSettings = () => {},
     onNotify = () => {}
   } = $props()
@@ -94,6 +95,8 @@
 
   export async function openPracticeFile(filePath) {
     if (!workspacePath || !filePath || !window.api?.practice?.read) return
+    showCreateModal = false
+    showImportModal = false
     isLoadingItem = true
     try {
       const doc = await window.api.practice.read({ workspacePath, filePath })
@@ -131,6 +134,28 @@
         value: fieldName
       }
     ]
+  }
+
+  export function openBrowseWithFilter({ field = '', category = 'all', search = '' } = {}) {
+    activeItem = null
+    showCreateModal = false
+    showImportModal = false
+    activeCategory = ['all', 'questions', 'coding', 'study_cases'].includes(category) ? category : 'all'
+    searchQuery = search || ''
+    if (field) {
+      filterMatchMode = 'all'
+      filterRules = [
+        {
+          id: `f-${Date.now()}`,
+          field: 'field',
+          operator: 'is',
+          value: field
+        }
+      ]
+    } else {
+      filterRules = []
+    }
+    refreshList()
   }
 
   const availableFieldNames = $derived.by(() => {
@@ -303,6 +328,7 @@
     if (Array.isArray(list)) items = list
     if (fileTree) onFileTreeUpdated(fileTree)
     if (item) activeItem = item
+    onPracticeUpdated()
     onNotify({ type: 'success', message: `Latihan "${item?.meta?.title || 'Baru'}" berhasil dibuat.` })
   }
 
@@ -310,6 +336,7 @@
     if (Array.isArray(list)) items = list
     if (fileTree) onFileTreeUpdated(fileTree)
     if (item) activeItem = item
+    onPracticeUpdated()
     onNotify({
       type: 'success',
       message: importedDirectly
@@ -321,6 +348,7 @@
   function handleActiveItemUpdated(nextItem, nextList) {
     if (nextItem) activeItem = nextItem
     if (Array.isArray(nextList)) items = nextList
+    onPracticeUpdated()
   }
 
   async function confirmDeleteItem() {
@@ -334,6 +362,7 @@
       if (Array.isArray(res?.list)) items = res.list
       if (res?.fileTree) onFileTreeUpdated(res.fileTree)
       if (activeItem?.path === pendingDeleteItem.path) activeItem = null
+      onPracticeUpdated()
       onNotify({ type: 'info', message: `Latihan "${pendingDeleteItem.title}" telah dihapus.` })
       pendingDeleteItem = null
     } catch (err) {

@@ -141,7 +141,16 @@
   let draggedNodeId = $state(null)
 
   let hoveredNodeId = $state(null)
-  let selectedFieldName = $state(null)
+  let selectedFieldFilter = $state('')
+  let isFieldFilterDropdownOpen = $state(false)
+  let fieldFilterSearchQuery = $state('')
+  let fieldFilterInputEl = $state(null)
+  let filteredFieldFilterOptions = $derived.by(() => {
+    const q = fieldFilterSearchQuery.trim().toLowerCase()
+    const list = Array.isArray(fields) ? fields : []
+    if (!q) return list
+    return list.filter((f) => String(f?.name || '').toLowerCase().includes(q))
+  })
   let activeRoadmapField = $state(null)
 
   // Mode tampilan tengah: 'graph' | 'field-menu' | 'note' | 'practice'
@@ -309,7 +318,11 @@
    */
   let fieldClusters = $derived.by(() => {
     const result = []
-    for (const f of fields) {
+    const activeFilterLower = String(selectedFieldFilter || '').trim().toLowerCase()
+    const visibleFields = activeFilterLower
+      ? fields.filter((f) => String(f?.name || '').trim().toLowerCase() === activeFilterLower)
+      : fields
+    for (const f of visibleFields) {
       const memberNodes = simNodes.filter(
         (n) => n.field === f.name && Number.isFinite(n.x) && Number.isFinite(n.y)
       )
@@ -522,6 +535,66 @@
     }
   }
 
+  function getFilteredGraphInputs(
+    nodesList = rawNodes,
+    linksList = rawLinks,
+    fieldList = fields,
+    filterField = selectedFieldFilter
+  ) {
+    const activeFilter = String(filterField || '').trim()
+    if (!activeFilter) {
+      return {
+        nodes: nodesList || [],
+        links: linksList || [],
+        fields: fieldList || []
+      }
+    }
+    const activeLower = activeFilter.toLowerCase()
+    const filteredNodes = (nodesList || []).filter(
+      (n) => String(n?.field || '').trim().toLowerCase() === activeLower
+    )
+    const allowedIds = new Set(filteredNodes.map((n) => n.id))
+    const filteredLinks = (linksList || []).filter((l) => {
+      const sId = typeof l.source === 'object' ? l.source.id : l.source
+      const tId = typeof l.target === 'object' ? l.target.id : l.target
+      return allowedIds.has(sId) && allowedIds.has(tId)
+    })
+    const filteredFields = (fieldList || []).filter(
+      (f) => String(f?.name || '').trim().toLowerCase() === activeLower
+    )
+    return {
+      nodes: filteredNodes,
+      links: filteredLinks,
+      fields: filteredFields
+    }
+  }
+
+  function applyFieldFilterToSimulation({ recenter = false } = {}) {
+    const filtered = getFilteredGraphInputs()
+    initOrUpdateForceSimulation(filtered.nodes, filtered.links, filtered.fields)
+    if (recenter) {
+      resetCameraView()
+    }
+  }
+
+  function selectGraphFieldFilter(fieldName = '') {
+    selectedFieldFilter = String(fieldName || '').trim()
+    fieldFilterSearchQuery = ''
+    isFieldFilterDropdownOpen = false
+    hoveredNodeId = null
+    applyFieldFilterToSimulation({ recenter: true })
+  }
+
+  async function toggleFieldFilterDropdown() {
+    const nextOpen = !isFieldFilterDropdownOpen
+    isFieldFilterDropdownOpen = nextOpen
+    if (nextOpen) {
+      fieldFilterSearchQuery = ''
+      await tick()
+      fieldFilterInputEl?.focus()
+    }
+  }
+
   async function loadWorkspaceGraph() {
     if (!workspace?.path) return
     isLoading = true
@@ -533,17 +606,37 @@
         rawNodes = data.nodes || []
         rawLinks = data.links || []
         roadmaps = data.roadmaps || {}
+        if (
+          selectedFieldFilter &&
+          !fields.some((f) => String(f?.name || '').toLowerCase() === selectedFieldFilter.toLowerCase())
+        ) {
+          selectedFieldFilter = ''
+        }
         if (data.settings?.aiDefaults) {
           const wsModel = data.settings.aiDefaults.model
           selectedModel = wsModel && !String(wsModel).startsWith('acp:') ? wsModel : 'Gemini 3.8 Flash'
           selectedThinking = data.settings.aiDefaults.thinkingLevel || 'Medium'
         }
-        initOrUpdateForceSimulation(rawNodes, rawLinks, fields)
+        applyFieldFilterToSimulation()
       }
     } catch (err) {
       onNotify('Gagal memuat graf workspace', err?.message || 'Terjadi kesalahan pembacaan data.')
     } finally {
       isLoading = false
+    }
+  }
+
+  async function refreshWorkspaceRoadmapsAndTree() {
+    if (!workspace?.path) return
+    try {
+      const [tree, data] = await Promise.all([
+        window.api?.workspace?.readTree?.(workspace.path),
+        window.api?.workspace?.loadData?.(workspace.path)
+      ])
+      if (Array.isArray(tree)) fileTree = tree
+      if (data) syncWorkspaceDataSnapshot(data)
+    } catch {
+      // Abaikan kegagalan sinkronisasi latar belakang
     }
   }
 
@@ -554,7 +647,6 @@
   }
 
   function openFieldRoadmapPage(fieldName = null) {
-    selectedFieldName = fieldName
     activeRoadmapField = fieldName
     activeMainPane = 'field-menu'
     isAiChatExpanded = false
@@ -567,11 +659,17 @@
     if (data.nodes) rawNodes = data.nodes
     if (data.links) rawLinks = data.links
     if (data.roadmaps) roadmaps = data.roadmaps
-    initOrUpdateForceSimulation(rawNodes, rawLinks, fields)
+    if (
+      selectedFieldFilter &&
+      !fields.some((f) => String(f?.name || '').toLowerCase() === selectedFieldFilter.toLowerCase())
+    ) {
+      selectedFieldFilter = ''
+    }
+    applyFieldFilterToSimulation()
   }
 
   function openCreateNoteModal(defaultField = null) {
-    createNoteDefaultField = defaultField ?? activeRoadmapField ?? selectedFieldName ?? null
+    createNoteDefaultField = defaultField ?? activeRoadmapField ?? (selectedFieldFilter || null)
     isCreateNoteModalOpen = true
   }
 
@@ -692,12 +790,29 @@
     practiceHubRef?.openPracticeFile?.(filePath)
   }
 
-  async function openPracticeFromRoadmap({ mode = 'questions', field = '', subtopic = '' } = {}) {
+  async function openPracticeFromRoadmap({
+    action = 'create',
+    filePath = '',
+    mode = 'questions',
+    category = 'all',
+    field = '',
+    subtopic = ''
+  } = {}) {
     await noteEditorRef?.flushSave?.()
     isAiChatExpanded = false
     activeMainPane = 'practice'
     await tick()
-    practiceHubRef?.openCreateWithPreset?.({ mode, field, subtopic })
+    if (filePath) {
+      practiceHubRef?.openPracticeFile?.(filePath)
+    } else if (action === 'browse') {
+      practiceHubRef?.openBrowseWithFilter?.({
+        field,
+        category: category || mode || 'all',
+        search: subtopic || ''
+      })
+    } else {
+      practiceHubRef?.openCreateWithPreset?.({ mode, field, subtopic })
+    }
   }
 
   function handlePracticeNotify(payloadOrTitle, maybeMsg) {
@@ -1208,6 +1323,10 @@
 
   function handleWorkspaceKeydown(e) {
     if (e.key === 'Escape') {
+      if (isFieldFilterDropdownOpen) {
+        isFieldFilterDropdownOpen = false
+        return
+      }
       if (treeContextMenu.visible) {
         closeTreeContextMenu()
         return
@@ -1245,6 +1364,7 @@
       } else {
         activeRoadmapField = null
         activeMainPane = 'field-menu'
+        refreshWorkspaceRoadmapsAndTree()
       }
     } else if (actionId === 'practice') {
       isAiChatExpanded = false
@@ -1364,6 +1484,7 @@
 
   function handleCanvasMouseDown(e) {
     if (e.button !== 0) return
+    isFieldFilterDropdownOpen = false
     isExternalAgentDropdownOpen = false
     isModelDropdownOpen = false
     isThinkingDropdownOpen = false
@@ -1481,10 +1602,7 @@
       if (workspaceData.roadmaps) {
         roadmaps = workspaceData.roadmaps
       }
-      initOrUpdateForceSimulation(rawNodes, rawLinks, fields)
-    }
-    if (linkedTopic) {
-      selectedFieldName = linkedTopic
+      applyFieldFilterToSimulation()
     }
     if (notifyTitle) {
       onNotify(notifyTitle, notifySubtitle || '')
@@ -1499,7 +1617,7 @@
       const res = await window.api?.workspace?.createNote({
         workspacePath: workspace.path,
         title: payload.title,
-        field: payload.field || selectedFieldName,
+        field: payload.field || activeRoadmapField || (selectedFieldFilter || null),
         summary: payload.summary || ''
       })
       if (res) {
@@ -1510,7 +1628,7 @@
         if (res.roadmaps) {
           roadmaps = res.roadmaps
         }
-        initOrUpdateForceSimulation(rawNodes, rawLinks, fields)
+        applyFieldFilterToSimulation()
         if (payload.openAfterCreate && res.note) {
           openNoteTabFromPayload({ ...res.note, title: payload.title })
         }
@@ -1582,8 +1700,8 @@
       }
     }
 
-    if (selectedFieldName && selectedFieldName.trim().toLowerCase() === lowerField) {
-      selectedFieldName = null
+    if (selectedFieldFilter && selectedFieldFilter.trim().toLowerCase() === lowerField) {
+      selectedFieldFilter = ''
     }
     if (activeRoadmapField && activeRoadmapField.trim().toLowerCase() === lowerField) {
       activeRoadmapField = null
@@ -1645,8 +1763,14 @@
     unsubAcpAgents?.()
   })
 
+  let lastLoadedWorkspacePath = null
   $effect(() => {
-    if (workspace?.path) {
+    const wsPath = workspace?.path || null
+    if (wsPath && wsPath !== lastLoadedWorkspacePath) {
+      lastLoadedWorkspacePath = wsPath
+      selectedFieldFilter = ''
+      isFieldFilterDropdownOpen = false
+      fieldFilterSearchQuery = ''
       openNoteTabs = []
       activeNotePath = null
       activeMainPane = 'graph'
@@ -1678,7 +1802,20 @@
   })
 </script>
 
-<svelte:window onmousemove={handleGlobalMouseMove} onmouseup={handleGlobalMouseUp} onkeydown={handleWorkspaceKeydown} />
+<svelte:window
+  onmousemove={handleGlobalMouseMove}
+  onmouseup={handleGlobalMouseUp}
+  onkeydown={handleWorkspaceKeydown}
+  onclick={(e) => {
+    if (
+      isFieldFilterDropdownOpen &&
+      e.target &&
+      !e.target.closest?.('[data-graph-field-combobox]')
+    ) {
+      isFieldFilterDropdownOpen = false
+    }
+  }}
+/>
 
 <div class="flex-1 w-full h-full flex overflow-hidden bg-[var(--bg-primary)] text-[var(--text-primary)] relative">
   <!-- 1. Left Activity Rail (44px) -->
@@ -1964,9 +2101,7 @@
           {fields}
           {roadmaps}
           bind:activeField={activeRoadmapField}
-          onSelectField={(fieldName) => {
-            selectedFieldName = fieldName
-          }}
+          onSelectField={() => {}}
           onCreateNewFieldPrompt={handleCreateNewFieldFromRoadmapMenu}
           onDeleteField={handleDeleteField}
           onCreateNoteInWorkspace={handleCreateTopicNote}
@@ -1990,6 +2125,7 @@
           onFileTreeUpdated={(nextTree) => {
             fileTree = nextTree
           }}
+          onPracticeUpdated={refreshWorkspaceRoadmapsAndTree}
           {onOpenSettings}
           onNotify={handlePracticeNotify}
         />
@@ -2040,7 +2176,7 @@
         <!-- Layer 1: Klaster Aura Field -->
         {#each fieldClusters as cluster (cluster.name)}
           {@const gradId = `aura-grad-${cluster.name.replace(/[^a-zA-Z0-9]/g, '-')}`}
-          {@const isSelectedCluster = selectedFieldName === cluster.name}
+          {@const isSelectedCluster = Boolean(selectedFieldFilter && selectedFieldFilter.toLowerCase() === cluster.name.toLowerCase())}
           <g class="transition-opacity duration-300">
             <ellipse
               cx={cluster.cx}
@@ -2147,35 +2283,17 @@
         </p>
       </div>
     {:else if !isLoading && simNodes.length === 0 && fields.length > 0}
-      {@const targetField = selectedFieldName || fields[0]?.name}
-      <div class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center pb-20 text-center px-6">
+      <div class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center pb-16 text-center px-6">
         <p class="text-sm font-sans font-medium text-[var(--text-secondary)]">
-          Belum ada catatan pada graf
+          {selectedFieldFilter
+            ? `Belum ada catatan pada bidang "${selectedFieldFilter}"`
+            : 'Belum ada catatan pada graf'}
         </p>
         <p class="mt-1 max-w-md text-xs font-sans text-[var(--text-muted)] leading-relaxed">
-          {fields.length} bidang sudah siap ({fields.map((f) => f.name).slice(0, 3).join(', ')}{fields.length > 3 ? ', ...' : ''}). Buka Roadmap untuk mempelajari sumber dan membuat catatan pertamamu.
+          {selectedFieldFilter
+            ? 'Pilih "Semua Bidang" pada filter di pojok kanan atas atau buat catatan baru untuk bidang ini.'
+            : `${fields.length} bidang siap dipelajari (${fields.map((f) => f.name).slice(0, 3).join(', ')}${fields.length > 3 ? ', ...' : ''}). Buka Menu Bidang di bilah kiri untuk menelusuri roadmap dan membuat catatan.`}
         </p>
-        <div class="pointer-events-auto mt-3.5 flex items-center gap-2">
-          {#if targetField}
-            <button
-              type="button"
-              onclick={() => openFieldRoadmapPage(targetField)}
-              class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--accent-blue)] text-[#21252B] text-xs font-sans font-medium hover:opacity-90 transition-opacity shadow-sm"
-            >
-              <span>Buka Roadmap {targetField}</span>
-            </button>
-          {/if}
-          <button
-            type="button"
-            onclick={() => {
-              activeRoadmapField = null
-              activeMainPane = 'field-menu'
-            }}
-            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border-color)] bg-[var(--bg-secondary)]/90 text-xs font-sans font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
-          >
-            <span>Menu Bidang</span>
-          </button>
-        </div>
       </div>
     {/if}
 
@@ -2211,19 +2329,157 @@
       aria-label="Kontrol Kanvas Graf"
       class="absolute top-3.5 right-4 z-20 flex items-center gap-2"
     >
-      {#if selectedFieldName}
+      <!-- Combobox Filter Bidang -->
+      <div class="relative" data-graph-field-combobox>
         <button
           type="button"
-          onclick={() => {
-            selectedFieldName = null
-            resetCameraView()
-          }}
-          class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--accent-blue)]/15 border border-[var(--accent-blue)]/40 text-xs font-sans font-medium text-[var(--accent-blue)] hover:bg-[var(--accent-blue)]/25 transition-colors"
+          role="combobox"
+          aria-controls="graph-field-filter-listbox"
+          aria-expanded={isFieldFilterDropdownOpen}
+          aria-haspopup="listbox"
+          aria-label="Filter Bidang pada Graf"
+          onclick={toggleFieldFilterDropdown}
+          class="h-8 inline-flex items-center gap-2 pl-2.5 pr-2 rounded-lg border text-xs font-sans shadow-md backdrop-blur transition-colors {selectedFieldFilter
+            ? 'border-[var(--accent-blue)]/55 bg-[var(--bg-secondary)]/95 text-[var(--accent-blue)] font-medium'
+            : 'border-[var(--border-color)] bg-[var(--bg-secondary)]/90 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
         >
-          <span>Bidang: {selectedFieldName}</span>
-          <X class="w-3 h-3" />
+          {#if selectedFieldFilter}
+            <span
+              class="w-2 h-2 rounded-full shrink-0"
+              style="background-color: {getFieldColor(selectedFieldFilter).hex};"
+            ></span>
+          {:else}
+            <Layers class="w-3.5 h-3.5 shrink-0 opacity-80" />
+          {/if}
+          <span class="max-w-[180px] truncate">
+            {selectedFieldFilter || 'Semua Bidang'}
+          </span>
+          {#if selectedFieldFilter}
+            <span
+              role="button"
+              tabindex="-1"
+              aria-label="Hapus filter bidang"
+              title="Tampilkan semua bidang"
+              onclick={(e) => {
+                e.stopPropagation()
+                selectGraphFieldFilter('')
+              }}
+              onkeydown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  selectGraphFieldFilter('')
+                }
+              }}
+              class="p-0.5 rounded hover:bg-[var(--accent-blue)]/20 text-[var(--accent-blue)] transition-colors"
+            >
+              <X class="w-3 h-3" />
+            </span>
+          {/if}
+          <ChevronDown class="w-3.5 h-3.5 opacity-70 shrink-0 transition-transform duration-150 {isFieldFilterDropdownOpen ? 'rotate-180' : ''}" />
         </button>
-      {/if}
+
+        {#if isFieldFilterDropdownOpen}
+          <div
+            id="graph-field-filter-listbox"
+            role="listbox"
+            aria-label="Daftar Filter Bidang"
+            class="absolute right-0 mt-1.5 w-64 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] shadow-2xl overflow-hidden z-50"
+          >
+            <div class="p-2 border-b border-[var(--border-color)]/70 bg-[var(--bg-secondary)]/60">
+              <div class="h-7 flex items-center rounded-md border border-[var(--border-color)] bg-[var(--bg-primary)] px-2 focus-within:border-[var(--accent-blue)] transition-colors">
+                <Search class="w-3 h-3 text-[var(--text-muted)] mr-1.5 shrink-0" />
+                <input
+                  bind:this={fieldFilterInputEl}
+                  bind:value={fieldFilterSearchQuery}
+                  type="text"
+                  placeholder="Cari bidang..."
+                  onkeydown={(e) => {
+                    if (e.key === 'Escape') {
+                      e.stopPropagation()
+                      isFieldFilterDropdownOpen = false
+                    } else if (e.key === 'Enter') {
+                      e.preventDefault()
+                      const firstMatch = filteredFieldFilterOptions[0]
+                      if (firstMatch) {
+                        selectGraphFieldFilter(firstMatch.name)
+                      } else if (!fieldFilterSearchQuery.trim()) {
+                        selectGraphFieldFilter('')
+                      }
+                    }
+                  }}
+                  class="w-full h-full bg-transparent text-xs font-sans text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div class="max-h-60 overflow-y-auto py-1">
+              {#if !fieldFilterSearchQuery.trim() || 'semua bidang'.includes(fieldFilterSearchQuery.trim().toLowerCase())}
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={!selectedFieldFilter}
+                  onclick={() => selectGraphFieldFilter('')}
+                  class="w-full px-3 py-1.5 text-left text-xs font-sans flex items-center justify-between gap-2 hover:bg-[var(--bg-hover)] transition-colors {!selectedFieldFilter
+                    ? 'text-[var(--accent-blue)] font-medium bg-[var(--accent-blue)]/8'
+                    : 'text-[var(--text-primary)]'}"
+                >
+                  <span class="flex items-center gap-2 min-w-0">
+                    <Layers class="w-3.5 h-3.5 shrink-0 opacity-75" />
+                    <span class="truncate">Semua Bidang</span>
+                  </span>
+                  <span class="flex items-center gap-1.5 shrink-0">
+                    <span class="text-[10px] font-mono text-[var(--text-muted)]">{rawNodes.length}</span>
+                    {#if !selectedFieldFilter}
+                      <Check class="w-3.5 h-3.5 text-[var(--accent-blue)]" />
+                    {/if}
+                  </span>
+                </button>
+              {/if}
+
+              {#if filteredFieldFilterOptions.length > 0}
+                {#if !fieldFilterSearchQuery.trim()}
+                  <div class="my-1 border-t border-[var(--border-color)]/60"></div>
+                {/if}
+                {#each filteredFieldFilterOptions as fieldOpt (fieldOpt.name)}
+                  {@const isSelected = selectedFieldFilter.toLowerCase() === fieldOpt.name.toLowerCase()}
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={isSelected}
+                    onclick={() => selectGraphFieldFilter(fieldOpt.name)}
+                    class="w-full px-3 py-1.5 text-left text-xs font-sans flex items-center justify-between gap-2 hover:bg-[var(--bg-hover)] transition-colors {isSelected
+                      ? 'text-[var(--accent-blue)] font-medium bg-[var(--accent-blue)]/8'
+                      : 'text-[var(--text-primary)]'}"
+                  >
+                    <span class="flex items-center gap-2 min-w-0">
+                      <span
+                        class="w-2 h-2 rounded-full shrink-0"
+                        style="background-color: {getFieldColor(fieldOpt.name).hex};"
+                      ></span>
+                      <span class="truncate" title={fieldOpt.name}>{fieldOpt.name}</span>
+                    </span>
+                    <span class="flex items-center gap-1.5 shrink-0">
+                      <span class="text-[10px] font-mono text-[var(--text-muted)]">{fieldOpt.nodeCount ?? 0}</span>
+                      {#if isSelected}
+                        <Check class="w-3.5 h-3.5 text-[var(--accent-blue)]" />
+                      {/if}
+                    </span>
+                  </button>
+                {/each}
+              {:else if fields.length === 0}
+                <div class="px-3 py-2 text-[11px] font-sans text-[var(--text-muted)]">
+                  Belum ada bidang tersedia.
+                </div>
+              {:else}
+                <div class="px-3 py-2 text-[11px] font-sans text-[var(--text-muted)]">
+                  Bidang tidak ditemukan.
+                </div>
+              {/if}
+            </div>
+          </div>
+        {/if}
+      </div>
 
       <div class="flex items-center rounded-lg border border-[var(--border-color)] bg-[var(--bg-secondary)]/90 backdrop-blur px-1 py-0.5 shadow-md">
         <button

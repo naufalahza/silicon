@@ -149,7 +149,8 @@
         theme: 'atom-one-dark',
         fontSans: 'Roboto',
         fontMono: 'Cascadia Code',
-        fontSize: 14
+        fontSize: 14,
+        compactInlineMathHover: true
       },
       ai: {
         defaultModel: 'Gemini 3.8 Flash',
@@ -291,6 +292,19 @@
         'sans serif',
         'ukuran teks'
       ),
+      appearanceMath: match(
+        'appearance',
+        'matematika',
+        'math',
+        'pecahan',
+        'frac',
+        'garis miring',
+        'slash',
+        'hover',
+        'perbesar',
+        'latex',
+        'rumus'
+      ),
       aiGeneral: match(
         'ai',
         'general',
@@ -371,6 +385,10 @@
       if (res?.appSettings) {
         settings = {
           ...res.appSettings,
+          appearance: {
+            ...createDefaultSettings().appearance,
+            ...(res.appSettings.appearance || {})
+          },
           ai: {
             ...res.appSettings.ai,
             acp: {
@@ -1087,7 +1105,7 @@
           <!-- =========================================================
                SECTION: APPEARANCE
           ========================================================== -->
-          {#if (!searchQuery.trim() && activeTab === 'appearance') || searchMatches?.appearanceTheme || searchMatches?.appearanceFont}
+          {#if (!searchQuery.trim() && activeTab === 'appearance') || searchMatches?.appearanceTheme || searchMatches?.appearanceFont || searchMatches?.appearanceMath}
             {#if !searchQuery.trim() || searchMatches?.appearanceTheme}
               <div class="space-y-3">
                 <div>
@@ -1280,6 +1298,52 @@
                       class="text-xs px-2.5 py-2 rounded-md bg-[var(--bg-secondary)] border border-[var(--border-color)]/70 text-[var(--accent-cyan)] overflow-x-auto"
                       style="font-family: '{settings.appearance.fontMono}', 'Cascadia Code', monospace;"
                     >func binarySearch(arr []int, target int) int {'{'} return mid {'}'}</pre>
+                  </div>
+                </div>
+              </div>
+            {/if}
+
+            {#if !searchQuery.trim() || searchMatches?.appearanceMath}
+              <div class="space-y-3">
+                <div>
+                  <h2 class="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                    Notasi Matematika & LaTeX
+                  </h2>
+                  <p class="text-xs text-[var(--text-muted)] mt-0.5">
+                    Keterbacaan rumus pada chat, soal probing, latihan, dan catatan Markdown.
+                  </p>
+                </div>
+
+                <div
+                  class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] divide-y divide-[var(--border-color)]/60"
+                >
+                  <div class="p-4 flex items-center justify-between gap-4">
+                    <div>
+                      <div class="text-xs font-medium text-[var(--text-primary)]">
+                        Ringkas Pecahan Inline & Perbesar saat Hover
+                      </div>
+                      <div class="text-[11px] text-[var(--text-muted)] mt-0.5 leading-relaxed">
+                        Menampilkan pecahan singkat pada teks inline dengan garis miring (mis. dy/dx) agar tidak mengecil, dan memunculkan pratinjau persamaan lebih besar saat kursor diarahkan ke rumus.
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={settings.appearance.compactInlineMathHover !== false}
+                      aria-label="Ringkas Pecahan Inline dan Perbesar saat Hover"
+                      onclick={() =>
+                        (settings.appearance.compactInlineMathHover =
+                          settings.appearance.compactInlineMathHover === false)}
+                      class="w-9 h-5 rounded-full transition-colors p-0.5 shrink-0 {settings.appearance.compactInlineMathHover !== false
+                        ? 'bg-[var(--accent-blue)]'
+                        : 'bg-[var(--border-color)]'}"
+                    >
+                      <span
+                        class="block w-4 h-4 rounded-full bg-white shadow transition-transform {settings.appearance.compactInlineMathHover !== false
+                          ? 'translate-x-4'
+                          : 'translate-x-0'}"
+                      ></span>
+                    </button>
                   </div>
                 </div>
               </div>

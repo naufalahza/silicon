@@ -15,6 +15,8 @@
     getStatusMeta,
     renderPracticeMarkdown
   } from './practiceUtils.js'
+  import { mathHoverPreview } from '$lib/markdown/mathHover.js'
+  import { getCompactInlineMathHover } from '$lib/stores/mathPreferences.svelte.js'
 
   let {
     item,
@@ -245,7 +247,7 @@
   </header>
 
   <!-- Konten Utama Soal -->
-  <div class="flex-1 overflow-y-auto px-6 py-6">
+  <div use:mathHoverPreview={getCompactInlineMathHover()} class="flex-1 overflow-y-auto px-6 py-6">
     <div class="max-w-4xl mx-auto space-y-5 pb-12">
       {#if item?.introMarkdown?.trim()}
         <section

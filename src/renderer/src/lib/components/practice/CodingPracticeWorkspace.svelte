@@ -28,6 +28,8 @@
     getStatusMeta,
     renderPracticeMarkdown
   } from './practiceUtils.js'
+  import { mathHoverPreview } from '$lib/markdown/mathHover.js'
+  import { getCompactInlineMathHover } from '$lib/stores/mathPreferences.svelte.js'
 
   let {
     item,
@@ -470,7 +472,7 @@
       </div>
 
       <!-- Konten Panel Kiri -->
-      <div class="flex-1 overflow-y-auto p-5 space-y-5">
+      <div use:mathHoverPreview={getCompactInlineMathHover()} class="flex-1 overflow-y-auto p-5 space-y-5">
         {#if leftTab === 'description'}
           <div class="note-wysiwyg-prose text-[13.5px] leading-relaxed text-[var(--text-primary)]">
             {@html renderPracticeMarkdown(item?.descriptionMarkdown || '')}

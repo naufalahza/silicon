@@ -922,9 +922,7 @@ app.whenReady().then(() => {
     }
     await fs.writeFile(settingsPath, JSON.stringify(settings, null, 2), 'utf-8')
 
-    // Hanya buat folder bidang di notes/ tanpa menulis file catatan (.md) otomatis
-    const fieldDir = join(workspacePath, 'notes', cleanField)
-    await fs.mkdir(fieldDir, { recursive: true })
+    // Daftarkan bidang di konfigurasi internal workspace tanpa membuat folder atau file catatan otomatis
 
     // Simpan rancangan roadmap pembelajaran dari silabus (dengan notes: [] pada tiap subtopik)
     await saveFieldRoadmapFromPlan(workspacePath, cleanField, roadmapPlan)

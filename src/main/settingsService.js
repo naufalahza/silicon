@@ -15,7 +15,8 @@ export const DEFAULT_APP_SETTINGS = {
     theme: 'atom-one-dark',
     fontSans: 'Roboto',
     fontMono: 'Cascadia Code',
-    fontSize: 14
+    fontSize: 14,
+    compactInlineMathHover: true
   },
   ai: {
     defaultModel: 'Gemini 3.8 Flash',
@@ -533,7 +534,8 @@ export async function saveAllSettings({ workspacePath = null, appSettings, works
         theme: savedApp.appearance.theme,
         fontSans: savedApp.appearance.fontSans,
         fontMono: savedApp.appearance.fontMono,
-        fontSize: savedApp.appearance.fontSize
+        fontSize: savedApp.appearance.fontSize,
+        compactInlineMathHover: savedApp.appearance.compactInlineMathHover !== false
       },
       aiDefaults: {
         model: savedApp.ai.defaultModel,

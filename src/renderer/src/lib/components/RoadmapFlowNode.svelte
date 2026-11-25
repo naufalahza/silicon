@@ -40,7 +40,7 @@
 
 <style>
   .roadmap-flow-node {
-    width: 204px;
+    width: 240px;
     border-radius: 10px;
     padding: 12px 16px 11px 16px;
     border: 1.5px solid;
@@ -73,7 +73,7 @@
     color: #064e3b;
   }
 
-  /* Dark Mode Palette (matching NeetCode-style DAG reference) */
+  /* Dark Mode Palette */
   :global(html.dark) .roadmap-flow-node {
     box-shadow: 0 6px 18px rgba(0, 0, 0, 0.38);
   }
@@ -99,14 +99,17 @@
 
   .node-title {
     font-family: var(--font-sans, sans-serif);
-    font-size: 14px;
+    font-size: 13.5px;
     font-weight: 600;
-    line-height: 1.3;
+    line-height: 1.32;
     text-align: center;
     letter-spacing: -0.01em;
-    white-space: nowrap;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
     overflow: hidden;
     text-overflow: ellipsis;
+    word-break: break-word;
   }
 
   .progress-track {
@@ -135,8 +138,8 @@
 
   :global(.roadmap-flow-node .roadmap-handle) {
     opacity: 0;
-    width: 8px;
-    height: 8px;
+    width: 2px;
+    height: 2px;
     min-width: 0;
     min-height: 0;
     border: 0;

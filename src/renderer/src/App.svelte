@@ -18,6 +18,7 @@
   import TemplateIcon from '$lib/components/TemplateIcon.svelte'
   import CreateWorkspaceModal from '$lib/components/CreateWorkspaceModal.svelte'
   import WorkspaceGraphView from '$lib/components/WorkspaceGraphView.svelte'
+  import { setCompactInlineMathHover } from '$lib/stores/mathPreferences.svelte.js'
 
   const TEMPLATES = [
     {
@@ -87,6 +88,9 @@
     if (appearance.fontSize) {
       document.documentElement.style.setProperty('--ui-font-size', `${appearance.fontSize}px`)
     }
+    const mathEnhance = appearance.compactInlineMathHover !== false
+    setCompactInlineMathHover(mathEnhance)
+    document.documentElement.dataset.mathCompactHover = mathEnhance ? 'true' : 'false'
   }
 
   async function openSettingsWindow(tab = 'general') {
