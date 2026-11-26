@@ -9,7 +9,6 @@
     Square,
     Copy,
     X,
-    Check,
     Eye,
     EyeOff,
     KeyRound,
@@ -265,9 +264,13 @@
     })
   }
 
-  let isDirty = $derived(
-    Boolean(savedSnapshot) && buildSnapshotString() !== savedSnapshot
-  )
+  let currentSnapshot = $derived(buildSnapshotString())
+  let isDirty = $derived(Boolean(savedSnapshot) && currentSnapshot !== savedSnapshot)
+
+  let saveDebounceTimer = null
+  let inFlightSavePromise = null
+  let needsFollowUpSave = false
+  let isClosingWindow = $state(false)
 
   let filteredSansFonts = $derived.by(() => {
     const q = sansFontFilter.trim().toLowerCase()
@@ -496,53 +499,107 @@
     }
   }
 
-  async function handleApply() {
-    if (isApplying) return
-    isApplying = true
-    applyFeedback = null
-    try {
-      const res = await window.api?.settings?.save({
-        workspacePath: workspacePath || null,
-        appSettings: $state.snapshot(settings),
-        workspaceMeta: workspacePath
-          ? {
-              workspaceName: workspaceNameInput.trim(),
-              description: workspaceDescInput
-            }
-          : null
-      })
-
-      if (res?.appSettings) {
-        settings = res.appSettings
-      }
-      if (res?.workspaceSettings?.workspaceName) {
-        workspaceNameInput = res.workspaceSettings.workspaceName
-        workspaceDisplayName = res.workspaceSettings.workspaceName
-        workspaceDescInput = res.workspaceSettings.description ?? workspaceDescInput
-      }
-
-      applyVisualSettings(settings.appearance)
-      savedSnapshot = buildSnapshotString()
-      showApplyFeedback('success', 'Perubahan setelan berhasil diterapkan.')
-    } catch (err) {
-      showApplyFeedback('error', err?.message || 'Gagal menerapkan perubahan setelan.')
-    } finally {
-      isApplying = false
+  function isEditingTextControl() {
+    if (typeof document === 'undefined') return false
+    const el = document.activeElement
+    if (!el) return false
+    if (el.tagName === 'TEXTAREA') return true
+    if (el.tagName === 'INPUT') {
+      const type = (el.getAttribute('type') || 'text').toLowerCase()
+      return ['text', 'url', 'email', 'search', 'number'].includes(type)
     }
+    return false
   }
 
-  function handleResetUnsaved() {
-    if (!savedSnapshot) return
-    try {
-      const parsed = JSON.parse(savedSnapshot)
-      if (parsed.settings) {
-        settings = parsed.settings
+  async function performAutoSave() {
+    if (saveDebounceTimer) {
+      clearTimeout(saveDebounceTimer)
+      saveDebounceTimer = null
+    }
+    if (inFlightSavePromise) {
+      needsFollowUpSave = true
+      return await inFlightSavePromise
+    }
+
+    const snapshotToSave = buildSnapshotString()
+    if (!savedSnapshot || snapshotToSave === savedSnapshot) {
+      return
+    }
+
+    const payload = {
+      workspacePath: workspacePath || null,
+      appSettings: $state.snapshot(settings),
+      workspaceMeta: workspacePath
+        ? {
+            workspaceName: workspaceNameInput.trim(),
+            description: workspaceDescInput
+          }
+        : null
+    }
+
+    isApplying = true
+    const run = (async () => {
+      try {
+        const res = await window.api?.settings?.save(payload)
+        savedSnapshot = snapshotToSave
+        if (res?.workspaceSettings?.workspaceName) {
+          workspaceDisplayName = res.workspaceSettings.workspaceName
+        } else if (workspacePath && workspaceNameInput.trim()) {
+          workspaceDisplayName = workspaceNameInput.trim()
+        }
+        if (
+          !applyFeedback ||
+          applyFeedback.type === 'error' ||
+          applyFeedback.text === 'Perubahan diterapkan otomatis.'
+        ) {
+          showApplyFeedback('success', 'Perubahan diterapkan otomatis.')
+        }
+      } catch (err) {
+        showApplyFeedback('error', err?.message || 'Gagal menerapkan perubahan setelan.')
+      } finally {
+        isApplying = false
+        inFlightSavePromise = null
+        if (needsFollowUpSave) {
+          needsFollowUpSave = false
+          if (buildSnapshotString() !== savedSnapshot) {
+            performAutoSave()
+          }
+        }
       }
-      workspaceNameInput = parsed.workspaceNameInput ?? ''
-      workspaceDescInput = parsed.workspaceDescInput ?? ''
-      applyFeedback = null
-    } catch {
-      // Abaikan jika snapshot tidak valid
+    })()
+
+    inFlightSavePromise = run
+    return await run
+  }
+
+  function scheduleAutoApply() {
+    if (saveDebounceTimer) {
+      clearTimeout(saveDebounceTimer)
+      saveDebounceTimer = null
+    }
+    const delay = isEditingTextControl() ? 250 : 15
+    saveDebounceTimer = setTimeout(() => {
+      saveDebounceTimer = null
+      performAutoSave()
+    }, delay)
+  }
+
+  async function handleCloseWindow() {
+    if (isClosingWindow) return
+    isClosingWindow = true
+    try {
+      if (saveDebounceTimer) {
+        clearTimeout(saveDebounceTimer)
+        saveDebounceTimer = null
+      }
+      if (inFlightSavePromise) {
+        await inFlightSavePromise
+      }
+      if (savedSnapshot && buildSnapshotString() !== savedSnapshot) {
+        await performAutoSave()
+      }
+    } finally {
+      window.api?.window?.close()
     }
   }
 
@@ -741,6 +798,17 @@
     }
   })
 
+  $effect(() => {
+    if (isLoading || !savedSnapshot) return
+    applyVisualSettings(settings.appearance)
+  })
+
+  $effect(() => {
+    const snap = currentSnapshot
+    if (isLoading || !savedSnapshot || snap === savedSnapshot) return
+    scheduleAutoApply()
+  })
+
   onMount(() => {
     loadSettingsData()
 
@@ -775,10 +843,16 @@
           if (ctx?.tab && ['general', 'appearance', 'ai'].includes(ctx.tab)) {
             activeTab = ctx.tab
           }
-          if (nextPath !== workspacePath || nextName !== workspaceDisplayName) {
+          if (nextPath !== workspacePath) {
+            if (saveDebounceTimer) {
+              clearTimeout(saveDebounceTimer)
+              saveDebounceTimer = null
+            }
             workspacePath = nextPath
             workspaceDisplayName = nextName
             loadSettingsData()
+          } else if (nextName && nextName !== workspaceDisplayName) {
+            workspaceDisplayName = nextName
           }
         })
       } catch {
@@ -786,7 +860,21 @@
       }
     })()
 
+    const handleBeforeUnload = () => {
+      if (saveDebounceTimer) {
+        clearTimeout(saveDebounceTimer)
+        saveDebounceTimer = null
+        performAutoSave()
+      }
+    }
+    window.addEventListener('beforeunload', handleBeforeUnload)
+
     return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload)
+      if (saveDebounceTimer) {
+        clearTimeout(saveDebounceTimer)
+        saveDebounceTimer = null
+      }
       unsubMax?.()
       unsubContext?.()
       unsubApplied?.()
@@ -837,7 +925,7 @@
 
       <button
         type="button"
-        onclick={() => window.api?.window?.close()}
+        onclick={handleCloseWindow}
         class="w-11 h-full flex items-center justify-center text-[var(--text-secondary)] hover:bg-[#E06C75] hover:text-white transition-colors"
         aria-label="Close"
       >
@@ -949,11 +1037,18 @@
             AI
           {/if}
         </h1>
-        {#if isDirty}
+        {#if isApplying}
           <span
-            class="text-[11px] px-2 py-0.5 rounded-full bg-[var(--accent-yellow)]/15 text-[var(--accent-yellow)] border border-[var(--accent-yellow)]/30"
+            class="inline-flex items-center gap-1.5 text-[11px] px-2 py-0.5 rounded-full bg-[var(--accent-blue)]/15 text-[var(--accent-blue)] border border-[var(--accent-blue)]/30"
           >
-            Belum diterapkan
+            <RefreshCw class="w-3 h-3 animate-spin" />
+            Menerapkan...
+          </span>
+        {:else if applyFeedback?.type === 'error'}
+          <span
+            class="text-[11px] px-2 py-0.5 rounded-full bg-[var(--accent-red)]/15 text-[var(--accent-red)] border border-[var(--accent-red)]/30"
+          >
+            Gagal menyimpan
           </span>
         {/if}
       </div>
@@ -1188,30 +1283,6 @@
                           <option value={opt.id}>{opt.label}</option>
                         {/each}
                       </select>
-
-                      <!-- Subtle swatch indicator for selected theme -->
-                      <div
-                        aria-hidden="true"
-                        class="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--border-color)] shrink-0 {settings.appearance.theme === 'atom-one-dark'
-                          ? 'bg-[#282C34]'
-                          : 'bg-[#FAFAFA]'}"
-                      >
-                        <span
-                          class="w-2.5 h-2.5 rounded-full {settings.appearance.theme === 'atom-one-dark'
-                            ? 'bg-[#61AFEF]'
-                            : 'bg-[#4078F2]'}"
-                        ></span>
-                        <span
-                          class="w-2.5 h-2.5 rounded-full {settings.appearance.theme === 'atom-one-dark'
-                            ? 'bg-[#98C379]'
-                            : 'bg-[#50A14F]'}"
-                        ></span>
-                        <span
-                          class="w-2.5 h-2.5 rounded-full {settings.appearance.theme === 'atom-one-dark'
-                            ? 'bg-[#E06C75]'
-                            : 'bg-[#E45649]'}"
-                        ></span>
-                      </div>
                     </div>
                   </div>
                 </div>
@@ -1227,11 +1298,6 @@
                     </h2>
                     <p class="text-xs text-[var(--text-muted)] mt-0.5">
                       Pilih font yang terinstal pada sistem operasi Anda
-                      {#if isFontsLoading}
-                        <span>(memindai font...)</span>
-                      {:else}
-                        <span>({systemFonts.length} font terdeteksi)</span>
-                      {/if}
                     </p>
                   </div>
                   <button
@@ -2150,12 +2216,17 @@
         {/if}
       </div>
 
-      <!-- Sticky Footer with Explicit Apply Button -->
+      <!-- Sticky Footer with Live Auto-Apply Status -->
       <footer
         class="h-14 px-6 border-t border-[var(--border-color)] bg-[var(--bg-secondary)] flex items-center justify-between gap-4 shrink-0"
       >
         <div class="flex items-center gap-2 min-w-0 text-xs">
-          {#if applyFeedback}
+          {#if isApplying}
+            <RefreshCw class="w-3.5 h-3.5 animate-spin text-[var(--accent-blue)] shrink-0" />
+            <span class="text-[var(--text-secondary)] truncate">
+              Menerapkan perubahan...
+            </span>
+          {:else if applyFeedback}
             {#if applyFeedback.type === 'success'}
               <CheckCircle2 class="w-3.5 h-3.5 text-[var(--accent-green)] shrink-0" />
               <span class="text-[var(--accent-green)] truncate">{applyFeedback.text}</span>
@@ -2166,43 +2237,35 @@
           {:else if isDirty}
             <span class="w-2 h-2 rounded-full bg-[var(--accent-yellow)] shrink-0"></span>
             <span class="text-[var(--text-secondary)] truncate">
-              Ada perubahan yang belum diterapkan
+              Menyinkronkan perubahan...
             </span>
           {:else}
+            <CheckCircle2 class="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
             <span class="text-[var(--text-muted)] truncate">
-              Tidak ada perubahan tertunda
+              Perubahan diterapkan otomatis
             </span>
           {/if}
         </div>
 
         <div class="flex items-center gap-2 shrink-0">
-          {#if isDirty}
+          {#if applyFeedback?.type === 'error' && isDirty}
             <button
               type="button"
-              onclick={handleResetUnsaved}
+              onclick={() => performAutoSave()}
               disabled={isApplying}
-              class="px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50 transition-colors"
+              class="px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--accent-red)]/40 bg-[var(--accent-red)]/10 text-[var(--accent-red)] hover:bg-[var(--accent-red)]/20 disabled:opacity-50 transition-colors"
             >
-              Reset
+              Coba Lagi
             </button>
           {/if}
 
           <button
             type="button"
-            onclick={() => window.api?.window?.close()}
-            class="px-3.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+            onclick={handleCloseWindow}
+            disabled={isClosingWindow}
+            class="px-3.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50 transition-colors"
           >
             Tutup
-          </button>
-
-          <button
-            type="button"
-            onclick={handleApply}
-            disabled={!isDirty || isApplying}
-            class="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-semibold bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed transition-opacity"
-          >
-            <Check class="w-3.5 h-3.5 stroke-[2.2]" />
-            <span>{isApplying ? 'Menerapkan...' : 'Apply'}</span>
           </button>
         </div>
       </footer>
