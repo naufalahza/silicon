@@ -37,6 +37,336 @@ function normalizeNodeDescKey(raw = '') {
     .trim()
 }
 
+const KNOWN_REFERENCE_CATALOG = [
+  {
+    patterns: ['mit 18.01', '18.01'],
+    title: 'MIT 18.01 Single Variable Calculus (OCW)',
+    url: 'https://ocw.mit.edu/courses/18-01sc-single-variable-calculus-fall-2010/',
+    type: 'Course'
+  },
+  {
+    patterns: ['mit 18.02', '18.02'],
+    title: 'MIT 18.02 Multivariable Calculus (OCW)',
+    url: 'https://ocw.mit.edu/courses/18-02sc-multivariable-calculus-fall-2010/',
+    type: 'Course'
+  },
+  {
+    patterns: ['mit 18.06', '18.06'],
+    title: 'MIT 18.06 Linear Algebra (Gilbert Strang)',
+    url: 'https://ocw.mit.edu/courses/18-06-linear-algebra-spring-2010/',
+    type: 'Course'
+  },
+  {
+    patterns: ['mit 6.006', '6.006'],
+    title: 'MIT 6.006 Introduction to Algorithms',
+    url: 'https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/',
+    type: 'Course'
+  },
+  {
+    patterns: ['mit 6.042', '6.042'],
+    title: 'MIT 6.042J Mathematics for Computer Science',
+    url: 'https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/',
+    type: 'Course'
+  },
+  {
+    patterns: ['essence of calculus', '3blue1brown calculus'],
+    title: '3Blue1Brown: Essence of Calculus',
+    url: 'https://www.youtube.com/playlist?list=PLZHQObOWTQDMsr9K-rj53DwVRMYO3t5Yr',
+    type: 'Video'
+  },
+  {
+    patterns: ['essence of linear algebra', '3blue1brown linear algebra'],
+    title: '3Blue1Brown: Essence of Linear Algebra',
+    url: 'https://www.youtube.com/playlist?list=PLZHQObOWTQDPD3MizzM2xVFitgF8hE_ab',
+    type: 'Video'
+  },
+  {
+    patterns: ['3blue1brown neural', 'neural networks 3blue1brown'],
+    title: '3Blue1Brown: Neural Networks & Backpropagation',
+    url: 'https://www.youtube.com/playlist?list=PLZHQObOWTQDNU6R1_67000Dx_ZCJB-3pi',
+    type: 'Video'
+  },
+  {
+    patterns: ['stewart calculus', 'james stewart'],
+    title: 'James Stewart — Calculus: Early Transcendentals',
+    url: 'https://openlibrary.org/search?q=Stewart+Calculus',
+    type: 'Book'
+  },
+  {
+    patterns: ["paul's online math", 'pauls online math', 'lamar calculus'],
+    title: "Paul's Online Math Notes",
+    url: 'https://tutorial.math.lamar.edu/',
+    type: 'Article'
+  },
+  {
+    patterns: ['khan academy'],
+    title: 'Khan Academy — Calculus & Mathematics',
+    url: 'https://www.khanacademy.org/math',
+    type: 'Course'
+  },
+  {
+    patterns: ['cp-algorithms', 'cp algorithms'],
+    title: 'CP-Algorithms — Algorithms & Data Structures',
+    url: 'https://cp-algorithms.com/',
+    type: 'Article'
+  },
+  {
+    patterns: ['cppreference'],
+    title: 'cppreference.com — C++ Standard Reference',
+    url: 'https://en.cppreference.com/w/cpp',
+    type: 'Docs'
+  },
+  {
+    patterns: ['learncpp'],
+    title: 'LearnCpp.com — Modern C++ Guide',
+    url: 'https://www.learncpp.com/',
+    type: 'Article'
+  },
+  {
+    patterns: ['core guidelines', 'cppcoreguidelines'],
+    title: 'C++ Core Guidelines (Stroustrup & Sutter)',
+    url: 'https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines',
+    type: 'Docs'
+  },
+  {
+    patterns: ['python docs', 'docs.python.org'],
+    title: 'Python 3 Official Documentation',
+    url: 'https://docs.python.org/3/',
+    type: 'Docs'
+  },
+  {
+    patterns: ['real python'],
+    title: 'Real Python — Tutorials & Deep Dives',
+    url: 'https://realpython.com/',
+    type: 'Article'
+  },
+  {
+    patterns: ['cs61c', 'uc berkeley cs61c'],
+    title: 'UC Berkeley CS61C — Computer Architecture',
+    url: 'https://cs61c.org/',
+    type: 'Course'
+  },
+  {
+    patterns: ['patterson', 'hennessy'],
+    title: 'Patterson & Hennessy — Computer Organization and Design',
+    url: 'https://openlibrary.org/search?q=Computer+Organization+and+Design+Patterson+Hennessy',
+    type: 'Book'
+  },
+  {
+    patterns: ['clrs', 'introduction to algorithms'],
+    title: 'CLRS — Introduction to Algorithms',
+    url: 'https://mitpress.mit.edu/9780262046305/introduction-to-algorithms/',
+    type: 'Book'
+  },
+  {
+    patterns: ['visualgo'],
+    title: 'VisuAlgo — Visualisasi Struktur Data & Algoritma',
+    url: 'https://visualgo.net/',
+    type: 'Article'
+  },
+  {
+    patterns: ['mdn web docs', 'developer.mozilla'],
+    title: 'MDN Web Docs',
+    url: 'https://developer.mozilla.org/',
+    type: 'Docs'
+  },
+  {
+    patterns: ['ostep', 'three easy pieces'],
+    title: 'Operating Systems: Three Easy Pieces (OSTEP)',
+    url: 'https://pages.cs.wisc.edu/~remzi/OSTEP/',
+    type: 'Book'
+  },
+  {
+    patterns: ['postgresql docs', 'postgres docs'],
+    title: 'PostgreSQL Official Documentation',
+    url: 'https://www.postgresql.org/docs/current/',
+    type: 'Docs'
+  },
+  {
+    patterns: ['mit 6.824', '6.824'],
+    title: 'MIT 6.824 Distributed Systems',
+    url: 'https://pdos.csail.mit.edu/6.824/',
+    type: 'Course'
+  }
+]
+
+export function isReferenceCountedForProgress(ref) {
+  if (!ref || typeof ref !== 'object') return false
+  if (ref.optional === true || ref.paid === true) return false
+  const tagLower = String(ref.type || ref.tag || '')
+    .trim()
+    .toLowerCase()
+  if (tagLower === 'opsional' || tagLower === 'optional' || tagLower === 'berbayar' || tagLower === 'paid') {
+    return false
+  }
+  return true
+}
+
+function normalizeReferenceType(rawType = '', title = '', url = '') {
+  const t = String(rawType || '')
+    .trim()
+    .toLowerCase()
+  if (t === 'article' || t === 'artikel') return 'Article'
+  if (t === 'video' || t === 'youtube') return 'Video'
+  if (t === 'docs' || t === 'doc' || t === 'dokumentasi' || t === 'documentation') return 'Docs'
+  if (t === 'book' || t === 'buku' || t === 'textbook') return 'Book'
+  if (t === 'course' || t === 'kursus' || t === 'ocw') return 'Course'
+  if (t === 'blog') return 'Blog'
+  if (t === 'paper' || t === 'jurnal' || t === 'journal') return 'Paper'
+
+  const combined = `${title} ${url}`.toLowerCase()
+  if (/youtube\.com|youtu\.be|\bvideo\b|essence of|lecture/.test(combined)) return 'Video'
+  if (/ocw\.mit\.edu|khanacademy|coursera|\bcourse\b|cs61c/.test(combined)) return 'Course'
+  if (/cppreference|docs\.python|developer\.mozilla|\bdocs\b|guidelines|postgresql\.org\/docs/.test(combined)) return 'Docs'
+  if (/arxiv\.org|\bpaper\b|\bjournal\b/.test(combined)) return 'Paper'
+  if (/stewart|patterson|hennessy|clrs|ostep|openlibrary|\bbook\b|\bbuku\b/.test(combined)) return 'Book'
+  if (/devblogs|\bblog\b/.test(combined)) return 'Blog'
+  return 'Article'
+}
+
+function normalizeReferenceItem(raw = {}, idx = 0) {
+  if (!raw || typeof raw !== 'object') return null
+  let title = String(raw.title || raw.label || raw.name || raw.url || '').trim()
+  let url = String(raw.url || raw.href || raw.link || '').trim()
+  if (!title && !url) return null
+  if (url && !/^https?:\/\//i.test(url)) {
+    url = `https://${url}`
+  }
+  if (!url) {
+    const searchQuery = encodeURIComponent(title)
+    const lowerTitle = title.toLowerCase()
+    url = /youtube|video|essence of/.test(lowerTitle)
+      ? `https://www.youtube.com/results?search_query=${searchQuery}`
+      : `https://duckduckgo.com/?q=${searchQuery}`
+  }
+  if (!title) {
+    title = url.replace(/^https?:\/\//i, '').slice(0, 64)
+  }
+  const rawTagLower = String(raw.type || raw.tag || '')
+    .trim()
+    .toLowerCase()
+  const optional = Boolean(raw.optional || rawTagLower === 'opsional' || rawTagLower === 'optional')
+  const paid = Boolean(raw.paid || rawTagLower === 'berbayar' || rawTagLower === 'paid')
+  const type = normalizeReferenceType(raw.type || raw.tag || '', title, url)
+  const id =
+    String(raw.id || '').trim() ||
+    `ref_${idx}_${title.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 24) || 'item'}`
+
+  return {
+    id,
+    title,
+    url,
+    type,
+    optional,
+    paid,
+    completed: Boolean(raw.completed)
+  }
+}
+
+function buildReferenceFromMention(mention = '', nodeTitle = '', idx = 0) {
+  let clean = String(mention || '')
+    .replace(/^[\s:;,.–—-]+|[\s:;,.–—-]+$/g, '')
+    .replace(/^(?:dari|pada|di|bab\s+pengantar|bagian|modul|video|artikel|buku)\s+/i, '')
+    .trim()
+  if (!clean || clean.length < 3) return null
+
+  const mdMatch = clean.match(/^\[([^\]]+)\]\((https?:\/\/[^)]+)\)/i)
+  if (mdMatch) {
+    return normalizeReferenceItem(
+      {
+        title: mdMatch[1].trim(),
+        url: mdMatch[2].trim(),
+        completed: false
+      },
+      idx
+    )
+  }
+
+  const isOptional = /\b(?:opsional|optional)\b/i.test(clean)
+  const isPaid = /\b(?:berbayar|paid|premium)\b/i.test(clean)
+  clean = clean
+    .replace(/\((?:opsional|optional|berbayar|paid|gratis|free)\)/gi, '')
+    .replace(/\s+(?:tentang|mengenai|untuk|soal)\s+.+$/i, '')
+    .trim()
+
+  if (!clean || clean.length < 3) return null
+
+  const lower = clean.toLowerCase()
+  for (const entry of KNOWN_REFERENCE_CATALOG) {
+    if (entry.patterns.some((pat) => lower.includes(pat))) {
+      return normalizeReferenceItem(
+        {
+          title: entry.title,
+          url: entry.url,
+          type: entry.type,
+          optional: isOptional,
+          paid: isPaid,
+          completed: false
+        },
+        idx
+      )
+    }
+  }
+
+  const queryBase = nodeTitle && clean.split(/\s+/).length <= 2 ? `${clean} ${nodeTitle}` : clean
+  const isVideo = /youtube|video|kuliah|lecture/i.test(clean)
+  return normalizeReferenceItem(
+    {
+      title: clean,
+      url: isVideo
+        ? `https://www.youtube.com/results?search_query=${encodeURIComponent(queryBase)}`
+        : `https://duckduckgo.com/?q=${encodeURIComponent(queryBase)}`,
+      type: normalizeReferenceType('', clean, ''),
+      optional: isOptional,
+      paid: isPaid,
+      completed: false
+    },
+    idx
+  )
+}
+
+function extractReferencesFromDescription(rawDescription = '', nodeTitle = '') {
+  const text = String(rawDescription || '').trim()
+  if (!text) return { cleanDescription: '', extractedRefs: [] }
+
+  const clauseRegex =
+    /(?:;\s*|\.\s+|\n+\s*)(?:rujuk(?:an)?|pelajari(?:\s+(?:dari|di|lebih\s+lanjut\s+pada))?|lihat(?:\s+(?:juga|di|pada))?|baca(?:\s+(?:dari|di|pada))?|referensi(?:\s+(?:utama|dari))?|sumber(?:\s+(?:belajar|rujukan))?)\s*:?\s+([^\n]+)$/i
+  const match = text.match(clauseRegex)
+  if (!match) {
+    return { cleanDescription: text, extractedRefs: [] }
+  }
+
+  const prefixText = text.slice(0, match.index).replace(/[\s;]+$/g, '').trim()
+  const cleanDescription = prefixText
+    ? /[.!?]$/.test(prefixText)
+      ? prefixText
+      : `${prefixText}.`
+    : ''
+  const rawClause = String(match[1] || '').replace(/[.]+$/g, '').trim()
+  if (!rawClause) {
+    return { cleanDescription, extractedRefs: [] }
+  }
+
+  const parts = rawClause
+    .split(/(?:\s*,\s*|\s+dan\s+|\s+atau\s+|\s*&\s*|\s*;\s*)/i)
+    .map((p) => p.trim())
+    .filter(Boolean)
+
+  const extractedRefs = []
+  const seen = new Set()
+  parts.forEach((part, idx) => {
+    const item = buildReferenceFromMention(part, nodeTitle, idx)
+    if (!item) return
+    const dedupKey = `${item.title.toLowerCase()}|${item.url.toLowerCase()}`
+    if (!seen.has(dedupKey)) {
+      seen.add(dedupKey)
+      extractedRefs.push(item)
+    }
+  })
+
+  return { cleanDescription, extractedRefs }
+}
+
 function buildFallbackNodeDescription(node = {}, fieldName = '') {
   const title = String(node?.title || 'Subtopik').trim()
   const group = String(node?.group || '').trim()
@@ -55,37 +385,97 @@ function buildFallbackNodeDescription(node = {}, fieldName = '') {
   return `Mempelajari konsep inti, prinsip dasar, dan penerapan praktis dari ${title}.`
 }
 
-function ensureNodeDescriptions(roadmap, fieldName = '') {
+function ensureNodeDescriptionsAndReferences(roadmap, fieldName = '') {
   if (!roadmap || !Array.isArray(roadmap.nodes)) return false
   const tpl = FIELD_ROADMAP_TEMPLATES[fieldName]
   const tplDescById = new Map()
   const tplDescByTitle = new Map()
+  const tplRefsById = new Map()
+  const tplRefsByTitle = new Map()
+
   if (Array.isArray(tpl?.nodes)) {
     for (const tn of tpl.nodes) {
       const d = String(tn?.description || '').trim()
-      if (!d) continue
-      if (tn.id) tplDescById.set(tn.id, d)
-      if (tn.title) tplDescByTitle.set(normalizeNodeDescKey(tn.title), d)
+      const titleKey = normalizeNodeDescKey(tn.title)
+      if (d) {
+        if (tn.id) tplDescById.set(tn.id, d)
+        if (tn.title) tplDescByTitle.set(titleKey, d)
+      }
+      if (Array.isArray(tn?.references) && tn.references.length > 0) {
+        if (tn.id) tplRefsById.set(tn.id, tn.references)
+        if (tn.title) tplRefsByTitle.set(titleKey, tn.references)
+      }
     }
   }
 
   let updated = false
   for (const node of roadmap.nodes) {
     if (!node || typeof node !== 'object') continue
-    const existing = String(node.description || node.summary || '').trim()
-    if (existing) {
-      if (node.description !== existing) {
-        node.description = existing
+    const rawExistingDesc = String(node.description || node.summary || '').trim()
+    const { cleanDescription, extractedRefs } = extractReferencesFromDescription(rawExistingDesc, node.title)
+
+    if (cleanDescription) {
+      if (node.description !== cleanDescription) {
+        node.description = cleanDescription
         updated = true
       }
-      continue
+    } else {
+      const fromTpl =
+        tplDescById.get(node.id) ||
+        tplDescByTitle.get(normalizeNodeDescKey(node.title)) ||
+        ''
+      const fallbackDesc = fromTpl || buildFallbackNodeDescription(node, fieldName)
+      if (node.description !== fallbackDesc) {
+        node.description = fallbackDesc
+        updated = true
+      }
     }
-    const fromTpl =
-      tplDescById.get(node.id) ||
-      tplDescByTitle.get(normalizeNodeDescKey(node.title)) ||
-      ''
-    node.description = fromTpl || buildFallbackNodeDescription(node, fieldName)
-    updated = true
+
+    const existingRefsRaw = Array.isArray(node.references) ? node.references : []
+    const normalizedRefs = []
+    const seenRefKeys = new Set()
+
+    const pushRef = (rObj, idxHint = 0) => {
+      const norm = normalizeReferenceItem(rObj, idxHint)
+      if (!norm) return
+      const key = norm.url ? norm.url.toLowerCase() : norm.title.toLowerCase()
+      if (seenRefKeys.has(key)) return
+      seenRefKeys.add(key)
+      normalizedRefs.push(norm)
+    }
+
+    existingRefsRaw.forEach((r, i) => pushRef(r, i))
+
+    if (extractedRefs.length > 0) {
+      extractedRefs.forEach((r, i) => pushRef(r, normalizedRefs.length + i))
+      updated = true
+    }
+
+    if (normalizedRefs.length === 0) {
+      const tplRefs =
+        tplRefsById.get(node.id) ||
+        tplRefsByTitle.get(normalizeNodeDescKey(node.title)) ||
+        []
+      if (tplRefs.length > 0) {
+        tplRefs.forEach((r, i) =>
+          pushRef(
+            {
+              ...r,
+              completed: Boolean(node.completed) && isReferenceCountedForProgress(r)
+            },
+            i
+          )
+        )
+        updated = true
+      }
+    }
+
+    if (!Array.isArray(node.references) || node.references.length !== normalizedRefs.length) {
+      node.references = normalizedRefs
+      updated = true
+    } else {
+      node.references = normalizedRefs
+    }
   }
   return updated
 }
@@ -120,6 +510,7 @@ const FIELD_ROADMAP_TEMPLATES = {
         description: 'Memahami penyimpanan elemen kontigu pada array dinamis, fungsi hash, dan resolusi kolisi untuk pencarian O(1).',
         position: { x: 250, y: 20 },
         completed: true,
+        references: [{"id":"ref_dsa_ah_1","title":"CP-Algorithms: Hash Tables & Polynomial Hashing","url":"https://cp-algorithms.com/string/string-hashing.html","type":"Article","completed":true},{"id":"ref_dsa_ah_2","title":"MIT 6.006 Lecture 4: Hashing","url":"https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/","type":"Course","completed":true}],
         notes: [{ id: 'n_dsa_hash', title: 'Hash Table & Resolusi Kolisi' }],
         questions: [
           { id: 'q_dsa_ah1', title: 'Amortized Analysis Dynamic Array', difficulty: 'Mudah', completed: true },
@@ -136,6 +527,7 @@ const FIELD_ROADMAP_TEMPLATES = {
         description: 'Teknik optimasi iterasi menggunakan dua indeks bergerak pada array atau string terurut untuk menekan kompleksitas waktu.',
         position: { x: 110, y: 155 },
         completed: true,
+        references: [{"id":"ref_dsa_tp_1","title":"CP-Algorithms: Two Pointers Method","url":"https://cp-algorithms.com/","type":"Article","completed":true}],
         notes: [{ id: 'n_dsa_tp', title: 'Teknik Two Pointers & Invarian Array' }],
         questions: [
           { id: 'q_dsa_tp1', title: 'Kompleksitas Waktu O(n) pada Array Terurut', difficulty: 'Mudah', completed: true }
@@ -151,6 +543,7 @@ const FIELD_ROADMAP_TEMPLATES = {
         description: 'Struktur data LIFO untuk pelacakan state, evaluasi ekspresi aritmatika, serta pola monotonic stack pada masalah rentang.',
         position: { x: 375, y: 155 },
         completed: false,
+        references: [{"id":"ref_dsa_st_1","title":"CP-Algorithms: Minimum Stack / Queue","url":"https://cp-algorithms.com/data_structures/stack_queue_modification.html","type":"Article","completed":false},{"id":"ref_dsa_st_2","title":"VisuAlgo: Linked List, Stack & Queue","url":"https://visualgo.net/en/list","type":"Article","optional":true,"completed":false}],
         notes: [{ id: 'n_dsa_stack', title: 'Monotonic Stack & Call Stack' }],
         questions: [
           { id: 'q_dsa_st1', title: 'Evaluasi Ekspresi Postfix (RPN)', difficulty: 'Mudah', completed: true },
@@ -168,6 +561,7 @@ const FIELD_ROADMAP_TEMPLATES = {
         description: 'Algoritma pencarian logaritmik pada data terurut beserta teknik binary search pada ruang jawaban (answer space).',
         position: { x: -30, y: 295 },
         completed: false,
+        references: [{"id":"ref_dsa_bs_1","title":"CP-Algorithms: Binary Search","url":"https://cp-algorithms.com/num_methods/binary_search.html","type":"Article","completed":false},{"id":"ref_dsa_bs_2","title":"MIT 6.006: Sorting & Binary Search","url":"https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/","type":"Course","completed":false}],
         notes: [],
         questions: [
           { id: 'q_dsa_bs1', title: 'Invarian Loop & Pencegahan Integer Overflow Midpoint', difficulty: 'Sedang', completed: true },
@@ -185,6 +579,7 @@ const FIELD_ROADMAP_TEMPLATES = {
         description: 'Pola pemrosesan subarray atau substring berkelanjutan ukuran tetap maupun dinamis dalam satu kali lintasan.',
         position: { x: 215, y: 295 },
         completed: false,
+        references: [{"id":"ref_dsa_sw_1","title":"VisuAlgo: Array & Sliding Window Patterns","url":"https://visualgo.net/en","type":"Article","completed":false}],
         notes: [],
         questions: [
           { id: 'q_dsa_sw1', title: 'Fixed vs Variable Size Sliding Window', difficulty: 'Mudah', completed: false }
@@ -200,6 +595,7 @@ const FIELD_ROADMAP_TEMPLATES = {
         description: 'Struktur data berbasis node dan pointer untuk manipulasi memori dinamis, deteksi siklus, dan implementasi LRU Cache.',
         position: { x: 460, y: 295 },
         completed: false,
+        references: [{"id":"ref_dsa_ll_1","title":"Stanford CS106B: Linked Lists & Pointers","url":"https://web.stanford.edu/class/cs106b/","type":"Course","completed":false}],
         notes: [],
         questions: [
           { id: 'q_dsa_ll1', title: 'Floyd Tortoise & Hare Cycle Detection', difficulty: 'Sedang', completed: false }
@@ -215,6 +611,7 @@ const FIELD_ROADMAP_TEMPLATES = {
         description: 'Representasi data hierarkis, traversal pohon biner (DFS/BFS), serta penyeimbangan tinggi pada AVL dan Red-Black Tree.',
         position: { x: 215, y: 435 },
         completed: false,
+        references: [{"id":"ref_dsa_tr_1","title":"MIT 6.006: Binary Trees & AVL Trees","url":"https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/","type":"Course","completed":false},{"id":"ref_dsa_tr_2","title":"VisuAlgo: Binary Search Tree & AVL","url":"https://visualgo.net/en/bst","type":"Article","optional":true,"completed":false}],
         notes: [{ id: 'n_dsa_tree', title: 'Pohon Seimbang (AVL & Red-Black)' }],
         questions: [
           { id: 'q_dsa_tr1', title: 'Invarian Rotasi AVL & Red-Black Tree', difficulty: 'Sedang', completed: false }
@@ -230,6 +627,7 @@ const FIELD_ROADMAP_TEMPLATES = {
         description: 'Struktur priority queue berbasis binary heap untuk pengambilan elemen ekstrem dan penggabungan aliran data terurut.',
         position: { x: 80, y: 570 },
         completed: false,
+        references: [{"id":"ref_dsa_hp_1","title":"VisuAlgo: Binary Heap & Priority Queue","url":"https://visualgo.net/en/heap","type":"Article","completed":false}],
         notes: [{ id: 'n_dsa_heap', title: 'Priority Queue & Binary Heap' }],
         questions: [
           { id: 'q_dsa_hp1', title: 'Kompleksitas Build-Heap O(n)', difficulty: 'Sedang', completed: false }
@@ -245,6 +643,7 @@ const FIELD_ROADMAP_TEMPLATES = {
         description: 'Pemodelan relasi jaringan, penelusuran BFS/DFS, pengurutan topologis DAG, serta pencarian lintasan terpendek.',
         position: { x: 350, y: 570 },
         completed: false,
+        references: [{"id":"ref_dsa_gr_1","title":"CP-Algorithms: BFS, DFS & Dijkstra","url":"https://cp-algorithms.com/graph/breadth-first-search.html","type":"Article","completed":false},{"id":"ref_dsa_gr_2","title":"MIT 6.006: Graph Traversal & Shortest Paths","url":"https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/","type":"Course","completed":false}],
         notes: [{ id: 'n_dsa_graph', title: 'Graf: BFS, DFS & Dijkstra' }],
         questions: [
           { id: 'q_dsa_gr1', title: 'Relaksasi Sisi & Bobot Non-Negatif pada Dijkstra', difficulty: 'Sedang', completed: false }
@@ -299,6 +698,7 @@ const FIELD_ROADMAP_TEMPLATES = {
         description: 'Memahami tahapan preprocessing, kompilasi, linking, serta konfigurasi compiler GCC/Clang dan sistem build CMake.',
         position: { x: 250, y: 20 },
         completed: true,
+        references: [{"id":"ref_cpp_in_1","title":"cppreference: Preprocessor Directives","url":"https://en.cppreference.com/w/cpp/preprocessor","type":"Docs","completed":true},{"id":"ref_cpp_in_2","title":"LearnCpp: Compiler, Linker & Build Basics","url":"https://www.learncpp.com/cpp-tutorial/introduction-to-the-compiler-linker-and-libraries/","type":"Article","completed":true}],
         notes: [{ id: 'n_cpp_intro', title: 'Konfigurasi GCC, Clang, dan CMake' }],
         questions: [
           { id: 'q_cpp_1', title: 'Tahapan Preprocessing, Kompilasi & Linking', difficulty: 'Mudah', completed: true }
@@ -314,6 +714,7 @@ const FIELD_ROADMAP_TEMPLATES = {
         description: 'Menguasai sistem tipe statis C++, aturan promosi tipe, integer overflow, kontrol alur, dan manipulasi bitwise.',
         position: { x: 110, y: 155 },
         completed: true,
+        references: [{"id":"ref_cpp_to_1","title":"LearnCpp: Fundamental Data Types & Bit Manipulation","url":"https://www.learncpp.com/cpp-tutorial/bit-manipulation-with-bitwise-operators-and-bit-masks/","type":"Article","completed":true}],
         notes: [{ id: 'n_cpp_types', title: 'Static Typing, Operator & Bitwise' }],
         questions: [
           { id: 'q_cpp_to1', title: 'Integer Overflow & Promosi Tipe', difficulty: 'Sedang', completed: true }
@@ -329,6 +730,7 @@ const FIELD_ROADMAP_TEMPLATES = {
         description: 'Memahami tata letak memori stack vs heap, penggunaan pointer dan reference, serta pencegahan dangling pointer.',
         position: { x: 375, y: 155 },
         completed: false,
+        references: [{"id":"ref_cpp_mem_1","title":"LearnCpp: Pointers, References & Dynamic Memory","url":"https://www.learncpp.com/cpp-tutorial/introduction-to-pointers/","type":"Article","completed":false},{"id":"ref_cpp_mem_2","title":"C++ Core Guidelines: Resource Management","url":"https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#S-resource","type":"Docs","completed":false}],
         notes: [{ id: 'n_cpp_ref', title: 'Stack vs Heap & Lvalue References' }],
         questions: [
           { id: 'q_cpp_m1', title: 'Pass-by-Reference vs Pointer', difficulty: 'Sedang', completed: true },
@@ -346,6 +748,7 @@ const FIELD_ROADMAP_TEMPLATES = {
         description: 'Menerapkan idiom RAII dan kepemilikan memori eksklusif otomatis dengan std::unique_ptr beserta custom deleter.',
         position: { x: -30, y: 295 },
         completed: false,
+        references: [{"id":"ref_cpp_up_1","title":"cppreference: std::unique_ptr","url":"https://en.cppreference.com/w/cpp/memory/unique_ptr","type":"Docs","completed":false}],
         notes: [{ id: 'n_cpp_uptr', title: 'RAII & Smart Pointers' }],
         questions: [
           { id: 'q_cpp_u1', title: 'Kepemilikan Eksklusif pada std::unique_ptr', difficulty: 'Sedang', completed: false }
@@ -361,6 +764,7 @@ const FIELD_ROADMAP_TEMPLATES = {
         description: 'Mengoptimalkan transfer sumber daya tanpa penyalinan (zero-copy) melalui rvalue reference, std::move, dan Rule of Five.',
         position: { x: 215, y: 295 },
         completed: false,
+        references: [{"id":"ref_cpp_mv_1","title":"cppreference: Move Constructors & std::move","url":"https://en.cppreference.com/w/cpp/utility/move","type":"Docs","completed":false},{"id":"ref_cpp_mv_2","title":"CppCon: Understanding Move Semantics","url":"https://www.youtube.com/results?search_query=CppCon+move+semantics+value+categories","type":"Video","optional":true,"completed":false}],
         notes: [{ id: 'n_cpp_move', title: 'Move Semantics & Rvalue Reference' }],
         questions: [
           { id: 'q_cpp_mv1', title: 'Rule of Five & std::move', difficulty: 'Sulit', completed: false }
@@ -376,6 +780,7 @@ const FIELD_ROADMAP_TEMPLATES = {
         description: 'Memanfaatkan container standar (vector, deque, map), iterator, dan algoritma STL untuk pemrosesan data efisien.',
         position: { x: 460, y: 295 },
         completed: false,
+        references: [{"id":"ref_cpp_stl_1","title":"Microsoft DevBlogs: Inside STL Vector","url":"https://devblogs.microsoft.com/oldnewthing/","type":"Blog","completed":false},{"id":"ref_cpp_stl_2","title":"cppreference: Containers & Algorithms Library","url":"https://en.cppreference.com/w/cpp/container","type":"Docs","completed":false}],
         notes: [],
         questions: [
           { id: 'q_cpp_stl1', title: 'Kompleksitas std::vector vs std::deque', difficulty: 'Sedang', completed: false }
@@ -391,6 +796,7 @@ const FIELD_ROADMAP_TEMPLATES = {
         description: 'Menulis kode generik type-safe dengan template, evaluasi waktu kompilasi (constexpr), dan constraint C++20 Concepts.',
         position: { x: 215, y: 435 },
         completed: false,
+        references: [{"id":"ref_cpp_tp_1","title":"cppreference: Constraints & Concepts (C++20)","url":"https://en.cppreference.com/w/cpp/language/constraints","type":"Docs","completed":false}],
         notes: [{ id: 'n_cpp_tmp', title: 'Template Metaprogramming & Constexpr' }],
         questions: [
           { id: 'q_cpp_t1', title: 'Compile-Time Evaluation & Concepts C++20', difficulty: 'Sulit', completed: false }
@@ -438,6 +844,7 @@ const FIELD_ROADMAP_TEMPLATES = {
         description: 'Menguasai sintaks inti Python, perbedaan objek mutable vs immutable, serta manipulasi struktur data built-in.',
         position: { x: 230, y: 20 },
         completed: true,
+        references: [{"id":"ref_py_co_1","title":"Python Docs: Built-in Types & Data Structures","url":"https://docs.python.org/3/library/stdtypes.html","type":"Docs","completed":true}],
         notes: [],
         questions: [
           { id: 'q_py_1', title: 'Mutability vs Immutability Objek Python', difficulty: 'Mudah', completed: true }
@@ -453,6 +860,7 @@ const FIELD_ROADMAP_TEMPLATES = {
         description: 'Memahami protokol objek Python melalui dunder methods (__iter__, __enter__), descriptor, dan optimasi __slots__.',
         position: { x: 95, y: 155 },
         completed: false,
+        references: [{"id":"ref_py_dm_1","title":"Python Docs: Data Model & Special Methods","url":"https://docs.python.org/3/reference/datamodel.html","type":"Docs","completed":false},{"id":"ref_py_dm_2","title":"Fluent Python (Luciano Ramalho)","url":"https://openlibrary.org/search?q=Fluent+Python+Luciano+Ramalho","type":"Book","optional":true,"paid":true,"completed":false}],
         notes: [{ id: 'n_py_dunder', title: 'Model Data Python & Dunder Methods' }],
         questions: [
           { id: 'q_py_dm1', title: 'Protokol __iter__, __getitem__, dan __enter__', difficulty: 'Sedang', completed: true },
@@ -469,6 +877,7 @@ const FIELD_ROADMAP_TEMPLATES = {
         description: 'Menerapkan higher-order functions, lexical closure, dan pola decorator untuk membungkus serta memodifikasi perilaku fungsi.',
         position: { x: 365, y: 155 },
         completed: false,
+        references: [{"id":"ref_py_dc_1","title":"Real Python: Primer on Python Decorators","url":"https://realpython.com/primer-on-python-decorators/","type":"Article","completed":false}],
         notes: [],
         questions: [
           { id: 'q_py_dc1', title: 'Lexical Scoping & Higher-Order Functions', difficulty: 'Sedang', completed: false }
@@ -484,6 +893,7 @@ const FIELD_ROADMAP_TEMPLATES = {
         description: 'Mengelola konkurensi I/O non-blocking berbasis event loop, coroutine async/await, dan penjadwalan task asinkron.',
         position: { x: 95, y: 295 },
         completed: false,
+        references: [{"id":"ref_py_as_1","title":"Python Docs: asyncio — Asynchronous I/O","url":"https://docs.python.org/3/library/asyncio.html","type":"Docs","completed":false},{"id":"ref_py_as_2","title":"Real Python: Async IO in Python Walkthrough","url":"https://realpython.com/async-io-python/","type":"Article","completed":false}],
         notes: [{ id: 'n_py_async', title: 'Asyncio & Event Loop' }],
         questions: [
           { id: 'q_py_as1', title: 'Cooperative Multitasking vs Preemptive Threading', difficulty: 'Sedang', completed: false }
@@ -499,6 +909,7 @@ const FIELD_ROADMAP_TEMPLATES = {
         description: 'Memahami manajemen memori CPython (reference counting & GC), dampak Global Interpreter Lock, dan multiprocessing.',
         position: { x: 365, y: 295 },
         completed: false,
+        references: [{"id":"ref_py_gl_1","title":"Real Python: What is the Python GIL?","url":"https://realpython.com/python-gil/","type":"Article","completed":false}],
         notes: [{ id: 'n_py_gil', title: 'Manajemen Memori, GIL & C Extensions' }],
         questions: [
           { id: 'q_py_gil1', title: 'Reference Counting & Cyclic Garbage Collector', difficulty: 'Sulit', completed: false }
@@ -543,6 +954,7 @@ const FIELD_ROADMAP_TEMPLATES = {
         description: 'Memahami gerbang logika, rangkaian kombinasional dan sekuensial, serta perancangan Arithmetic Logic Unit (ALU).',
         position: { x: 230, y: 20 },
         completed: true,
+        references: [{"id":"ref_oak_al_1","title":"UC Berkeley CS61C: Number Representation & Combinational Logic","url":"https://cs61c.org/","type":"Course","completed":true}],
         notes: [{ id: 'n_oak_alu', title: 'ALU & Logika Digital' }],
         questions: [
           { id: 'q_oak_1', title: 'Rangkaian Kombinasional vs Sekuensial', difficulty: 'Mudah', completed: true }
@@ -558,6 +970,7 @@ const FIELD_ROADMAP_TEMPLATES = {
         description: 'Mempelajari antarmuka perangkat keras-perangkat lunak melalui Instruction Set Architecture, register, dan calling convention.',
         position: { x: 95, y: 155 },
         completed: true,
+        references: [{"id":"ref_oak_is_1","title":"Patterson & Hennessy: Instructions — Language of the Computer","url":"https://openlibrary.org/search?q=Computer+Organization+and+Design+Patterson+Hennessy","type":"Book","completed":true}],
         notes: [{ id: 'n_oak_asm', title: 'ISA & Assembly' }],
         questions: [
           { id: 'q_oak_2', title: 'Calling Convention & Stack Frame', difficulty: 'Sedang', completed: true }
@@ -571,6 +984,7 @@ const FIELD_ROADMAP_TEMPLATES = {
         description: 'Menguasai format pengkodean instruksi biner R-Type, I-Type, dan J-Type serta mode pengalamatan arsitektur MIPS.',
         position: { x: 365, y: 155 },
         completed: false,
+        references: [{"id":"ref_oak_mp_1","title":"UC Berkeley CS61C: MIPS Green Sheet Reference","url":"https://inst.eecs.berkeley.edu/~cs61c/resources/MIPS_Green_Sheet.pdf","type":"Docs","completed":false}],
         notes: [{ id: 'n_oak_mips', title: 'MIPS' }],
         questions: [
           { id: 'q_oak_3', title: 'Decoding Format Instruksi R/I/J-Type', difficulty: 'Sedang', completed: true }
@@ -586,6 +1000,7 @@ const FIELD_ROADMAP_TEMPLATES = {
         description: 'Merancang jalur aliran data prosesor (datapath) beserta sinyal kontrol untuk eksekusi single-cycle dan multi-cycle.',
         position: { x: 95, y: 295 },
         completed: false,
+        references: [{"id":"ref_oak_dp_1","title":"UC Berkeley CS61C: Single-Cycle CPU & Datapath","url":"https://cs61c.org/","type":"Course","completed":false}],
         notes: [{ id: 'n_oak_dp', title: 'Mikroarsitektur & Datapath' }],
         questions: [
           { id: 'q_oak_4', title: 'Sinyal Control Unit Single-Cycle vs Multi-Cycle', difficulty: 'Sedang', completed: false }
@@ -599,6 +1014,7 @@ const FIELD_ROADMAP_TEMPLATES = {
         description: 'Meningkatkan throughput instruksi melalui pipelining 5-tahap, data forwarding, dan penanganan pipeline hazard.',
         position: { x: 365, y: 295 },
         completed: false,
+        references: [{"id":"ref_oak_pp_1","title":"UC Berkeley CS61C: Pipelining & Hazard Detection","url":"https://cs61c.org/","type":"Course","completed":false}],
         notes: [{ id: 'n_oak_pipe', title: 'Pipelining 5-Tahap' }],
         questions: [
           { id: 'q_oak_5', title: 'Data Forwarding & Load-Use Hazard Stall', difficulty: 'Sulit', completed: false }
@@ -1493,6 +1909,7 @@ function buildDynamicRoadmapForField(fieldName, fieldNodes = []) {
             title: n.title,
             description: desc,
             completed: isMahir,
+            references: [],
             notes: [
               {
                 id: n.id || `note_${idx}`,
@@ -1510,6 +1927,7 @@ function buildDynamicRoadmapForField(fieldName, fieldNodes = []) {
             title: `Fondasi ${fieldName}`,
             description: `Memahami konsep dasar, terminologi inti, serta prinsip kerja utama dalam ${fieldName}.`,
             completed: false,
+            references: [],
             notes: [],
             questions: [],
             coding: []
@@ -1519,6 +1937,7 @@ function buildDynamicRoadmapForField(fieldName, fieldNodes = []) {
             title: `Arsitektur & Pola`,
             description: `Mempelajari pola desain, struktur komponen, dan pendekatan arsitektural pada ${fieldName}.`,
             completed: false,
+            references: [],
             notes: [],
             questions: [],
             coding: []
@@ -1528,6 +1947,7 @@ function buildDynamicRoadmapForField(fieldName, fieldNodes = []) {
             title: `Implementasi Produksi`,
             description: `Menerapkan konsep ${fieldName} untuk membangun solusi perangkat lunak yang andal dan terukur.`,
             completed: false,
+            references: [],
             notes: [],
             questions: [],
             coding: []
@@ -1537,6 +1957,7 @@ function buildDynamicRoadmapForField(fieldName, fieldNodes = []) {
             title: `Optimasi & Pengujian`,
             description: `Mengevaluasi performa, melakukan debugging, serta menulis pengujian menyeluruh pada ${fieldName}.`,
             completed: false,
+            references: [],
             notes: [],
             questions: [],
             coding: []
@@ -1596,7 +2017,7 @@ function migrateLegacyRoadmapIfNeeded(roadmap, fieldName, fieldNodes = []) {
     roadmap.nodes.length > 0
   ) {
     const stripped = stripUnlinkedPracticeEntries(roadmap)
-    const descUpdated = ensureNodeDescriptions(roadmap, fieldName)
+    const descUpdated = ensureNodeDescriptionsAndReferences(roadmap, fieldName)
     return { roadmap, migrated: stripped || descUpdated }
   }
 
@@ -1628,7 +2049,7 @@ function migrateLegacyRoadmapIfNeeded(roadmap, fieldName, fieldNodes = []) {
       nodes,
       edges
     }
-    ensureNodeDescriptions(migratedRoadmap, fieldName)
+    ensureNodeDescriptionsAndReferences(migratedRoadmap, fieldName)
     return {
       roadmap: migratedRoadmap,
       migrated: true
@@ -1642,6 +2063,10 @@ function migrateLegacyRoadmapIfNeeded(roadmap, fieldName, fieldNodes = []) {
     fresh.nodes = (fresh.nodes || []).map((n) => ({
       ...n,
       completed: false,
+      references: (Array.isArray(n.references) ? n.references : []).map((r) => ({
+        ...r,
+        completed: false
+      })),
       notes: [],
       questions: [],
       coding: []
@@ -1686,7 +2111,7 @@ function migrateLegacyRoadmapIfNeeded(roadmap, fieldName, fieldNodes = []) {
         nodes,
         edges
       }
-      ensureNodeDescriptions(stageRoadmap, fieldName)
+      ensureNodeDescriptionsAndReferences(stageRoadmap, fieldName)
       return {
         roadmap: stageRoadmap,
         migrated: true
@@ -1764,9 +2189,11 @@ export async function readFieldSourcesTree(workspacePath, fieldName = null) {
 export function computeNodeProgress(node) {
   const qs = Array.isArray(node?.questions) ? node.questions : []
   const cs = Array.isArray(node?.coding) ? node.coding : []
-  const totalExercises = qs.length + cs.length
+  const refs = Array.isArray(node?.references) ? node.references : []
+  const countableRefs = refs.filter((r) => isReferenceCountedForProgress(r))
+  const totalItems = qs.length + cs.length + countableRefs.length
 
-  if (totalExercises === 0) {
+  if (totalItems === 0) {
     return {
       completed: node?.completed ? 1 : 0,
       total: 1,
@@ -1781,11 +2208,14 @@ export function computeNodeProgress(node) {
   for (const c of cs) {
     if (c.completed) done += 1
   }
+  for (const r of countableRefs) {
+    if (r.completed) done += 1
+  }
 
-  const pct = Math.round((done / totalExercises) * 100)
+  const pct = Math.round((done / totalItems) * 100)
   return {
     completed: done,
-    total: totalExercises,
+    total: totalItems,
     pct
   }
 }
@@ -1978,8 +2408,11 @@ export function syncWorkspacePracticeIntoRoadmap(roadmap, fieldName, practiceIte
   }
 
   for (const rNode of roadmap.nodes) {
-    const hasPractice = rNode.questions.length + rNode.coding.length > 0
-    if (hasPractice) {
+    const countableRefs = (Array.isArray(rNode.references) ? rNode.references : []).filter((r) =>
+      isReferenceCountedForProgress(r)
+    )
+    const hasTrackable = rNode.questions.length + rNode.coding.length + countableRefs.length > 0
+    if (hasTrackable) {
       rNode.completed = computeNodeProgress(rNode).pct >= 100
     }
   }
@@ -2067,7 +2500,7 @@ export async function saveWorkspaceFieldRoadmap(workspacePath, fieldName, update
     edges: nextEdges
   }
   stripUnlinkedPracticeEntries(toSave)
-  ensureNodeDescriptions(toSave, fieldName)
+  ensureNodeDescriptionsAndReferences(toSave, fieldName)
   const practiceItems = await listPracticeItems(workspacePath)
   syncWorkspacePracticeIntoRoadmap(toSave, fieldName, practiceItems)
   savedMap[fieldName] = toSave
@@ -2104,6 +2537,11 @@ export async function saveFieldRoadmapFromPlan(workspacePath, fieldName, plan = 
     const rawItems = modules.map((m, idx) => {
       const cleanTitle = String(m.title).trim()
 
+      const rawRefs = Array.isArray(m.references) ? m.references : []
+      const normalizedRefs = rawRefs
+        .map((r, rIdx) => normalizeReferenceItem(r, rIdx))
+        .filter(Boolean)
+
       return {
         id: `${slug}_node_${idx}`,
         title: cleanTitle,
@@ -2111,6 +2549,7 @@ export async function saveFieldRoadmapFromPlan(workspacePath, fieldName, plan = 
         level: String(m.level || 'Inti').trim(),
         description: String(m.description || '').trim(),
         completed: false,
+        references: normalizedRefs,
         notes: [],
         questions: [],
         coding: []
@@ -2226,6 +2665,10 @@ export async function saveFieldRoadmapFromPlan(workspacePath, fieldName, plan = 
     fresh.nodes = (fresh.nodes || []).map((n) => ({
       ...n,
       completed: false,
+      references: (Array.isArray(n.references) ? n.references : []).map((r) => ({
+        ...r,
+        completed: false
+      })),
       notes: [],
       questions: [],
       coding: []
@@ -2246,7 +2689,7 @@ export async function saveFieldRoadmapFromPlan(workspacePath, fieldName, plan = 
     }
   }
 
-  ensureNodeDescriptions(roadmapObj, fieldName)
+  ensureNodeDescriptionsAndReferences(roadmapObj, fieldName)
   const practiceItems = await listPracticeItems(workspacePath)
   syncWorkspacePracticeIntoRoadmap(roadmapObj, fieldName, practiceItems)
   savedMap[fieldName] = roadmapObj

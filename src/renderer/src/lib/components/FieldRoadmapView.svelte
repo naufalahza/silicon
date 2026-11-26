@@ -22,9 +22,130 @@
     ArrowRight,
     Sparkles
   } from 'lucide-svelte'
+  import MarkdownIt from 'markdown-it'
+  import { renderEnhancedKatexHtml } from '../markdown/mathUtils.js'
+  import { mathHoverPreview } from '../markdown/mathHover.js'
+  import { getCompactInlineMathHover } from '$lib/stores/mathPreferences.svelte.js'
   import FileTreeItem from './FileTreeItem.svelte'
   import RoadmapFlowNode from './RoadmapFlowNode.svelte'
   import RoadmapGroupNode from './RoadmapGroupNode.svelte'
+  import {
+    isReferenceCountedForProgress,
+    normalizeReferenceItem,
+    resolveNodeDescriptionAndReferences
+  } from '../roadmapReferences.js'
+
+  const descMd = new MarkdownIt({
+    html: false,
+    linkify: true,
+    breaks: true
+  })
+
+  const defaultDescLinkOpen =
+    descMd.renderer.rules.link_open ||
+    ((tokens, idx, options, _env, self) => self.renderToken(tokens, idx, options))
+
+  descMd.renderer.rules.link_open = (tokens, idx, options, env, self) => {
+    const targetIdx = tokens[idx].attrIndex('target')
+    if (targetIdx < 0) tokens[idx].attrPush(['target', '_blank'])
+    else tokens[idx].attrs[targetIdx][1] = '_blank'
+
+    const relIdx = tokens[idx].attrIndex('rel')
+    if (relIdx < 0) tokens[idx].attrPush(['rel', 'noopener noreferrer'])
+    else tokens[idx].attrs[relIdx][1] = 'noopener noreferrer'
+
+    return defaultDescLinkOpen(tokens, idx, options, env, self)
+  }
+
+  function escapeDescAttr(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;')
+  }
+
+  function renderDescMathSafe(latex, displayMode = false) {
+    const clean = String(latex || '').trim()
+    if (!clean) return null
+    const compact = !displayMode && getCompactInlineMathHover()
+    const res = renderEnhancedKatexHtml(clean, {
+      displayMode,
+      compactInlineFractions: compact
+    })
+    return res.html ? res : null
+  }
+
+  function buildDescMathTag(res, asBlock = false) {
+    if (!res) return ''
+    const escaped = escapeDescAttr(res.originalLatex)
+    if (asBlock) {
+      return `<div class="ai-math-block" data-math-latex="${escaped}">${res.html}</div>`
+    }
+    const compactCls = res.wasCompacted ? ' is-compacted-math' : ''
+    return `<span class="ai-math-inline${compactCls}" data-math-latex="${escaped}">${res.html}</span>`
+  }
+
+  function renderNodeDescriptionMarkdown(rawText) {
+    if (!rawText) return ''
+    let text = String(rawText).replace(/\r\n/g, '\n')
+    const placeholders = []
+    const makeToken = (html, isBlock = false) => {
+      const idx = placeholders.length
+      placeholders.push(html)
+      return isBlock ? `\n\n@@DESC_MATH_BLK_${idx}@@\n\n` : `@@DESC_MATH_INL_${idx}@@`
+    }
+
+    const codeSegments = []
+    text = text.replace(/(^|\n)(`{3,}|~{3,})([^\n]*)\n([\s\S]*?)\n\2(?=\n|$)/g, (match) => {
+      const idx = codeSegments.length
+      codeSegments.push(match)
+      return `\n@@DESC_CODE_FENCE_${idx}@@\n`
+    })
+
+    text = text.replace(/\$\$\s*\n([\s\S]*?)\n\s*\$\$/g, (_m, latex) => {
+      const rendered = renderDescMathSafe(latex, true)
+      return rendered ? makeToken(buildDescMathTag(rendered, true), true) : _m
+    })
+    text = text.replace(/\\\[\s*\n([\s\S]*?)\n\s*\\\]/g, (_m, latex) => {
+      const rendered = renderDescMathSafe(latex, true)
+      return rendered ? makeToken(buildDescMathTag(rendered, true), true) : _m
+    })
+
+    const inlineCodeSegments = []
+    text = text.replace(/`([^`\n]+)`/g, (match) => {
+      const idx = inlineCodeSegments.length
+      inlineCodeSegments.push(match)
+      return `@@DESC_INLINE_CODE_${idx}@@`
+    })
+
+    text = text.replace(/(?<!\\)\$\$([^\n]+?)(?<!\\)\$\$/g, (_m, latex) => {
+      const rendered = renderDescMathSafe(latex, true)
+      return rendered ? makeToken(buildDescMathTag(rendered, true), true) : _m
+    })
+    text = text.replace(/\\\[([^\n]+?)\\\]/g, (_m, latex) => {
+      const rendered = renderDescMathSafe(latex, true)
+      return rendered ? makeToken(buildDescMathTag(rendered, true), true) : _m
+    })
+    text = text.replace(/\\\(([^\n]+?)\\\)/g, (_m, latex) => {
+      const rendered = renderDescMathSafe(latex, false)
+      return rendered ? makeToken(buildDescMathTag(rendered, false), false) : _m
+    })
+    text = text.replace(/(?<!\\)\$(?!\s|\$)([^\n$]+?)(?<!\s|\\)\$/g, (_m, latex) => {
+      const rendered = renderDescMathSafe(latex, false)
+      return rendered ? makeToken(buildDescMathTag(rendered, false), false) : _m
+    })
+
+    text = text.replace(/@@DESC_INLINE_CODE_(\d+)@@/g, (_m, i) => inlineCodeSegments[Number(i)])
+    text = text.replace(/\n@@DESC_CODE_FENCE_(\d+)@@\n/g, (_m, i) => codeSegments[Number(i)])
+
+    let rendered = descMd.render(text)
+    rendered = rendered.replace(/<p>@@DESC_MATH_BLK_(\d+)@@<\/p>/g, (_m, i) => placeholders[Number(i)])
+    rendered = rendered.replace(/@@DESC_MATH_BLK_(\d+)@@/g, (_m, i) => placeholders[Number(i)])
+    rendered = rendered.replace(/@@DESC_MATH_INL_(\d+)@@/g, (_m, i) => placeholders[Number(i)])
+    return rendered
+  }
 
   const nodeTypes = {
     roadmapTopic: RoadmapFlowNode,
@@ -52,16 +173,24 @@
   let selectedNodeId = $state(null)
   let hoveredNodeId = $state(null)
 
-  // State accordion pada sidebar kanan subtopik
+  // State accordion pada drawer kanan subtopik
   let isRelationsSectionOpen = $state(true)
+  let isReferencesSectionOpen = $state(true)
   let isNotesSectionOpen = $state(true)
   let isQuestionsSectionOpen = $state(true)
   let isCodingSectionOpen = $state(true)
 
-  // Form inline di sidebar kanan subtopik
+  // Form inline di drawer kanan subtopik
   let isAddingNote = $state(false)
   let newNoteTitle = $state('')
   let isSavingNote = $state(false)
+
+  let isAddingReference = $state(false)
+  let newRefTitle = $state('')
+  let newRefUrl = $state('')
+  let newRefType = $state('Article')
+  let newRefOptional = $state(false)
+  let newRefPaid = $state(false)
 
   // Latihan soal & coding terhubung langsung ke halaman Latihan
 
@@ -93,9 +222,11 @@
   function computeNodeProgress(node) {
     const qs = Array.isArray(node?.questions) ? node.questions : []
     const cs = Array.isArray(node?.coding) ? node.coding : []
-    const totalExercises = qs.length + cs.length
+    const resolvedRefs = resolveNodeDescriptionAndReferences(node, activeField).references
+    const countableRefs = resolvedRefs.filter((r) => isReferenceCountedForProgress(r))
+    const totalItems = qs.length + cs.length + countableRefs.length
 
-    if (totalExercises === 0) {
+    if (totalItems === 0) {
       return {
         completed: node?.completed ? 1 : 0,
         total: 1,
@@ -110,27 +241,40 @@
     for (const c of cs) {
       if (c.completed) done += 1
     }
+    for (const r of countableRefs) {
+      if (r.completed) done += 1
+    }
 
     return {
       completed: done,
-      total: totalExercises,
-      pct: Math.round((done / totalExercises) * 100)
+      total: totalItems,
+      pct: Math.round((done / totalItems) * 100)
     }
   }
 
-  let selectedNodeProgress = $derived(selectedNode ? computeNodeProgress(selectedNode) : null)
+  function computeLocalRoadmapProgress(rm) {
+    const nodes = Array.isArray(rm?.nodes) ? rm.nodes : []
+    if (nodes.length === 0) return { completed: 0, total: 1 }
+    let completed = 0
+    let total = 0
+    for (const node of nodes) {
+      const p = computeNodeProgress(node)
+      completed += p.completed
+      total += p.total
+    }
+    return { completed, total: Math.max(total, 1) }
+  }
 
-  let selectedNodeDescription = $derived.by(() => {
-    if (!selectedNode) return ''
-    const raw = String(selectedNode.description || selectedNode.summary || '').trim()
-    if (raw) return raw
-    const groupPart =
-      selectedNode.group && selectedNode.group.toLowerCase() !== String(selectedNode.title || '').toLowerCase()
-        ? ` dalam lingkup ${selectedNode.group}`
-        : ''
-    const fieldPart = activeField ? ` pada bidang ${activeField}` : ''
-    return `Mempelajari konsep inti, mekanisme kerja, dan penerapan ${selectedNode.title}${groupPart}${fieldPart}.`
-  })
+  let selectedNodeResolved = $derived(
+    selectedNode ? resolveNodeDescriptionAndReferences(selectedNode, activeField) : { cleanDescription: '', references: [] }
+  )
+  let selectedNodeDescription = $derived(selectedNodeResolved.cleanDescription)
+  let selectedNodeReferences = $derived(selectedNodeResolved.references)
+  let selectedNodeProgress = $derived(
+    selectedNode ? computeNodeProgress({ ...selectedNode, references: selectedNodeReferences }) : null
+  )
+
+  let renderedNodeDescription = $derived(renderNodeDescriptionMarkdown(selectedNodeDescription))
 
   let selectedNodeRelations = $derived.by(() => {
     if (!currentRoadmap || !selectedNode) {
@@ -339,11 +483,23 @@
     return 'roadmap-badge-sedang'
   }
 
+  function getReferenceTagClass(type) {
+    const t = String(type || 'Article').trim().toLowerCase()
+    if (t === 'video') return 'roadmap-ref-tag-video'
+    if (t === 'course') return 'roadmap-ref-tag-course'
+    if (t === 'docs') return 'roadmap-ref-tag-docs'
+    if (t === 'book') return 'roadmap-ref-tag-book'
+    if (t === 'paper') return 'roadmap-ref-tag-paper'
+    if (t === 'blog') return 'roadmap-ref-tag-blog'
+    return 'roadmap-ref-tag-article'
+  }
+
   function openFieldRoadmap(fieldName) {
     activeField = fieldName
     selectedNodeId = null
     hoveredNodeId = null
     isAddingNote = false
+    isAddingReference = false
     onSelectField(fieldName)
   }
 
@@ -351,6 +507,8 @@
     activeField = null
     selectedNodeId = null
     hoveredNodeId = null
+    isAddingNote = false
+    isAddingReference = false
     onSelectField(null)
   }
 
@@ -358,6 +516,7 @@
     if (!nodeId) return
     selectedNodeId = nodeId
     isAddingNote = false
+    isAddingReference = false
   }
 
   async function persistCurrentRoadmap(mutatedRoadmap) {
@@ -449,6 +608,100 @@
     }
   }
 
+  async function toggleNodeReferenceCompleted(nodeId, targetRef) {
+    if (!currentRoadmap || !nodeId || !targetRef) return
+    const next = JSON.parse(JSON.stringify(currentRoadmap))
+    const target = (next.nodes || []).find((n) => n.id === nodeId)
+    if (!target) return
+
+    const resolved = resolveNodeDescriptionAndReferences(target, activeField)
+    target.description = resolved.cleanDescription
+    target.references = resolved.references.map((r) => {
+      const sameId = targetRef.id && r.id === targetRef.id
+      const sameUrl = targetRef.url && r.url && r.url.toLowerCase() === targetRef.url.toLowerCase()
+      const sameTitle = r.title.toLowerCase() === String(targetRef.title || '').toLowerCase()
+      if (sameId || sameUrl || sameTitle) {
+        return { ...r, completed: !r.completed }
+      }
+      return r
+    })
+
+    const countableCount = target.references.filter((r) => isReferenceCountedForProgress(r)).length
+    const hasTrackable =
+      (Array.isArray(target.questions) ? target.questions.length : 0) +
+        (Array.isArray(target.coding) ? target.coding.length : 0) +
+        countableCount >
+      0
+    if (hasTrackable) {
+      target.completed = computeNodeProgress(target).pct >= 100
+    }
+
+    next.progress = computeLocalRoadmapProgress(next)
+    onRoadmapUpdated(activeField, next)
+    await persistCurrentRoadmap(next)
+  }
+
+  async function handleAddNodeReference(e) {
+    e?.preventDefault()
+    const cleanTitle = newRefTitle.trim()
+    let cleanUrl = newRefUrl.trim()
+    if (!cleanTitle || !currentRoadmap || !selectedNodeId) return
+    if (cleanUrl && !/^https?:\/\//i.test(cleanUrl)) {
+      cleanUrl = `https://${cleanUrl}`
+    }
+    if (!cleanUrl) {
+      cleanUrl =
+        newRefType === 'Video'
+          ? `https://www.youtube.com/results?search_query=${encodeURIComponent(cleanTitle)}`
+          : `https://duckduckgo.com/?q=${encodeURIComponent(cleanTitle)}`
+    }
+
+    const next = JSON.parse(JSON.stringify(currentRoadmap))
+    const target = (next.nodes || []).find((n) => n.id === selectedNodeId)
+    if (!target) return
+
+    const resolved = resolveNodeDescriptionAndReferences(target, activeField)
+    target.description = resolved.cleanDescription
+    target.references = [...resolved.references]
+
+    const created = normalizeReferenceItem(
+      {
+        id: `ref_${Date.now()}`,
+        title: cleanTitle,
+        url: cleanUrl,
+        type: newRefType,
+        optional: newRefOptional,
+        paid: newRefPaid,
+        completed: false
+      },
+      target.references.length
+    )
+    if (created) {
+      target.references.push(created)
+    }
+
+    const countableCount = target.references.filter((r) => isReferenceCountedForProgress(r)).length
+    const hasTrackable =
+      (Array.isArray(target.questions) ? target.questions.length : 0) +
+        (Array.isArray(target.coding) ? target.coding.length : 0) +
+        countableCount >
+      0
+    if (hasTrackable) {
+      target.completed = computeNodeProgress(target).pct >= 100
+    }
+
+    next.progress = computeLocalRoadmapProgress(next)
+    onRoadmapUpdated(activeField, next)
+    await persistCurrentRoadmap(next)
+
+    newRefTitle = ''
+    newRefUrl = ''
+    newRefType = 'Article'
+    newRefOptional = false
+    newRefPaid = false
+    isAddingReference = false
+  }
+
   async function handleAddWebSource(e) {
     e?.preventDefault()
     const cleanTitle = newWebTitle.trim()
@@ -536,6 +789,14 @@
     }
   }
 </script>
+
+<svelte:window
+  onkeydown={(e) => {
+    if (e.key === 'Escape' && selectedNodeId && !isNewFieldModalOpen && !fieldPendingDelete) {
+      selectedNodeId = null
+    }
+  }}
+/>
 
 <div class="flex-1 h-full flex flex-col bg-[var(--bg-primary)] text-[var(--text-primary)] overflow-hidden select-none min-w-0">
   {#if !activeField}
@@ -633,8 +894,8 @@
       </div>
     </div>
 
-    <!-- Main 3-Pane Body: [Panel Kiri: Progress & Sumber] | [Tengah: Svelte Flow DAG] | [Kanan: Detail Subtopik] -->
-    <div class="flex-1 flex overflow-hidden min-h-0">
+    <!-- Main Body: [Panel Kiri: Progress & Sumber] | [Tengah: Svelte Flow DAG] + [Overlay Drawer Kanan: Detail Subtopik] -->
+    <div class="relative flex-1 flex overflow-hidden min-h-0">
       <!-- 1. Kolom Kiri: Progress & Panel Sumber (File Tree + Web) -->
       <aside class="w-[244px] shrink-0 h-full px-4 py-4 flex flex-col gap-4 border-r border-[var(--border-color)] bg-[var(--bg-primary)]">
         <!-- Progress Bar Bidang -->
@@ -943,11 +1204,20 @@
         </div>
       </div>
 
-      <!-- 3. Sidebar Kanan Detail Subtopik -->
+      <!-- 3. Drawer Kanan Detail Subtopik -->
       {#if selectedNode}
+        <!-- Backdrop gelap tanpa blur agar kanvas roadmap tetap tajam namun redup -->
+        <!-- svelte-ignore a11y_click_events_have_key_events -->
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div
+          aria-label="Tutup drawer detail subtopik"
+          onclick={() => (selectedNodeId = null)}
+          class="roadmap-drawer-backdrop absolute inset-0 z-30"
+        ></div>
+
         <aside
           aria-label="Detail Subtopik Roadmap"
-          class="relative z-10 w-[330px] shrink-0 h-full border-l border-[var(--border-color)] bg-[var(--bg-secondary)] flex flex-col overflow-y-auto"
+          class="roadmap-drawer-panel absolute top-0 right-0 bottom-0 z-40 w-[460px] max-w-[90vw] border-l border-[var(--border-color)] bg-[var(--bg-secondary)] shadow-2xl flex flex-col overflow-y-auto"
         >
           <!-- Header Nama Subtopik -->
           <div class="px-5 pt-5 pb-3.5 border-b border-[var(--border-color)] flex items-start justify-between gap-3">
@@ -960,10 +1230,13 @@
               <h2 class="text-sm font-mono font-bold text-[var(--text-primary)] break-words">
                 {selectedNode.title}
               </h2>
-              {#if selectedNodeDescription}
-                <p class="mt-2 text-xs font-sans text-[var(--text-secondary)] leading-relaxed break-words">
-                  {selectedNodeDescription}
-                </p>
+              {#if renderedNodeDescription}
+                <div
+                  use:mathHoverPreview
+                  class="roadmap-node-desc mt-2 text-xs font-sans text-[var(--text-secondary)] leading-relaxed break-words"
+                >
+                  {@html renderedNodeDescription}
+                </div>
               {/if}
               {#if selectedNodeProgress}
                 <div class="mt-2 text-[11px] font-mono text-[var(--text-muted)]">
@@ -1103,7 +1376,173 @@
               {/if}
             </div>
 
-            <!-- SEKSI 1: Catatan -->
+            <!-- SEKSI 1: Rujukan (Jenis Tag, Sumber Hyperlink, Checklist Progres) -->
+            <div>
+              <div class="flex items-center justify-between">
+                <button
+                  type="button"
+                  onclick={() => (isReferencesSectionOpen = !isReferencesSectionOpen)}
+                  class="inline-flex items-center gap-1.5 text-xs font-mono font-medium text-[var(--text-primary)] hover:text-[var(--accent-blue)] transition-colors"
+                >
+                  <ChevronDown
+                    class="w-3.5 h-3.5 transition-transform duration-150 {isReferencesSectionOpen
+                      ? 'rotate-0'
+                      : '-rotate-90'}"
+                  />
+                  <span>Rujukan</span>
+                </button>
+
+                <button
+                  type="button"
+                  onclick={() => {
+                    isReferencesSectionOpen = true
+                    isAddingReference = !isAddingReference
+                  }}
+                  title="Tambah rujukan sumber belajar"
+                  aria-label="Tambah rujukan sumber belajar"
+                  class="p-1 rounded text-[var(--text-secondary)] hover:text-[var(--accent-blue)] hover:bg-[var(--bg-hover)] transition-colors"
+                >
+                  <Plus class="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              {#if isReferencesSectionOpen}
+                {#if isAddingReference}
+                  <form onsubmit={handleAddNodeReference} class="mt-2.5 p-2.5 rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] space-y-2">
+                    <input
+                      type="text"
+                      bind:value={newRefTitle}
+                      placeholder="Judul sumber (mis. MIT 18.01, Artikel, Video)..."
+                      class="w-full px-2.5 py-1.5 rounded border border-[var(--border-color)] bg-[var(--bg-primary)] text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)]"
+                    />
+                    <div class="flex items-center gap-2">
+                      <select
+                        bind:value={newRefType}
+                        aria-label="Jenis rujukan"
+                        class="px-2 py-1.5 rounded border border-[var(--border-color)] bg-[var(--bg-primary)] text-xs font-mono text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)]"
+                      >
+                        <option value="Article">Article</option>
+                        <option value="Video">Video</option>
+                        <option value="Docs">Docs</option>
+                        <option value="Book">Book</option>
+                        <option value="Course">Course</option>
+                        <option value="Blog">Blog</option>
+                        <option value="Paper">Paper</option>
+                      </select>
+                      <input
+                        type="text"
+                        bind:value={newRefUrl}
+                        placeholder="https://... (opsional)"
+                        class="flex-1 min-w-0 px-2.5 py-1.5 rounded border border-[var(--border-color)] bg-[var(--bg-primary)] text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)]"
+                      />
+                    </div>
+                    <div class="flex items-center justify-between gap-2 pt-0.5">
+                      <div class="flex items-center gap-3 text-[11px] font-mono text-[var(--text-secondary)]">
+                        <label class="inline-flex items-center gap-1.5 cursor-pointer">
+                          <input type="checkbox" bind:checked={newRefOptional} class="rounded border-[var(--border-color)]" />
+                          <span>Opsional</span>
+                        </label>
+                        <label class="inline-flex items-center gap-1.5 cursor-pointer">
+                          <input type="checkbox" bind:checked={newRefPaid} class="rounded border-[var(--border-color)]" />
+                          <span>Berbayar</span>
+                        </label>
+                      </div>
+                      <div class="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onclick={() => (isAddingReference = false)}
+                          class="px-2 py-1 rounded text-[11px] font-sans text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                        >
+                          Batal
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={!newRefTitle.trim()}
+                          class="px-2.5 py-1 rounded text-[11px] font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] disabled:opacity-50"
+                        >
+                          Simpan
+                        </button>
+                      </div>
+                    </div>
+                  </form>
+                {/if}
+
+                <div class="mt-2.5">
+                  {#if selectedNodeReferences.length > 0}
+                    <div class="grid grid-cols-[74px_1fr_52px] items-center gap-2 pb-1.5 border-b border-[var(--border-color)] text-[11px] font-mono text-[var(--text-secondary)]">
+                      <span>Jenis</span>
+                      <span>Sumber</span>
+                      <span class="text-right">Selesai</span>
+                    </div>
+
+                    <div class="roadmap-divide-y">
+                      {#each selectedNodeReferences as ref (ref.id)}
+                        {@const countsForProgress = isReferenceCountedForProgress(ref)}
+                        <div class="grid grid-cols-[74px_1fr_52px] items-center gap-2 py-2 text-xs font-mono">
+                          <div class="flex items-center">
+                            <span class="px-2 py-0.5 rounded-full text-[10px] font-mono border truncate max-w-full {getReferenceTagClass(ref.type)}">
+                              {ref.type}
+                            </span>
+                          </div>
+
+                          <div class="min-w-0">
+                            <button
+                              type="button"
+                              onclick={() => handleOpenWebSource(ref.url)}
+                              title={ref.url}
+                              class="inline-flex items-baseline gap-1 text-left max-w-full text-xs font-mono text-[var(--text-primary)] hover:text-[var(--accent-blue)] transition-colors group"
+                            >
+                              <span class="underline decoration-[var(--text-muted)] group-hover:decoration-[var(--accent-blue)] underline-offset-2 break-words">
+                                {ref.title}
+                              </span>
+                            </button>
+                            {#if !countsForProgress}
+                              <div class="mt-0.5 text-[10px] font-mono text-[var(--text-muted)]">
+                                {ref.paid && ref.optional
+                                  ? 'Opsional & Berbayar · tidak dihitung progres'
+                                  : ref.paid
+                                    ? 'Berbayar · tidak dihitung progres'
+                                    : 'Opsional · tidak dihitung progres'}
+                              </div>
+                            {/if}
+                          </div>
+
+                          <div class="flex justify-end pr-1">
+                            <button
+                              type="button"
+                              role="checkbox"
+                              aria-checked={Boolean(ref.completed)}
+                              aria-label="Tandai rujukan {ref.title} sebagai selesai"
+                              onclick={() => toggleNodeReferenceCompleted(selectedNode.id, ref)}
+                              title={ref.completed
+                                ? countsForProgress
+                                  ? 'Selesai (dihitung progres)'
+                                  : 'Sudah dibaca (tidak dihitung progres)'
+                                : countsForProgress
+                                  ? 'Tandai selesai'
+                                  : 'Tandai dibaca (opsional/berbayar, tidak memengaruhi progres)'}
+                              class="w-4 h-4 rounded border flex items-center justify-center transition-colors cursor-pointer {ref.completed
+                                ? 'bg-[var(--accent-green)] border-[var(--accent-green)] text-[var(--bg-primary)]'
+                                : 'roadmap-check-idle hover:border-[var(--accent-blue)]'}"
+                            >
+                              {#if ref.completed}
+                                <Check class="w-3 h-3 stroke-[2.5]" />
+                              {/if}
+                            </button>
+                          </div>
+                        </div>
+                      {/each}
+                    </div>
+                  {:else}
+                    <div class="px-2 py-2 text-[11px] font-mono text-[var(--text-muted)]">
+                      Belum ada rujukan. Klik + untuk menambahkan sumber belajar.
+                    </div>
+                  {/if}
+                </div>
+              {/if}
+            </div>
+
+            <!-- SEKSI 2: Catatan -->
             <div>
               <div class="flex items-center justify-between">
                 <button
@@ -1220,13 +1659,13 @@
 
               {#if isQuestionsSectionOpen}
                 <div class="mt-2.5">
-                  <div class="grid grid-cols-[1fr_76px_52px] items-center gap-2 pb-1.5 border-b border-[var(--border-color)] text-[11px] font-mono text-[var(--text-secondary)]">
-                    <span>Judul</span>
-                    <span class="text-center">Kesulitan</span>
-                    <span class="text-right">Selesai</span>
-                  </div>
-
                   {#if Array.isArray(selectedNode.questions) && selectedNode.questions.length > 0}
+                    <div class="grid grid-cols-[1fr_76px_52px] items-center gap-2 pb-1.5 border-b border-[var(--border-color)] text-[11px] font-mono text-[var(--text-secondary)]">
+                      <span>Judul</span>
+                      <span class="text-center">Kesulitan</span>
+                      <span class="text-right">Selesai</span>
+                    </div>
+
                     <div class="roadmap-divide-y">
                       {#each selectedNode.questions as q (q.id)}
                         <button
@@ -1276,7 +1715,7 @@
                       {/each}
                     </div>
                   {:else}
-                    <div class="py-2.5 flex items-center justify-between gap-2 text-[11px] font-mono text-[var(--text-muted)]">
+                    <div class="px-2 py-2 flex items-center justify-between gap-2 text-[11px] font-mono text-[var(--text-muted)]">
                       <span class="truncate">Belum ada latihan soal.</span>
                       <button
                         type="button"
@@ -1331,13 +1770,13 @@
 
               {#if isCodingSectionOpen}
                 <div class="mt-2.5">
-                  <div class="grid grid-cols-[1fr_76px_52px] items-center gap-2 pb-1.5 border-b border-[var(--border-color)] text-[11px] font-mono text-[var(--text-secondary)]">
-                    <span>Judul</span>
-                    <span class="text-center">Kesulitan</span>
-                    <span class="text-right">Selesai</span>
-                  </div>
-
                   {#if Array.isArray(selectedNode.coding) && selectedNode.coding.length > 0}
+                    <div class="grid grid-cols-[1fr_76px_52px] items-center gap-2 pb-1.5 border-b border-[var(--border-color)] text-[11px] font-mono text-[var(--text-secondary)]">
+                      <span>Judul</span>
+                      <span class="text-center">Kesulitan</span>
+                      <span class="text-right">Selesai</span>
+                    </div>
+
                     <div class="roadmap-divide-y">
                       {#each selectedNode.coding as c (c.id)}
                         <button
@@ -1387,7 +1826,7 @@
                       {/each}
                     </div>
                   {:else}
-                    <div class="py-2.5 flex items-center justify-between gap-2 text-[11px] font-mono text-[var(--text-muted)]">
+                    <div class="px-2 py-2 flex items-center justify-between gap-2 text-[11px] font-mono text-[var(--text-muted)]">
                       <span class="truncate">Belum ada latihan coding.</span>
                       <button
                         type="button"
@@ -1677,6 +2116,48 @@
     border-color: color-mix(in srgb, var(--accent-red) 35%, transparent);
   }
 
+  .roadmap-ref-tag-article {
+    background-color: color-mix(in srgb, var(--accent-green) 15%, transparent);
+    color: var(--accent-green);
+    border-color: color-mix(in srgb, var(--accent-green) 35%, transparent);
+  }
+
+  .roadmap-ref-tag-video {
+    background-color: color-mix(in srgb, var(--accent-purple) 16%, transparent);
+    color: var(--accent-purple);
+    border-color: color-mix(in srgb, var(--accent-purple) 36%, transparent);
+  }
+
+  .roadmap-ref-tag-course {
+    background-color: color-mix(in srgb, var(--accent-yellow) 16%, transparent);
+    color: var(--accent-yellow);
+    border-color: color-mix(in srgb, var(--accent-yellow) 36%, transparent);
+  }
+
+  .roadmap-ref-tag-docs {
+    background-color: color-mix(in srgb, var(--accent-blue) 16%, transparent);
+    color: var(--accent-blue);
+    border-color: color-mix(in srgb, var(--accent-blue) 36%, transparent);
+  }
+
+  .roadmap-ref-tag-book {
+    background-color: color-mix(in srgb, var(--accent-cyan) 16%, transparent);
+    color: var(--accent-cyan);
+    border-color: color-mix(in srgb, var(--accent-cyan) 36%, transparent);
+  }
+
+  .roadmap-ref-tag-paper {
+    background-color: color-mix(in srgb, var(--accent-red) 15%, transparent);
+    color: var(--accent-red);
+    border-color: color-mix(in srgb, var(--accent-red) 35%, transparent);
+  }
+
+  .roadmap-ref-tag-blog {
+    background-color: color-mix(in srgb, var(--text-secondary) 14%, transparent);
+    color: var(--text-secondary);
+    border-color: color-mix(in srgb, var(--text-secondary) 32%, transparent);
+  }
+
   .roadmap-check-attempted {
     border-color: var(--accent-yellow);
     background-color: color-mix(in srgb, var(--accent-yellow) 20%, transparent);
@@ -1686,5 +2167,108 @@
   .roadmap-check-idle {
     border-color: color-mix(in srgb, var(--text-secondary) 60%, transparent);
     background-color: transparent;
+  }
+
+  .roadmap-drawer-backdrop {
+    background-color: rgba(0, 0, 0, 0.45);
+    backdrop-filter: none;
+    animation: roadmapBackdropFade 150ms ease-out;
+  }
+
+  .roadmap-drawer-panel {
+    animation: roadmapDrawerSlideIn 160ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .roadmap-node-desc {
+    user-select: text;
+    -webkit-user-select: text;
+  }
+
+  .roadmap-node-desc :global(p) {
+    margin: 0 0 0.4rem 0;
+  }
+
+  .roadmap-node-desc :global(p:last-child) {
+    margin-bottom: 0;
+  }
+
+  .roadmap-node-desc :global(strong) {
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+
+  .roadmap-node-desc :global(em) {
+    font-style: italic;
+  }
+
+  .roadmap-node-desc :global(ul),
+  .roadmap-node-desc :global(ol) {
+    margin: 0.3rem 0;
+    padding-left: 1.15rem;
+  }
+
+  .roadmap-node-desc :global(ul) {
+    list-style: disc;
+  }
+
+  .roadmap-node-desc :global(ol) {
+    list-style: decimal;
+  }
+
+  .roadmap-node-desc :global(code) {
+    font-family: var(--font-mono);
+    font-size: 0.9em;
+    padding: 0.05rem 0.28rem;
+    border-radius: 0.25rem;
+    background: var(--bg-primary);
+    border: 1px solid var(--border-color);
+    color: var(--accent-blue);
+  }
+
+  .roadmap-node-desc :global(pre) {
+    margin: 0.4rem 0;
+    padding: 0.5rem 0.65rem;
+    border-radius: 0.45rem;
+    background: var(--bg-primary);
+    border: 1px solid var(--border-color);
+    overflow-x: auto;
+  }
+
+  .roadmap-node-desc :global(pre code) {
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: var(--text-primary);
+  }
+
+  .roadmap-node-desc :global(a) {
+    color: var(--accent-blue);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+
+  .roadmap-node-desc :global(.katex) {
+    font-size: 1.03em;
+    line-height: 1.2;
+  }
+
+  @keyframes roadmapBackdropFade {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  @keyframes roadmapDrawerSlideIn {
+    from {
+      transform: translateX(24px);
+      opacity: 0;
+    }
+    to {
+      transform: translateX(0);
+      opacity: 1;
+    }
   }
 </style>

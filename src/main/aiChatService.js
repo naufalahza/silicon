@@ -465,7 +465,38 @@ const AI_TOOLS = [
               },
               description: {
                 type: 'string',
-                description: 'Ringkasan 1 kalimat padat tentang cakupan materi spesifik ini & arahan sumber belajar (bukan materi lengkap).'
+                description: 'Ringkasan 1 kalimat padat tentang cakupan konsep inti materi ini saja (JANGAN campurkan daftar rujukan/sumber belajar di sini; letakkan sumber belajar di field references).'
+              },
+              references: {
+                type: 'array',
+                description:
+                  'Daftar 1-3 rujukan sumber belajar terpercaya (artikel, dokumentasi resmi, video YouTube, buku, kuliah terbuka) untuk subtopik ini.',
+                items: {
+                  type: 'object',
+                  properties: {
+                    title: {
+                      type: 'string',
+                      description: 'Judul ringkas sumber rujukan (mis. "MIT 18.01 - Definite Integrals" atau "3Blue1Brown - Essence of Calculus").'
+                    },
+                    url: {
+                      type: 'string',
+                      description: 'URL lengkap sumber rujukan (https://...).'
+                    },
+                    type: {
+                      type: 'string',
+                      description: 'Jenis sumber: Article | Video | Docs | Book | Course | Blog | Paper.'
+                    },
+                    optional: {
+                      type: 'boolean',
+                      description: 'True jika bacaan bersifat opsional atau pendalaman tambahan.'
+                    },
+                    paid: {
+                      type: 'boolean',
+                      description: 'True jika sumber berbayar.'
+                    }
+                  },
+                  required: ['title', 'url', 'type']
+                }
               },
               links: {
                 type: 'array',
@@ -524,7 +555,38 @@ const AI_TOOLS = [
               },
               description: {
                 type: 'string',
-                description: 'Ringkasan 1 kalimat padat tentang cakupan materi spesifik & arahan sumber belajar untuk roadmap.'
+                description: 'Ringkasan 1 kalimat padat tentang cakupan konsep inti materi ini saja (letakkan sumber belajar pada field references).'
+              },
+              references: {
+                type: 'array',
+                description:
+                  'Daftar 1-3 rujukan sumber belajar terpercaya (artikel, dokumentasi resmi, video YouTube, buku, kuliah terbuka) untuk subtopik ini.',
+                items: {
+                  type: 'object',
+                  properties: {
+                    title: {
+                      type: 'string',
+                      description: 'Judul ringkas sumber rujukan (mis. "MIT 18.01 - Definite Integrals" atau "3Blue1Brown - Essence of Calculus").'
+                    },
+                    url: {
+                      type: 'string',
+                      description: 'URL lengkap sumber rujukan (https://...).'
+                    },
+                    type: {
+                      type: 'string',
+                      description: 'Jenis sumber: Article | Video | Docs | Book | Course | Blog | Paper.'
+                    },
+                    optional: {
+                      type: 'boolean',
+                      description: 'True jika bacaan bersifat opsional atau pendalaman tambahan.'
+                    },
+                    paid: {
+                      type: 'boolean',
+                      description: 'True jika sumber berbayar.'
+                    }
+                  },
+                  required: ['title', 'url', 'type']
+                }
               },
               links: {
                 type: 'array',
@@ -801,6 +863,19 @@ function normalizeProposedPlan(args = {}) {
             ? String(m.mastery).toUpperCase()
             : 'PEMULA',
           description: String(m.description || '').trim(),
+          references: Array.isArray(m.references)
+            ? m.references
+                .filter((r) => r && (r.title || r.url))
+                .map((r, rIdx) => ({
+                  id: String(r.id || `ref_${rIdx}`),
+                  title: String(r.title || r.url || 'Sumber Belajar').trim(),
+                  url: String(r.url || '').trim(),
+                  type: String(r.type || r.tag || 'Article').trim() || 'Article',
+                  optional: Boolean(r.optional),
+                  paid: Boolean(r.paid),
+                  completed: Boolean(r.completed)
+                }))
+            : [],
           links: Array.isArray(m.links) ? m.links.map((l) => String(l).trim()).filter(Boolean) : [],
           prerequisites: Array.isArray(m.prerequisites) ? m.prerequisites.map((p) => String(p).trim()).filter(Boolean) : []
         }))
@@ -949,7 +1024,7 @@ Ikuti alur pedagogis berikut secara alami dan terstruktur:
    - Klarifikasi preferensi belajar (misalnya bahasa pemrograman/ekosistem atau fokus pendekatan) dengan \`kind: "preference"\` dan \`allow_custom: true\`.
    - Evaluasi pemahaman awal (*probing*) sebanyak 3–5 soal dasar secara bertahap (SATU pertanyaan per giliran menggunakan \`ask_user_question\` dengan \`kind: "probing"\`, \`show_idontknow: true\`, WAJIB menyertakan \`correct_key\` sesuai kunci jawaban yang benar, dan \`explanation\` singkat 1-2 kalimat) agar sistem langsung menampilkan hasil benar/salah kepada pelajar setelah menjawab.
 3. Setelah mendapatkan gambaran preferensi dan pemahaman awal pelajar, panggil \`propose_topic_plan\` untuk menampilkan kartu rancangan silabus setara perguruan tinggi beserta roadmap pembelajaran yang **SANGAT LENGKAP** (beserta estimasi tingkat penguasaan \`PEMULA\`/\`MENENGAH\`/\`MAHIR\`/\`BELUM DIUJI\` sesuai jawaban probing) agar pelajar dapat meninjau, meminta revisi, atau mengonfirmasi.
-   - Kelengkapan & Granularitas Materi (WAJIB MINIMAL 50 NODE): Array \`modules\` **WAJIB berisi minimal 50 node materi spesifik** (disarankan **50–70 node**) yang tersusun progresif dari fondasi dasar hingga topik terapan & lanjutan setara kurikulum perguruan tinggi penuh. **Setiap node wajib mewakili SATU materi atau konsep spesifik**, BUKAN bab besar yang terlalu umum — misalnya alih-alih membuat 1 node "Manajemen Memori C++", pecah menjadi node-node materi spesifik seperti \`"Stack vs Heap Allocation"\`, \`"Pointer Aritmetik & Dereferencing"\`, \`"Alokasi Dinamis new & delete"\`, \`"Idiom RAII (Resource Acquisition Is Initialization)"\`, \`"std::unique_ptr & Ownership Tunggal"\`, \`"std::shared_ptr & Reference Counting"\`, \`"std::weak_ptr & Siklus Referensi"\`, dst. Jaga agar setiap \`title\` ringkas (3–7 kata) dan \`description\` padat 1 kalimat agar seluruh 50+ node termuat utuh.
+   - Kelengkapan & Granularitas Materi (WAJIB MINIMAL 50 NODE): Array \`modules\` **WAJIB berisi minimal 50 node materi spesifik** (disarankan **50–70 node**) yang tersusun progresif dari fondasi dasar hingga topik terapan & lanjutan setara kurikulum perguruan tinggi penuh. **Setiap node wajib mewakili SATU materi atau konsep spesifik**, BUKAN bab besar yang terlalu umum — misalnya alih-alih membuat 1 node "Manajemen Memori C++", pecah menjadi node-node materi spesifik seperti \`"Stack vs Heap Allocation"\`, \`"Pointer Aritmetik & Dereferencing"\`, \`"Alokasi Dinamis new & delete"\`, \`"Idiom RAII (Resource Acquisition Is Initialization)"\`, \`"std::unique_ptr & Ownership Tunggal"\`, \`"std::shared_ptr & Reference Counting"\`, \`"std::weak_ptr & Siklus Referensi"\`, dst. Jaga agar setiap \`title\` ringkas (3–7 kata), \`description\` padat 1 kalimat konsep inti (tanpa mencampur rujukan), dan sertakan 1–2 \`references\` (title, url, type, optional/paid) pada tiap node.
    - Pengelompokan Node & Struktur Roadmap Pohon/DAG Bercabang (TIDAK LINEAR 1 ARAH):
      * **WAJIB kelompokkan node** menggunakan properti \`group\` pada setiap item di \`modules\` (nama kelompok ringkas 2–4 kata, misalnya \`"Bit Manipulation"\`, \`"Operators"\`, \`"Manajemen Memori"\`, \`"Asinkron & Event Loop"\`). Bagi 50–70 node menjadi **8–14 kelompok tematik** (masing-masing menaungi **3–7 node materi spesifik** yang saling berkaitan).
      * Jangan menyusun seluruh roadmap atau kelompok menjadi rantai linear 1 jalur memanjang. Wajib gunakan \`links\` (prasyarat -> lanjutan, tanpa siklus) dan/atau \`prerequisites\` untuk membentuk **graf DAG bercabang paralel**:
@@ -2287,7 +2362,7 @@ INSTRUKSI KHUSUS LINGKUNGAN APLIKASI (WAJIB DIPATUHI):
   1) Jangan langsung menulis penjelasan materi panjang atau tutorial!
   2) Kamu boleh menelusuri referensi singkat dengan \`web_search\` atau mengecek topik yang sudah ada dengan \`read_workspace_files\`.
   3) Panggil \`ask_user_question\` (SATU pertanyaan per giliran, \`kind: "preference"\`, \`allow_custom: true\`) untuk mengklarifikasi preferensi belajar pelajar terlebih dahulu, lalu lanjutkan 3-5 soal probing (\`kind: "probing"\`, \`show_idontknow: true\`, WAJIB isi \`correct_key\` dan \`explanation\` singkat) satu per giliran sebelum memanggil \`propose_topic_plan\`.
-  4) Saat memanggil \`propose_topic_plan\` (dan \`create_topic_field\`), WAJIB susun \`modules\` secara **lengkap minimal 50 node materi spesifik** (disarankan 50–70 node) dari fondasi sampai lanjutan. Setiap node harus mewakili SATU materi/konsep spesifik yang granular (bukan bab besar), dengan \`title\` ringkas (3–7 kata), \`description\` 1 kalimat padat, serta **struktur pohon/DAG bercabang yang rapi** (WAJIB isi \`links\` dan/atau \`prerequisites\` antar node untuk memecah tahap Inti & Terapan menjadi 2–4 cabang jalur konsep paralel dari fondasi hingga konvergen di tahap lanjutan — JANGAN buat 1 jalur linear lurus 50 node ke bawah).
+  4) Saat memanggil \`propose_topic_plan\` (dan \`create_topic_field\`), WAJIB susun \`modules\` secara **lengkap minimal 50 node materi spesifik** (disarankan 50–70 node) dari fondasi sampai lanjutan. Setiap node harus mewakili SATU materi/konsep spesifik yang granular (bukan bab besar), dengan \`title\` ringkas (3–7 kata), \`description\` 1 kalimat konsep inti (tanpa mencampur rujukan), \`references\` berisi 1–2 sumber belajar (\`title\`, \`url\`, \`type\`, \`optional\`, \`paid\`), serta **struktur pohon/DAG bercabang yang rapi** (WAJIB isi \`links\` dan/atau \`prerequisites\` antar node untuk memecah tahap Inti & Terapan menjadi 2–4 cabang jalur konsep paralel dari fondasi hingga konvergen di tahap lanjutan — JANGAN buat 1 jalur linear lurus 50 node ke bawah).
 - Saat membuat pertanyaan, opsi jawaban, penjelasan, atau balasan yang memuat sintaks/notasi/rumus matematika, WAJIB gunakan sintaks LaTeX (\`$...$\` inline atau \`$...$\` blok); untuk pecahan inline singkat utamakan notasi garis miring seperti \`$dy/dx$\` atau \`$V(V-1)/2$\`.
 - Setelah memanggil \`ask_user_question\`, tulis maksimal satu kalimat pengantar singkat (jangan ulangi daftar opsi A/B/C/D di teks) lalu akhiri giliranmu agar kartu interaktif di UI tampil dan pelajar dapat menjawab.`
 }
