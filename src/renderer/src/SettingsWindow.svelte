@@ -21,7 +21,6 @@
     RotateCcw,
     AlertCircle,
     CheckCircle2,
-    Folder,
     ShieldCheck,
     BookOpen,
     Compass,
@@ -29,19 +28,41 @@
     ClipboardCheck,
     Settings,
     Plug,
-    Layers
+    Layers,
+    ChevronDown
   } from 'lucide-svelte'
   import ExternalAgentsSettingsSection from './lib/components/ExternalAgentsSettingsSection.svelte'
 
   const NAV_TABS = [
     { id: 'general', label: 'General', icon: SlidersHorizontal, subtitle: 'Umum & Workspace' },
     { id: 'appearance', label: 'Appearance', icon: Palette, subtitle: 'Tema & Tipografi' },
-    { id: 'ai', label: 'AI', icon: Sparkles, subtitle: 'Model Default & Per-Aspek' },
-    { id: 'llm-providers', label: 'Provider LLM', icon: KeyRound, subtitle: 'API Key Cloud & AI Lokal' },
-    { id: 'external-agents', label: 'Agen Eksternal', icon: Plug, subtitle: 'Agen ACP Terinstal & Auth' },
-    { id: 'skills', label: 'Skills', icon: Layers, subtitle: 'Pedoman & Skill Asisten AI' }
+    {
+      id: 'ai',
+      label: 'AI',
+      icon: Sparkles,
+      subtitle: 'Model Default & Per-Aspek',
+      children: [
+        { id: 'llm-providers', label: 'Provider LLM', icon: KeyRound, subtitle: 'API Key Cloud & AI Lokal' },
+        { id: 'external-agents', label: 'Agen Eksternal', icon: Plug, subtitle: 'Agen ACP Terinstal & Auth' },
+        { id: 'skills', label: 'Skills', icon: Layers, subtitle: 'Pedoman & Skill Asisten AI' }
+      ]
+    }
   ]
-  const ALLOWED_TABS = NAV_TABS.map((t) => t.id)
+  const ALLOWED_TABS = NAV_TABS.flatMap((t) => [
+    t.id,
+    ...(t.children ? t.children.map((c) => c.id) : [])
+  ])
+
+  function getHeaderBreadcrumbs(tabId) {
+    for (const tab of NAV_TABS) {
+      if (tab.id === tabId) return [tab.label]
+      if (tab.children) {
+        const child = tab.children.find((c) => c.id === tabId)
+        if (child) return [tab.label, child.label]
+      }
+    }
+    return ['Setelan']
+  }
 
   const THEME_OPTIONS = [
     { id: 'atom-one-dark', label: 'Atom One Dark' },
@@ -150,6 +171,7 @@
 
   // Active tab tetap dipertahankan selama interaksi; tidak pernah di-reset ke 'general' saat Apply/ubah nilai
   let activeTab = $state(startTab)
+  let expandedMenus = $state({ ai: true })
   let searchQuery = $state('')
   let isMaximized = $state(false)
   let isLoading = $state(false)
@@ -875,6 +897,9 @@
           const pathChanged = nextPath !== workspacePath
           if (ctx?.tab && ALLOWED_TABS.includes(ctx.tab)) {
             activeTab = ctx.tab
+            if (['llm-providers', 'external-agents', 'skills'].includes(ctx.tab)) {
+              expandedMenus = { ...expandedMenus, ai: true }
+            }
           }
           if (pathChanged) {
             if (saveDebounceTimer) {
@@ -1006,59 +1031,105 @@
         </div>
       </div>
 
-      <!-- Category Tabs -->
+      <!-- Category Tabs & Submenus -->
       <nav aria-label="Kategori Setelan" class="flex-1 overflow-y-auto p-2 space-y-1">
         {#each NAV_TABS as tab (tab.id)}
           {@const IconComp = tab.icon}
+          {@const hasChildren = Boolean(tab.children?.length)}
+          {@const isExpanded = Boolean(expandedMenus[tab.id])}
           {@const isActive = !searchQuery.trim() && activeTab === tab.id}
-          <button
-            type="button"
-            onclick={() => {
-              searchQuery = ''
-              activeTab = tab.id
-            }}
-            class="relative w-full text-left px-3 py-2 rounded-lg flex items-center gap-2.5 transition-colors focus:outline-none {isActive
-              ? 'bg-[var(--bg-hover)] text-[var(--text-primary)]'
-              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)]/70'}"
-          >
-            {#if isActive}
-              <span
-                class="absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-r bg-[var(--accent-blue)]"
-                aria-hidden="true"
-              ></span>
-            {/if}
-            <IconComp
-              class="w-4 h-4 shrink-0 {isActive
-                ? 'text-[var(--accent-blue)]'
-                : 'text-[var(--text-secondary)]'}"
-            />
-            <div class="min-w-0">
-              <div class="text-xs font-medium leading-tight">{tab.label}</div>
-              <div class="text-[10px] text-[var(--text-muted)] truncate mt-0.5">
-                {tab.subtitle}
-              </div>
+          {@const isChildActive =
+            !searchQuery.trim() &&
+            hasChildren &&
+            tab.children.some((c) => c.id === activeTab)}
+          <div>
+            <div
+              class="relative w-full rounded-lg flex items-center transition-colors {isActive
+                ? 'bg-[var(--bg-hover)] text-[var(--text-primary)]'
+                : isChildActive
+                  ? 'text-[var(--text-primary)] hover:bg-[var(--bg-surface)]/70'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)]/70'}"
+            >
+              {#if isActive}
+                <span
+                  class="absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-r bg-[var(--accent-blue)]"
+                  aria-hidden="true"
+                ></span>
+              {/if}
+              <button
+                type="button"
+                onclick={() => {
+                  searchQuery = ''
+                  activeTab = tab.id
+                  if (hasChildren) {
+                    expandedMenus = { ...expandedMenus, [tab.id]: true }
+                  }
+                }}
+                class="flex-1 min-w-0 text-left px-3 py-2 flex items-center gap-2.5 focus:outline-none"
+              >
+                <IconComp
+                  class="w-4 h-4 shrink-0 {isActive || isChildActive
+                    ? 'text-[var(--accent-blue)]'
+                    : 'text-[var(--text-secondary)]'}"
+                />
+                <div class="min-w-0 flex-1">
+                  <div class="text-xs font-medium leading-tight truncate">{tab.label}</div>
+                </div>
+              </button>
+              {#if hasChildren}
+                <button
+                  type="button"
+                  onclick={(e) => {
+                    e.stopPropagation()
+                    expandedMenus = { ...expandedMenus, [tab.id]: !isExpanded }
+                  }}
+                  aria-label={isExpanded ? 'Tutup submenu ' + tab.label : 'Buka submenu ' + tab.label}
+                  aria-expanded={isExpanded}
+                  class="mr-1.5 p-1 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors shrink-0"
+                >
+                  <ChevronDown
+                    class="w-3.5 h-3.5 transition-transform duration-150 {isExpanded ? 'rotate-0' : '-rotate-90'}"
+                  />
+                </button>
+              {/if}
             </div>
-          </button>
+
+            {#if hasChildren && isExpanded}
+              <div class="ml-4 pl-2 border-l border-[var(--border-color)]/70 space-y-0.5 mt-1">
+                {#each tab.children as child (child.id)}
+                  {@const ChildIcon = child.icon}
+                  {@const isSubActive = !searchQuery.trim() && activeTab === child.id}
+                  <button
+                    type="button"
+                    onclick={() => {
+                      searchQuery = ''
+                      activeTab = child.id
+                    }}
+                    class="relative w-full text-left px-2.5 py-1.5 rounded-lg flex items-center gap-2 transition-colors focus:outline-none {isSubActive
+                      ? 'bg-[var(--bg-hover)] text-[var(--text-primary)]'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)]/70'}"
+                  >
+                    {#if isSubActive}
+                      <span
+                        class="absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-r bg-[var(--accent-blue)]"
+                        aria-hidden="true"
+                      ></span>
+                    {/if}
+                    <ChildIcon
+                      class="w-3.5 h-3.5 shrink-0 {isSubActive
+                        ? 'text-[var(--accent-blue)]'
+                        : 'text-[var(--text-secondary)]'}"
+                    />
+                    <div class="min-w-0 flex-1">
+                      <div class="text-xs font-medium leading-tight truncate">{child.label}</div>
+                    </div>
+                  </button>
+                {/each}
+              </div>
+            {/if}
+          </div>
         {/each}
       </nav>
-
-      <!-- Bottom Context Footer -->
-      <div class="p-3 border-t border-[var(--border-color)]/70 text-[11px] text-[var(--text-muted)] space-y-1.5">
-        {#if workspacePath}
-          <div class="flex items-center gap-1.5 text-[var(--text-secondary)] truncate">
-            <Folder class="w-3.5 h-3.5 text-[var(--accent-blue)] shrink-0" />
-            <span class="truncate font-medium">{workspaceNameInput || workspaceDisplayName}</span>
-          </div>
-        {:else}
-          <div class="text-[11px] text-[var(--text-muted)]">Mode Setelan Global</div>
-        {/if}
-        <div class="flex items-center justify-between text-[10px] text-[var(--text-muted)]">
-          <span>
-            {settings.appearance.theme === 'atom-one-dark' ? 'Atom One Dark' : 'Atom One Light'}
-          </span>
-          <span class="font-mono">Ctrl+,</span>
-        </div>
-      </div>
     </aside>
 
     <!-- Right Content & Sticky Apply Footer -->
@@ -1067,26 +1138,56 @@
       <div
         class="h-11 px-6 border-b border-[var(--border-color)] flex items-center justify-between shrink-0"
       >
-        <h1 class="text-sm font-semibold text-[var(--text-primary)] truncate">
+        <h1 class="text-sm font-semibold text-[var(--text-primary)] truncate flex items-center gap-1.5">
           {#if searchQuery.trim()}
-            Hasil Pencarian Setelan
+            <span>Hasil Pencarian Setelan</span>
           {:else}
-            {NAV_TABS.find((t) => t.id === activeTab)?.label || 'Setelan'}
+            {@const crumbs = getHeaderBreadcrumbs(activeTab)}
+            {#each crumbs as crumb, idx}
+              {#if idx > 0}
+                <span class="text-[var(--text-muted)] font-normal">/</span>
+              {/if}
+              <span class={idx < crumbs.length - 1 ? 'text-[var(--text-secondary)] font-medium' : 'text-[var(--text-primary)]'}>
+                {crumb}
+              </span>
+            {/each}
           {/if}
         </h1>
         {#if isApplying}
           <span
-            class="inline-flex items-center gap-1.5 text-[11px] px-2 py-0.5 rounded-full bg-[var(--accent-blue)]/15 text-[var(--accent-blue)] border border-[var(--accent-blue)]/30"
+            class="inline-flex items-center gap-1.5 text-[11px] px-2 py-0.5 rounded-full bg-[var(--accent-blue)]/15 text-[var(--accent-blue)] border border-[var(--accent-blue)]/30 shrink-0"
           >
             <RefreshCw class="w-3 h-3 animate-spin" />
             Menerapkan...
           </span>
-        {:else if applyFeedback?.type === 'error'}
+        {:else if applyFeedback?.type === 'success'}
           <span
-            class="text-[11px] px-2 py-0.5 rounded-full bg-[var(--accent-red)]/15 text-[var(--accent-red)] border border-[var(--accent-red)]/30"
+            class="inline-flex items-center gap-1.5 text-[11px] px-2.5 py-0.5 rounded-full bg-[var(--accent-green)]/12 text-[var(--accent-green)] border border-[var(--accent-green)]/30 max-w-[320px] truncate shrink-0"
+            title={applyFeedback.text}
           >
-            Gagal menyimpan
+            <CheckCircle2 class="w-3 h-3 shrink-0" />
+            <span class="truncate">{applyFeedback.text}</span>
           </span>
+        {:else if applyFeedback?.type === 'error'}
+          <div class="flex items-center gap-2 shrink-0 min-w-0">
+            <span
+              class="inline-flex items-center gap-1.5 text-[11px] px-2.5 py-0.5 rounded-full bg-[var(--accent-red)]/15 text-[var(--accent-red)] border border-[var(--accent-red)]/30 max-w-[280px] truncate"
+              title={applyFeedback.text}
+            >
+              <AlertCircle class="w-3 h-3 shrink-0" />
+              <span class="truncate">{applyFeedback.text}</span>
+            </span>
+            {#if isDirty}
+              <button
+                type="button"
+                onclick={() => performAutoSave()}
+                disabled={isApplying}
+                class="px-2.5 py-1 rounded-md text-[11px] font-medium border border-[var(--accent-red)]/40 bg-[var(--accent-red)]/10 text-[var(--accent-red)] hover:bg-[var(--accent-red)]/20 disabled:opacity-50 transition-colors shrink-0"
+              >
+                Coba Lagi
+              </button>
+            {/if}
+          </div>
         {/if}
       </div>
 
@@ -2231,50 +2332,7 @@
         {/if}
       </div>
 
-      <!-- Sticky Footer with Live Auto-Apply Status -->
-      <footer
-        class="h-14 px-6 border-t border-[var(--border-color)] bg-[var(--bg-secondary)] flex items-center justify-between gap-4 shrink-0"
-      >
-        <div class="flex items-center gap-2 min-w-0 text-xs">
-          {#if isApplying}
-            <RefreshCw class="w-3.5 h-3.5 animate-spin text-[var(--accent-blue)] shrink-0" />
-            <span class="text-[var(--text-secondary)] truncate">
-              Menerapkan perubahan...
-            </span>
-          {:else if applyFeedback}
-            {#if applyFeedback.type === 'success'}
-              <CheckCircle2 class="w-3.5 h-3.5 text-[var(--accent-green)] shrink-0" />
-              <span class="text-[var(--accent-green)] truncate">{applyFeedback.text}</span>
-            {:else}
-              <AlertCircle class="w-3.5 h-3.5 text-[var(--accent-red)] shrink-0" />
-              <span class="text-[var(--accent-red)] truncate">{applyFeedback.text}</span>
-            {/if}
-          {:else if isDirty}
-            <span class="w-2 h-2 rounded-full bg-[var(--accent-yellow)] shrink-0"></span>
-            <span class="text-[var(--text-secondary)] truncate">
-              Menyinkronkan perubahan...
-            </span>
-          {:else}
-            <CheckCircle2 class="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
-            <span class="text-[var(--text-muted)] truncate">
-              Perubahan diterapkan otomatis
-            </span>
-          {/if}
-        </div>
 
-        {#if applyFeedback?.type === 'error' && isDirty}
-          <div class="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onclick={() => performAutoSave()}
-              disabled={isApplying}
-              class="px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--accent-red)]/40 bg-[var(--accent-red)]/10 text-[var(--accent-red)] hover:bg-[var(--accent-red)]/20 disabled:opacity-50 transition-colors"
-            >
-              Coba Lagi
-            </button>
-          </div>
-        {/if}
-      </footer>
     </section>
   </div>
 </div>
