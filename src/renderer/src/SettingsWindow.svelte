@@ -1497,6 +1497,7 @@
             {/if}
 
             {#if !searchQuery.trim() || searchMatches?.appearanceRoadmap}
+              {@const activeEdgeMode = ROADMAP_EDGE_MODE_OPTIONS.find((o) => o.id === (settings.appearance.roadmapHoverEdgeMode || 'both')) || ROADMAP_EDGE_MODE_OPTIONS[2]}
               <div class="space-y-3">
                 <div>
                   <h2 class="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
@@ -1506,58 +1507,32 @@
                     Kontrol visibilitas panah (edge) antar-topik agar tampilan roadmap tetap bersih dan terbaca.
                   </p>
                 </div>
-
                 <div
-                  class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-4 space-y-3"
+                  class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-4"
                 >
-                  <div>
-                    <div class="text-xs font-medium text-[var(--text-primary)]">
-                      Relasi Tetangga Saat Hover Node
-                    </div>
-                    <div class="text-[11px] text-[var(--text-muted)] mt-0.5 leading-relaxed">
-                      Panah hanya ditampilkan saat kursor diarahkan ke sebuah node. Pilih arah relasi yang diperlihatkan:
-                    </div>
-                  </div>
-
-                  <div
-                    role="radiogroup"
-                    aria-label="Relasi Tetangga Saat Hover Node"
-                    class="grid grid-cols-1 sm:grid-cols-3 gap-2"
-                  >
-                    {#each ROADMAP_EDGE_MODE_OPTIONS as opt (opt.id)}
-                      {@const isSelected = (settings.appearance.roadmapHoverEdgeMode || 'both') === opt.id}
-                      <button
-                        type="button"
-                        role="radio"
-                        aria-checked={isSelected}
-                        onclick={() => (settings.appearance.roadmapHoverEdgeMode = opt.id)}
-                        class="text-left rounded-lg border p-3 transition-colors focus:outline-none {isSelected
-                          ? 'border-[var(--accent-blue)] bg-[var(--accent-blue)]/12'
-                          : 'border-[var(--border-color)] bg-[var(--bg-primary)] hover:bg-[var(--bg-hover)]/60'}"
+                  <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
+                    <div class="sm:col-span-2">
+                      <label
+                        for="roadmap-edge-mode-combobox"
+                        class="text-xs font-medium text-[var(--text-primary)]"
                       >
-                        <div class="flex items-center justify-between gap-2">
-                          <span
-                            class="text-xs font-medium {isSelected
-                              ? 'text-[var(--accent-blue)]'
-                              : 'text-[var(--text-primary)]'}"
-                          >
-                            {opt.label}
-                          </span>
-                          <span
-                            class="w-3.5 h-3.5 rounded-full border flex items-center justify-center shrink-0 {isSelected
-                              ? 'border-[var(--accent-blue)]'
-                              : 'border-[var(--text-muted)]'}"
-                          >
-                            {#if isSelected}
-                              <span class="w-1.5 h-1.5 rounded-full bg-[var(--accent-blue)]"></span>
-                            {/if}
-                          </span>
-                        </div>
-                        <p class="mt-1.5 text-[11px] text-[var(--text-muted)] leading-relaxed">
-                          {opt.description}
-                        </p>
-                      </button>
-                    {/each}
+                        Relasi Tetangga Saat Hover Node
+                      </label>
+                      <p class="text-[11px] text-[var(--text-muted)] mt-0.5 leading-relaxed">
+                        {activeEdgeMode.description}
+                      </p>
+                    </div>
+                    <div class="sm:col-span-1 flex sm:justify-end">
+                      <select
+                        id="roadmap-edge-mode-combobox"
+                        bind:value={settings.appearance.roadmapHoverEdgeMode}
+                        class="w-full px-3 py-1.5 text-xs rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)]"
+                      >
+                        {#each ROADMAP_EDGE_MODE_OPTIONS as opt (opt.id)}
+                          <option value={opt.id}>{opt.label}</option>
+                        {/each}
+                      </select>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -2279,8 +2254,8 @@
           {/if}
         </div>
 
-        <div class="flex items-center gap-2 shrink-0">
-          {#if applyFeedback?.type === 'error' && isDirty}
+        {#if applyFeedback?.type === 'error' && isDirty}
+          <div class="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onclick={() => performAutoSave()}
@@ -2289,17 +2264,8 @@
             >
               Coba Lagi
             </button>
-          {/if}
-
-          <button
-            type="button"
-            onclick={handleCloseWindow}
-            disabled={isClosingWindow}
-            class="px-3.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50 transition-colors"
-          >
-            Tutup
-          </button>
-        </div>
+          </div>
+        {/if}
       </footer>
     </section>
   </div>
