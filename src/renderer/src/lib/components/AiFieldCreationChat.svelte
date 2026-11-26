@@ -305,9 +305,9 @@
 
   function getMasteryBadgeClass(mastery) {
     const m = String(mastery || '').toUpperCase()
-    if (m === 'MAHIR') return 'text-[var(--accent-green)] border-[var(--accent-green)]/30 bg-[var(--accent-green)]/10'
-    if (m === 'MENENGAH') return 'text-[var(--accent-yellow)] border-[var(--accent-yellow)]/30 bg-[var(--accent-yellow)]/10'
-    if (m === 'PEMULA') return 'text-[var(--accent-blue)] border-[var(--accent-blue)]/30 bg-[var(--accent-blue)]/10'
+    if (m === 'MAHIR') return 'text-[var(--accent-green)] border-[color-mix(in_srgb,var(--accent-green)_35%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-green)_10%,transparent)]'
+    if (m === 'MENENGAH') return 'text-[var(--accent-yellow)] border-[color-mix(in_srgb,var(--accent-yellow)_35%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-yellow)_10%,transparent)]'
+    if (m === 'PEMULA') return 'text-[var(--accent-blue)] border-[color-mix(in_srgb,var(--accent-blue)_35%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-blue)_10%,transparent)]'
     return 'text-[var(--text-secondary)] border-[var(--border-color)] bg-[var(--bg-surface)]'
   }
 
@@ -964,35 +964,35 @@
       {:else}
         {#snippet probingResultCard(res)}
           {@const outcome = res.outcome || 'answered'}
-          <div class="w-full rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)]/95 p-3.5 shadow-sm flex flex-col gap-2.5">
+          <div class="w-full rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-3.5 shadow-sm flex flex-col gap-2.5">
             <div class="flex items-center justify-between gap-2 flex-wrap">
               <span class="text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)]">
                 {res.badge || 'Pertanyaan Probing'}
               </span>
               {#if outcome === 'correct'}
-                <span class="inline-flex items-center gap-1 text-[10px] font-mono font-medium px-2 py-0.5 rounded border border-[var(--accent-green)]/35 bg-[var(--accent-green)]/12 text-[var(--accent-green)]">
+                <span class="inline-flex items-center gap-1 text-[10px] font-mono font-medium px-2 py-0.5 rounded border border-[color-mix(in_srgb,var(--accent-green)_35%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-green)_12%,transparent)] text-[var(--accent-green)]">
                   <CheckCircle2 class="w-3 h-3" />
                   <span>Benar</span>
                 </span>
               {:else if outcome === 'incorrect'}
-                <span class="inline-flex items-center gap-1 text-[10px] font-mono font-medium px-2 py-0.5 rounded border border-[var(--accent-red)]/35 bg-[var(--accent-red)]/12 text-[var(--accent-red)]">
+                <span class="inline-flex items-center gap-1 text-[10px] font-mono font-medium px-2 py-0.5 rounded border border-[color-mix(in_srgb,var(--accent-red)_35%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-red)_12%,transparent)] text-[var(--accent-red)]">
                   <XCircle class="w-3 h-3" />
                   <span>Kurang Tepat</span>
                 </span>
               {:else if outcome === 'idontknow'}
-                <span class="inline-flex items-center gap-1 text-[10px] font-mono font-medium px-2 py-0.5 rounded border border-[var(--accent-yellow)]/35 bg-[var(--accent-yellow)]/10 text-[var(--accent-yellow)]">
+                <span class="inline-flex items-center gap-1 text-[10px] font-mono font-medium px-2 py-0.5 rounded border border-[color-mix(in_srgb,var(--accent-yellow)_35%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-yellow)_10%,transparent)] text-[var(--accent-yellow)]">
                   <HelpCircle class="w-3 h-3" />
                   <span>Belum Tahu</span>
                 </span>
               {:else}
-                <span class="inline-flex items-center gap-1 text-[10px] font-mono font-medium px-2 py-0.5 rounded border border-[var(--accent-blue)]/35 bg-[var(--accent-blue)]/10 text-[var(--accent-blue)]">
+                <span class="inline-flex items-center gap-1 text-[10px] font-mono font-medium px-2 py-0.5 rounded border border-[color-mix(in_srgb,var(--accent-blue)_35%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-blue)_10%,transparent)] text-[var(--accent-blue)]">
                   <Check class="w-3 h-3" />
                   <span>Terjawab</span>
                 </span>
               {/if}
             </div>
 
-            <div class="ai-markdown ai-markdown-compact text-xs font-mono font-medium text-[var(--text-primary)] leading-snug break-words">
+            <div class="ai-markdown ai-markdown-compact text-xs font-sans font-medium text-[var(--text-primary)] leading-relaxed break-words">
               {@html renderMarkdown(res.prompt)}
             </div>
 
@@ -1005,12 +1005,12 @@
                   {@const isNeutralSelected = isSelectedOpt && !res.correctKey}
                   <div
                     class="w-full rounded-lg border px-3 py-2 flex items-center justify-between gap-2.5 transition-colors {isCorrectOpt
-                      ? 'border-[var(--accent-green)]/50 bg-[var(--accent-green)]/12'
+                      ? 'border-[color-mix(in_srgb,var(--accent-green)_50%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-green)_12%,transparent)]'
                       : isWrongSelected
-                        ? 'border-[var(--accent-red)]/50 bg-[var(--accent-red)]/12'
+                        ? 'border-[color-mix(in_srgb,var(--accent-red)_50%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-red)_12%,transparent)]'
                         : isNeutralSelected
-                          ? 'border-[var(--accent-blue)]/45 bg-[var(--accent-blue)]/10'
-                          : 'border-[var(--border-color)]/60 bg-[var(--bg-secondary)]/55 opacity-60'}"
+                          ? 'border-[color-mix(in_srgb,var(--accent-blue)_45%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-blue)_10%,transparent)]'
+                          : 'border-[var(--border-color)] bg-[var(--bg-secondary)] opacity-75'}"
                   >
                     <div class="flex items-center gap-2.5 min-w-0 flex-1">
                       <span
@@ -1020,13 +1020,13 @@
                             ? 'bg-[var(--accent-red)] text-[#21252B]'
                             : isNeutralSelected
                               ? 'bg-[var(--accent-blue)] text-[#21252B]'
-                              : 'bg-[var(--bg-primary)]/70 text-[var(--text-muted)]'}"
+                              : 'bg-[var(--bg-primary)] text-[var(--text-muted)]'}"
                       >
                         {opt.key}
                       </span>
                       <div class="min-w-0 flex-1">
                         <div
-                          class="ai-markdown-inline text-xs font-mono leading-snug break-words {isCorrectOpt || isWrongSelected || isNeutralSelected
+                          class="ai-markdown-inline text-xs font-sans leading-snug break-words {isCorrectOpt || isWrongSelected || isNeutralSelected
                             ? 'text-[var(--text-primary)] font-medium'
                             : 'text-[var(--text-secondary)]'}"
                         >
@@ -1060,11 +1060,11 @@
 
                 {#if res.selectedKey === 'custom' && res.selectedText}
                   <div
-                    class="w-full rounded-lg border px-3 py-2 flex items-center justify-between gap-2 text-xs font-mono {outcome === 'correct'
-                      ? 'border-[var(--accent-green)]/50 bg-[var(--accent-green)]/12 text-[var(--text-primary)]'
+                    class="w-full rounded-lg border px-3 py-2 flex items-center justify-between gap-2 text-xs font-sans {outcome === 'correct'
+                      ? 'border-[color-mix(in_srgb,var(--accent-green)_50%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-green)_12%,transparent)] text-[var(--text-primary)]'
                       : outcome === 'incorrect'
-                        ? 'border-[var(--accent-red)]/50 bg-[var(--accent-red)]/12 text-[var(--text-primary)]'
-                        : 'border-[var(--accent-blue)]/45 bg-[var(--accent-blue)]/10 text-[var(--text-primary)]'}"
+                        ? 'border-[color-mix(in_srgb,var(--accent-red)_50%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-red)_12%,transparent)] text-[var(--text-primary)]'
+                        : 'border-[color-mix(in_srgb,var(--accent-blue)_45%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-blue)_10%,transparent)] text-[var(--text-primary)]'}"
                   >
                     <span class="ai-markdown-inline min-w-0 break-words">Jawaban Anda: {@html renderInlineMarkdown(res.selectedText)}</span>
                     {#if outcome === 'correct'}
@@ -1078,9 +1078,9 @@
                 {#if res.showIDontKnow || res.selectedKey === 'idontknow'}
                   {@const isIdkSelected = res.selectedKey === 'idontknow'}
                   <div
-                    class="w-full rounded-lg border px-3 py-2 flex items-center justify-between gap-2 text-xs font-mono {isIdkSelected
+                    class="w-full rounded-lg border px-3 py-2 flex items-center justify-between gap-2 text-xs font-sans {isIdkSelected
                       ? 'border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] shadow-xs'
-                      : 'border-dashed border-[var(--border-color)]/60 bg-[var(--bg-secondary)]/45 text-[var(--text-muted)] opacity-60'}"
+                      : 'border-dashed border-[var(--border-color)] bg-[var(--bg-secondary)] text-[var(--text-muted)] opacity-75'}"
                   >
                     <div class="flex items-center gap-2 min-w-0">
                       <HelpCircle class="w-3.5 h-3.5 shrink-0 {isIdkSelected ? 'text-[var(--accent-yellow)]' : 'text-[var(--text-muted)]'}" />
@@ -1097,7 +1097,7 @@
             {/if}
 
             {#if res.explanation}
-              <div class="ai-markdown ai-markdown-compact pt-2 border-t border-[var(--border-color)]/60 text-[11px] font-sans text-[var(--text-secondary)] leading-relaxed break-words">
+              <div class="ai-markdown ai-markdown-compact pt-2 border-t border-[var(--border-color)] text-[11px] font-sans text-[var(--text-secondary)] leading-relaxed break-words">
                 {@html renderMarkdown(res.explanation)}
               </div>
             {/if}
@@ -1126,7 +1126,7 @@
             <div class="flex flex-col items-start gap-2.5">
               {#if msg.agentName}
                 <span
-                  class="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded bg-[var(--accent-purple)]/12 text-[var(--accent-purple)] border border-[var(--accent-purple)]/25"
+                  class="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded bg-[color-mix(in_srgb,var(--accent-purple)_12%,transparent)] text-[var(--accent-purple)] border border-[color-mix(in_srgb,var(--accent-purple)_35%,var(--border-color))]"
                 >
                   <Plug class="w-2.5 h-2.5" />
                   <span>{msg.agentName}</span>
@@ -1134,11 +1134,11 @@
               {/if}
               {#if msg.thinking}
                 {@const isThoughtOpen = Boolean(expandedThinkingMap[msg.id])}
-                <div class="w-full rounded-lg border border-[var(--border-color)]/70 bg-[var(--bg-secondary)]/50 overflow-hidden">
+                <div class="w-full rounded-lg border border-[var(--border-color)] bg-[var(--bg-secondary)] overflow-hidden">
                   <button
                     type="button"
                     onclick={() => toggleThinkingMessage(msg.id)}
-                    class="w-full px-3 py-1.5 flex items-center justify-between gap-2 text-left text-[11px] font-mono text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/60 transition-colors"
+                    class="w-full px-3 py-1.5 flex items-center justify-between gap-2 text-left text-[11px] font-mono text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
                   >
                     <span class="inline-flex items-center gap-1.5">
                       <Brain class="w-3.5 h-3.5 text-[var(--accent-purple)] shrink-0" />
@@ -1149,7 +1149,7 @@
                     />
                   </button>
                   {#if isThoughtOpen}
-                    <div class="px-3 pb-2.5 pt-1.5 border-t border-[var(--border-color)]/50 text-[11px] font-mono text-[var(--text-secondary)] leading-relaxed whitespace-pre-wrap break-words max-h-60 overflow-y-auto">
+                    <div class="px-3 pb-2.5 pt-1.5 border-t border-[var(--border-color)] text-[11px] font-mono text-[var(--text-secondary)] leading-relaxed whitespace-pre-wrap break-words max-h-60 overflow-y-auto">
                       {msg.thinking}
                     </div>
                   {/if}
@@ -1177,7 +1177,7 @@
 
               {#if msg.text}
                 <div
-                  class="ai-markdown w-full rounded-xl border border-[var(--border-color)]/70 bg-[var(--bg-secondary)]/70 px-3.5 py-3 text-xs font-sans text-[var(--text-primary)] leading-relaxed break-words"
+                  class="ai-markdown w-full rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)] px-3.5 py-3 text-xs font-sans text-[var(--text-primary)] leading-relaxed break-words"
                 >
                   {@html renderMarkdown(msg.text)}
                 </div>
@@ -1188,7 +1188,7 @@
                 <div
                   class="w-full rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-3.5 shadow-lg flex flex-col gap-3"
                 >
-                  <div class="flex items-start justify-between gap-2.5 border-b border-[var(--border-color)]/70 pb-2.5">
+                  <div class="flex items-start justify-between gap-2.5 border-b border-[var(--border-color)] pb-2.5">
                     <div class="min-w-0">
                       <div class="flex items-center gap-2">
                         <Layers class="w-4 h-4 text-[var(--accent-blue)] shrink-0" />
@@ -1204,13 +1204,13 @@
                     </div>
                     {#if linkedTopicName}
                       <span
-                        class="text-[10px] font-mono px-2 py-0.5 rounded bg-[var(--accent-green)]/15 text-[var(--accent-green)] border border-[var(--accent-green)]/30 shrink-0"
+                        class="text-[10px] font-mono px-2 py-0.5 rounded bg-[color-mix(in_srgb,var(--accent-green)_14%,transparent)] text-[var(--accent-green)] border border-[color-mix(in_srgb,var(--accent-green)_35%,var(--border-color))] shrink-0"
                       >
                         Sudah Dibuat
                       </span>
                     {:else}
                       <span
-                        class="text-[10px] font-mono px-2 py-0.5 rounded bg-[var(--accent-blue)]/15 text-[var(--accent-blue)] border border-[var(--accent-blue)]/30 shrink-0"
+                        class="text-[10px] font-mono px-2 py-0.5 rounded bg-[color-mix(in_srgb,var(--accent-blue)_14%,transparent)] text-[var(--accent-blue)] border border-[color-mix(in_srgb,var(--accent-blue)_35%,var(--border-color))] shrink-0"
                       >
                         Siap Dikonfirmasi
                       </span>
@@ -1218,7 +1218,7 @@
                   </div>
 
                   <div class="grid grid-cols-1 {isSidebarMode ? '' : 'sm:grid-cols-2'} gap-2 text-xs">
-                    <div class="rounded-lg bg-[var(--bg-secondary)]/80 border border-[var(--border-color)]/60 px-3 py-2">
+                    <div class="rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-color)] px-3 py-2">
                       <span class="text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)] block">
                         Fokus & Preferensi
                       </span>
@@ -1226,7 +1226,7 @@
                         {msg.syllabus.focusSummary || 'Keseimbangan Teori & Implementasi SE'}
                       </span>
                     </div>
-                    <div class="rounded-lg bg-[var(--bg-secondary)]/80 border border-[var(--border-color)]/60 px-3 py-2">
+                    <div class="rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-color)] px-3 py-2">
                       <span class="text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)] block">
                         Pemetaan Pemahaman Awal
                       </span>
@@ -1244,7 +1244,7 @@
                       <div class="grid grid-cols-1 gap-1.5 max-h-[320px] overflow-y-auto pr-1">
                         {#each msg.syllabus.modules as mod, mIdx (mIdx)}
                           <div
-                            class="rounded-lg border border-[var(--border-color)]/70 bg-[var(--bg-primary)]/70 px-3 py-2 flex items-start justify-between gap-2.5"
+                            class="rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] px-3 py-2 flex items-start justify-between gap-2.5"
                           >
                             <div class="min-w-0">
                               <div class="flex items-center gap-1.5 flex-wrap">
@@ -1255,7 +1255,7 @@
                                   {mod.title}
                                 </span>
                                 {#if mod.group}
-                                  <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--bg-secondary)] text-[var(--text-secondary)] border border-[var(--border-color)]/70">
+                                  <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--bg-secondary)] text-[var(--text-secondary)] border border-[var(--border-color)]">
                                     {mod.group}
                                   </span>
                                 {/if}
@@ -1293,7 +1293,7 @@
                       <button
                         type="button"
                         onclick={() => onOpenRoadmap(linkedTopicName)}
-                        class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-sans font-medium border border-[var(--accent-blue)]/50 bg-[var(--accent-blue)]/10 text-[var(--accent-blue)] hover:bg-[var(--accent-blue)]/20 transition-colors"
+                        class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-sans font-medium border border-[color-mix(in_srgb,var(--accent-blue)_50%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-blue)_10%,transparent)] text-[var(--accent-blue)] hover:bg-[color-mix(in_srgb,var(--accent-blue)_20%,transparent)] transition-colors"
                       >
                         <FolderOpen class="w-3.5 h-3.5" />
                         <span>Buka Roadmap</span>
@@ -1316,7 +1316,7 @@
               <!-- Banner Konfirmasi saat Bidang Berhasil Dibuat -->
               {#if msg.createdTopicName}
                 <div
-                  class="w-full rounded-xl border border-[var(--accent-green)]/35 bg-[var(--accent-green)]/10 px-3.5 py-2.5 flex items-center justify-between gap-2.5"
+                  class="w-full rounded-xl border border-[color-mix(in_srgb,var(--accent-green)_35%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-green)_10%,transparent)] px-3.5 py-2.5 flex items-center justify-between gap-2.5"
                 >
                   <div class="flex items-center gap-2 text-xs font-sans text-[var(--text-primary)] min-w-0">
                     <CheckCircle2 class="w-4 h-4 text-[var(--accent-green)] shrink-0" />
@@ -1406,7 +1406,7 @@
                   type="button"
                   disabled={isCancelingTurn}
                   onclick={handleCancelAcpTurn}
-                  class="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-sans font-medium border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--accent-red)] hover:bg-[var(--accent-red)]/10 disabled:opacity-50 transition-colors shrink-0"
+                  class="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-sans font-medium border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--accent-red)] hover:bg-[color-mix(in_srgb,var(--accent-red)_12%,transparent)] disabled:opacity-50 transition-colors shrink-0"
                 >
                   <Square class="w-2.5 h-2.5 fill-current" />
                   <span>{isCancelingTurn ? 'Menghentikan...' : 'Hentikan'}</span>
@@ -1415,7 +1415,7 @@
             </div>
 
             {#if streamingThinking}
-              <div class="w-full rounded-lg border border-[var(--accent-purple)]/30 bg-[var(--bg-secondary)]/65 px-3 py-2.5 flex flex-col gap-1.5">
+              <div class="w-full rounded-lg border border-[color-mix(in_srgb,var(--accent-purple)_35%,var(--border-color))] bg-[var(--bg-secondary)] px-3 py-2.5 flex flex-col gap-1.5">
                 <div class="flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-wider text-[var(--accent-purple)]">
                   <Brain class="w-3.5 h-3.5 animate-pulse shrink-0" />
                   <span>Proses Berpikir</span>
@@ -1441,7 +1441,7 @@
 
             {#if streamingText}
               <div
-                class="ai-markdown w-full rounded-xl border border-[var(--accent-blue)]/40 bg-[var(--bg-secondary)]/70 px-3.5 py-3 text-xs font-sans text-[var(--text-primary)] leading-relaxed break-words"
+                class="ai-markdown w-full rounded-xl border border-[color-mix(in_srgb,var(--accent-blue)_45%,var(--border-color))] bg-[var(--bg-secondary)] px-3.5 py-3 text-xs font-sans text-[var(--text-primary)] leading-relaxed break-words"
               >
                 {@html renderMarkdown(streamingText)}
               </div>
@@ -1462,7 +1462,7 @@
     {#if activeError}
       <div
         role="alert"
-        class="rounded-xl border border-[var(--accent-red)]/45 bg-[var(--accent-red)]/10 px-3.5 py-3 flex flex-col gap-2.5 shadow-lg select-text"
+        class="rounded-xl border border-[color-mix(in_srgb,var(--accent-red)_45%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-red)_10%,transparent)] px-3.5 py-3 flex flex-col gap-2.5 shadow-lg select-text"
       >
         <div class="flex items-start justify-between gap-2.5">
           <div class="flex items-start gap-2 min-w-0">
@@ -1498,7 +1498,7 @@
         </div>
 
         {#if isAuthenticatingAcp && acpAuthProgress}
-          <div class="rounded-lg border border-[var(--accent-blue)]/40 bg-[var(--bg-surface)] px-3 py-2 flex flex-col gap-2">
+          <div class="rounded-lg border border-[color-mix(in_srgb,var(--accent-blue)_45%,var(--border-color))] bg-[var(--bg-surface)] px-3 py-2 flex flex-col gap-2">
             <div class="flex items-center justify-between gap-2 text-xs text-[var(--text-primary)]">
               <div class="flex items-center gap-2 min-w-0">
                 <Loader2 class="w-3.5 h-3.5 text-[var(--accent-blue)] animate-spin shrink-0" />
@@ -1507,7 +1507,7 @@
               <button
                 type="button"
                 onclick={() => handleCancelAcpAuth(activeError.agentId)}
-                class="px-2 py-0.5 rounded text-[11px] font-medium border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--accent-red)] hover:bg-[var(--accent-red)]/10 shrink-0"
+                class="px-2 py-0.5 rounded text-[11px] font-medium border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--accent-red)] hover:bg-[color-mix(in_srgb,var(--accent-red)_12%,transparent)] shrink-0"
               >
                 Batalkan
               </button>
@@ -1577,7 +1577,7 @@
       <div
         role="alertdialog"
         aria-label="Permintaan Izin Agen Eksternal"
-        class="rounded-xl border border-[var(--accent-yellow)]/50 bg-[var(--bg-secondary)]/95 backdrop-blur-md p-3.5 shadow-2xl flex flex-col gap-2.5 select-text"
+        class="rounded-xl border border-[color-mix(in_srgb,var(--accent-yellow)_50%,var(--border-color))] bg-[var(--bg-secondary)] backdrop-blur-md p-3.5 shadow-2xl flex flex-col gap-2.5 select-text"
       >
         <div class="flex items-start gap-2.5 min-w-0">
           <ShieldAlert class="w-4 h-4 text-[var(--accent-yellow)] shrink-0 mt-0.5" />
@@ -1588,7 +1588,7 @@
               </span>
               {#if pendingPermission.agentName}
                 <span
-                  class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--accent-purple)]/15 text-[var(--accent-purple)]"
+                  class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[color-mix(in_srgb,var(--accent-purple)_14%,transparent)] text-[var(--accent-purple)]"
                 >
                   {pendingPermission.agentName}
                 </span>
@@ -1623,7 +1623,7 @@
             type="button"
             disabled={isRespondingPermission}
             onclick={() => handleRespondPermission('cancelled', null)}
-            class="px-3 py-1.5 rounded-lg text-xs font-sans font-medium border border-[var(--accent-red)]/40 bg-[var(--accent-red)]/10 text-[var(--accent-red)] hover:bg-[var(--accent-red)]/20 disabled:opacity-50 transition-colors"
+            class="px-3 py-1.5 rounded-lg text-xs font-sans font-medium border border-[color-mix(in_srgb,var(--accent-red)_45%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-red)_10%,transparent)] text-[var(--accent-red)] hover:bg-[color-mix(in_srgb,var(--accent-red)_20%,transparent)] disabled:opacity-50 transition-colors"
           >
             Batalkan
           </button>
@@ -1634,19 +1634,19 @@
     {#if pendingQuestion}
       <!-- Interactive Question / Probing Card -->
       <div
-        class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)]/95 backdrop-blur-md p-3.5 shadow-2xl flex flex-col gap-2.5"
+        class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)] backdrop-blur-md p-3.5 shadow-2xl flex flex-col gap-2.5"
       >
         <div class="flex flex-col gap-1.5 mb-0.5">
           {#if pendingQuestion.badge}
             <div class="flex items-center justify-between gap-2">
               <span
-                class="inline-flex items-center text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded bg-[var(--accent-blue)]/15 text-[var(--accent-blue)] border border-[var(--accent-blue)]/25"
+                class="inline-flex items-center text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded bg-[var(--bg-surface)] text-[var(--accent-blue)] border border-[var(--border-color)]"
               >
                 {pendingQuestion.badge}
               </span>
             </div>
           {/if}
-          <div class="ai-markdown ai-markdown-compact w-full min-w-0 text-xs font-mono font-medium text-[var(--text-primary)] leading-snug break-words">
+          <div class="ai-markdown ai-markdown-compact w-full min-w-0 text-xs font-sans font-medium text-[var(--text-primary)] leading-relaxed break-words">
             {@html renderMarkdown(pendingQuestion.prompt)}
           </div>
         </div>
@@ -1658,7 +1658,7 @@
                 type="button"
                 onclick={() => handleSelectOption(opt)}
                 disabled={isBusy}
-                class="group w-full text-left rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] hover:border-[var(--accent-blue)]/60 px-3 py-2 transition-all flex items-center gap-2.5 focus:outline-none focus:border-[var(--accent-blue)] disabled:opacity-50"
+                class="group w-full text-left rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] hover:border-[var(--accent-blue)] px-3 py-2 transition-all flex items-center gap-2.5 focus:outline-none focus:border-[var(--accent-blue)] disabled:opacity-50"
               >
                 <span
                   class="w-5 h-5 rounded text-[11px] font-mono font-semibold flex items-center justify-center bg-[var(--bg-secondary)] text-[var(--text-secondary)] group-hover:bg-[var(--accent-blue)] group-hover:text-[#21252B] transition-colors shrink-0"
@@ -1666,7 +1666,7 @@
                   {opt.key}
                 </span>
                 <div class="min-w-0 flex-1">
-                  <div class="ai-markdown-inline text-xs font-mono font-medium text-[var(--text-primary)] group-hover:text-[var(--accent-blue)] transition-colors leading-snug break-words">
+                  <div class="ai-markdown-inline text-xs font-sans font-medium text-[var(--text-primary)] group-hover:text-[var(--accent-blue)] transition-colors leading-snug break-words">
                     {@html renderInlineMarkdown(opt.title)}
                   </div>
                   {#if opt.description}
@@ -1683,7 +1683,7 @@
                 type="button"
                 onclick={handleSelectIDontKnow}
                 disabled={isBusy}
-                class="w-full text-left rounded-lg border border-dashed border-[var(--border-color)] bg-transparent hover:bg-[var(--bg-surface)]/60 px-3 py-2 transition-colors flex items-center justify-between gap-2 text-xs font-mono text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-50"
+                class="w-full text-left rounded-lg border border-dashed border-[var(--border-color)] bg-transparent hover:bg-[var(--bg-surface)] px-3 py-2 transition-colors flex items-center justify-between gap-2 text-xs font-sans text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-50"
               >
                 <span>Saya belum tahu bagian ini</span>
                 {#if !isSidebarMode}
@@ -1704,7 +1704,7 @@
                 bind:value={customAnswerInput}
                 disabled={isBusy}
                 placeholder={pendingQuestion.customPlaceholder || 'Tulis pilihan custom..'}
-                class="flex-1 min-w-0 h-full bg-transparent pl-3 {customAnswerInput.trim() ? 'pr-2' : 'pr-3'} text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none"
+                class="flex-1 min-w-0 h-full bg-transparent pl-3 {customAnswerInput.trim() ? 'pr-2' : 'pr-3'} text-xs font-sans text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none"
               />
               {#if customAnswerInput.trim()}
                 <button
@@ -1724,7 +1724,7 @@
       <!-- Bottom Input Bar -->
       <form onsubmit={handleFollowUpSubmit}>
         <div
-          class="h-11 flex items-center rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)]/95 backdrop-blur-md shadow-lg focus-within:border-[var(--accent-blue)] transition-colors {followUpInput.trim() ? 'pr-2' : ''}"
+          class="h-11 flex items-center rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)] backdrop-blur-md shadow-lg focus-within:border-[var(--accent-blue)] transition-colors {followUpInput.trim() ? 'pr-2' : ''}"
         >
           <input
             type="text"
@@ -1735,7 +1735,7 @@
               : activeThread?.proposedPlan
                 ? 'Tulis revisi rencana belajar atau konfirmasi...'
                 : 'Tanya AI atau buat bidang baru...'}
-            class="flex-1 min-w-0 h-full bg-transparent pl-3.5 {followUpInput.trim() ? 'pr-2' : 'pr-3.5'} text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none"
+            class="flex-1 min-w-0 h-full bg-transparent pl-3.5 {followUpInput.trim() ? 'pr-2' : 'pr-3.5'} text-xs font-sans text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none"
           />
           {#if followUpInput.trim()}
             <button
@@ -1802,7 +1802,7 @@
               {/if}
             </button>
             {#if acpAgents.length > 0}
-              <div class="my-1 border-t border-[var(--border-color)]/60"></div>
+              <div class="my-1 border-t border-[var(--border-color)]"></div>
               <div class="px-3 py-1 text-[10px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                 Agen Eksternal (ACP)
               </div>
@@ -1822,7 +1822,7 @@
                 </button>
               {/each}
             {/if}
-            <div class="my-1 border-t border-[var(--border-color)]/60"></div>
+            <div class="my-1 border-t border-[var(--border-color)]"></div>
             <button
               type="button"
               onclick={() => {

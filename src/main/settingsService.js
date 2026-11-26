@@ -166,21 +166,34 @@ function mergeAppSettings(raw = {}) {
   }
 }
 
-export async function readAppSettings() {
+let cachedAppSettings = null
+let cachedCredentialStatuses = null
+let cachedDecryptedApiKeys = new Map()
+const cachedWorkspaceSettingsMap = new Map()
+const cachedWorkspaceSkillsMap = new Map()
+
+export async function readAppSettings(forceRefresh = false) {
+  if (!forceRefresh && cachedAppSettings) {
+    return cachedAppSettings
+  }
   const filePath = getAppSettingsPath()
   try {
     if (!existsSync(filePath)) {
-      return mergeAppSettings({})
+      cachedAppSettings = mergeAppSettings({})
+      return cachedAppSettings
     }
     const raw = JSON.parse(await fs.readFile(filePath, 'utf-8'))
-    return mergeAppSettings(raw)
+    cachedAppSettings = mergeAppSettings(raw)
+    return cachedAppSettings
   } catch {
-    return mergeAppSettings({})
+    cachedAppSettings = mergeAppSettings({})
+    return cachedAppSettings
   }
 }
 
 export async function writeAppSettings(nextSettings) {
   const merged = mergeAppSettings(nextSettings)
+  cachedAppSettings = merged
   const filePath = getAppSettingsPath()
   await fs.writeFile(filePath, JSON.stringify(merged, null, 2), 'utf-8')
   return merged
@@ -240,21 +253,31 @@ function decryptStoredEntry(entry) {
 export async function getProviderApiKey(providerId) {
   const allowed = ['google', 'anthropic', 'openai']
   if (!allowed.includes(providerId)) return ''
+  if (cachedDecryptedApiKeys.has(providerId)) {
+    return cachedDecryptedApiKeys.get(providerId)
+  }
   const store = await readRawCredentialsStore()
-  return decryptStoredEntry(store[providerId]).trim()
+  const plain = decryptStoredEntry(store[providerId]).trim()
+  cachedDecryptedApiKeys.set(providerId, plain)
+  return plain
 }
 
-export async function getProviderCredentialStatuses() {
+export async function getProviderCredentialStatuses(forceRefresh = false) {
+  if (!forceRefresh && cachedCredentialStatuses) {
+    return cachedCredentialStatuses
+  }
   const store = await readRawCredentialsStore()
   const providers = ['google', 'anthropic', 'openai']
   const result = {}
   for (const id of providers) {
-    const plain = decryptStoredEntry(store[id])
+    const plain = decryptStoredEntry(store[id]).trim()
+    cachedDecryptedApiKeys.set(id, plain)
     result[id] = {
-      configured: Boolean(plain && plain.trim().length > 0),
+      configured: Boolean(plain.length > 0),
       masked: plain ? maskSecret(plain) : ''
     }
   }
+  cachedCredentialStatuses = result
   return result
 }
 
@@ -284,8 +307,10 @@ export async function saveProviderCredential(providerId, apiKey) {
     }
   }
 
+  cachedCredentialStatuses = null
+  cachedDecryptedApiKeys.delete(providerId)
   await fs.writeFile(getCredentialsPath(), JSON.stringify(store, null, 2), 'utf-8')
-  return await getProviderCredentialStatuses()
+  return await getProviderCredentialStatuses(true)
 }
 
 let cachedSystemFontsResult = null
@@ -427,10 +452,52 @@ ${(skill.instructions || '').trim()}
 `
 }
 
-export async function listWorkspaceSkills(workspacePath) {
+function normalizeWorkspaceKey(workspacePath) {
+  return String(workspacePath || '').trim().toLowerCase()
+}
+
+export function invalidateWorkspaceSettingsCache(workspacePath = null) {
+  if (!workspacePath) {
+    cachedWorkspaceSettingsMap.clear()
+    cachedWorkspaceSkillsMap.clear()
+    return
+  }
+  const key = normalizeWorkspaceKey(workspacePath)
+  cachedWorkspaceSettingsMap.delete(key)
+  cachedWorkspaceSkillsMap.delete(key)
+}
+
+async function readWorkspaceSettingsCached(workspacePath, forceRefresh = false) {
+  if (!workspacePath) return null
+  const key = normalizeWorkspaceKey(workspacePath)
+  if (!forceRefresh && cachedWorkspaceSettingsMap.has(key)) {
+    return cachedWorkspaceSettingsMap.get(key)
+  }
+  const wsSettingsPath = join(workspacePath, '.app', 'settings.json')
+  if (!existsSync(wsSettingsPath)) {
+    cachedWorkspaceSettingsMap.set(key, null)
+    return null
+  }
+  try {
+    const parsed = JSON.parse(await fs.readFile(wsSettingsPath, 'utf-8'))
+    cachedWorkspaceSettingsMap.set(key, parsed)
+    return parsed
+  } catch {
+    return null
+  }
+}
+
+export async function listWorkspaceSkills(workspacePath, forceRefresh = false) {
   if (!workspacePath) return []
+  const key = normalizeWorkspaceKey(workspacePath)
+  if (!forceRefresh && cachedWorkspaceSkillsMap.has(key)) {
+    return cachedWorkspaceSkillsMap.get(key)
+  }
   const skillsRoot = join(workspacePath, '.app', 'ai', 'skills')
-  if (!existsSync(skillsRoot)) return []
+  if (!existsSync(skillsRoot)) {
+    cachedWorkspaceSkillsMap.set(key, [])
+    return []
+  }
 
   const entries = await fs.readdir(skillsRoot, { withFileTypes: true })
   const skills = []
@@ -447,7 +514,9 @@ export async function listWorkspaceSkills(workspacePath) {
     }
   }
 
-  return skills.sort((a, b) => a.name.localeCompare(b.name, 'id'))
+  const sorted = skills.sort((a, b) => a.name.localeCompare(b.name, 'id'))
+  cachedWorkspaceSkillsMap.set(key, sorted)
+  return sorted
 }
 
 export async function saveWorkspaceSkill(workspacePath, skillInput) {
@@ -475,7 +544,7 @@ export async function saveWorkspaceSkill(workspacePath, skillInput) {
   })
 
   await fs.writeFile(join(skillDir, 'SKILL.md'), content, 'utf-8')
-  return await listWorkspaceSkills(workspacePath)
+  return await listWorkspaceSkills(workspacePath, true)
 }
 
 export async function toggleWorkspaceSkill(workspacePath, skillId, enabled) {
@@ -491,7 +560,7 @@ export async function toggleWorkspaceSkill(workspacePath, skillId, enabled) {
   const parsed = parseSkillMarkdown(slug, raw)
   parsed.enabled = Boolean(enabled)
   await fs.writeFile(skillFile, serializeSkillMarkdown(parsed), 'utf-8')
-  return await listWorkspaceSkills(workspacePath)
+  return await listWorkspaceSkills(workspacePath, true)
 }
 
 export async function deleteWorkspaceSkill(workspacePath, skillId) {
@@ -503,33 +572,37 @@ export async function deleteWorkspaceSkill(workspacePath, skillId) {
   if (existsSync(skillDir)) {
     await fs.rm(skillDir, { recursive: true, force: true })
   }
-  return await listWorkspaceSkills(workspacePath)
+  return await listWorkspaceSkills(workspacePath, true)
 }
 
-export async function loadAllSettings(workspacePath = null) {
-  const [appSettings, credentials, workspaceSkills] = await Promise.all([
-    readAppSettings(),
+export async function loadSettingsAiDetails(workspacePath = null) {
+  const [credentials, skills] = await Promise.all([
     getProviderCredentialStatuses(),
     workspacePath ? listWorkspaceSkills(workspacePath) : Promise.resolve([])
   ])
-
-  let workspaceSettings = null
-  if (workspacePath) {
-    const wsSettingsPath = join(workspacePath, '.app', 'settings.json')
-    if (existsSync(wsSettingsPath)) {
-      try {
-        workspaceSettings = JSON.parse(await fs.readFile(wsSettingsPath, 'utf-8'))
-      } catch {
-        workspaceSettings = null
-      }
-    }
+  return {
+    credentials,
+    skills
   }
+}
+
+export async function loadAllSettings(workspacePath = null, options = {}) {
+  const { includeAiDetails = true } = options || {}
+  const [appSettings, workspaceSettings, aiDetails] = await Promise.all([
+    readAppSettings(),
+    workspacePath ? readWorkspaceSettingsCached(workspacePath) : Promise.resolve(null),
+    includeAiDetails ? loadSettingsAiDetails(workspacePath) : Promise.resolve(null)
+  ])
 
   return {
     appSettings,
-    credentials,
     workspaceSettings,
-    skills: workspaceSkills
+    ...(aiDetails
+      ? {
+          credentials: aiDetails.credentials,
+          skills: aiDetails.skills
+        }
+      : {})
   }
 }
 
@@ -541,13 +614,9 @@ export async function saveAllSettings({ workspacePath = null, appSettings, works
     const wsDir = join(workspacePath, '.app')
     await fs.mkdir(wsDir, { recursive: true })
     const wsSettingsPath = join(wsDir, 'settings.json')
-    let existing = {}
-    if (existsSync(wsSettingsPath)) {
-      try {
-        existing = JSON.parse(await fs.readFile(wsSettingsPath, 'utf-8'))
-      } catch {
-        existing = {}
-      }
+    let existing = (await readWorkspaceSettingsCached(workspacePath)) || {}
+    if (!existing || typeof existing !== 'object') {
+      existing = {}
     }
 
     savedWorkspace = {
@@ -572,6 +641,7 @@ export async function saveAllSettings({ workspacePath = null, appSettings, works
       }
     }
 
+    cachedWorkspaceSettingsMap.set(normalizeWorkspaceKey(workspacePath), savedWorkspace)
     await fs.writeFile(wsSettingsPath, JSON.stringify(savedWorkspace, null, 2), 'utf-8')
   }
 

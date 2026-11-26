@@ -17,7 +17,10 @@ const api = {
   },
   settings: {
     openWindow: (options = {}) => ipcRenderer.invoke('settings:open-window', options),
-    load: (workspacePath = null) => ipcRenderer.invoke('settings:load', workspacePath),
+    load: (workspacePath = null, options = {}) =>
+      ipcRenderer.invoke('settings:load', workspacePath, options),
+    loadAiDetails: (workspacePath = null) =>
+      ipcRenderer.invoke('settings:load-ai-details', workspacePath),
     save: (payload) => ipcRenderer.invoke('settings:save', payload),
     saveProviderKey: (payload) => ipcRenderer.invoke('settings:save-provider-key', payload),
     testLocalProvider: (payload) => ipcRenderer.invoke('settings:test-local-provider', payload),

@@ -146,7 +146,7 @@
   let activeTab = $state(startTab)
   let searchQuery = $state('')
   let isMaximized = $state(false)
-  let isLoading = $state(true)
+  let isLoading = $state(false)
   let isApplying = $state(false)
   let applyFeedback = $state(null) // { type: 'success' | 'error', text: string } | null
 
@@ -419,10 +419,19 @@
     if (isLoadingAiMetadata || (hasLoadedAiMetadata && !force)) return
     isLoadingAiMetadata = true
     try {
-      const [modelsRes, installedRes] = await Promise.allSettled([
+      const [aiDetailsRes, modelsRes, installedRes] = await Promise.allSettled([
+        window.api?.settings?.loadAiDetails(workspacePath || null),
         window.api?.ai?.listModels(),
         window.api?.acp?.listInstalled()
       ])
+      if (aiDetailsRes.status === 'fulfilled' && aiDetailsRes.value) {
+        if (aiDetailsRes.value.credentials) {
+          credentials = aiDetailsRes.value.credentials
+        }
+        if (Array.isArray(aiDetailsRes.value.skills)) {
+          skills = aiDetailsRes.value.skills
+        }
+      }
       if (modelsRes.status === 'fulfilled' && Array.isArray(modelsRes.value?.localModels)) {
         detectedLocalModels = modelsRes.value.localModels.map((m) => m.name)
       }
@@ -435,47 +444,60 @@
     }
   }
 
-  async function loadSettingsData() {
-    isLoading = true
-    try {
-      const res = await window.api?.settings?.load(workspacePath || null)
-      if (res?.appSettings) {
-        settings = {
-          ...res.appSettings,
-          appearance: {
-            ...createDefaultSettings().appearance,
-            ...(res.appSettings.appearance || {})
-          },
-          ai: {
-            ...res.appSettings.ai,
-            acp: {
-              registryUrl: 'https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json',
-              activeAgentId: null,
-              ...(res.appSettings.ai?.acp || {})
-            }
+  function applyLoadedSettingsPayload(res) {
+    if (res?.appSettings) {
+      settings = {
+        ...res.appSettings,
+        appearance: {
+          ...createDefaultSettings().appearance,
+          ...(res.appSettings.appearance || {})
+        },
+        ai: {
+          ...res.appSettings.ai,
+          acp: {
+            registryUrl: 'https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json',
+            activeAgentId: null,
+            ...(res.appSettings.ai?.acp || {})
           }
         }
-        applyVisualSettings(settings.appearance)
       }
-      if (res?.credentials) {
-        credentials = res.credentials
-      }
-      if (Array.isArray(res?.skills)) {
-        skills = res.skills
-      } else {
-        skills = []
-      }
-      if (workspacePath) {
-        workspaceNameInput = res?.workspaceSettings?.workspaceName || workspaceDisplayName || ''
-        workspaceDescInput = res?.workspaceSettings?.description ?? ''
-        workspaceTemplateName = res?.workspaceSettings?.careerTemplateName || ''
-        workspaceDisplayName = workspaceNameInput
-      } else {
-        workspaceNameInput = ''
-        workspaceDescInput = ''
-        workspaceTemplateName = ''
-      }
-      savedSnapshot = buildSnapshotString()
+      applyVisualSettings(settings.appearance)
+    }
+    if (res?.credentials) {
+      credentials = res.credentials
+    }
+    if (Array.isArray(res?.skills)) {
+      skills = res.skills
+    }
+    if (workspacePath) {
+      workspaceNameInput = res?.workspaceSettings?.workspaceName || workspaceDisplayName || ''
+      workspaceDescInput = res?.workspaceSettings?.description ?? ''
+      workspaceTemplateName = res?.workspaceSettings?.careerTemplateName || ''
+      workspaceDisplayName = workspaceNameInput
+    } else {
+      workspaceNameInput = ''
+      workspaceDescInput = ''
+      workspaceTemplateName = ''
+      skills = []
+    }
+    savedSnapshot = buildSnapshotString()
+  }
+
+  async function loadSettingsData(prefetched = null) {
+    if (prefetched) {
+      applyLoadedSettingsPayload(prefetched)
+      isLoading = false
+      return
+    }
+    const isInitialLoad = !savedSnapshot
+    if (isInitialLoad) {
+      isLoading = true
+    }
+    try {
+      const res = await window.api?.settings?.load(workspacePath || null, {
+        includeAiDetails: false
+      })
+      applyLoadedSettingsPayload(res)
     } catch (err) {
       showApplyFeedback('error', err?.message || 'Tidak dapat memuat setelan.')
     } finally {
@@ -598,8 +620,9 @@
       if (savedSnapshot && buildSnapshotString() !== savedSnapshot) {
         await performAutoSave()
       }
-    } finally {
       window.api?.window?.close()
+    } finally {
+      isClosingWindow = false
     }
   }
 
@@ -840,19 +863,28 @@
         unsubContext = window.api?.settings?.onContextChanged((ctx) => {
           const nextPath = ctx?.workspacePath || ''
           const nextName = ctx?.workspaceName || ''
+          const pathChanged = nextPath !== workspacePath
           if (ctx?.tab && ['general', 'appearance', 'ai'].includes(ctx.tab)) {
             activeTab = ctx.tab
           }
-          if (nextPath !== workspacePath) {
+          if (pathChanged) {
             if (saveDebounceTimer) {
               clearTimeout(saveDebounceTimer)
               saveDebounceTimer = null
             }
             workspacePath = nextPath
             workspaceDisplayName = nextName
-            loadSettingsData()
+            editingSkill = null
+            hasLoadedAiMetadata = false
           } else if (nextName && nextName !== workspaceDisplayName) {
             workspaceDisplayName = nextName
+          }
+          if (ctx?.initialData) {
+            if (!saveDebounceTimer && !inFlightSavePromise) {
+              loadSettingsData(ctx.initialData)
+            }
+          } else if (pathChanged) {
+            loadSettingsData()
           }
         })
       } catch {

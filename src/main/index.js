@@ -6,6 +6,8 @@ import {
   getSystemFontList,
   readAppSettings,
   loadAllSettings,
+  loadSettingsAiDetails,
+  invalidateWorkspaceSettingsCache,
   saveAllSettings,
   setActiveAcpAgentId,
   saveProviderCredential,
@@ -78,6 +80,9 @@ import {
 
 let mainWindow = null
 let settingsWindow = null
+let isSettingsWindowReady = false
+let shouldShowSettingsWhenReady = false
+let isAppQuitting = false
 let activeWorkspaceContext = { path: null, name: null }
 
 const CAREER_TEMPLATES = {
@@ -287,6 +292,8 @@ async function scaffoldWorkspaceStructure(workspacePath, options = {}) {
   }
 
 
+
+  invalidateWorkspaceSettingsCache(workspacePath)
 
   return {
     name: settings.workspaceName || name,
@@ -559,6 +566,16 @@ function createWindow() {
 
   mainWindow.on('ready-to-show', () => {
     mainWindow.show()
+    setTimeout(() => {
+      if (!isAppQuitting && mainWindow && !mainWindow.isDestroyed()) {
+        ensureSettingsWindow({
+          workspacePath: activeWorkspaceContext.path,
+          workspaceName: activeWorkspaceContext.name,
+          tab: 'general',
+          showImmediately: false
+        }).catch(() => {})
+      }
+    }, 900)
   })
 
   mainWindow.on('maximize', () => {
@@ -570,10 +587,13 @@ function createWindow() {
   })
 
   mainWindow.on('closed', () => {
-    if (settingsWindow && !settingsWindow.isDestroyed()) {
-      settingsWindow.close()
-    }
     mainWindow = null
+    if (settingsWindow && !settingsWindow.isDestroyed()) {
+      settingsWindow.destroy()
+      settingsWindow = null
+      isSettingsWindowReady = false
+      shouldShowSettingsWhenReady = false
+    }
   })
 
   mainWindow.webContents.setWindowOpenHandler((details) => {
@@ -588,24 +608,44 @@ function createWindow() {
   }
 }
 
-async function openSettingsWindow(options = {}) {
+async function ensureSettingsWindow(options = {}) {
   const workspacePath =
     options.workspacePath !== undefined ? options.workspacePath : activeWorkspaceContext.path
   const workspaceName =
     options.workspaceName !== undefined ? options.workspaceName : activeWorkspaceContext.name
   const tab = options.tab || 'general'
+  const showImmediately = options.showImmediately !== false
 
   if (settingsWindow && !settingsWindow.isDestroyed()) {
-    if (settingsWindow.isMinimized()) {
-      settingsWindow.restore()
+    if (showImmediately) {
+      shouldShowSettingsWhenReady = true
     }
-    settingsWindow.focus()
+    const initialData = await loadAllSettings(workspacePath || null, {
+      includeAiDetails: false
+    })
+    if (!settingsWindow || settingsWindow.isDestroyed()) {
+      return { opened: false, reused: false }
+    }
+    const isLight = initialData?.appSettings?.appearance?.theme === 'atom-one-light'
+    settingsWindow.setBackgroundColor(isLight ? '#FAFAFA' : '#282C34')
     settingsWindow.webContents.send('settings:context-changed', {
       workspacePath: workspacePath || null,
       workspaceName: workspaceName || null,
-      tab
+      tab,
+      initialData
     })
-    return { opened: true, reused: true }
+    if (showImmediately) {
+      if (isSettingsWindowReady) {
+        if (settingsWindow.isMinimized()) {
+          settingsWindow.restore()
+        }
+        if (!settingsWindow.isVisible()) {
+          settingsWindow.show()
+        }
+        settingsWindow.focus()
+      }
+    }
+    return { opened: showImmediately, reused: true }
   }
 
   let isLight = false
@@ -615,6 +655,9 @@ async function openSettingsWindow(options = {}) {
   } catch {
     isLight = false
   }
+
+  isSettingsWindowReady = false
+  shouldShowSettingsWhenReady = showImmediately
 
   settingsWindow = new BrowserWindow({
     width: 920,
@@ -634,7 +677,19 @@ async function openSettingsWindow(options = {}) {
   })
 
   settingsWindow.on('ready-to-show', () => {
-    settingsWindow?.show()
+    isSettingsWindowReady = true
+    if (shouldShowSettingsWhenReady && settingsWindow && !settingsWindow.isDestroyed()) {
+      settingsWindow.show()
+      settingsWindow.focus()
+    }
+  })
+
+  settingsWindow.on('close', (e) => {
+    if (!isAppQuitting && mainWindow && !mainWindow.isDestroyed()) {
+      e.preventDefault()
+      shouldShowSettingsWhenReady = false
+      settingsWindow?.hide()
+    }
   })
 
   settingsWindow.on('maximize', () => {
@@ -647,6 +702,8 @@ async function openSettingsWindow(options = {}) {
 
   settingsWindow.on('closed', () => {
     settingsWindow = null
+    isSettingsWindowReady = false
+    shouldShowSettingsWhenReady = false
   })
 
   settingsWindow.webContents.setWindowOpenHandler((details) => {
@@ -673,7 +730,14 @@ async function openSettingsWindow(options = {}) {
     })
   }
 
-  return { opened: true, reused: false }
+  return { opened: showImmediately, reused: false }
+}
+
+async function openSettingsWindow(options = {}) {
+  return await ensureSettingsWindow({
+    ...options,
+    showImmediately: true
+  })
 }
 
 app.whenReady().then(() => {
@@ -702,6 +766,16 @@ app.whenReady().then(() => {
 
   ipcMain.handle('window:close', (event) => {
     const win = BrowserWindow.fromWebContents(event.sender) || mainWindow
+    if (
+      win === settingsWindow &&
+      !isAppQuitting &&
+      mainWindow &&
+      !mainWindow.isDestroyed()
+    ) {
+      shouldShowSettingsWhenReady = false
+      settingsWindow?.hide()
+      return
+    }
     win?.close()
   })
 
@@ -715,22 +789,32 @@ app.whenReady().then(() => {
     return await openSettingsWindow(options)
   })
 
-  ipcMain.handle('app:set-active-workspace', (_event, payload = null) => {
+  ipcMain.handle('app:set-active-workspace', async (_event, payload = null) => {
     activeWorkspaceContext = {
       path: payload?.path || null,
       name: payload?.name || null
     }
     if (settingsWindow && !settingsWindow.isDestroyed()) {
-      settingsWindow.webContents.send('settings:context-changed', {
-        workspacePath: activeWorkspaceContext.path,
-        workspaceName: activeWorkspaceContext.name
+      const initialData = await loadAllSettings(activeWorkspaceContext.path, {
+        includeAiDetails: false
       })
+      if (settingsWindow && !settingsWindow.isDestroyed()) {
+        settingsWindow.webContents.send('settings:context-changed', {
+          workspacePath: activeWorkspaceContext.path,
+          workspaceName: activeWorkspaceContext.name,
+          initialData
+        })
+      }
     }
     return activeWorkspaceContext
   })
 
-  ipcMain.handle('settings:load', async (_event, workspacePath = null) => {
-    return await loadAllSettings(workspacePath)
+  ipcMain.handle('settings:load', async (_event, workspacePath = null, options = {}) => {
+    return await loadAllSettings(workspacePath, options || {})
+  })
+
+  ipcMain.handle('settings:load-ai-details', async (_event, workspacePath = null) => {
+    return await loadSettingsAiDetails(workspacePath)
   })
 
   ipcMain.handle('settings:save', async (_event, payload) => {
@@ -921,6 +1005,7 @@ app.whenReady().then(() => {
       thinkingLevel
     }
     await fs.writeFile(settingsPath, JSON.stringify(settings, null, 2), 'utf-8')
+    invalidateWorkspaceSettingsCache(workspacePath)
 
     // Daftarkan bidang di konfigurasi internal workspace tanpa membuat folder atau file catatan otomatis
 
@@ -1710,6 +1795,7 @@ app.whenReady().then(() => {
 })
 
 app.on('before-quit', () => {
+  isAppQuitting = true
   disposeAllAcpClients()
 })
 
