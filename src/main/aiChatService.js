@@ -1107,11 +1107,11 @@ const CLOUD_MODEL_CONFIGS = {
 // Cache lokal hasil deteksi Ollama & llama.cpp agar pemilihan model lokal langsung mengarah ke server yang tepat
 let detectedLocalModelMap = new Map()
 
-async function probeOllamaModels(baseUrl) {
+async function probeOllamaModels(baseUrl, timeoutMs = 600) {
   const cleanUrl = String(baseUrl || 'http://localhost:11434').trim().replace(/\/+$/, '')
   if (!cleanUrl.startsWith('http://') && !cleanUrl.startsWith('https://')) return []
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 1800)
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
     const res = await fetch(`${cleanUrl}/api/tags`, { signal: controller.signal })
     if (!res.ok) return []
@@ -1134,11 +1134,11 @@ async function probeOllamaModels(baseUrl) {
   }
 }
 
-async function probeLlamaCppModels(baseUrl) {
+async function probeLlamaCppModels(baseUrl, timeoutMs = 600) {
   const cleanUrl = String(baseUrl || 'http://localhost:8080').trim().replace(/\/+$/, '')
   if (!cleanUrl.startsWith('http://') && !cleanUrl.startsWith('https://')) return []
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 1800)
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
     const res = await fetch(`${cleanUrl}/v1/models`, { signal: controller.signal })
     if (!res.ok) return []
@@ -1161,15 +1161,18 @@ async function probeLlamaCppModels(baseUrl) {
   }
 }
 
-export async function detectAvailableModels() {
+export async function detectAvailableModels(options = {}) {
+  const { includeDisabledLocal = false } = options || {}
   const appSettings = await readAppSettings()
   const providers = appSettings?.ai?.providers || {}
+  const ollamaEnabled = Boolean(providers.ollama?.enabled)
+  const llamaCppEnabled = Boolean(providers.llamaCpp?.enabled)
   const ollamaUrl = providers.ollama?.baseUrl || 'http://localhost:11434'
   const llamaCppUrl = providers.llamaCpp?.baseUrl || 'http://localhost:8080'
 
   const [ollamaModels, llamaCppModels] = await Promise.all([
-    probeOllamaModels(ollamaUrl),
-    probeLlamaCppModels(llamaCppUrl)
+    ollamaEnabled || includeDisabledLocal ? probeOllamaModels(ollamaUrl) : Promise.resolve([]),
+    llamaCppEnabled || includeDisabledLocal ? probeLlamaCppModels(llamaCppUrl) : Promise.resolve([])
   ])
 
   const nextMap = new Map()
@@ -1302,7 +1305,7 @@ async function resolveProviderConfig(modelDisplayName, appSettings) {
   }
 
   // 4. Jika belum terdeteksi di cache (mis. server lokal baru dinyalakan), lakukan probe lokal singkat
-  await detectAvailableModels()
+  await detectAvailableModels({ includeDisabledLocal: true })
   if (detectedLocalModelMap.has(lower)) {
     return { ...detectedLocalModelMap.get(lower) }
   }

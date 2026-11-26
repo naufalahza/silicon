@@ -195,9 +195,6 @@
         registryUrlOverride: (registryUrl || '').trim() || OFFICIAL_REGISTRY_URL,
         forceRefresh
       })
-      if (activeAgentId === agent.id) {
-        onActiveAgentChange(null)
-      }
       if (Array.isArray(res?.installed)) {
         installedAgents = res.installed
         onInstalledChange(res.installed)
@@ -263,6 +260,9 @@
     uninstallingAgentId = agent.id
     try {
       const res = await window.api?.acp?.uninstall(agent.id)
+      if (activeAgentId === agent.id) {
+        onActiveAgentChange(null)
+      }
       if (Array.isArray(res?.installed)) {
         installedAgents = res.installed
         onInstalledChange(res.installed)

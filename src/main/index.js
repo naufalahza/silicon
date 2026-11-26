@@ -705,9 +705,9 @@ app.whenReady().then(() => {
     win?.close()
   })
 
-  // System Fonts Detection via font-list
-  ipcMain.handle('system:get-fonts', async () => {
-    return await getSystemFontList()
+  // System Fonts Detection via font-list (ter-cache di Main Process)
+  ipcMain.handle('system:get-fonts', async (_event, forceRefresh = false) => {
+    return await getSystemFontList(Boolean(forceRefresh))
   })
 
   // Application & Workspace Settings IPC

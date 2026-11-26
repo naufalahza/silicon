@@ -288,34 +288,53 @@ export async function saveProviderCredential(providerId, apiKey) {
   return await getProviderCredentialStatuses()
 }
 
-export async function getSystemFontList() {
-  try {
-    const rawFonts = await fontList.getFonts({ disableQuoting: true })
-    const unique = new Set(['Roboto', 'Roboto Mono', 'Cascadia Code'])
-    if (Array.isArray(rawFonts)) {
-      for (const f of rawFonts) {
-        if (typeof f === 'string' && f.trim()) {
-          unique.add(f.trim())
+let cachedSystemFontsResult = null
+let pendingSystemFontsPromise = null
+
+export async function getSystemFontList(forceRefresh = false) {
+  if (!forceRefresh && cachedSystemFontsResult) {
+    return cachedSystemFontsResult
+  }
+  if (!forceRefresh && pendingSystemFontsPromise) {
+    return await pendingSystemFontsPromise
+  }
+
+  const fetchTask = (async () => {
+    try {
+      const rawFonts = await fontList.getFonts({ disableQuoting: true })
+      const unique = new Set(['Roboto', 'Roboto Mono', 'Cascadia Code'])
+      if (Array.isArray(rawFonts)) {
+        for (const f of rawFonts) {
+          if (typeof f === 'string' && f.trim()) {
+            unique.add(f.trim())
+          }
         }
       }
-    }
-    const sorted = Array.from(unique).sort((a, b) => a.localeCompare(b, 'en'))
-    return {
-      fonts: sorted,
-      defaults: {
-        sans: 'Roboto',
-        mono: 'Cascadia Code'
+      const sorted = Array.from(unique).sort((a, b) => a.localeCompare(b, 'en'))
+      const result = {
+        fonts: sorted,
+        defaults: {
+          sans: 'Roboto',
+          mono: 'Cascadia Code'
+        }
       }
-    }
-  } catch {
-    return {
-      fonts: ['Roboto', 'Roboto Mono', 'Cascadia Code', 'Segoe UI', 'Consolas', 'Inter'],
-      defaults: {
-        sans: 'Roboto',
-        mono: 'Cascadia Code'
+      cachedSystemFontsResult = result
+      return result
+    } catch {
+      return {
+        fonts: ['Roboto', 'Roboto Mono', 'Cascadia Code', 'Segoe UI', 'Consolas', 'Inter'],
+        defaults: {
+          sans: 'Roboto',
+          mono: 'Cascadia Code'
+        }
       }
+    } finally {
+      pendingSystemFontsPromise = null
     }
-  }
+  })()
+
+  pendingSystemFontsPromise = fetchTask
+  return await fetchTask
 }
 
 function sanitizeSkillSlug(raw) {

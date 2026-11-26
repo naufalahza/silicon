@@ -13,7 +13,7 @@ const api = {
     }
   },
   system: {
-    getFonts: () => ipcRenderer.invoke('system:get-fonts')
+    getFonts: (forceRefresh = false) => ipcRenderer.invoke('system:get-fonts', forceRefresh)
   },
   settings: {
     openWindow: (options = {}) => ipcRenderer.invoke('settings:open-window', options),

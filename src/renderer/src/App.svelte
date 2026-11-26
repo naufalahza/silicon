@@ -1,5 +1,6 @@
 <script>
   import { onMount } from 'svelte'
+  import 'katex/dist/katex.min.css'
   import {
     ChevronDown,
     Search,

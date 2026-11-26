@@ -205,6 +205,7 @@
   // System Fonts
   let systemFonts = $state(['Roboto', 'Roboto Mono', 'Cascadia Code'])
   let isFontsLoading = $state(false)
+  let hasLoadedFonts = $state(false)
   let sansFontFilter = $state('')
   let monoFontFilter = $state('')
 
@@ -224,6 +225,8 @@
   })
   let detectedLocalModels = $state([])
   let acpInstalledAgents = $state([])
+  let hasLoadedAiMetadata = $state(false)
+  let isLoadingAiMetadata = $state(false)
 
   let availableModels = $derived.by(() => {
     const merged = [...BASE_CLOUD_MODELS]
@@ -409,6 +412,26 @@
     }, 3500)
   }
 
+  async function loadAiMetadata(force = false) {
+    if (isLoadingAiMetadata || (hasLoadedAiMetadata && !force)) return
+    isLoadingAiMetadata = true
+    try {
+      const [modelsRes, installedRes] = await Promise.allSettled([
+        window.api?.ai?.listModels(),
+        window.api?.acp?.listInstalled()
+      ])
+      if (modelsRes.status === 'fulfilled' && Array.isArray(modelsRes.value?.localModels)) {
+        detectedLocalModels = modelsRes.value.localModels.map((m) => m.name)
+      }
+      if (installedRes.status === 'fulfilled' && Array.isArray(installedRes.value)) {
+        acpInstalledAgents = installedRes.value
+      }
+      hasLoadedAiMetadata = true
+    } finally {
+      isLoadingAiMetadata = false
+    }
+  }
+
   async function loadSettingsData() {
     isLoading = true
     try {
@@ -449,22 +472,6 @@
         workspaceDescInput = ''
         workspaceTemplateName = ''
       }
-      try {
-        const detected = await window.api?.ai?.listModels()
-        if (Array.isArray(detected?.localModels)) {
-          detectedLocalModels = detected.localModels.map((m) => m.name)
-        }
-      } catch {
-        // Abaikan bila server lokal tidak aktif
-      }
-      try {
-        const installedAcp = await window.api?.acp?.listInstalled()
-        if (Array.isArray(installedAcp)) {
-          acpInstalledAgents = installedAcp
-        }
-      } catch {
-        // Abaikan bila di luar Electron
-      }
       savedSnapshot = buildSnapshotString()
     } catch (err) {
       showApplyFeedback('error', err?.message || 'Tidak dapat memuat setelan.')
@@ -473,13 +480,15 @@
     }
   }
 
-  async function loadSystemFonts() {
+  async function loadSystemFonts(forceRefresh = false) {
+    if (isFontsLoading || (hasLoadedFonts && !forceRefresh)) return
     isFontsLoading = true
     try {
-      const fontRes = await window.api?.system?.getFonts()
+      const fontRes = await window.api?.system?.getFonts(forceRefresh)
       if (Array.isArray(fontRes?.fonts) && fontRes.fonts.length > 0) {
         systemFonts = fontRes.fonts
       }
+      hasLoadedFonts = true
     } catch {
       // Gunakan daftar default bila gagal mendeteksi font sistem
     } finally {
@@ -722,9 +731,18 @@
     }
   }
 
+  $effect(() => {
+    const isSearching = searchQuery.trim().length > 0
+    if ((activeTab === 'appearance' || isSearching) && !hasLoadedFonts) {
+      loadSystemFonts()
+    }
+    if ((activeTab === 'ai' || isSearching) && !hasLoadedAiMetadata) {
+      loadAiMetadata()
+    }
+  })
+
   onMount(() => {
     loadSettingsData()
-    loadSystemFonts()
 
     let unsubMax = null
     let unsubContext = null
