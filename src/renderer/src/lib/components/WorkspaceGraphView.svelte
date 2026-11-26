@@ -39,7 +39,8 @@
     Search,
     Layers,
     HelpCircle,
-    Loader2
+    Loader2,
+    Store
   } from 'lucide-svelte'
   import FileTreeItem from './FileTreeItem.svelte'
   import AiFieldCreationChat from './AiFieldCreationChat.svelte'
@@ -47,6 +48,7 @@
   import CreateNoteModal from './CreateNoteModal.svelte'
   import NoteWysiwygEditor from './NoteWysiwygEditor.svelte'
   import PracticeHubView from './practice/PracticeHubView.svelte'
+  import AcpRegistryView from './AcpRegistryView.svelte'
 
   let {
     workspace,
@@ -153,13 +155,14 @@
   })
   let activeRoadmapField = $state(null)
 
-  // Mode tampilan tengah: 'graph' | 'field-menu' | 'note' | 'practice'
+  // Mode tampilan tengah: 'graph' | 'field-menu' | 'note' | 'practice' | 'acp-registry'
   let activeMainPane = $state('graph')
   let aiChatRef = $state(null)
   let noteEditorRef = $state(null)
   let practiceHubRef = $state(null)
 
-  // Multi-tab Catatan & Modal Tambah Catatan
+  // Tab ACP Registry & Multi-tab Catatan
+  let isAcpRegistryTabOpen = $state(false)
   let openNoteTabs = $state([])
   let activeNotePath = $state(null)
   let activeNoteTab = $derived(openNoteTabs.find((t) => t.path === activeNotePath) || null)
@@ -1024,6 +1027,27 @@
     await handleTreeDrop(e, null)
   }
 
+  export async function openAcpRegistryTab() {
+    await noteEditorRef?.flushSave?.()
+    isAiChatExpanded = false
+    isAcpRegistryTabOpen = true
+    activeMainPane = 'acp-registry'
+  }
+
+  function closeAcpRegistryTab(e) {
+    e?.stopPropagation()
+    isAcpRegistryTabOpen = false
+    if (activeMainPane === 'acp-registry') {
+      if (openNoteTabs.length > 0) {
+        const fallbackNote = openNoteTabs.find((t) => t.path === activeNotePath) || openNoteTabs[0]
+        activeNotePath = fallbackNote.path
+        activeMainPane = 'note'
+      } else {
+        activeMainPane = 'graph'
+      }
+    }
+  }
+
   async function closeNoteTab(tabPath, e) {
     e?.stopPropagation()
     if (tabPath === activeNotePath) {
@@ -1041,7 +1065,7 @@
         activeMainPane = 'note'
       } else {
         activeNotePath = null
-        activeMainPane = 'graph'
+        activeMainPane = isAcpRegistryTabOpen ? 'acp-registry' : 'graph'
       }
     }
   }
@@ -1771,6 +1795,7 @@
       selectedFieldFilter = ''
       isFieldFilterDropdownOpen = false
       fieldFilterSearchQuery = ''
+      isAcpRegistryTabOpen = false
       openNoteTabs = []
       activeNotePath = null
       activeMainPane = 'graph'
@@ -2006,7 +2031,7 @@
       ? 'hidden'
       : ''}"
   >
-    {#if openNoteTabs.length > 0}
+    {#if openNoteTabs.length > 0 || isAcpRegistryTabOpen}
       <div
         role="tablist"
         aria-label="Tab Workspace"
@@ -2066,6 +2091,49 @@
             </button>
           </div>
         {/each}
+
+        <!-- Tab ACP Registry -->
+        {#if isAcpRegistryTabOpen}
+          {@const isRegistryActive = activeMainPane === 'acp-registry'}
+          <div
+            role="tab"
+            tabindex="0"
+            aria-selected={isRegistryActive}
+            onclick={async () => {
+              await noteEditorRef?.flushSave?.()
+              activeMainPane = 'acp-registry'
+            }}
+            onkeydown={async (e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault()
+                await noteEditorRef?.flushSave?.()
+                activeMainPane = 'acp-registry'
+              }
+            }}
+            onauxclick={(e) => {
+              if (e.button === 1) closeAcpRegistryTab(e)
+            }}
+            class="group inline-flex items-center gap-2 pl-3 pr-2 border-r border-[var(--border-color)] text-xs font-sans cursor-pointer transition-colors shrink-0 max-w-[200px] {isRegistryActive
+              ? 'bg-[var(--bg-primary)] text-[var(--text-primary)] font-medium border-t-2 border-t-[var(--accent-blue)]'
+              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/60 border-t-2 border-t-transparent'}"
+          >
+            <Plug
+              class="w-3.5 h-3.5 shrink-0 {isRegistryActive
+                ? 'text-[var(--accent-blue)]'
+                : 'text-[var(--text-muted)]'}"
+            />
+            <span class="truncate">ACP Registry</span>
+            <button
+              type="button"
+              onclick={(e) => closeAcpRegistryTab(e)}
+              title="Tutup tab ACP Registry"
+              aria-label="Tutup tab ACP Registry"
+              class="p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors shrink-0"
+            >
+              <X class="w-3 h-3" />
+            </button>
+          </div>
+        {/if}
 
         <!-- Tombol Cepat Tambah Catatan di Tab Bar -->
         <button
@@ -2129,6 +2197,12 @@
           onPracticeUpdated={refreshWorkspaceRoadmapsAndTree}
           {onOpenSettings}
           onNotify={handlePracticeNotify}
+        />
+      {:else if activeMainPane === 'acp-registry'}
+        <AcpRegistryView
+          registryUrl={appSettings?.ai?.acp?.registryUrl || 'https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json'}
+          {onOpenSettings}
+          {onNotify}
         />
       {/if}
 
@@ -2617,7 +2691,18 @@
                   type="button"
                   onclick={() => {
                     isExternalAgentDropdownOpen = false
-                    onOpenSettings('ai')
+                    openAcpRegistryTab()
+                  }}
+                  class="w-full px-3 py-1.5 text-left text-[11px] font-sans text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors flex items-center gap-1.5"
+                >
+                  <Store class="w-3 h-3 shrink-0" />
+                  <span>Jelajahi ACP Registry...</span>
+                </button>
+                <button
+                  type="button"
+                  onclick={() => {
+                    isExternalAgentDropdownOpen = false
+                    onOpenSettings('external-agents')
                   }}
                   class="w-full px-3 py-1.5 text-left text-[11px] font-sans text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors flex items-center gap-1.5"
                 >
@@ -2764,7 +2849,8 @@
             isAiChatOpen = false
             isAiChatExpanded = false
           }}
-          onOpenAiSettings={() => onOpenSettings('ai')}
+          onOpenAiSettings={(tab = 'ai') => onOpenSettings(tab)}
+          onOpenAcpRegistry={() => openAcpRegistryTab()}
           onWorkspaceDataUpdated={handleAiWorkspaceDataUpdated}
           onOpenRoadmap={(topicName) => openFieldRoadmapPage(topicName)}
           onThreadsUpdated={loadWorkspaceThreads}

@@ -14,11 +14,13 @@
     Home,
     FolderOpen,
     Plus,
-    Settings
+    Settings,
+    Plug
   } from 'lucide-svelte'
   import TemplateIcon from '$lib/components/TemplateIcon.svelte'
   import CreateWorkspaceModal from '$lib/components/CreateWorkspaceModal.svelte'
   import WorkspaceGraphView from '$lib/components/WorkspaceGraphView.svelte'
+  import AcpRegistryView from '$lib/components/AcpRegistryView.svelte'
   import { setCompactInlineMathHover } from '$lib/stores/mathPreferences.svelte.js'
 
   const TEMPLATES = [
@@ -50,10 +52,11 @@
 
   let recentWorkspaces = $state([])
 
-  // 'home' | 'create-workspace' | 'workspace'
+  // 'home' | 'create-workspace' | 'workspace' | 'acp-registry'
   let activeView = $state('home')
   let activeWorkspace = $state(null)
   let isAppMenuOpen = $state(false)
+  let workspaceGraphRef = $state(null)
 
   let appSettings = $state(null)
   let selectedTemplateForCreate = $state(null)
@@ -215,6 +218,7 @@
   onMount(() => {
     let unsubMax = null
     let unsubSettings = null
+    let unsubOpenRegistry = null
 
     ;(async () => {
       try {
@@ -252,11 +256,25 @@
       } catch {
         // Abaikan bila bukan di Electron
       }
+
+      try {
+        unsubOpenRegistry = window.api?.acp?.onOpenRegistryTab?.(() => {
+          isAppMenuOpen = false
+          if (activeView === 'workspace' && activeWorkspace) {
+            workspaceGraphRef?.openAcpRegistryTab?.()
+          } else {
+            activeView = 'acp-registry'
+          }
+        })
+      } catch {
+        // Abaikan bila bukan di Electron
+      }
     })()
 
     return () => {
       unsubMax?.()
       unsubSettings?.()
+      unsubOpenRegistry?.()
     }
   })
 </script>
@@ -302,40 +320,51 @@
             class="fixed inset-0 z-40"
           ></div>
           <div
-            class="absolute left-0 top-full mt-1 w-6060 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] py-1.5 shadow-2xl z-50"
+            class="absolute left-0 top-full mt-1 w-60 rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] py-1 shadow-2xl z-50"
           >
             <button
               type="button"
               onclick={returnToWorkspaceHome}
-              class="w-full px-3 py-1.5 text-left text-xs font-sans flex items-center gap-2 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+              class="w-full px-2.5 py-1 text-left text-[11px] font-sans flex items-center gap-2 whitespace-nowrap text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
             >
-              <Home class="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+              <Home class="w-3 h-3 text-[var(--text-secondary)] shrink-0" />
               <span>Kembali ke Daftar Workspace</span>
             </button>
             <button
               type="button"
               onclick={() => openNewWorkspaceView(null)}
-              class="w-full px-3 py-1.5 text-left text-xs font-sans flex items-center gap-2 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+              class="w-full px-2.5 py-1 text-left text-[11px] font-sans flex items-center gap-2 whitespace-nowrap text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
             >
-              <Plus class="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+              <Plus class="w-3 h-3 text-[var(--text-secondary)] shrink-0" />
               <span>Workspace Baru...</span>
             </button>
             <button
               type="button"
               onclick={handleOpenExistingFolder}
-              class="w-full px-3 py-1.5 text-left text-xs font-sans flex items-center gap-2 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+              class="w-full px-2.5 py-1 text-left text-[11px] font-sans flex items-center gap-2 whitespace-nowrap text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
             >
-              <FolderOpen class="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+              <FolderOpen class="w-3 h-3 text-[var(--text-secondary)] shrink-0" />
               <span>Buka Workspace Lain...</span>
             </button>
-            <div class="my-1 border-t border-[var(--border-color)]/70"></div>
+            <div class="my-0.5 border-t border-[var(--border-color)]/70"></div>
+            <button
+              type="button"
+              onclick={() => {
+                isAppMenuOpen = false
+                workspaceGraphRef?.openAcpRegistryTab?.()
+              }}
+              class="w-full px-2.5 py-1 text-left text-[11px] font-sans flex items-center gap-2 whitespace-nowrap text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+            >
+              <Plug class="w-3 h-3 text-[var(--text-secondary)] shrink-0" />
+              <span>ACP Registry...</span>
+            </button>
             <button
               type="button"
               onclick={() => openSettingsWindow('general')}
-              class="w-full px-3 py-1.5 text-left text-xs font-sans flex items-center justify-between gap-2 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+              class="w-full px-2.5 py-1 text-left text-[11px] font-sans flex items-center justify-between gap-2 whitespace-nowrap text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
             >
               <span class="flex items-center gap-2">
-                <Settings class="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+                <Settings class="w-3 h-3 text-[var(--text-secondary)] shrink-0" />
                 <span>Setelan...</span>
               </span>
               <span class="text-[10px] font-mono text-[var(--text-muted)]">Ctrl+,</span>
@@ -386,10 +415,42 @@
   {#if activeView === 'workspace' && activeWorkspace}
     <main class="flex-1 overflow-hidden flex">
       <WorkspaceGraphView
+        bind:this={workspaceGraphRef}
         workspace={activeWorkspace}
         {appSettings}
         onNotify={showNotification}
         onOpenSettings={(tab = 'general') => openSettingsWindow(tab)}
+      />
+    </main>
+  {:else if activeView === 'acp-registry'}
+    <main class="flex-1 overflow-hidden flex flex-col bg-[var(--bg-primary)]">
+      <div
+        role="tablist"
+        aria-label="Tab Utama"
+        class="h-9 bg-[var(--bg-secondary)] border-b border-[var(--border-color)] flex items-stretch shrink-0 select-none"
+      >
+        <div
+          role="tab"
+          aria-selected="true"
+          class="inline-flex items-center gap-2 pl-3 pr-2 border-r border-[var(--border-color)] bg-[var(--bg-primary)] text-xs font-sans font-medium text-[var(--text-primary)] border-t-2 border-t-[var(--accent-blue)]"
+        >
+          <Plug class="w-3.5 h-3.5 text-[var(--accent-blue)] shrink-0" />
+          <span>ACP Registry</span>
+          <button
+            type="button"
+            onclick={() => (activeView = activeWorkspace ? 'workspace' : 'home')}
+            title="Tutup tab ACP Registry"
+            aria-label="Tutup tab ACP Registry"
+            class="p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors shrink-0"
+          >
+            <X class="w-3 h-3" />
+          </button>
+        </div>
+      </div>
+      <AcpRegistryView
+        registryUrl={appSettings?.ai?.acp?.registryUrl || 'https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json'}
+        onOpenSettings={(tab = 'external-agents') => openSettingsWindow(tab)}
+        onNotify={showNotification}
       />
     </main>
   {:else}

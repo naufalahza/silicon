@@ -97,6 +97,12 @@ const api = {
     }
   },
   acp: {
+    openRegistryTab: () => ipcRenderer.invoke('acp:open-registry-tab'),
+    onOpenRegistryTab: (callback) => {
+      const listener = () => callback()
+      ipcRenderer.on('acp:open-registry-tab', listener)
+      return () => ipcRenderer.removeListener('acp:open-registry-tab', listener)
+    },
     fetchRegistry: (payload = {}) => ipcRenderer.invoke('acp:fetch-registry', payload),
     listInstalled: () => ipcRenderer.invoke('acp:list-installed'),
     install: (agentManifest) => ipcRenderer.invoke('acp:install', agentManifest),

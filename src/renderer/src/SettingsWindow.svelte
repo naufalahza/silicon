@@ -27,15 +27,21 @@
     Compass,
     Code2,
     ClipboardCheck,
-    Settings
+    Settings,
+    Plug,
+    Layers
   } from 'lucide-svelte'
-  import AcpRegistrySection from './lib/components/AcpRegistrySection.svelte'
+  import ExternalAgentsSettingsSection from './lib/components/ExternalAgentsSettingsSection.svelte'
 
   const NAV_TABS = [
     { id: 'general', label: 'General', icon: SlidersHorizontal, subtitle: 'Umum & Workspace' },
     { id: 'appearance', label: 'Appearance', icon: Palette, subtitle: 'Tema & Tipografi' },
-    { id: 'ai', label: 'AI', icon: Sparkles, subtitle: 'Model, Provider, ACP & Skills' }
+    { id: 'ai', label: 'AI', icon: Sparkles, subtitle: 'Model Default & Per-Aspek' },
+    { id: 'llm-providers', label: 'Provider LLM', icon: KeyRound, subtitle: 'API Key Cloud & AI Lokal' },
+    { id: 'external-agents', label: 'Agen Eksternal', icon: Plug, subtitle: 'Agen ACP Terinstal & Auth' },
+    { id: 'skills', label: 'Skills', icon: Layers, subtitle: 'Pedoman & Skill Asisten AI' }
   ]
+  const ALLOWED_TABS = NAV_TABS.map((t) => t.id)
 
   const THEME_OPTIONS = [
     { id: 'atom-one-dark', label: 'Atom One Dark' },
@@ -140,7 +146,7 @@
   const initialParams =
     typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : new URLSearchParams()
   const requestedTab = initialParams.get('tab')
-  const startTab = ['general', 'appearance', 'ai'].includes(requestedTab) ? requestedTab : 'general'
+  const startTab = ALLOWED_TABS.includes(requestedTab) ? requestedTab : 'general'
 
   // Active tab tetap dipertahankan selama interaksi; tidak pernah di-reset ke 'general' saat Apply/ubah nilai
   let activeTab = $state(startTab)
@@ -372,7 +378,7 @@
         'local'
       ),
       aiAcp:
-        match('ai', 'acp', 'registry', 'agent', 'agen', 'eksternal', 'protocol', 'client', 'npx', 'uvx') ||
+        match('ai', 'acp', 'registry', 'agent', 'agen', 'eksternal', 'protocol', 'client', 'oauth', 'env', 'koneksi') ||
         acpInstalledAgents.some((a) => match(a.name, a.id, a.description)),
       aiSkills:
         match('ai', 'skill', 'skills', 'pseudocode', 'interactive-design') ||
@@ -816,7 +822,10 @@
     if ((activeTab === 'appearance' || isSearching) && !hasLoadedFonts) {
       loadSystemFonts()
     }
-    if ((activeTab === 'ai' || isSearching) && !hasLoadedAiMetadata) {
+    if (
+      (['ai', 'llm-providers', 'external-agents', 'skills'].includes(activeTab) || isSearching) &&
+      !hasLoadedAiMetadata
+    ) {
       loadAiMetadata()
     }
   })
@@ -864,7 +873,7 @@
           const nextPath = ctx?.workspacePath || ''
           const nextName = ctx?.workspaceName || ''
           const pathChanged = nextPath !== workspacePath
-          if (ctx?.tab && ['general', 'appearance', 'ai'].includes(ctx.tab)) {
+          if (ctx?.tab && ALLOWED_TABS.includes(ctx.tab)) {
             activeTab = ctx.tab
           }
           if (pathChanged) {
@@ -1061,12 +1070,8 @@
         <h1 class="text-sm font-semibold text-[var(--text-primary)] truncate">
           {#if searchQuery.trim()}
             Hasil Pencarian Setelan
-          {:else if activeTab === 'general'}
-            General
-          {:else if activeTab === 'appearance'}
-            Appearance
           {:else}
-            AI
+            {NAV_TABS.find((t) => t.id === activeTab)?.label || 'Setelan'}
           {/if}
         </h1>
         {#if isApplying}
@@ -1540,11 +1545,9 @@
           {/if}
 
           <!-- =========================================================
-               SECTION: AI (General, LLM Provider, Skills)
+               SECTION: AI (General)
           ========================================================== -->
-          {#if (!searchQuery.trim() && activeTab === 'ai') || searchMatches?.aiGeneral || searchMatches?.aiProviders || searchMatches?.aiAcp || searchMatches?.aiSkills}
-            <!-- AI -> General -->
-            {#if !searchQuery.trim() || searchMatches?.aiGeneral}
+          {#if (!searchQuery.trim() && activeTab === 'ai') || searchMatches?.aiGeneral}
               <div class="space-y-3">
                 <div>
                   <h2 class="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
@@ -1678,10 +1681,12 @@
                   </div>
                 </div>
               </div>
-            {/if}
+          {/if}
 
-            <!-- AI -> LLM Provider (Konfigurasi model provider) -->
-            {#if !searchQuery.trim() || searchMatches?.aiProviders}
+          <!-- =========================================================
+               SECTION: PROVIDER LLM
+          ========================================================== -->
+          {#if (!searchQuery.trim() && activeTab === 'llm-providers') || searchMatches?.aiProviders}
               <div class="space-y-3">
                 <div class="flex items-start justify-between gap-2">
                   <div>
@@ -1956,24 +1961,28 @@
                   {/each}
                 </div>
               </div>
-            {/if}
+          {/if}
 
-            <!-- AI -> Agen Eksternal (ACP Registry) -->
-            {#if !searchQuery.trim() || searchMatches?.aiAcp}
-              <AcpRegistrySection
-                bind:registryUrl={settings.ai.acp.registryUrl}
-                activeAgentId={settings.ai.acp.activeAgentId || null}
-                {workspacePath}
-                onFeedback={showApplyFeedback}
-                onActiveAgentChange={(nextId) => syncActiveAcpAgentFromExternal(nextId)}
-                onInstalledChange={(list) => {
-                  acpInstalledAgents = Array.isArray(list) ? list : []
-                }}
-              />
-            {/if}
+          <!-- =========================================================
+               SECTION: AGEN EKSTERNAL (Terinstal)
+          ========================================================== -->
+          {#if (!searchQuery.trim() && activeTab === 'external-agents') || searchMatches?.aiAcp}
+            <ExternalAgentsSettingsSection
+              bind:registryUrl={settings.ai.acp.registryUrl}
+              activeAgentId={settings.ai.acp.activeAgentId || null}
+              {workspacePath}
+              onFeedback={showApplyFeedback}
+              onActiveAgentChange={(nextId) => syncActiveAcpAgentFromExternal(nextId)}
+              onInstalledChange={(list) => {
+                acpInstalledAgents = Array.isArray(list) ? list : []
+              }}
+            />
+          {/if}
 
-            <!-- AI -> Skills (Atur skill) -->
-            {#if !searchQuery.trim() || searchMatches?.aiSkills}
+          <!-- =========================================================
+               SECTION: SKILLS
+          ========================================================== -->
+          {#if (!searchQuery.trim() && activeTab === 'skills') || searchMatches?.aiSkills}
               <div class="space-y-3">
                 <div class="flex items-center justify-between gap-2">
                   <div>
@@ -2218,7 +2227,6 @@
                   </div>
                 {/if}
               </div>
-            {/if}
           {/if}
         {/if}
       </div>

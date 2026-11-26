@@ -29,7 +29,8 @@
     ExternalLink,
     Plus,
     Maximize2,
-    Minimize2
+    Minimize2,
+    Store
   } from 'lucide-svelte'
 
   const md = new MarkdownIt({
@@ -182,6 +183,7 @@
     onToggleExpand = () => {},
     onClose = () => {},
     onOpenAiSettings = () => {},
+    onOpenAcpRegistry = () => {},
     onWorkspaceDataUpdated = () => {},
     onOpenRoadmap = () => {},
     onThreadsUpdated = () => {},
@@ -1548,7 +1550,7 @@
             <button
               type="button"
               disabled={isAuthenticatingAcp}
-              onclick={onOpenAiSettings}
+              onclick={() => onOpenAiSettings(activeError?.agentId ? 'external-agents' : 'llm-providers')}
               class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-sans font-medium {canUseOAuthPersonal(activeError)
                 ? 'border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
                 : 'bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90'} disabled:opacity-50 transition-colors"
@@ -1827,7 +1829,18 @@
               type="button"
               onclick={() => {
                 isExternalAgentDropdownOpen = false
-                onOpenAiSettings()
+                onOpenAcpRegistry()
+              }}
+              class="w-full px-3 py-1.5 text-left text-[11px] font-sans text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors flex items-center gap-1.5"
+            >
+              <Store class="w-3 h-3 shrink-0" />
+              <span>Jelajahi ACP Registry...</span>
+            </button>
+            <button
+              type="button"
+              onclick={() => {
+                isExternalAgentDropdownOpen = false
+                onOpenAiSettings('external-agents')
               }}
               class="w-full px-3 py-1.5 text-left text-[11px] font-sans text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors flex items-center gap-1.5"
             >

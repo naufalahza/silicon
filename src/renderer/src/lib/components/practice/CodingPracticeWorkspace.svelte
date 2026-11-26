@@ -584,7 +584,7 @@
                 {#if lastAiError.needsSettings}
                   <button
                     type="button"
-                    onclick={() => onOpenSettings('ai')}
+                    onclick={() => onOpenSettings('llm-providers')}
                     class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-[var(--bg-surface)] border border-[var(--border-color)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
                   >
                     <Settings class="w-3.5 h-3.5" />

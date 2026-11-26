@@ -1280,6 +1280,27 @@ app.whenReady().then(() => {
   })
 
   // Agent Client Protocol (ACP) Registry & External Agent IPC
+  const broadcastAcpAgentsUpdated = (installed) => {
+    if (!Array.isArray(installed)) return
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('acp:agents-updated', installed)
+    }
+    if (settingsWindow && !settingsWindow.isDestroyed()) {
+      settingsWindow.webContents.send('acp:agents-updated', installed)
+    }
+  }
+
+  ipcMain.handle('acp:open-registry-tab', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore()
+      if (!mainWindow.isVisible()) mainWindow.show()
+      mainWindow.focus()
+      mainWindow.webContents.send('acp:open-registry-tab')
+      return { ok: true }
+    }
+    return { ok: false }
+  })
+
   ipcMain.handle('acp:fetch-registry', async (_event, payload) => {
     const { registryUrlOverride = '', forceRefresh = false } = payload || {}
     return await fetchAcpRegistry({ registryUrlOverride, forceRefresh })
@@ -1302,12 +1323,7 @@ app.whenReady().then(() => {
     const res = await installAcpAgent(agentManifest, {
       onProgress: broadcastAcpInstallProgress
     })
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('acp:agents-updated', res.installed)
-    }
-    if (settingsWindow && !settingsWindow.isDestroyed()) {
-      settingsWindow.webContents.send('acp:agents-updated', res.installed)
-    }
+    broadcastAcpAgentsUpdated(res.installed)
     return res
   })
 
@@ -1342,9 +1358,7 @@ app.whenReady().then(() => {
       const nextSettings = await setActiveAcpAgentId(null)
       broadcastActiveSettings(nextSettings)
     }
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('acp:agents-updated', res.installed)
-    }
+    broadcastAcpAgentsUpdated(res.installed)
     return res
   })
 
@@ -1358,26 +1372,18 @@ app.whenReady().then(() => {
         broadcastActiveSettings(nextSettings)
       }
     }
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('acp:agents-updated', res.installed)
-    }
+    broadcastAcpAgentsUpdated(res.installed)
     return res
   })
 
   ipcMain.handle('acp:save-env', async (_event, payload) => {
     const { agentId, customEnv } = payload || {}
-    return await saveAcpAgentEnv(agentId, customEnv)
+    const res = await saveAcpAgentEnv(agentId, customEnv)
+    if (res?.installed) {
+      broadcastAcpAgentsUpdated(res.installed)
+    }
+    return res
   })
-
-  const broadcastAcpAgentsUpdated = (installed) => {
-    if (!Array.isArray(installed)) return
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('acp:agents-updated', installed)
-    }
-    if (settingsWindow && !settingsWindow.isDestroyed()) {
-      settingsWindow.webContents.send('acp:agents-updated', installed)
-    }
-  }
 
   const broadcastAcpAuthProgress = (authPayload) => {
     if (mainWindow && !mainWindow.isDestroyed()) {
