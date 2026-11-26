@@ -29,6 +29,67 @@ function sanitizeFolder(rawName) {
     .trim()
 }
 
+function normalizeNodeDescKey(raw = '') {
+  return String(raw || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function buildFallbackNodeDescription(node = {}, fieldName = '') {
+  const title = String(node?.title || 'Subtopik').trim()
+  const group = String(node?.group || '').trim()
+  const field = String(fieldName || '').trim()
+  const hasDistinctGroup = group && group.toLowerCase() !== title.toLowerCase()
+
+  if (hasDistinctGroup && field) {
+    return `Mempelajari konsep inti, mekanisme kerja, dan penerapan ${title} dalam lingkup ${group} pada bidang ${field}.`
+  }
+  if (field) {
+    return `Mempelajari konsep dasar, prinsip kerja, dan penerapan praktis ${title} dalam bidang ${field}.`
+  }
+  if (hasDistinctGroup) {
+    return `Mempelajari konsep inti dan penerapan ${title} dalam topik ${group}.`
+  }
+  return `Mempelajari konsep inti, prinsip dasar, dan penerapan praktis dari ${title}.`
+}
+
+function ensureNodeDescriptions(roadmap, fieldName = '') {
+  if (!roadmap || !Array.isArray(roadmap.nodes)) return false
+  const tpl = FIELD_ROADMAP_TEMPLATES[fieldName]
+  const tplDescById = new Map()
+  const tplDescByTitle = new Map()
+  if (Array.isArray(tpl?.nodes)) {
+    for (const tn of tpl.nodes) {
+      const d = String(tn?.description || '').trim()
+      if (!d) continue
+      if (tn.id) tplDescById.set(tn.id, d)
+      if (tn.title) tplDescByTitle.set(normalizeNodeDescKey(tn.title), d)
+    }
+  }
+
+  let updated = false
+  for (const node of roadmap.nodes) {
+    if (!node || typeof node !== 'object') continue
+    const existing = String(node.description || node.summary || '').trim()
+    if (existing) {
+      if (node.description !== existing) {
+        node.description = existing
+        updated = true
+      }
+      continue
+    }
+    const fromTpl =
+      tplDescById.get(node.id) ||
+      tplDescByTitle.get(normalizeNodeDescKey(node.title)) ||
+      ''
+    node.description = fromTpl || buildFallbackNodeDescription(node, fieldName)
+    updated = true
+  }
+  return updated
+}
+
 /**
  * Katalog kurikulum roadmap berbasis DAG (nodes + edges) untuk Svelte Flow
  */
@@ -56,6 +117,7 @@ const FIELD_ROADMAP_TEMPLATES = {
         id: 'dsa_arrays_hashing',
         title: 'Arrays & Hashing',
         group: 'Arrays & Sliding Window',
+        description: 'Memahami penyimpanan elemen kontigu pada array dinamis, fungsi hash, dan resolusi kolisi untuk pencarian O(1).',
         position: { x: 250, y: 20 },
         completed: true,
         notes: [{ id: 'n_dsa_hash', title: 'Hash Table & Resolusi Kolisi' }],
@@ -71,6 +133,7 @@ const FIELD_ROADMAP_TEMPLATES = {
         id: 'dsa_two_pointers',
         title: 'Two Pointers',
         group: 'Arrays & Sliding Window',
+        description: 'Teknik optimasi iterasi menggunakan dua indeks bergerak pada array atau string terurut untuk menekan kompleksitas waktu.',
         position: { x: 110, y: 155 },
         completed: true,
         notes: [{ id: 'n_dsa_tp', title: 'Teknik Two Pointers & Invarian Array' }],
@@ -85,6 +148,7 @@ const FIELD_ROADMAP_TEMPLATES = {
         id: 'dsa_stack',
         title: 'Stack',
         group: 'Stack & Linked List',
+        description: 'Struktur data LIFO untuk pelacakan state, evaluasi ekspresi aritmatika, serta pola monotonic stack pada masalah rentang.',
         position: { x: 375, y: 155 },
         completed: false,
         notes: [{ id: 'n_dsa_stack', title: 'Monotonic Stack & Call Stack' }],
@@ -101,6 +165,7 @@ const FIELD_ROADMAP_TEMPLATES = {
         id: 'dsa_binary_search',
         title: 'Binary Search',
         group: 'Arrays & Sliding Window',
+        description: 'Algoritma pencarian logaritmik pada data terurut beserta teknik binary search pada ruang jawaban (answer space).',
         position: { x: -30, y: 295 },
         completed: false,
         notes: [],
@@ -117,6 +182,7 @@ const FIELD_ROADMAP_TEMPLATES = {
         id: 'dsa_sliding_window',
         title: 'Sliding Window',
         group: 'Arrays & Sliding Window',
+        description: 'Pola pemrosesan subarray atau substring berkelanjutan ukuran tetap maupun dinamis dalam satu kali lintasan.',
         position: { x: 215, y: 295 },
         completed: false,
         notes: [],
@@ -131,6 +197,7 @@ const FIELD_ROADMAP_TEMPLATES = {
         id: 'dsa_linked_list',
         title: 'Linked List',
         group: 'Stack & Linked List',
+        description: 'Struktur data berbasis node dan pointer untuk manipulasi memori dinamis, deteksi siklus, dan implementasi LRU Cache.',
         position: { x: 460, y: 295 },
         completed: false,
         notes: [],
@@ -145,6 +212,7 @@ const FIELD_ROADMAP_TEMPLATES = {
         id: 'dsa_trees',
         title: 'Trees',
         group: 'Pohon & Graf',
+        description: 'Representasi data hierarkis, traversal pohon biner (DFS/BFS), serta penyeimbangan tinggi pada AVL dan Red-Black Tree.',
         position: { x: 215, y: 435 },
         completed: false,
         notes: [{ id: 'n_dsa_tree', title: 'Pohon Seimbang (AVL & Red-Black)' }],
@@ -159,6 +227,7 @@ const FIELD_ROADMAP_TEMPLATES = {
         id: 'dsa_heap',
         title: 'Heap / Priority Queue',
         group: 'Pohon & Graf',
+        description: 'Struktur priority queue berbasis binary heap untuk pengambilan elemen ekstrem dan penggabungan aliran data terurut.',
         position: { x: 80, y: 570 },
         completed: false,
         notes: [{ id: 'n_dsa_heap', title: 'Priority Queue & Binary Heap' }],
@@ -173,6 +242,7 @@ const FIELD_ROADMAP_TEMPLATES = {
         id: 'dsa_graphs',
         title: 'Graphs',
         group: 'Pohon & Graf',
+        description: 'Pemodelan relasi jaringan, penelusuran BFS/DFS, pengurutan topologis DAG, serta pencarian lintasan terpendek.',
         position: { x: 350, y: 570 },
         completed: false,
         notes: [{ id: 'n_dsa_graph', title: 'Graf: BFS, DFS & Dijkstra' }],
@@ -226,6 +296,7 @@ const FIELD_ROADMAP_TEMPLATES = {
         id: 'cpp_intro',
         title: 'Introduction & Toolchain',
         group: 'Fondasi & Kontrol',
+        description: 'Memahami tahapan preprocessing, kompilasi, linking, serta konfigurasi compiler GCC/Clang dan sistem build CMake.',
         position: { x: 250, y: 20 },
         completed: true,
         notes: [{ id: 'n_cpp_intro', title: 'Konfigurasi GCC, Clang, dan CMake' }],
@@ -240,6 +311,7 @@ const FIELD_ROADMAP_TEMPLATES = {
         id: 'cpp_types_ops',
         title: 'Types & Control Flow',
         group: 'Fondasi & Kontrol',
+        description: 'Menguasai sistem tipe statis C++, aturan promosi tipe, integer overflow, kontrol alur, dan manipulasi bitwise.',
         position: { x: 110, y: 155 },
         completed: true,
         notes: [{ id: 'n_cpp_types', title: 'Static Typing, Operator & Bitwise' }],
@@ -254,6 +326,7 @@ const FIELD_ROADMAP_TEMPLATES = {
         id: 'cpp_memory',
         title: 'Pointers & References',
         group: 'Memori & Kepemilikan',
+        description: 'Memahami tata letak memori stack vs heap, penggunaan pointer dan reference, serta pencegahan dangling pointer.',
         position: { x: 375, y: 155 },
         completed: false,
         notes: [{ id: 'n_cpp_ref', title: 'Stack vs Heap & Lvalue References' }],
@@ -270,6 +343,7 @@ const FIELD_ROADMAP_TEMPLATES = {
         id: 'cpp_unique_ptr',
         title: 'std::unique_ptr',
         group: 'Memori & Kepemilikan',
+        description: 'Menerapkan idiom RAII dan kepemilikan memori eksklusif otomatis dengan std::unique_ptr beserta custom deleter.',
         position: { x: -30, y: 295 },
         completed: false,
         notes: [{ id: 'n_cpp_uptr', title: 'RAII & Smart Pointers' }],
@@ -284,6 +358,7 @@ const FIELD_ROADMAP_TEMPLATES = {
         id: 'cpp_move',
         title: 'Move Semantics',
         group: 'Memori & Kepemilikan',
+        description: 'Mengoptimalkan transfer sumber daya tanpa penyalinan (zero-copy) melalui rvalue reference, std::move, dan Rule of Five.',
         position: { x: 215, y: 295 },
         completed: false,
         notes: [{ id: 'n_cpp_move', title: 'Move Semantics & Rvalue Reference' }],
@@ -298,6 +373,7 @@ const FIELD_ROADMAP_TEMPLATES = {
         id: 'cpp_stl',
         title: 'STL & Algorithms',
         group: 'STL & Metaprogramming',
+        description: 'Memanfaatkan container standar (vector, deque, map), iterator, dan algoritma STL untuk pemrosesan data efisien.',
         position: { x: 460, y: 295 },
         completed: false,
         notes: [],
@@ -312,6 +388,7 @@ const FIELD_ROADMAP_TEMPLATES = {
         id: 'cpp_templates',
         title: 'Templates & Constexpr',
         group: 'STL & Metaprogramming',
+        description: 'Menulis kode generik type-safe dengan template, evaluasi waktu kompilasi (constexpr), dan constraint C++20 Concepts.',
         position: { x: 215, y: 435 },
         completed: false,
         notes: [{ id: 'n_cpp_tmp', title: 'Template Metaprogramming & Constexpr' }],
@@ -358,6 +435,7 @@ const FIELD_ROADMAP_TEMPLATES = {
         id: 'py_core',
         title: 'Sintaks & Tipe Data',
         group: 'Inti & Model Data',
+        description: 'Menguasai sintaks inti Python, perbedaan objek mutable vs immutable, serta manipulasi struktur data built-in.',
         position: { x: 230, y: 20 },
         completed: true,
         notes: [],
@@ -372,6 +450,7 @@ const FIELD_ROADMAP_TEMPLATES = {
         id: 'py_datamodel',
         title: 'Object & Data Model',
         group: 'Inti & Model Data',
+        description: 'Memahami protokol objek Python melalui dunder methods (__iter__, __enter__), descriptor, dan optimasi __slots__.',
         position: { x: 95, y: 155 },
         completed: false,
         notes: [{ id: 'n_py_dunder', title: 'Model Data Python & Dunder Methods' }],
@@ -387,6 +466,7 @@ const FIELD_ROADMAP_TEMPLATES = {
         id: 'py_decorators',
         title: 'Decorators & Closures',
         group: 'Inti & Model Data',
+        description: 'Menerapkan higher-order functions, lexical closure, dan pola decorator untuk membungkus serta memodifikasi perilaku fungsi.',
         position: { x: 365, y: 155 },
         completed: false,
         notes: [],
@@ -401,6 +481,7 @@ const FIELD_ROADMAP_TEMPLATES = {
         id: 'py_asyncio',
         title: 'Asyncio & Event Loop',
         group: 'Konkurensi & Runtime',
+        description: 'Mengelola konkurensi I/O non-blocking berbasis event loop, coroutine async/await, dan penjadwalan task asinkron.',
         position: { x: 95, y: 295 },
         completed: false,
         notes: [{ id: 'n_py_async', title: 'Asyncio & Event Loop' }],
@@ -415,6 +496,7 @@ const FIELD_ROADMAP_TEMPLATES = {
         id: 'py_gil',
         title: 'CPython, Memory & GIL',
         group: 'Konkurensi & Runtime',
+        description: 'Memahami manajemen memori CPython (reference counting & GC), dampak Global Interpreter Lock, dan multiprocessing.',
         position: { x: 365, y: 295 },
         completed: false,
         notes: [{ id: 'n_py_gil', title: 'Manajemen Memori, GIL & C Extensions' }],
@@ -458,6 +540,7 @@ const FIELD_ROADMAP_TEMPLATES = {
         id: 'oak_alu',
         title: 'ALU & Logika Digital',
         group: 'Logika & Set Instruksi',
+        description: 'Memahami gerbang logika, rangkaian kombinasional dan sekuensial, serta perancangan Arithmetic Logic Unit (ALU).',
         position: { x: 230, y: 20 },
         completed: true,
         notes: [{ id: 'n_oak_alu', title: 'ALU & Logika Digital' }],
@@ -472,6 +555,7 @@ const FIELD_ROADMAP_TEMPLATES = {
         id: 'oak_isa',
         title: 'ISA & Assembly',
         group: 'Logika & Set Instruksi',
+        description: 'Mempelajari antarmuka perangkat keras-perangkat lunak melalui Instruction Set Architecture, register, dan calling convention.',
         position: { x: 95, y: 155 },
         completed: true,
         notes: [{ id: 'n_oak_asm', title: 'ISA & Assembly' }],
@@ -484,6 +568,7 @@ const FIELD_ROADMAP_TEMPLATES = {
         id: 'oak_mips',
         title: 'MIPS Architecture',
         group: 'Logika & Set Instruksi',
+        description: 'Menguasai format pengkodean instruksi biner R-Type, I-Type, dan J-Type serta mode pengalamatan arsitektur MIPS.',
         position: { x: 365, y: 155 },
         completed: false,
         notes: [{ id: 'n_oak_mips', title: 'MIPS' }],
@@ -498,6 +583,7 @@ const FIELD_ROADMAP_TEMPLATES = {
         id: 'oak_datapath',
         title: 'Mikroarsitektur & Datapath',
         group: 'Mikroarsitektur & Pipeline',
+        description: 'Merancang jalur aliran data prosesor (datapath) beserta sinyal kontrol untuk eksekusi single-cycle dan multi-cycle.',
         position: { x: 95, y: 295 },
         completed: false,
         notes: [{ id: 'n_oak_dp', title: 'Mikroarsitektur & Datapath' }],
@@ -510,6 +596,7 @@ const FIELD_ROADMAP_TEMPLATES = {
         id: 'oak_pipeline',
         title: 'Pipelining 5-Tahap',
         group: 'Mikroarsitektur & Pipeline',
+        description: 'Meningkatkan throughput instruksi melalui pipelining 5-tahap, data forwarding, dan penanganan pipeline hazard.',
         position: { x: 365, y: 295 },
         completed: false,
         notes: [{ id: 'n_oak_pipe', title: 'Pipelining 5-Tahap' }],
@@ -1396,9 +1483,15 @@ function buildDynamicRoadmapForField(fieldName, fieldNodes = []) {
       ? wsNodes.map((n, idx) => {
           const m = String(n.mastery || '').toUpperCase()
           const isMahir = m === 'MAHIR'
+          const rawExcerpt = String(n.excerpt || '').replace(/\s+/g, ' ').trim()
+          const desc =
+            rawExcerpt && rawExcerpt.length >= 24
+              ? rawExcerpt.slice(0, 180)
+              : buildFallbackNodeDescription({ title: n.title }, fieldName)
           return {
             id: `${slug}_node_${idx}`,
             title: n.title,
+            description: desc,
             completed: isMahir,
             notes: [
               {
@@ -1415,6 +1508,7 @@ function buildDynamicRoadmapForField(fieldName, fieldNodes = []) {
           {
             id: `${slug}_node_0`,
             title: `Fondasi ${fieldName}`,
+            description: `Memahami konsep dasar, terminologi inti, serta prinsip kerja utama dalam ${fieldName}.`,
             completed: false,
             notes: [],
             questions: [],
@@ -1423,6 +1517,7 @@ function buildDynamicRoadmapForField(fieldName, fieldNodes = []) {
           {
             id: `${slug}_node_1`,
             title: `Arsitektur & Pola`,
+            description: `Mempelajari pola desain, struktur komponen, dan pendekatan arsitektural pada ${fieldName}.`,
             completed: false,
             notes: [],
             questions: [],
@@ -1431,6 +1526,7 @@ function buildDynamicRoadmapForField(fieldName, fieldNodes = []) {
           {
             id: `${slug}_node_2`,
             title: `Implementasi Produksi`,
+            description: `Menerapkan konsep ${fieldName} untuk membangun solusi perangkat lunak yang andal dan terukur.`,
             completed: false,
             notes: [],
             questions: [],
@@ -1439,6 +1535,7 @@ function buildDynamicRoadmapForField(fieldName, fieldNodes = []) {
           {
             id: `${slug}_node_3`,
             title: `Optimasi & Pengujian`,
+            description: `Mengevaluasi performa, melakukan debugging, serta menulis pengujian menyeluruh pada ${fieldName}.`,
             completed: false,
             notes: [],
             questions: [],
@@ -1499,7 +1596,8 @@ function migrateLegacyRoadmapIfNeeded(roadmap, fieldName, fieldNodes = []) {
     roadmap.nodes.length > 0
   ) {
     const stripped = stripUnlinkedPracticeEntries(roadmap)
-    return { roadmap, migrated: stripped }
+    const descUpdated = ensureNodeDescriptions(roadmap, fieldName)
+    return { roadmap, migrated: stripped || descUpdated }
   }
 
   // Migrasi roadmap v2/v3: pertahankan progres/catatan/sumber pengguna sambil menyusun pengelompokan & tata letak
@@ -1522,15 +1620,17 @@ function migrateLegacyRoadmapIfNeeded(roadmap, fieldName, fieldNodes = []) {
       fallbackToLinear: true,
       existingGroups: roadmap.groups
     })
+    const migratedRoadmap = {
+      ...roadmap,
+      schemaVersion: ROADMAP_SCHEMA_VERSION,
+      fieldName,
+      groups,
+      nodes,
+      edges
+    }
+    ensureNodeDescriptions(migratedRoadmap, fieldName)
     return {
-      roadmap: {
-        ...roadmap,
-        schemaVersion: ROADMAP_SCHEMA_VERSION,
-        fieldName,
-        groups,
-        nodes,
-        edges
-      },
+      roadmap: migratedRoadmap,
       migrated: true
     }
   }
@@ -1567,6 +1667,7 @@ function migrateLegacyRoadmapIfNeeded(roadmap, fieldName, fieldNodes = []) {
           id: sub.id || makeId('node'),
           title: sub.title,
           group: stageGroup,
+          description: String(sub.description || sub.summary || '').trim(),
           completed: Boolean(sub.completed),
           notes: Array.isArray(sub.notes) ? sub.notes : [],
           questions: (Array.isArray(sub.questions) ? sub.questions : []).filter((q) => Boolean(q?.filePath || q?.relativePath)),
@@ -1576,16 +1677,18 @@ function migrateLegacyRoadmapIfNeeded(roadmap, fieldName, fieldNodes = []) {
     }
     if (flatSubs.length > 0) {
       const { groups, nodes, edges } = layoutRoadmapGraph(flatSubs, buildLinearEdges(flatSubs))
+      const stageRoadmap = {
+        schemaVersion: ROADMAP_SCHEMA_VERSION,
+        fieldName,
+        description: roadmap.description || '',
+        webSources: Array.isArray(roadmap.webSources) ? roadmap.webSources : [],
+        groups,
+        nodes,
+        edges
+      }
+      ensureNodeDescriptions(stageRoadmap, fieldName)
       return {
-        roadmap: {
-          schemaVersion: ROADMAP_SCHEMA_VERSION,
-          fieldName,
-          description: roadmap.description || '',
-          webSources: Array.isArray(roadmap.webSources) ? roadmap.webSources : [],
-          groups,
-          nodes,
-          edges
-        },
+        roadmap: stageRoadmap,
         migrated: true
       }
     }
@@ -1964,6 +2067,7 @@ export async function saveWorkspaceFieldRoadmap(workspacePath, fieldName, update
     edges: nextEdges
   }
   stripUnlinkedPracticeEntries(toSave)
+  ensureNodeDescriptions(toSave, fieldName)
   const practiceItems = await listPracticeItems(workspacePath)
   syncWorkspacePracticeIntoRoadmap(toSave, fieldName, practiceItems)
   savedMap[fieldName] = toSave
@@ -2142,6 +2246,7 @@ export async function saveFieldRoadmapFromPlan(workspacePath, fieldName, plan = 
     }
   }
 
+  ensureNodeDescriptions(roadmapObj, fieldName)
   const practiceItems = await listPracticeItems(workspacePath)
   syncWorkspacePracticeIntoRoadmap(roadmapObj, fieldName, practiceItems)
   savedMap[fieldName] = roadmapObj

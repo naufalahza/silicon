@@ -20,8 +20,6 @@
     ArrowUpRight,
     ArrowDownLeft,
     ArrowRight,
-    GitFork,
-    Settings,
     Sparkles
   } from 'lucide-svelte'
   import FileTreeItem from './FileTreeItem.svelte'
@@ -47,7 +45,6 @@
     onRoadmapUpdated = () => {},
     onFileTreeUpdated = () => {},
     onOpenPractice = () => {},
-    onOpenSettings = () => {},
     onNotify = () => {}
   } = $props()
 
@@ -123,11 +120,24 @@
 
   let selectedNodeProgress = $derived(selectedNode ? computeNodeProgress(selectedNode) : null)
 
+  let selectedNodeDescription = $derived.by(() => {
+    if (!selectedNode) return ''
+    const raw = String(selectedNode.description || selectedNode.summary || '').trim()
+    if (raw) return raw
+    const groupPart =
+      selectedNode.group && selectedNode.group.toLowerCase() !== String(selectedNode.title || '').toLowerCase()
+        ? ` dalam lingkup ${selectedNode.group}`
+        : ''
+    const fieldPart = activeField ? ` pada bidang ${activeField}` : ''
+    return `Mempelajari konsep inti, mekanisme kerja, dan penerapan ${selectedNode.title}${groupPart}${fieldPart}.`
+  })
+
   let selectedNodeRelations = $derived.by(() => {
     if (!currentRoadmap || !selectedNode) {
       return { initialNodes: [], terminalNodes: [] }
     }
     const rawNodes = Array.isArray(currentRoadmap.nodes) ? currentRoadmap.nodes : []
+    const rawEdges = Array.isArray(currentRoadmap.edges) ? currentRoadmap.edges : []
     const nodeById = new Map(rawNodes.map((n) => [n.id, n]))
 
     const initialSeen = new Set()
@@ -166,12 +176,6 @@
     return { initialNodes, terminalNodes }
   })
 
-  let hoverEdgeModeLabel = $derived.by(() => {
-    if (roadmapHoverEdgeMode === 'initial') return 'Initial Node'
-    if (roadmapHoverEdgeMode === 'terminal') return 'Terminal Node'
-    return 'Initial & Terminal'
-  })
-
   // Sinkronkan data DAG roadmap ke nodes Svelte Flow sebelum mount/update DOM
   $effect.pre(() => {
     const fieldKey = activeField || null
@@ -197,7 +201,6 @@
 
     const rawGroups = Array.isArray(currentRoadmap.groups) ? currentRoadmap.groups : []
     const rawNodes = Array.isArray(currentRoadmap.nodes) ? currentRoadmap.nodes : []
-    const rawEdges = Array.isArray(currentRoadmap.edges) ? currentRoadmap.edges : []
     const validGroupIds = new Set(rawGroups.map((g) => g?.id).filter(Boolean))
 
     // Hitung progres per kelompok agar header group container menampilkan ringkasan selesai
@@ -331,13 +334,9 @@
 
   function getDifficultyBadgeClass(difficulty) {
     const d = String(difficulty || 'Sedang').toLowerCase()
-    if (d === 'mudah') {
-      return 'bg-[var(--accent-green)]/15 text-[var(--accent-green)] border-[var(--accent-green)]/30'
-    }
-    if (d === 'sulit') {
-      return 'bg-[var(--accent-red)]/15 text-[var(--accent-red)] border-[var(--accent-red)]/30'
-    }
-    return 'bg-[var(--accent-yellow)]/15 text-[var(--accent-yellow)] border-[var(--accent-yellow)]/30'
+    if (d === 'mudah') return 'roadmap-badge-mudah'
+    if (d === 'sulit') return 'roadmap-badge-sulit'
+    return 'roadmap-badge-sedang'
   }
 
   function openFieldRoadmap(fieldName) {
@@ -417,27 +416,6 @@
     }
   }
 
-
-  async function toggleNodeCompleted(nodeId) {
-    if (!currentRoadmap || !nodeId) return
-    const next = JSON.parse(JSON.stringify(currentRoadmap))
-    const target = (next.nodes || []).find((n) => n.id === nodeId)
-    if (!target) return
-
-    const hasLinkedPractice =
-      (Array.isArray(target.questions) && target.questions.length > 0) ||
-      (Array.isArray(target.coding) && target.coding.length > 0)
-    if (hasLinkedPractice) {
-      onNotify(
-        'Progres subtopik mengikuti hasil latihan',
-        'Selesaikan latihan soal atau coding yang terhubung di halaman Latihan.'
-      )
-      return
-    }
-
-    target.completed = !target.completed
-    await persistCurrentRoadmap(next)
-  }
 
   async function handleAddSubtopicNote(e) {
     e?.preventDefault()
@@ -574,7 +552,7 @@
               tabindex="0"
               onclick={() => openFieldRoadmap(field.name)}
               onkeydown={(e) => e.key === 'Enter' && openFieldRoadmap(field.name)}
-              class="group min-h-[196px] rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] hover:border-[var(--accent-blue)]/60 p-6 flex flex-col justify-between transition-all duration-150 cursor-pointer shadow-sm"
+              class="roadmap-field-card group min-h-[196px] rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] p-6 flex flex-col justify-between transition-all duration-150 cursor-pointer shadow-sm"
             >
               <div>
                 <div class="flex items-start justify-between gap-2">
@@ -590,7 +568,7 @@
                     onkeydown={(e) => e.stopPropagation()}
                     title="Hapus bidang {field.name}"
                     aria-label="Hapus bidang {field.name}"
-                    class="p-1.5 -mr-1.5 -mt-1 rounded-lg text-[var(--text-muted)] opacity-0 group-hover:opacity-100 focus:opacity-100 hover:text-[var(--accent-red)] hover:bg-[var(--accent-red)]/10 transition-all shrink-0"
+                    class="roadmap-danger-icon-btn p-1.5 -mr-1.5 -mt-1 rounded-lg text-[var(--text-muted)] opacity-0 group-hover:opacity-100 focus:opacity-100 hover:text-[var(--accent-red)] transition-all shrink-0"
                   >
                     <Trash2 class="w-3.5 h-3.5" />
                   </button>
@@ -605,7 +583,7 @@
                   <span class="text-[var(--text-primary)]">Progress</span>
                   <span class="text-[var(--text-primary)]">{meta.completed}/{meta.total}</span>
                 </div>
-                <div class="h-2.5 w-full rounded-full bg-[var(--bg-secondary)] overflow-hidden border border-[var(--border-color)]/60">
+                <div class="h-2.5 w-full rounded-full bg-[var(--bg-secondary)] overflow-hidden border border-[var(--border-color)]">
                   <div
                     class="h-full rounded-full bg-[var(--accent-green)] transition-all duration-300"
                     style="width: {meta.pct}%"
@@ -620,7 +598,7 @@
             type="button"
             onclick={() => (isNewFieldModalOpen = true)}
             aria-label="Tambah Bidang Pembelajaran Baru"
-            class="group min-h-[196px] rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)]/60 hover:bg-[var(--bg-surface)] hover:border-[var(--accent-blue)]/60 p-6 flex flex-col items-center justify-center gap-2 transition-all duration-150 cursor-pointer shadow-sm focus:outline-none"
+            class="roadmap-field-card roadmap-new-field-card group min-h-[196px] rounded-2xl border border-[var(--border-color)] hover:bg-[var(--bg-surface)] p-6 flex flex-col items-center justify-center gap-2 transition-all duration-150 cursor-pointer shadow-sm focus:outline-none"
           >
             <Plus class="w-10 h-10 stroke-[1.5] text-[var(--text-secondary)] group-hover:text-[var(--accent-blue)] group-hover:scale-105 transition-all" />
             <span class="text-xs font-mono text-[var(--text-secondary)] group-hover:text-[var(--text-primary)] transition-colors">
@@ -658,7 +636,7 @@
     <!-- Main 3-Pane Body: [Panel Kiri: Progress & Sumber] | [Tengah: Svelte Flow DAG] | [Kanan: Detail Subtopik] -->
     <div class="flex-1 flex overflow-hidden min-h-0">
       <!-- 1. Kolom Kiri: Progress & Panel Sumber (File Tree + Web) -->
-      <aside class="w-[244px] shrink-0 h-full px-4 py-4 flex flex-col gap-4 border-r border-[var(--border-color)]/40 bg-[var(--bg-primary)]">
+      <aside class="w-[244px] shrink-0 h-full px-4 py-4 flex flex-col gap-4 border-r border-[var(--border-color)] bg-[var(--bg-primary)]">
         <!-- Progress Bar Bidang -->
         <div>
           <div class="flex items-center justify-between text-xs font-mono mb-1.5">
@@ -674,7 +652,7 @@
         </div>
 
         <!-- Kotak "Sumber" (File & Web) -->
-        <div class="flex-1 rounded-2xl border border-[var(--border-color)] bg-[var(--bg-secondary)]/50 p-3.5 flex flex-col gap-3 min-h-0">
+        <div class="roadmap-sources-box flex-1 rounded-2xl border border-[var(--border-color)] p-3.5 flex flex-col gap-3 min-h-0">
           <div class="text-xs font-mono font-bold text-[var(--text-primary)]">
             Sumber
           </div>
@@ -693,7 +671,7 @@
               </button>
             </div>
 
-            <div class="mt-2 flex-1 rounded-lg border border-dashed border-[var(--border-color)] bg-[var(--bg-primary)]/40 p-1.5 overflow-y-auto min-h-[150px]">
+            <div class="roadmap-sources-tree mt-2 flex-1 rounded-lg border border-dashed border-[var(--border-color)] p-1.5 overflow-y-auto min-h-[150px]">
               {#if Array.isArray(currentRoadmap?.fileSources) && currentRoadmap.fileSources.length > 0}
                 <div class="space-y-0.5">
                   {#each currentRoadmap.fileSources as item (item.relativePath)}
@@ -706,7 +684,7 @@
                   <button
                     type="button"
                     onclick={handleImportSourceFiles}
-                    class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[var(--border-color)] bg-[var(--bg-surface)] hover:border-[var(--accent-blue)]/60 text-[11px] font-sans text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
+                    class="roadmap-hover-blue-border inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[var(--border-color)] bg-[var(--bg-surface)] text-[11px] font-sans text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
                   >
                     <Upload class="w-3 h-3" />
                     <span>Impor File</span>
@@ -769,7 +747,7 @@
                     type="button"
                     onclick={() => handleOpenWebSource(web.url)}
                     title={web.url}
-                    class="group w-full text-left rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] hover:border-[var(--accent-blue)]/60 px-3 py-2 transition-colors"
+                    class="roadmap-hover-blue-border group w-full text-left rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] px-3 py-2 transition-colors"
                   >
                     <div class="flex items-center justify-between gap-1.5">
                       <span class="text-xs font-mono font-medium text-[var(--text-primary)] group-hover:text-[var(--accent-blue)] truncate">
@@ -816,14 +794,14 @@
               <span class="inline-flex items-center gap-1.5">
                 <span
                   class="w-2.5 h-2.5 rounded-sm border"
-                  style="background-color: color-mix(in srgb, var(--accent-green) 26%, var(--bg-surface)); border-color: var(--accent-green);"
+                  style="background-color: color-mix(in srgb, var(--accent-green) 18%, var(--bg-primary)); border-color: var(--accent-green);"
                 ></span>
                 <span>Selesai</span>
               </span>
               <span class="inline-flex items-center gap-1.5">
                 <span
                   class="w-2.5 h-2.5 rounded-sm border"
-                  style="background-color: color-mix(in srgb, var(--accent-blue) 18%, var(--bg-surface)); border-color: color-mix(in srgb, var(--accent-blue) 55%, var(--border-color));"
+                  style="background-color: color-mix(in srgb, var(--accent-blue) 14%, var(--bg-primary)); border-color: color-mix(in srgb, var(--accent-blue) 55%, var(--border-color));"
                 ></span>
                 <span>Belum Selesai</span>
               </span>
@@ -831,20 +809,10 @@
 
             <button
               type="button"
-              onclick={() => onOpenSettings('appearance')}
-              title="Ubah mode panah hover roadmap di Setelan"
-              class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] text-[11px] font-mono text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--accent-blue)]/50 transition-colors"
-            >
-              <Settings class="w-3 h-3 text-[var(--accent-blue)]" />
-              <span>Hover: {hoverEdgeModeLabel}</span>
-            </button>
-
-            <button
-              type="button"
               onclick={() => (fieldPendingDelete = activeField)}
               title="Hapus bidang {activeField}"
               aria-label="Hapus bidang {activeField}"
-              class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] text-xs font-mono text-[var(--text-secondary)] hover:text-[var(--accent-red)] hover:border-[var(--accent-red)]/40 hover:bg-[var(--accent-red)]/10 transition-colors"
+              class="roadmap-danger-btn inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] text-xs font-mono text-[var(--text-secondary)] transition-colors"
             >
               <Trash2 class="w-3.5 h-3.5" />
               <span>Hapus Bidang</span>
@@ -945,6 +913,7 @@
                 variant={BackgroundVariant.Dots}
                 gap={22}
                 size={1.6}
+                bgColor="var(--roadmap-canvas-bg)"
                 patternColor="var(--roadmap-dot-color)"
               />
               <Controls showLock={false} position="bottom-left" />
@@ -952,7 +921,7 @@
           {/key}
 
           {#if hoveredNodeId}
-            <div class="pointer-events-none absolute bottom-3.5 right-4 px-3 py-1.5 rounded-lg border border-[var(--border-color)] bg-[var(--bg-secondary)]/90 backdrop-blur-sm text-[11px] font-mono text-[var(--text-secondary)] shadow-sm flex items-center gap-3">
+            <div class="roadmap-floating-pill pointer-events-none absolute bottom-3.5 right-4 px-3 py-1.5 rounded-lg border border-[var(--border-color)] backdrop-blur-sm text-[11px] font-mono text-[var(--text-secondary)] shadow-sm flex items-center gap-3">
               {#if roadmapHoverEdgeMode !== 'terminal'}
                 <span class="inline-flex items-center gap-1.5">
                   <span class="w-2 h-2 rounded-full bg-[var(--accent-blue)]"></span>
@@ -967,7 +936,7 @@
               {/if}
             </div>
           {:else if !selectedNode}
-            <div class="pointer-events-none absolute bottom-3.5 right-4 px-3 py-1.5 rounded-lg border border-[var(--border-color)] bg-[var(--bg-secondary)]/85 backdrop-blur-sm text-[11px] font-sans text-[var(--text-secondary)] shadow-sm">
+            <div class="roadmap-floating-pill pointer-events-none absolute bottom-3.5 right-4 px-3 py-1.5 rounded-lg border border-[var(--border-color)] backdrop-blur-sm text-[11px] font-sans text-[var(--text-secondary)] shadow-sm">
               Arahkan kursor ke topik untuk melihat relasi · Klik untuk detail
             </div>
           {/if}
@@ -981,7 +950,7 @@
           class="relative z-10 w-[330px] shrink-0 h-full border-l border-[var(--border-color)] bg-[var(--bg-secondary)] flex flex-col overflow-y-auto"
         >
           <!-- Header Nama Subtopik -->
-          <div class="px-5 pt-5 pb-3.5 border-b border-[var(--border-color)]/70 flex items-start justify-between gap-3">
+          <div class="px-5 pt-5 pb-3.5 border-b border-[var(--border-color)] flex items-start justify-between gap-3">
             <div class="min-w-0 flex-1">
               {#if selectedNode.group}
                 <span class="inline-block mb-1 text-[10px] font-mono uppercase tracking-wider px-1.5 py-0.5 rounded bg-[var(--bg-surface)] text-[var(--text-secondary)] border border-[var(--border-color)]">
@@ -991,28 +960,16 @@
               <h2 class="text-sm font-mono font-bold text-[var(--text-primary)] break-words">
                 {selectedNode.title}
               </h2>
-              <div class="mt-2 flex items-center gap-2 flex-wrap">
-                <button
-                  type="button"
-                  onclick={() => toggleNodeCompleted(selectedNode.id)}
-                  class="inline-flex items-center gap-1.5 text-[11px] font-mono px-2 py-0.5 rounded border transition-colors {selectedNodeProgress &&
-                  selectedNodeProgress.pct >= 100
-                    ? 'bg-[var(--accent-green)]/15 text-[var(--accent-green)] border-[var(--accent-green)]/30'
-                    : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-color)] hover:text-[var(--text-primary)]'}"
-                >
-                  <Check class="w-3 h-3" />
-                  <span>
-                    {selectedNodeProgress && selectedNodeProgress.pct >= 100
-                      ? 'Selesai'
-                      : 'Tandai Selesai'}
-                  </span>
-                </button>
-                {#if selectedNodeProgress}
-                  <span class="text-[11px] font-mono text-[var(--text-secondary)]">
-                    {selectedNodeProgress.completed}/{selectedNodeProgress.total} ({selectedNodeProgress.pct}%)
-                  </span>
-                {/if}
-              </div>
+              {#if selectedNodeDescription}
+                <p class="mt-2 text-xs font-sans text-[var(--text-secondary)] leading-relaxed break-words">
+                  {selectedNodeDescription}
+                </p>
+              {/if}
+              {#if selectedNodeProgress}
+                <div class="mt-2 text-[11px] font-mono text-[var(--text-muted)]">
+                  Progres: {selectedNodeProgress.completed}/{selectedNodeProgress.total} ({selectedNodeProgress.pct}%)
+                </div>
+              {/if}
             </div>
 
             <button
@@ -1039,13 +996,8 @@
                       ? 'rotate-0'
                       : '-rotate-90'}"
                   />
-                  <GitFork class="w-3.5 h-3.5 text-[var(--accent-blue)]" />
                   <span>Relasi Topik</span>
                 </button>
-
-                <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--bg-surface)] text-[var(--text-secondary)] border border-[var(--border-color)]">
-                  {selectedNodeRelations.initialNodes.length + selectedNodeRelations.terminalNodes.length}
-                </span>
               </div>
 
               {#if isRelationsSectionOpen}
@@ -1069,7 +1021,7 @@
                             type="button"
                             onclick={() => selectRoadmapNode(rel.id)}
                             title="Buka detail topik prasyarat: {rel.title}"
-                            class="w-full text-left px-2.5 py-1.5 rounded-lg border border-[var(--border-color)]/70 bg-[var(--bg-surface)]/70 hover:bg-[var(--bg-surface)] hover:border-[var(--accent-blue)]/50 transition-colors flex items-center justify-between gap-2 group"
+                            class="roadmap-rel-card roadmap-rel-card-initial w-full text-left px-2.5 py-1.5 rounded-lg transition-colors flex items-center justify-between gap-2 group"
                           >
                             <div class="flex items-center gap-2 min-w-0">
                               <span
@@ -1093,7 +1045,7 @@
                         {/each}
                       </div>
                     {:else}
-                      <div class="px-2.5 py-1.5 rounded-lg border border-dashed border-[var(--border-color)]/70 text-[11px] font-mono text-[var(--text-muted)]">
+                      <div class="px-2.5 py-1.5 rounded-lg border border-dashed border-[var(--border-color)] text-[11px] font-mono text-[var(--text-muted)]">
                         Tidak ada prasyarat (topik dasar).
                       </div>
                     {/if}
@@ -1118,7 +1070,7 @@
                             type="button"
                             onclick={() => selectRoadmapNode(rel.id)}
                             title="Buka detail topik lanjutan: {rel.title}"
-                            class="w-full text-left px-2.5 py-1.5 rounded-lg border border-[var(--border-color)]/70 bg-[var(--bg-surface)]/70 hover:bg-[var(--bg-surface)] hover:border-[var(--accent-cyan)]/50 transition-colors flex items-center justify-between gap-2 group"
+                            class="roadmap-rel-card roadmap-rel-card-terminal w-full text-left px-2.5 py-1.5 rounded-lg transition-colors flex items-center justify-between gap-2 group"
                           >
                             <div class="flex items-center gap-2 min-w-0">
                               <span
@@ -1142,7 +1094,7 @@
                         {/each}
                       </div>
                     {:else}
-                      <div class="px-2.5 py-1.5 rounded-lg border border-dashed border-[var(--border-color)]/70 text-[11px] font-mono text-[var(--text-muted)]">
+                      <div class="px-2.5 py-1.5 rounded-lg border border-dashed border-[var(--border-color)] text-[11px] font-mono text-[var(--text-muted)]">
                         Belum ada topik yang membutuhkan prasyarat ini.
                       </div>
                     {/if}
@@ -1275,7 +1227,7 @@
                   </div>
 
                   {#if Array.isArray(selectedNode.questions) && selectedNode.questions.length > 0}
-                    <div class="divide-y divide-[var(--border-color)]/40">
+                    <div class="roadmap-divide-y">
                       {#each selectedNode.questions as q (q.id)}
                         <button
                           type="button"
@@ -1289,7 +1241,7 @@
                               subtopic: selectedNode?.title || ''
                             })}
                           title="Buka latihan ini di halaman Latihan"
-                          class="w-full text-left grid grid-cols-[1fr_76px_52px] items-center gap-2 py-2 text-xs font-mono hover:bg-[var(--bg-surface)]/70 rounded px-1 -mx-1 transition-colors group"
+                          class="w-full text-left grid grid-cols-[1fr_76px_52px] items-center gap-2 py-2 text-xs font-mono hover:bg-[var(--bg-surface)] rounded px-1 -mx-1 transition-colors group"
                         >
                           <span class="flex items-center gap-1.5 min-w-0 text-[var(--text-primary)] group-hover:text-[var(--accent-blue)] transition-colors">
                             <span class="truncate" title={q.title}>{q.title}</span>
@@ -1310,8 +1262,8 @@
                               class="w-4 h-4 rounded border flex items-center justify-center {q.completed
                                 ? 'bg-[var(--accent-green)] border-[var(--accent-green)] text-[var(--bg-primary)]'
                                 : q.status === 'attempted'
-                                  ? 'border-[var(--accent-yellow)] bg-[var(--accent-yellow)]/20 text-[var(--accent-yellow)]'
-                                  : 'border-[var(--text-secondary)]/60 bg-transparent'}"
+                                  ? 'roadmap-check-attempted'
+                                  : 'roadmap-check-idle'}"
                             >
                               {#if q.completed}
                                 <Check class="w-3 h-3 stroke-[2.5]" />
@@ -1386,7 +1338,7 @@
                   </div>
 
                   {#if Array.isArray(selectedNode.coding) && selectedNode.coding.length > 0}
-                    <div class="divide-y divide-[var(--border-color)]/40">
+                    <div class="roadmap-divide-y">
                       {#each selectedNode.coding as c (c.id)}
                         <button
                           type="button"
@@ -1400,7 +1352,7 @@
                               subtopic: selectedNode?.title || ''
                             })}
                           title="Buka latihan coding ini di halaman Latihan"
-                          class="w-full text-left grid grid-cols-[1fr_76px_52px] items-center gap-2 py-2 text-xs font-mono hover:bg-[var(--bg-surface)]/70 rounded px-1 -mx-1 transition-colors group"
+                          class="w-full text-left grid grid-cols-[1fr_76px_52px] items-center gap-2 py-2 text-xs font-mono hover:bg-[var(--bg-surface)] rounded px-1 -mx-1 transition-colors group"
                         >
                           <span class="flex items-center gap-1.5 min-w-0 text-[var(--text-primary)] group-hover:text-[var(--accent-cyan)] transition-colors">
                             <span class="truncate" title={c.title}>{c.title}</span>
@@ -1421,8 +1373,8 @@
                               class="w-4 h-4 rounded border flex items-center justify-center {c.completed
                                 ? 'bg-[var(--accent-green)] border-[var(--accent-green)] text-[var(--bg-primary)]'
                                 : c.status === 'attempted'
-                                  ? 'border-[var(--accent-yellow)] bg-[var(--accent-yellow)]/20 text-[var(--accent-yellow)]'
-                                  : 'border-[var(--text-secondary)]/60 bg-transparent'}"
+                                  ? 'roadmap-check-attempted'
+                                  : 'roadmap-check-idle'}"
                             >
                               {#if c.completed}
                                 <Check class="w-3 h-3 stroke-[2.5]" />
@@ -1537,7 +1489,7 @@
       >
         <div class="flex items-start justify-between gap-3 mb-3">
           <div class="flex items-center gap-2.5 min-w-0">
-            <div class="w-8 h-8 rounded-lg bg-[var(--accent-red)]/15 border border-[var(--accent-red)]/30 flex items-center justify-center text-[var(--accent-red)] shrink-0">
+            <div class="roadmap-delete-modal-icon w-8 h-8 rounded-lg flex items-center justify-center shrink-0">
               <Trash2 class="w-4 h-4" />
             </div>
             <h3 id="delete-field-modal-title" class="text-sm font-mono font-semibold text-[var(--text-primary)] truncate">
@@ -1584,10 +1536,17 @@
 
 <style>
   .roadmap-flow-wrapper {
-    --roadmap-canvas-bg: color-mix(in srgb, var(--bg-secondary) 35%, var(--bg-primary));
+    --roadmap-canvas-bg: #ffffff;
     --roadmap-dot-color: var(--border-color);
     --roadmap-edge-color: var(--text-secondary);
+    --xy-background-color: var(--roadmap-canvas-bg);
     background-color: var(--roadmap-canvas-bg);
+  }
+
+  :global(html.dark) .roadmap-flow-wrapper {
+    --roadmap-canvas-bg: color-mix(in srgb, var(--bg-secondary) 45%, var(--bg-primary));
+    --roadmap-dot-color: var(--border-color);
+    --xy-background-color: var(--roadmap-canvas-bg);
   }
 
   .roadmap-flow-wrapper :global(.svelte-flow__edge) {
@@ -1604,6 +1563,15 @@
   }
 
   .roadmap-flow-wrapper :global(.svelte-flow) {
+    color-scheme: light;
+    background-color: var(--roadmap-canvas-bg);
+  }
+
+  :global(html.dark) .roadmap-flow-wrapper :global(.svelte-flow) {
+    color-scheme: dark;
+  }
+
+  .roadmap-flow-wrapper :global(.svelte-flow__background) {
     background-color: var(--roadmap-canvas-bg);
   }
 
@@ -1631,5 +1599,92 @@
 
   .roadmap-flow-wrapper :global(.svelte-flow__controls-button:last-child) {
     border-bottom: none;
+  }
+
+  .roadmap-field-card:hover,
+  .roadmap-hover-blue-border:hover {
+    border-color: color-mix(in srgb, var(--accent-blue) 60%, var(--border-color));
+  }
+
+  .roadmap-new-field-card {
+    background-color: color-mix(in srgb, var(--bg-surface) 60%, transparent);
+  }
+
+  .roadmap-danger-icon-btn:hover {
+    background-color: color-mix(in srgb, var(--accent-red) 12%, transparent);
+  }
+
+  .roadmap-danger-btn:hover {
+    color: var(--accent-red);
+    border-color: color-mix(in srgb, var(--accent-red) 45%, var(--border-color));
+    background-color: color-mix(in srgb, var(--accent-red) 12%, transparent);
+  }
+
+  .roadmap-delete-modal-icon {
+    background-color: color-mix(in srgb, var(--accent-red) 15%, transparent);
+    border: 1px solid color-mix(in srgb, var(--accent-red) 35%, transparent);
+    color: var(--accent-red);
+  }
+
+  .roadmap-sources-box {
+    background-color: color-mix(in srgb, var(--bg-secondary) 55%, transparent);
+  }
+
+  .roadmap-sources-tree {
+    background-color: color-mix(in srgb, var(--bg-primary) 45%, transparent);
+  }
+
+  .roadmap-floating-pill {
+    background-color: color-mix(in srgb, var(--bg-secondary) 90%, transparent);
+  }
+
+  .roadmap-rel-card {
+    border: 1px solid var(--border-color);
+    background-color: color-mix(in srgb, var(--bg-surface) 75%, transparent);
+  }
+
+  .roadmap-rel-card:hover {
+    background-color: var(--bg-surface);
+  }
+
+  .roadmap-rel-card-initial:hover {
+    border-color: color-mix(in srgb, var(--accent-blue) 55%, var(--border-color));
+  }
+
+  .roadmap-rel-card-terminal:hover {
+    border-color: color-mix(in srgb, var(--accent-cyan) 55%, var(--border-color));
+  }
+
+  .roadmap-divide-y > :not([hidden]) ~ :not([hidden]) {
+    border-top: 1px solid color-mix(in srgb, var(--border-color) 60%, transparent);
+  }
+
+  :global(.roadmap-badge-mudah) {
+    background-color: color-mix(in srgb, var(--accent-green) 15%, transparent);
+    color: var(--accent-green);
+    border-color: color-mix(in srgb, var(--accent-green) 35%, transparent);
+  }
+
+  :global(.roadmap-badge-sedang) {
+    background-color: color-mix(in srgb, var(--accent-yellow) 15%, transparent);
+    color: var(--accent-yellow);
+    border-color: color-mix(in srgb, var(--accent-yellow) 35%, transparent);
+  }
+
+  :global(.roadmap-badge-sulit) {
+    background-color: color-mix(in srgb, var(--accent-red) 15%, transparent);
+    color: var(--accent-red);
+    border-color: color-mix(in srgb, var(--accent-red) 35%, transparent);
+  }
+
+  .roadmap-check-attempted {
+    border-color: var(--accent-yellow);
+    background-color: color-mix(in srgb, var(--accent-yellow) 20%, transparent);
+    color: var(--accent-yellow);
+  }
+
+  .roadmap-check-idle {
+    border-color: color-mix(in srgb, var(--text-secondary) 60%, transparent);
+    background-color: transparent;
   }
 </style>

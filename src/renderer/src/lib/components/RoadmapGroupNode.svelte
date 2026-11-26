@@ -28,7 +28,7 @@
     box-sizing: border-box;
     border-radius: 14px;
     border: 1px solid var(--border-color, #d3d4d5);
-    background-color: color-mix(in srgb, var(--bg-secondary, #eaeaeb) 72%, transparent);
+    background-color: color-mix(in srgb, var(--bg-secondary, #eaeaeb) 65%, #ffffff);
     box-shadow: 0 2px 10px rgba(0, 0, 0, 0.06);
     pointer-events: all;
     transition:

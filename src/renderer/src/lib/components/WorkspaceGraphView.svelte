@@ -2112,7 +2112,6 @@
             fileTree = nextTree
           }}
           onOpenPractice={openPracticeFromRoadmap}
-          {onOpenSettings}
           {onNotify}
         />
       {:else if activeMainPane === 'practice'}

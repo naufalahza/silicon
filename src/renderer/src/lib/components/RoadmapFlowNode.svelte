@@ -70,26 +70,49 @@
     box-shadow: 0 8px 22px rgba(0, 0, 0, 0.44);
   }
 
-  /* Theme-aware Incomplete & Completed States (Atom One Dark / Light) */
+  /* Light Mode Palette (lebih terang & bersih di atas kanvas putih) */
   .roadmap-flow-node.is-incomplete {
-    background-color: color-mix(in srgb, var(--accent-blue) 10%, var(--bg-surface));
-    border-color: color-mix(in srgb, var(--accent-blue) 42%, var(--border-color));
+    background-color: color-mix(in srgb, var(--accent-blue) 6%, #ffffff);
+    border-color: color-mix(in srgb, var(--accent-blue) 45%, var(--border-color));
     color: var(--text-primary);
   }
 
   .roadmap-flow-node.is-incomplete:hover {
-    background-color: color-mix(in srgb, var(--accent-blue) 16%, var(--bg-hover));
+    background-color: color-mix(in srgb, var(--accent-blue) 11%, #ffffff);
     border-color: var(--accent-blue);
   }
 
   .roadmap-flow-node.is-completed {
-    background-color: color-mix(in srgb, var(--accent-green) 16%, var(--bg-surface));
+    background-color: color-mix(in srgb, var(--accent-green) 10%, #ffffff);
     border-color: color-mix(in srgb, var(--accent-green) 52%, var(--border-color));
     color: var(--text-primary);
   }
 
   .roadmap-flow-node.is-completed:hover {
-    background-color: color-mix(in srgb, var(--accent-green) 22%, var(--bg-hover));
+    background-color: color-mix(in srgb, var(--accent-green) 16%, #ffffff);
+    border-color: var(--accent-green);
+  }
+
+  /* Dark Mode Palette (lebih gelap sesuai Atom One Dark) */
+  :global(html.dark) .roadmap-flow-node.is-incomplete {
+    background-color: color-mix(in srgb, var(--accent-blue) 8%, #1c2026);
+    border-color: color-mix(in srgb, var(--accent-blue) 44%, var(--border-color));
+    color: var(--text-primary);
+  }
+
+  :global(html.dark) .roadmap-flow-node.is-incomplete:hover {
+    background-color: color-mix(in srgb, var(--accent-blue) 14%, var(--bg-secondary));
+    border-color: var(--accent-blue);
+  }
+
+  :global(html.dark) .roadmap-flow-node.is-completed {
+    background-color: color-mix(in srgb, var(--accent-green) 11%, #1c2026);
+    border-color: color-mix(in srgb, var(--accent-green) 52%, var(--border-color));
+    color: var(--text-primary);
+  }
+
+  :global(html.dark) .roadmap-flow-node.is-completed:hover {
+    background-color: color-mix(in srgb, var(--accent-green) 17%, var(--bg-secondary));
     border-color: var(--accent-green);
   }
 
@@ -118,15 +141,21 @@
 
   .progress-track {
     margin-top: 10px;
-    height: 5px;
+    height: 6px;
     width: 100%;
     border-radius: 9999px;
     overflow: hidden;
-    background-color: color-mix(in srgb, var(--border-color) 70%, var(--bg-primary));
+    background-color: color-mix(in srgb, var(--text-primary) 16%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-primary) 10%, transparent);
+  }
+
+  :global(html.dark) .progress-track {
+    background-color: color-mix(in srgb, var(--text-primary) 22%, var(--bg-surface));
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
   }
 
   .roadmap-flow-node.is-completed .progress-track {
-    background-color: color-mix(in srgb, var(--accent-green) 24%, var(--bg-primary));
+    background-color: color-mix(in srgb, var(--accent-green) 26%, var(--bg-primary));
   }
 
   .progress-fill {
