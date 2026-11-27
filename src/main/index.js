@@ -45,6 +45,7 @@ import {
 } from './acpService.js'
 import {
   loadAllWorkspaceRoadmaps,
+  createEmptyFieldRoadmap,
   saveWorkspaceFieldRoadmap,
   saveFieldRoadmapFromPlan,
   importFilesToFieldSources
@@ -980,7 +981,9 @@ app.whenReady().then(() => {
     fieldName,
     model = 'Gemini 3.8 Flash',
     thinkingLevel = 'Medium',
-    roadmapPlan = null
+    roadmapPlan = null,
+    isEmpty = false,
+    description = ''
   }) {
     if (!workspacePath || !fieldName || !fieldName.trim()) {
       throw new Error('Nama bidang yang ingin dipelajari wajib diisi.')
@@ -996,21 +999,32 @@ app.whenReady().then(() => {
       }
     }
     const existingFields = Array.isArray(settings.fields) ? settings.fields : []
-    if (!existingFields.includes(cleanField)) {
+    const alreadyExists = existingFields.some(
+      (f) => String(f || '').trim().toLowerCase() === cleanField.toLowerCase()
+    )
+    if (isEmpty && alreadyExists) {
+      throw new Error(`Bidang "${cleanField}" sudah ada di workspace ini.`)
+    }
+    if (!alreadyExists) {
       existingFields.push(cleanField)
     }
     settings.fields = existingFields
-    settings.aiDefaults = {
-      model,
-      thinkingLevel
+    if (!isEmpty) {
+      settings.aiDefaults = {
+        model,
+        thinkingLevel
+      }
     }
     await fs.writeFile(settingsPath, JSON.stringify(settings, null, 2), 'utf-8')
     invalidateWorkspaceSettingsCache(workspacePath)
 
     // Daftarkan bidang di konfigurasi internal workspace tanpa membuat folder atau file catatan otomatis
-
-    // Simpan rancangan roadmap pembelajaran dari silabus (dengan notes: [] pada tiap subtopik)
-    await saveFieldRoadmapFromPlan(workspacePath, cleanField, roadmapPlan)
+    if (isEmpty) {
+      await createEmptyFieldRoadmap(workspacePath, cleanField, description)
+    } else {
+      // Simpan rancangan roadmap pembelajaran dari silabus (dengan notes: [] pada tiap subtopik)
+      await saveFieldRoadmapFromPlan(workspacePath, cleanField, roadmapPlan)
+    }
 
     const [fileTree, graphData] = await Promise.all([
       readWorkspaceFileTree(workspacePath),

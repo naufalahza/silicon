@@ -316,13 +316,16 @@ export function extractReferencesFromDescription(rawDescription = '', nodeTitle 
   return { cleanDescription, extractedRefs }
 }
 
-export function resolveNodeDescriptionAndReferences(node, activeField = '') {
+export function resolveNodeDescriptionAndReferences(node, activeField = '', options = {}) {
   if (!node) return { cleanDescription: '', references: [] }
-  const rawDesc = String(node.description || node.summary || '').trim()
-  const { cleanDescription, extractedRefs } = extractReferencesFromDescription(rawDesc, node.title)
+  const { allowEmptyDescription = false } = options || {}
+  const rawDesc = String(node.description ?? node.summary ?? '').trim()
+  const { cleanDescription, extractedRefs } = allowEmptyDescription
+    ? { cleanDescription: rawDesc, extractedRefs: [] }
+    : extractReferencesFromDescription(rawDesc, node.title)
 
   let finalDescription = cleanDescription
-  if (!finalDescription) {
+  if (!finalDescription && !allowEmptyDescription) {
     const groupPart =
       node.group && node.group.toLowerCase() !== String(node.title || '').toLowerCase()
         ? ` dalam lingkup ${node.group}`

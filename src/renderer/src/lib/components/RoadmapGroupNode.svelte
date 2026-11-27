@@ -1,13 +1,28 @@
 <script>
-  let { data, width, height } = $props()
+  import { NodeResizer } from '@xyflow/svelte'
+
+  let { id, data, width, height, selected = false } = $props()
 
   let totalNodes = $derived(Number(data?.totalNodes) || 0)
   let completedNodes = $derived(Number(data?.completedNodes) || 0)
   let allDone = $derived(totalNodes > 0 && completedNodes >= totalNodes)
+  let isEditorMode = $derived(Boolean(data?.isEditorMode))
 </script>
 
+<NodeResizer
+  isVisible={isEditorMode && selected}
+  minWidth={288}
+  minHeight={152}
+  color="var(--accent-blue)"
+  onResizeEnd={(_event, params) => {
+    data?.onResizeEnd?.(id, params)
+  }}
+/>
+
 <div
-  class="roadmap-group-node {allDone ? 'is-all-done' : ''}"
+  class="roadmap-group-node {allDone ? 'is-all-done' : ''} {isEditorMode ? 'is-editor-mode' : ''} {isEditorMode && selected
+    ? 'is-selected'
+    : ''}"
   style="width: {width ? `${width}px` : '100%'}; height: {height ? `${height}px` : '100%'};"
 >
   <div class="group-header">
@@ -15,11 +30,16 @@
       {data?.title || 'Kelompok'}
     </span>
 
-    {#if totalNodes > 0}
-      <span class="group-count {allDone ? 'is-complete' : ''}">
-        {completedNodes}/{totalNodes}
-      </span>
-    {/if}
+    <div class="group-meta">
+      {#if data?.level}
+        <span class="group-level">{data.level}</span>
+      {/if}
+      {#if totalNodes > 0 || isEditorMode}
+        <span class="group-count {allDone ? 'is-complete' : ''}">
+          {completedNodes}/{totalNodes}
+        </span>
+      {/if}
+    </div>
   </div>
 </div>
 
@@ -52,6 +72,13 @@
     border-color: color-mix(in srgb, var(--accent-green, #98c379) 42%, var(--border-color, #3e4451));
   }
 
+  .roadmap-group-node.is-selected {
+    border-color: var(--accent-blue, #61afef);
+    box-shadow:
+      0 0 0 1px var(--accent-blue, #61afef),
+      0 6px 22px rgba(0, 0, 0, 0.24);
+  }
+
   .group-header {
     height: 38px;
     padding: 0 14px;
@@ -60,11 +87,15 @@
     justify-content: space-between;
     gap: 10px;
     border-bottom: 1px solid color-mix(in srgb, var(--border-color, #3e4451) 45%, transparent);
-    cursor: grab;
+    cursor: default;
     user-select: none;
   }
 
-  .group-header:active {
+  .roadmap-group-node.is-editor-mode .group-header {
+    cursor: grab;
+  }
+
+  .roadmap-group-node.is-editor-mode .group-header:active {
     cursor: grabbing;
   }
 
@@ -82,6 +113,23 @@
 
   :global(html.dark) .group-title {
     color: #9da5b4;
+  }
+
+  .group-meta {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .group-level {
+    font-family: var(--font-mono, monospace);
+    font-size: 9.5px;
+    font-weight: 500;
+    padding: 1px 6px;
+    border-radius: 9999px;
+    color: var(--text-muted, #5c6370);
+    border: 1px solid color-mix(in srgb, var(--border-color, #3e4451) 65%, transparent);
   }
 
   .group-count {

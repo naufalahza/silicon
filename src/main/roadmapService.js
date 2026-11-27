@@ -385,7 +385,8 @@ function buildFallbackNodeDescription(node = {}, fieldName = '') {
   return `Mempelajari konsep inti, prinsip dasar, dan penerapan praktis dari ${title}.`
 }
 
-function ensureNodeDescriptionsAndReferences(roadmap, fieldName = '') {
+function ensureNodeDescriptionsAndReferences(roadmap, fieldName = '', options = {}) {
+  const { preserveEmptyDescription = false } = options || {}
   if (!roadmap || !Array.isArray(roadmap.nodes)) return false
   const tpl = FIELD_ROADMAP_TEMPLATES[fieldName]
   const tplDescById = new Map()
@@ -411,23 +412,34 @@ function ensureNodeDescriptionsAndReferences(roadmap, fieldName = '') {
   let updated = false
   for (const node of roadmap.nodes) {
     if (!node || typeof node !== 'object') continue
-    const rawExistingDesc = String(node.description || node.summary || '').trim()
-    const { cleanDescription, extractedRefs } = extractReferencesFromDescription(rawExistingDesc, node.title)
+    const rawExistingDesc = String(node.description ?? node.summary ?? '').trim()
+    let extractedRefs = []
 
-    if (cleanDescription) {
-      if (node.description !== cleanDescription) {
-        node.description = cleanDescription
+    if (preserveEmptyDescription) {
+      if (node.description !== rawExistingDesc) {
+        node.description = rawExistingDesc
         updated = true
       }
     } else {
-      const fromTpl =
-        tplDescById.get(node.id) ||
-        tplDescByTitle.get(normalizeNodeDescKey(node.title)) ||
-        ''
-      const fallbackDesc = fromTpl || buildFallbackNodeDescription(node, fieldName)
-      if (node.description !== fallbackDesc) {
-        node.description = fallbackDesc
-        updated = true
+      const extracted = extractReferencesFromDescription(rawExistingDesc, node.title)
+      const cleanDescription = extracted.cleanDescription
+      extractedRefs = extracted.extractedRefs
+
+      if (cleanDescription) {
+        if (node.description !== cleanDescription) {
+          node.description = cleanDescription
+          updated = true
+        }
+      } else {
+        const fromTpl =
+          tplDescById.get(node.id) ||
+          tplDescByTitle.get(normalizeNodeDescKey(node.title)) ||
+          ''
+        const fallbackDesc = fromTpl || buildFallbackNodeDescription(node, fieldName)
+        if (node.description !== fallbackDesc) {
+          node.description = fallbackDesc
+          updated = true
+        }
       }
     }
 
@@ -451,7 +463,7 @@ function ensureNodeDescriptionsAndReferences(roadmap, fieldName = '') {
       updated = true
     }
 
-    if (normalizedRefs.length === 0) {
+    if (normalizedRefs.length === 0 && !preserveEmptyDescription && node.manualReferences !== true) {
       const tplRefs =
         tplRefsById.get(node.id) ||
         tplRefsByTitle.get(normalizeNodeDescKey(node.title)) ||
@@ -2012,10 +2024,18 @@ function migrateLegacyRoadmapIfNeeded(roadmap, fieldName, fieldNodes = []) {
     roadmap &&
     roadmap.schemaVersion >= ROADMAP_SCHEMA_VERSION &&
     Array.isArray(roadmap.groups) &&
-    roadmap.groups.length > 0 &&
-    Array.isArray(roadmap.nodes) &&
-    roadmap.nodes.length > 0
+    Array.isArray(roadmap.nodes)
   ) {
+    if (roadmap.isManual === true) {
+      const stripped = stripUnlinkedPracticeEntries(roadmap)
+      const refsUpdated = ensureNodeDescriptionsAndReferences(roadmap, fieldName, {
+        preserveEmptyDescription: true
+      })
+      return { roadmap, migrated: stripped || refsUpdated }
+    }
+    if (roadmap.nodes.length === 0) {
+      return { roadmap, migrated: false }
+    }
     const stripped = stripUnlinkedPracticeEntries(roadmap)
     const descUpdated = ensureNodeDescriptionsAndReferences(roadmap, fieldName)
     return { roadmap, migrated: stripped || descUpdated }
@@ -2223,7 +2243,7 @@ export function computeNodeProgress(node) {
 export function computeRoadmapProgress(roadmap) {
   const nodes = Array.isArray(roadmap?.nodes) ? roadmap.nodes : []
   if (nodes.length === 0) {
-    return { completed: 0, total: 1 }
+    return { completed: 0, total: 0 }
   }
 
   let completed = 0
@@ -2248,9 +2268,20 @@ function syncWorkspaceNotesIntoRoadmap(roadmap, fieldNodes = []) {
     return roadmap
   }
 
+  const unlinkedNoteKeys = new Set(
+    (Array.isArray(roadmap.unlinkedNoteKeys) ? roadmap.unlinkedNoteKeys : [])
+      .map((k) => String(k || '').replace(/\\/g, '/').trim().toLowerCase())
+      .filter(Boolean)
+  )
+
   for (const wsNode of fieldNodes) {
     const cleanTitle = String(wsNode.title || '').trim()
     if (!cleanTitle) continue
+    const wsRelKey = String(wsNode.relativePath || '').replace(/\\/g, '/').trim().toLowerCase()
+    const wsTitleKey = cleanTitle.toLowerCase()
+    if ((wsRelKey && unlinkedNoteKeys.has(wsRelKey)) || unlinkedNoteKeys.has(wsTitleKey)) {
+      continue
+    }
 
     let alreadyLinked = false
     for (const rNode of roadmap.nodes) {
@@ -2310,17 +2341,100 @@ export function syncWorkspacePracticeIntoRoadmap(roadmap, fieldName, practiceIte
     return roadmap
   }
 
+  const normPracticeKey = (val = '') =>
+    String(val || '').replace(/\\/g, '/').trim().toLowerCase()
+
+  const getItemKeys = (item) => {
+    const keys = new Set()
+    const rel = normPracticeKey(item?.relativePath || '')
+    const id = normPracticeKey(item?.id || '')
+    const abs = normPracticeKey(item?.path || '')
+    if (rel) keys.add(rel)
+    if (id) keys.add(id)
+    if (abs) keys.add(abs)
+    return keys
+  }
+
+  const toPracticeEntry = (item) => ({
+    id: item.relativePath || item.id || makeId(item.category === 'coding' ? 'c' : 'q'),
+    title: item.title || 'Latihan',
+    category: item.category || 'questions',
+    difficulty: mapPracticeDifficultyLabel(item.difficulty),
+    difficultyLevel: Number(item.difficulty) || 2,
+    completed: item.status === 'solved',
+    status: item.status || 'unanswered',
+    score: item.score ?? null,
+    filePath: item.path || '',
+    relativePath: item.relativePath || '',
+    language: item.language || '',
+    subtopic: item.subtopic || ''
+  })
+
+  const nodeLinkedSets = new Map()
+  const nodeUnlinkedSets = new Map()
+
   for (const rNode of roadmap.nodes) {
     rNode.questions = []
     rNode.coding = []
+    nodeLinkedSets.set(
+      rNode.id,
+      new Set(
+        (Array.isArray(rNode.linkedPracticeKeys) ? rNode.linkedPracticeKeys : [])
+          .map(normPracticeKey)
+          .filter(Boolean)
+      )
+    )
+    nodeUnlinkedSets.set(
+      rNode.id,
+      new Set(
+        (Array.isArray(rNode.unlinkedPracticeKeys) ? rNode.unlinkedPracticeKeys : [])
+          .map(normPracticeKey)
+          .filter(Boolean)
+      )
+    )
   }
 
+  const allItems = Array.isArray(practiceItems) ? practiceItems : []
+  const explicitlyLinkedKeys = new Set()
+
+  // 1. Prioritaskan kaitan manual yang ditambahkan pengguna pada masing-masing node
+  for (const item of allItems) {
+    const itemKeys = getItemKeys(item)
+    if (itemKeys.size === 0) continue
+
+    for (const rNode of roadmap.nodes) {
+      const linkedSet = nodeLinkedSets.get(rNode.id)
+      const unlinkedSet = nodeUnlinkedSets.get(rNode.id)
+      const isExplicitlyLinked = [...itemKeys].some((k) => linkedSet.has(k))
+      const isExplicitlyUnlinked = [...itemKeys].some((k) => unlinkedSet.has(k))
+      if (isExplicitlyLinked && !isExplicitlyUnlinked) {
+        const entry = toPracticeEntry(item)
+        if (item.category === 'coding') {
+          rNode.coding.push(entry)
+        } else {
+          rNode.questions.push(entry)
+        }
+        itemKeys.forEach((k) => explicitlyLinkedKeys.add(k))
+      }
+    }
+  }
+
+  // 2. Untuk latihan pada bidang yang sama yang belum dikaitkan secara eksplisit, gunakan pencocokan otomatis
   const targetFieldLower = String(fieldName || '').trim().toLowerCase()
-  const fieldItems = (Array.isArray(practiceItems) ? practiceItems : []).filter(
+  const fieldItems = allItems.filter(
     (item) => String(item?.field || '').trim().toLowerCase() === targetFieldLower
   )
 
   for (const item of fieldItems) {
+    const itemKeys = getItemKeys(item)
+    if ([...itemKeys].some((k) => explicitlyLinkedKeys.has(k))) continue
+
+    const isUnlinkedForNode = (rNode) => {
+      if (!rNode) return true
+      const unlinkedSet = nodeUnlinkedSets.get(rNode.id)
+      return [...itemKeys].some((k) => unlinkedSet.has(k))
+    }
+
     const subNorm = normalizePracticeMatchText(item.subtopic || '')
     const titleNorm = normalizePracticeMatchText(item.title || '')
     const srcNotesNorm = (Array.isArray(item.sourceNotes) ? item.sourceNotes : []).map((s) =>
@@ -2331,10 +2445,12 @@ export function syncWorkspacePracticeIntoRoadmap(roadmap, fieldName, practiceIte
 
     // 1. Cocokkan persis subtopik dengan judul node
     if (subNorm) {
-      matchedNode = roadmap.nodes.find((r) => normalizePracticeMatchText(r.title) === subNorm) || null
+      matchedNode =
+        roadmap.nodes.find((r) => !isUnlinkedForNode(r) && normalizePracticeMatchText(r.title) === subNorm) || null
       if (!matchedNode && subNorm.length >= 3) {
         matchedNode =
           roadmap.nodes.find((r) => {
+            if (isUnlinkedForNode(r)) return false
             const rNorm = normalizePracticeMatchText(r.title)
             return rNorm && (subNorm.includes(rNorm) || rNorm.includes(subNorm))
           }) || null
@@ -2344,8 +2460,9 @@ export function syncWorkspacePracticeIntoRoadmap(roadmap, fieldName, practiceIte
     // 2. Cocokkan melalui catatan acuan (sourceNotes)
     if (!matchedNode && srcNotesNorm.length > 0) {
       matchedNode =
-        roadmap.nodes.find((r) =>
-          (Array.isArray(r.notes) ? r.notes : []).some((n) => {
+        roadmap.nodes.find((r) => {
+          if (isUnlinkedForNode(r)) return false
+          return (Array.isArray(r.notes) ? r.notes : []).some((n) => {
             const rel = String(n?.relativePath || '').replace(/\\/g, '/').toLowerCase()
             const nTitle = normalizePracticeMatchText(n?.title || '')
             return (
@@ -2353,7 +2470,7 @@ export function syncWorkspacePracticeIntoRoadmap(roadmap, fieldName, practiceIte
               (nTitle && srcNotesNorm.some((sn) => sn.includes(nTitle)))
             )
           })
-        ) || null
+        }) || null
     }
 
     // 3. Cocokkan kecocokan kata kunci subtopik/judul dengan judul node
@@ -2363,6 +2480,7 @@ export function syncWorkspacePracticeIntoRoadmap(roadmap, fieldName, practiceIte
         const words = searchText.split(' ').filter((w) => w.length >= 3)
         let bestScore = 0
         for (const r of roadmap.nodes) {
+          if (isUnlinkedForNode(r)) continue
           const rNorm = normalizePracticeMatchText(r.title)
           if (!rNorm) continue
           if (searchText.includes(rNorm) || rNorm.includes(searchText)) {
@@ -2380,26 +2498,14 @@ export function syncWorkspacePracticeIntoRoadmap(roadmap, fieldName, practiceIte
       }
     }
 
-    // 4. Fallback ke node pertama bidang jika belum terpetakan ke subtopik spesifik
-    if (!matchedNode) {
+    // 4. Fallback ke node pertama bidang jika belum terpetakan ke subtopik spesifik & tidak di-unlink
+    if (!matchedNode && !isUnlinkedForNode(roadmap.nodes[0])) {
       matchedNode = roadmap.nodes[0]
     }
 
-    const entry = {
-      id: item.relativePath || item.id || makeId(item.category === 'coding' ? 'c' : 'q'),
-      title: item.title || 'Latihan',
-      category: item.category || 'questions',
-      difficulty: mapPracticeDifficultyLabel(item.difficulty),
-      difficultyLevel: Number(item.difficulty) || 2,
-      completed: item.status === 'solved',
-      status: item.status || 'unanswered',
-      score: item.score ?? null,
-      filePath: item.path || '',
-      relativePath: item.relativePath || '',
-      language: item.language || '',
-      subtopic: item.subtopic || ''
-    }
+    if (!matchedNode) continue
 
+    const entry = toPracticeEntry(item)
     if (item.category === 'coding') {
       matchedNode.coding.push(entry)
     } else {
@@ -2471,18 +2577,39 @@ export async function loadAllWorkspaceRoadmaps(
 /**
  * Menyimpan pembaruan roadmap DAG untuk satu Field
  */
+export async function createEmptyFieldRoadmap(workspacePath, fieldName, description = '') {
+  if (!workspacePath || !fieldName) {
+    throw new Error('Workspace dan nama bidang wajib diisi.')
+  }
+  const savedMap = await readSavedRoadmaps(workspacePath)
+  const emptyRoadmap = {
+    schemaVersion: ROADMAP_SCHEMA_VERSION,
+    fieldName,
+    isManual: true,
+    description: String(description || '').trim(),
+    webSources: [],
+    groups: [],
+    nodes: [],
+    edges: []
+  }
+  savedMap[fieldName] = emptyRoadmap
+  await writeSavedRoadmaps(workspacePath, savedMap)
+  return emptyRoadmap
+}
+
 export async function saveWorkspaceFieldRoadmap(workspacePath, fieldName, updatedRoadmap) {
   if (!workspacePath || !fieldName || !updatedRoadmap) {
     throw new Error('Data roadmap bidang tidak lengkap.')
   }
   const savedMap = await readSavedRoadmaps(workspacePath)
+  const prevSaved = savedMap[fieldName] || null
   let nextGroups = Array.isArray(updatedRoadmap.groups) ? updatedRoadmap.groups : []
   let nextNodes = Array.isArray(updatedRoadmap.nodes) ? updatedRoadmap.nodes : []
   let nextEdges = Array.isArray(updatedRoadmap.edges) ? updatedRoadmap.edges : []
 
-  if (updatedRoadmap.autoLayout === true || nextGroups.length === 0) {
+  if (updatedRoadmap.autoLayout === true && nextNodes.length > 0) {
     const layouted = layoutRoadmapGraph(nextNodes, nextEdges, {
-      fallbackToLinear: true,
+      fallbackToLinear: false,
       existingGroups: nextGroups
     })
     nextGroups = layouted.groups
@@ -2490,17 +2617,36 @@ export async function saveWorkspaceFieldRoadmap(workspacePath, fieldName, update
     nextEdges = layouted.edges
   }
 
+  const isManual =
+    updatedRoadmap.isManual === true
+      ? true
+      : updatedRoadmap.isManual === false
+        ? false
+        : Boolean(prevSaved?.isManual)
+
+  const preserveManualDescriptions =
+    Boolean(updatedRoadmap.preserveManualDescriptions) || isManual
+
   const toSave = {
     schemaVersion: ROADMAP_SCHEMA_VERSION,
     fieldName,
-    description: updatedRoadmap.description || '',
+    ...(isManual ? { isManual: true } : {}),
+    description:
+      updatedRoadmap.description !== undefined
+        ? String(updatedRoadmap.description || '')
+        : String(prevSaved?.description || ''),
     webSources: Array.isArray(updatedRoadmap.webSources) ? updatedRoadmap.webSources : [],
+    ...(Array.isArray(updatedRoadmap.unlinkedNoteKeys) && updatedRoadmap.unlinkedNoteKeys.length > 0
+      ? { unlinkedNoteKeys: updatedRoadmap.unlinkedNoteKeys }
+      : {}),
     groups: nextGroups,
     nodes: nextNodes,
     edges: nextEdges
   }
   stripUnlinkedPracticeEntries(toSave)
-  ensureNodeDescriptionsAndReferences(toSave, fieldName)
+  ensureNodeDescriptionsAndReferences(toSave, fieldName, {
+    preserveEmptyDescription: preserveManualDescriptions
+  })
   const practiceItems = await listPracticeItems(workspacePath)
   syncWorkspacePracticeIntoRoadmap(toSave, fieldName, practiceItems)
   savedMap[fieldName] = toSave

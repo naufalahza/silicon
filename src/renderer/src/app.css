@@ -97,6 +97,7 @@
 }
 
 :root {
+  color-scheme: light;
   --font-sans: 'Roboto', system-ui, -apple-system, sans-serif;
   --font-mono: 'Roboto Mono', 'Cascadia Code', Consolas, monospace;
 
@@ -119,6 +120,7 @@
 }
 
 html.dark {
+  color-scheme: dark;
   /* Atom One Dark Tokens */
   --bg-primary: #282C34;
   --bg-secondary: #21252B;

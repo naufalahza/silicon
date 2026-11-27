@@ -1605,7 +1605,7 @@
     aiChatRef?.startNewFieldThread?.(clean)
   }
 
-  // Memulai pembuatan bidang baru dari Kartu "+" di halaman Menu Bidang
+  // Memulai pembuatan bidang baru dengan AI dari halaman Menu Bidang
   async function handleCreateNewFieldFromRoadmapMenu(promptName) {
     const clean = String(promptName || '').trim()
     if (!clean) return
@@ -1614,6 +1614,29 @@
     isAiChatExpanded = false
     await tick()
     aiChatRef?.startNewFieldThread?.(clean)
+  }
+
+  // Membuat bidang kosong secara manual tanpa AI dari halaman Menu Bidang
+  async function handleCreateEmptyFieldFromRoadmapMenu({ fieldName, description = '' } = {}) {
+    const clean = String(fieldName || '').trim()
+    if (!workspace?.path || !clean) {
+      throw new Error('Nama bidang wajib diisi.')
+    }
+    const res = await window.api?.workspace?.createField({
+      workspacePath: workspace.path,
+      fieldName: clean,
+      isEmpty: true,
+      description: String(description || '').trim()
+    })
+    if (res) {
+      syncWorkspaceDataSnapshot(res)
+      onNotify(
+        `Bidang "${res.createdField || clean}" dibuat`,
+        'Bidang kosong siap disusun di Editor Roadmap.'
+      )
+      return res.createdField || clean
+    }
+    return clean
   }
 
   // Sinkronisasi Graph View, File Tree, & Roadmaps ketika AI membuat bidang/catatan
@@ -2168,10 +2191,12 @@
           workspacePath={workspace?.path || ''}
           {fields}
           {roadmaps}
+          allNotes={rawNodes}
           roadmapHoverEdgeMode={appSettings?.appearance?.roadmapHoverEdgeMode || 'both'}
           bind:activeField={activeRoadmapField}
           onSelectField={() => {}}
           onCreateNewFieldPrompt={handleCreateNewFieldFromRoadmapMenu}
+          onCreateEmptyField={handleCreateEmptyFieldFromRoadmapMenu}
           onDeleteField={handleDeleteField}
           onCreateNoteInWorkspace={handleCreateTopicNote}
           onOpenNoteInEditor={openOrCreateNoteByTitle}

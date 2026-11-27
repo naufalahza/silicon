@@ -7,19 +7,20 @@
     Math.min(100, Math.max(0, Number.isFinite(data?.progressPct) ? data.progressPct : 0))
   )
   let isCompleted = $derived(pct >= 100 || Boolean(data?.isCompleted))
+  let isEditorMode = $derived(Boolean(data?.isEditorMode))
 </script>
 
 <div
   class="roadmap-flow-node {isCompleted ? 'is-completed' : 'is-incomplete'} {selected
     ? 'is-selected'
-    : ''}"
+    : ''} {isEditorMode ? 'is-editor-mode' : ''}"
   title="{data?.title || ''} ({data?.completedCount ?? 0}/{data?.totalCount ?? 0})"
 >
   <Handle
     type="target"
     position={Position.Top}
-    isConnectable={false}
-    class="roadmap-handle"
+    isConnectable={isEditorMode}
+    class="roadmap-handle roadmap-handle-target {isEditorMode ? 'is-editor-handle' : ''}"
   />
 
   <div class="node-title">
@@ -33,8 +34,8 @@
   <Handle
     type="source"
     position={Position.Bottom}
-    isConnectable={false}
-    class="roadmap-handle"
+    isConnectable={isEditorMode}
+    class="roadmap-handle roadmap-handle-source {isEditorMode ? 'is-editor-handle' : ''}"
   />
 </div>
 
@@ -57,6 +58,14 @@
     position: relative;
   }
 
+  .roadmap-flow-node.is-editor-mode {
+    cursor: grab;
+  }
+
+  .roadmap-flow-node.is-editor-mode:active {
+    cursor: grabbing;
+  }
+
   :global(html.dark) .roadmap-flow-node {
     box-shadow: 0 6px 18px rgba(0, 0, 0, 0.34);
   }
@@ -64,6 +73,10 @@
   .roadmap-flow-node:hover {
     transform: translateY(-1px);
     box-shadow: 0 8px 20px rgba(0, 0, 0, 0.18);
+  }
+
+  .roadmap-flow-node.is-editor-mode:hover {
+    transform: none;
   }
 
   :global(html.dark) .roadmap-flow-node:hover {
@@ -174,5 +187,34 @@
     border: 0;
     background: transparent;
     pointer-events: none;
+    transition:
+      opacity 140ms ease,
+      transform 140ms ease,
+      background-color 140ms ease,
+      border-color 140ms ease;
+  }
+
+  :global(.roadmap-flow-node .roadmap-handle.is-editor-handle) {
+    opacity: 0.85;
+    width: 10px;
+    height: 10px;
+    min-width: 10px;
+    min-height: 10px;
+    border-radius: 9999px;
+    border: 2px solid var(--bg-primary);
+    background-color: var(--accent-blue);
+    pointer-events: all;
+    cursor: crosshair;
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-blue) 50%, transparent);
+  }
+
+  :global(.roadmap-flow-node .roadmap-handle-source.is-editor-handle) {
+    background-color: var(--accent-cyan);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-cyan) 50%, transparent);
+  }
+
+  :global(.roadmap-flow-node .roadmap-handle.is-editor-handle:hover) {
+    opacity: 1;
+    transform: translateX(-50%) scale(1.28);
   }
 </style>
