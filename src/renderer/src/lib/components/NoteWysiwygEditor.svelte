@@ -48,7 +48,6 @@
     computeNoteStats
   } from '$lib/markdown/noteSerializer.js'
   import { renderEnhancedKatexHtml } from '$lib/markdown/mathUtils.js'
-  import { mathHoverPreview } from '$lib/markdown/mathHover.js'
   import { getCompactInlineMathHover } from '$lib/stores/mathPreferences.svelte.js'
 
   let {
@@ -1914,7 +1913,6 @@
   <!-- 2. Main Scrollable Document Surface -->
   <div
     bind:this={editorScrollEl}
-    use:mathHoverPreview={getCompactInlineMathHover()}
     class="flex-1 overflow-y-auto relative min-h-0"
   >
     <div class="max-w-[780px] mx-auto px-8 sm:px-12 pt-9 pb-28">

@@ -95,7 +95,7 @@
   let isAiChatOpen = $state(false)
   let isAiChatExpanded = $state(false)
   let rightSidebarTab = $state('chat') // 'chat' | 'threads'
-  let aiChatSidebarWidth = $state(390)
+  let aiChatSidebarWidth = $state(480)
   let activeResizer = $state(null) // 'filetree' | 'aichat' | null
   let hoveredRailId = $state(null)
 
@@ -205,7 +205,7 @@
     },
     {
       id: 'graph-view',
-      label: 'Tampilan Graf',
+      label: 'Graf Catatan',
       icon: Share2
     },
     {
@@ -1536,7 +1536,7 @@
     }
 
     if (activeResizer === 'aichat') {
-      const nextW = Math.min(680, Math.max(300, window.innerWidth - e.clientX - 44))
+      const nextW = Math.min(820, Math.max(340, window.innerWidth - e.clientX - 44))
       aiChatSidebarWidth = nextW
       return
     }

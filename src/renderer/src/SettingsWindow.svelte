@@ -353,8 +353,6 @@
         'frac',
         'garis miring',
         'slash',
-        'hover',
-        'perbesar',
         'latex',
         'rumus'
       ),
@@ -549,16 +547,17 @@
     }
   }
 
-  function isEditingTextControl() {
-    if (typeof document === 'undefined') return false
+  function getAutoApplyDelay() {
+    if (typeof document === 'undefined') return 15
     const el = document.activeElement
-    if (!el) return false
-    if (el.tagName === 'TEXTAREA') return true
+    if (!el) return 15
+    if (el.tagName === 'TEXTAREA') return 250
     if (el.tagName === 'INPUT') {
       const type = (el.getAttribute('type') || 'text').toLowerCase()
-      return ['text', 'url', 'email', 'search', 'number'].includes(type)
+      if (type === 'range') return 140
+      if (['text', 'url', 'email', 'search', 'number'].includes(type)) return 250
     }
-    return false
+    return 15
   }
 
   async function performAutoSave() {
@@ -627,7 +626,7 @@
       clearTimeout(saveDebounceTimer)
       saveDebounceTimer = null
     }
-    const delay = isEditingTextControl() ? 250 : 15
+    const delay = getAutoApplyDelay()
     saveDebounceTimer = setTimeout(() => {
       saveDebounceTimer = null
       performAutoSave()
@@ -1512,25 +1511,40 @@
                   <!-- Font Size -->
                   <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center pt-3 border-t border-[var(--border-color)]/60">
                     <div>
-                      <span class="text-xs font-medium text-[var(--text-primary)]">
+                      <label
+                        for="font-size-slider"
+                        class="text-xs font-medium text-[var(--text-primary)]"
+                      >
                         Ukuran Teks Catatan
-                      </span>
+                      </label>
                       <p class="text-[11px] text-[var(--text-muted)] mt-0.5">
-                        Skala pembacaan editor
+                        Skala pembacaan editor (10px – 24px)
                       </p>
                     </div>
-                    <div class="sm:col-span-2 flex items-center gap-2">
-                      {#each [13, 14, 15, 16] as sizeOpt}
-                        <button
-                          type="button"
-                          onclick={() => (settings.appearance.fontSize = sizeOpt)}
-                          class="px-3 py-1.5 rounded-lg text-xs font-mono border transition-colors {settings.appearance.fontSize === sizeOpt
-                            ? 'border-[var(--accent-blue)] bg-[var(--accent-blue)]/15 text-[var(--accent-blue)] font-semibold'
-                            : 'border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
+                    <div class="sm:col-span-2 space-y-1.5">
+                      <div class="flex items-center gap-3">
+                        <input
+                          id="font-size-slider"
+                          type="range"
+                          min={10}
+                          max={24}
+                          step={1}
+                          bind:value={settings.appearance.fontSize}
+                          aria-label="Ukuran Teks Catatan"
+                          style="--range-pct: {Math.max(0, Math.min(100, (((Number(settings.appearance.fontSize) || 14) - 10) / 14) * 100))}%;"
+                          class="settings-range-slider flex-1 cursor-pointer focus:outline-none"
+                        />
+                        <span
+                          class="min-w-[48px] text-center px-2 py-1 rounded-md text-xs font-mono font-semibold border border-[var(--accent-blue)]/40 bg-[var(--accent-blue)]/12 text-[var(--accent-blue)] tabular-nums shrink-0"
                         >
-                          {sizeOpt}px
-                        </button>
-                      {/each}
+                          {settings.appearance.fontSize}px
+                        </span>
+                      </div>
+                      <div class="flex items-center justify-between text-[10px] font-mono text-[var(--text-muted)] pr-[60px]">
+                        <span>10px</span>
+                        <span>14px</span>
+                        <span>24px</span>
+                      </div>
                     </div>
                   </div>
 
@@ -1573,17 +1587,17 @@
                   <div class="p-4 flex items-center justify-between gap-4">
                     <div>
                       <div class="text-xs font-medium text-[var(--text-primary)]">
-                        Ringkas Pecahan Inline & Perbesar saat Hover
+                        Ringkas Pecahan Inline
                       </div>
                       <div class="text-[11px] text-[var(--text-muted)] mt-0.5 leading-relaxed">
-                        Menampilkan pecahan singkat pada teks inline dengan garis miring (mis. dy/dx) agar tidak mengecil, dan memunculkan pratinjau persamaan lebih besar saat kursor diarahkan ke rumus.
+                        Menampilkan pecahan singkat pada teks inline dengan garis miring (mis. dy/dx) agar variabel tetap jelas dan tidak mengecil.
                       </div>
                     </div>
                     <button
                       type="button"
                       role="switch"
                       aria-checked={settings.appearance.compactInlineMathHover !== false}
-                      aria-label="Ringkas Pecahan Inline dan Perbesar saat Hover"
+                      aria-label="Ringkas Pecahan Inline"
                       onclick={() =>
                         (settings.appearance.compactInlineMathHover =
                           settings.appearance.compactInlineMathHover === false)}
@@ -2336,3 +2350,41 @@
     </section>
   </div>
 </div>
+
+<style>
+  .settings-range-slider {
+    -webkit-appearance: none;
+    appearance: none;
+    height: 6px;
+    border-radius: 9999px;
+    border: 1px solid var(--border-color);
+    background: linear-gradient(
+      to right,
+      var(--accent-blue) 0%,
+      var(--accent-blue) var(--range-pct, 28.57%),
+      var(--bg-primary) var(--range-pct, 28.57%),
+      var(--bg-primary) 100%
+    );
+  }
+
+  .settings-range-slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    border-radius: 9999px;
+    background: var(--accent-blue);
+    border: 2px solid var(--bg-surface);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+    cursor: pointer;
+    transition: transform 0.12s ease;
+  }
+
+  .settings-range-slider::-webkit-slider-thumb:hover {
+    transform: scale(1.12);
+  }
+
+  .settings-range-slider:focus-visible::-webkit-slider-thumb {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-blue) 30%, transparent);
+  }
+</style>

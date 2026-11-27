@@ -145,8 +145,8 @@ export function compactSimpleInlineFractions(latex = '') {
 }
 
 /**
- * Merender ekspresi KaTeX dengan opsi ringkas untuk pecahan inline dan
- * tetap mengembalikan sumber LaTeX asli untuk pratinjau hover.
+ * Merender ekspresi KaTeX dengan opsi ringkas untuk pecahan inline
+ * sembari mempertahankan sumber LaTeX asli.
  */
 export function renderEnhancedKatexHtml(
   latex = '',

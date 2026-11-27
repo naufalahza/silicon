@@ -1,4 +1,4 @@
-// Reactive preference store for compact inline fractions & hover equation magnification
+// Reactive preference store for compact inline fractions
 
 let compactInlineMathHover = $state(true)
 

@@ -15,7 +15,6 @@
     Check,
     ExternalLink,
     FileText,
-    Upload,
     Trash2,
     ArrowUpRight,
     ArrowDownLeft,
@@ -28,9 +27,7 @@
   } from 'lucide-svelte'
   import MarkdownIt from 'markdown-it'
   import { renderEnhancedKatexHtml } from '../markdown/mathUtils.js'
-  import { mathHoverPreview } from '../markdown/mathHover.js'
   import { getCompactInlineMathHover } from '$lib/stores/mathPreferences.svelte.js'
-  import FileTreeItem from './FileTreeItem.svelte'
   import RoadmapFlowNode from './RoadmapFlowNode.svelte'
   import RoadmapGroupNode from './RoadmapGroupNode.svelte'
   import RoadmapEditorInspector from './RoadmapEditorInspector.svelte'
@@ -218,10 +215,6 @@
 
   // Latihan soal & coding terhubung langsung ke halaman Latihan
 
-  // Form inline untuk menambah Sumber Web di sidebar kiri Roadmap
-  let isAddingWebSource = $state(false)
-  let newWebTitle = $state('')
-  let newWebUrl = $state('')
 
   // Modal buat bidang dengan AI
   let isNewFieldModalOpen = $state(false)
@@ -1630,60 +1623,6 @@
     isAddingReference = false
   }
 
-  async function handleAddWebSource(e) {
-    e?.preventDefault()
-    const cleanTitle = newWebTitle.trim()
-    let cleanUrl = newWebUrl.trim()
-    if (!cleanTitle || !cleanUrl || !currentRoadmap) return
-    if (!cleanUrl.startsWith('http://') && !cleanUrl.startsWith('https://')) {
-      cleanUrl = `https://${cleanUrl}`
-    }
-    let domain = cleanUrl.replace(/^https?:\/\//i, '')
-    if (domain.length > 34) {
-      domain = `${domain.slice(0, 32)}...`
-    }
-
-    const next = JSON.parse(JSON.stringify(currentRoadmap))
-    if (!Array.isArray(next.webSources)) next.webSources = []
-    next.webSources.push({
-      id: `web_${Date.now()}`,
-      title: cleanTitle,
-      url: cleanUrl,
-      domain
-    })
-    await persistCurrentRoadmap(next)
-    newWebTitle = ''
-    newWebUrl = ''
-    isAddingWebSource = false
-  }
-
-  async function handleImportSourceFiles() {
-    if (!workspacePath || !activeField) return
-    try {
-      const res = await window.api?.workspace?.importSourceFiles({
-        workspacePath,
-        fieldName: activeField
-      })
-      if (res) {
-        if (res.fileTree) {
-          onFileTreeUpdated(res.fileTree)
-        }
-        if (currentRoadmap && res.fileSources) {
-          onRoadmapUpdated(activeField, {
-            ...currentRoadmap,
-            fileSources: res.fileSources
-          })
-        }
-        onNotify(
-          'Sumber file ditambahkan',
-          `${res.importedCount} file disimpan ke folder sources/${activeField}`
-        )
-      }
-    } catch (err) {
-      onNotify('Gagal mengimpor file sumber', err?.message || 'Terjadi kesalahan.')
-    }
-  }
-
   function handleOpenWebSource(url) {
     if (!url) return
     window.api?.workspace?.openExternalUrl?.(url)
@@ -1962,144 +1901,9 @@
       </div>
     </div>
 
-    <!-- Main Body: [Panel Kiri: Progress & Sumber] | [Tengah: Svelte Flow DAG] + [Overlay Drawer Kanan: Detail Subtopik] -->
+    <!-- Main Body: [Area Utama: Kanvas Svelte Flow DAG] + [Inspektor Editor / Drawer Kanan] -->
     <div class="relative flex-1 flex overflow-hidden min-h-0">
-      <!-- 1. Kolom Kiri: Progress & Panel Sumber (File Tree + Web) -->
-      <aside class="w-[244px] shrink-0 h-full px-4 py-4 flex flex-col gap-4 border-r border-[var(--border-color)] bg-[var(--bg-primary)]">
-        <!-- Progress Bar Bidang -->
-        <div>
-          <div class="flex items-center justify-between text-xs font-mono mb-1.5">
-            <span class="text-[var(--text-primary)]">Progress</span>
-            <span class="text-[var(--text-primary)]">{progress.completed}/{progress.total}</span>
-          </div>
-          <div class="h-3 w-full rounded-full bg-[var(--bg-secondary)] overflow-hidden border border-[var(--border-color)]">
-            <div
-              class="h-full rounded-full bg-[var(--accent-green)] transition-all duration-300"
-              style="width: {progressPct}%"
-            ></div>
-          </div>
-        </div>
-
-        <!-- Kotak "Sumber" (File & Web) -->
-        <div class="roadmap-sources-box flex-1 rounded-2xl border border-[var(--border-color)] p-3.5 flex flex-col gap-3 min-h-0">
-          <div class="text-xs font-mono font-bold text-[var(--text-primary)]">
-            Sumber
-          </div>
-
-          <!-- Seksi File -->
-          <div class="flex-1 flex flex-col min-h-0">
-            <div class="pb-1 border-b border-[var(--border-color)] flex items-center justify-between">
-              <span class="text-[11px] font-mono text-[var(--text-secondary)]">File</span>
-              <button
-                type="button"
-                onclick={handleImportSourceFiles}
-                title="Impor file sumber ke folder sources"
-                class="p-0.5 rounded text-[var(--text-secondary)] hover:text-[var(--accent-blue)] hover:bg-[var(--bg-hover)] transition-colors"
-              >
-                <Plus class="w-3.5 h-3.5" />
-              </button>
-            </div>
-
-            <div class="roadmap-sources-tree mt-2 flex-1 rounded-lg border border-dashed border-[var(--border-color)] p-1.5 overflow-y-auto min-h-[150px]">
-              {#if Array.isArray(currentRoadmap?.fileSources) && currentRoadmap.fileSources.length > 0}
-                <div class="space-y-0.5">
-                  {#each currentRoadmap.fileSources as item (item.relativePath)}
-                    <FileTreeItem {item} selectedPath={null} />
-                  {/each}
-                </div>
-              {:else}
-                <div class="h-full flex flex-col items-center justify-center text-center px-3 py-6">
-                  <span class="text-xs font-mono text-[var(--text-secondary)] mb-2">File Tree</span>
-                  <button
-                    type="button"
-                    onclick={handleImportSourceFiles}
-                    class="roadmap-hover-blue-border inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[var(--border-color)] bg-[var(--bg-surface)] text-[11px] font-sans text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
-                  >
-                    <Upload class="w-3 h-3" />
-                    <span>Impor File</span>
-                  </button>
-                </div>
-              {/if}
-            </div>
-          </div>
-
-          <!-- Seksi Web -->
-          <div class="flex flex-col shrink-0">
-            <div class="pb-1 border-b border-[var(--border-color)] flex items-center justify-between">
-              <span class="text-[11px] font-mono text-[var(--text-secondary)]">Web</span>
-              <button
-                type="button"
-                onclick={() => (isAddingWebSource = !isAddingWebSource)}
-                title="Tambah tautan referensi web"
-                class="p-0.5 rounded text-[var(--text-secondary)] hover:text-[var(--accent-blue)] hover:bg-[var(--bg-hover)] transition-colors"
-              >
-                <Plus class="w-3.5 h-3.5" />
-              </button>
-            </div>
-
-            {#if isAddingWebSource}
-              <form onsubmit={handleAddWebSource} class="mt-2 space-y-1.5 p-2 rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)]">
-                <input
-                  type="text"
-                  bind:value={newWebTitle}
-                  placeholder="Judul referensi web..."
-                  class="w-full px-2 py-1 rounded border border-[var(--border-color)] bg-[var(--bg-primary)] text-[11px] font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)]"
-                />
-                <input
-                  type="text"
-                  bind:value={newWebUrl}
-                  placeholder="https://..."
-                  class="w-full px-2 py-1 rounded border border-[var(--border-color)] bg-[var(--bg-primary)] text-[11px] font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)]"
-                />
-                <div class="flex justify-end gap-1.5 pt-0.5">
-                  <button
-                    type="button"
-                    onclick={() => (isAddingWebSource = false)}
-                    class="px-2 py-0.5 rounded text-[10px] font-sans text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
-                  >
-                    Batal
-                  </button>
-                  <button
-                    type="submit"
-                    class="px-2 py-0.5 rounded text-[10px] font-sans font-medium bg-[var(--accent-blue)] text-[#21252B]"
-                  >
-                    Simpan
-                  </button>
-                </div>
-              </form>
-            {/if}
-
-            <div class="mt-2 space-y-2 max-h-[150px] overflow-y-auto">
-              {#if Array.isArray(currentRoadmap?.webSources) && currentRoadmap.webSources.length > 0}
-                {#each currentRoadmap.webSources as web (web.id)}
-                  <button
-                    type="button"
-                    onclick={() => handleOpenWebSource(web.url)}
-                    title={web.url}
-                    class="roadmap-hover-blue-border group w-full text-left rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] px-3 py-2 transition-colors"
-                  >
-                    <div class="flex items-center justify-between gap-1.5">
-                      <span class="text-xs font-mono font-medium text-[var(--text-primary)] group-hover:text-[var(--accent-blue)] truncate">
-                        {web.title}
-                      </span>
-                      <ExternalLink class="w-3 h-3 text-[var(--text-muted)] group-hover:text-[var(--accent-blue)] shrink-0" />
-                    </div>
-                    <div class="text-[11px] font-mono text-[var(--text-secondary)] truncate mt-0.5">
-                      {web.domain || web.url}
-                    </div>
-                  </button>
-                {/each}
-              {:else}
-                <div class="py-3 text-center text-[11px] font-mono text-[var(--text-muted)]">
-                  Belum ada tautan web.
-                </div>
-              {/if}
-            </div>
-          </div>
-        </div>
-      </aside>
-
-      <!-- 2. Area Tengah: Header & Kanvas Svelte Flow DAG -->
+      <!-- 1. Area Utama: Header & Kanvas Svelte Flow DAG -->
       <div class="flex-1 h-full flex flex-col min-w-0 min-h-0 overflow-hidden px-5 pt-4 pb-5">
         <div class="flex items-end justify-between gap-2.5 shrink-0 flex-wrap">
           <div class="min-w-0">
@@ -2115,6 +1919,20 @@
             <h1 class="mt-1.5 text-xl font-mono font-semibold text-[var(--text-primary)] tracking-tight truncate">
               {activeField}
             </h1>
+
+            <!-- Progress Bar Bidang -->
+            <div class="mt-2.5 w-[240px] max-w-full">
+              <div class="flex items-center justify-between text-xs font-mono mb-1.5">
+                <span class="text-[var(--text-primary)]">Progress</span>
+                <span class="text-[var(--text-primary)]">{progress.completed}/{progress.total}</span>
+              </div>
+              <div class="h-3 w-full rounded-full bg-[var(--bg-secondary)] overflow-hidden border border-[var(--border-color)]">
+                <div
+                  class="h-full rounded-full bg-[var(--accent-green)] transition-all duration-300"
+                  style="width: {progressPct}%"
+                ></div>
+              </div>
+            </div>
           </div>
 
           <div class="flex items-center gap-3 pb-0.5 shrink-0 flex-wrap">
@@ -2508,12 +2326,11 @@
                   {selectedNode.group}
                 </span>
               {/if}
-              <h2 class="text-sm font-mono font-bold text-[var(--text-primary)] break-words">
+              <h2 class="text-sm font-sans font-bold text-[var(--text-primary)] break-words">
                 {selectedNode.title}
               </h2>
               {#if renderedNodeDescription}
                 <div
-                  use:mathHoverPreview
                   class="roadmap-node-desc mt-2 text-xs font-sans text-[var(--text-secondary)] leading-relaxed break-words"
                 >
                   {@html renderedNodeDescription}
@@ -2584,7 +2401,7 @@
                                   : 'bg-[var(--accent-blue)]'}"
                               ></span>
                               <div class="min-w-0">
-                                <div class="text-xs font-mono text-[var(--text-primary)] group-hover:text-[var(--accent-blue)] truncate">
+                                <div class="text-xs font-sans text-[var(--text-primary)] group-hover:text-[var(--accent-blue)] truncate">
                                   {rel.title}
                                 </div>
                                 {#if rel.group}
@@ -2633,7 +2450,7 @@
                                   : 'bg-[var(--accent-cyan)]'}"
                               ></span>
                               <div class="min-w-0">
-                                <div class="text-xs font-mono text-[var(--text-primary)] group-hover:text-[var(--accent-cyan)] truncate">
+                                <div class="text-xs font-sans text-[var(--text-primary)] group-hover:text-[var(--accent-cyan)] truncate">
                                   {rel.title}
                                 </div>
                                 {#if rel.group}
@@ -2761,7 +2578,7 @@
                         {@const countsForProgress = isReferenceCountedForProgress(ref)}
                         <div class="grid grid-cols-[74px_1fr_52px] items-center gap-2 py-2 text-xs font-mono">
                           <div class="flex items-center">
-                            <span class="px-2 py-0.5 rounded-full text-[10px] font-mono border truncate max-w-full {getReferenceTagClass(ref.type)}">
+                            <span class="px-2 py-0.5 rounded-full text-[10px] font-sans border truncate max-w-full {getReferenceTagClass(ref.type)}">
                               {ref.type}
                             </span>
                           </div>
@@ -2771,7 +2588,7 @@
                               type="button"
                               onclick={() => handleOpenWebSource(ref.url)}
                               title={ref.url}
-                              class="inline-flex items-baseline gap-1 text-left max-w-full text-xs font-mono text-[var(--text-primary)] hover:text-[var(--accent-blue)] transition-colors group"
+                              class="inline-flex items-baseline gap-1 text-left max-w-full text-xs font-sans text-[var(--text-primary)] hover:text-[var(--accent-blue)] transition-colors group"
                             >
                               <span class="underline decoration-[var(--text-muted)] group-hover:decoration-[var(--accent-blue)] underline-offset-2 break-words">
                                 {ref.title}
@@ -3481,13 +3298,6 @@
     color: var(--accent-red);
   }
 
-  .roadmap-sources-box {
-    background-color: color-mix(in srgb, var(--bg-secondary) 55%, transparent);
-  }
-
-  .roadmap-sources-tree {
-    background-color: color-mix(in srgb, var(--bg-primary) 45%, transparent);
-  }
 
   .roadmap-floating-pill {
     background-color: color-mix(in srgb, var(--bg-secondary) 90%, transparent);

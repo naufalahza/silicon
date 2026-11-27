@@ -11,6 +11,12 @@ function sanitizeRoadmapHoverEdgeMode(mode) {
   return VALID_ROADMAP_HOVER_EDGE_MODES.has(clean) ? clean : 'both'
 }
 
+function sanitizeFontSize(value) {
+  const parsed = Math.round(Number(value))
+  if (!Number.isFinite(parsed)) return 14
+  return Math.min(24, Math.max(10, parsed))
+}
+
 export const DEFAULT_APP_SETTINGS = {
   general: {
     autoSaveNotes: true,
@@ -92,6 +98,7 @@ function mergeAppSettings(raw = {}) {
     appearance: {
       ...DEFAULT_APP_SETTINGS.appearance,
       ...rawAppearance,
+      fontSize: sanitizeFontSize(rawAppearance.fontSize),
       roadmapHoverEdgeMode: sanitizeRoadmapHoverEdgeMode(rawAppearance.roadmapHoverEdgeMode)
     },
     ai: {

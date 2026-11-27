@@ -2,7 +2,6 @@
   import { onMount, tick } from 'svelte'
   import MarkdownIt from 'markdown-it'
   import { renderEnhancedKatexHtml } from '../markdown/mathUtils.js'
-  import { mathHoverPreview } from '../markdown/mathHover.js'
   import { getCompactInlineMathHover } from '$lib/stores/mathPreferences.svelte.js'
   import {
     Sparkles,
@@ -863,7 +862,6 @@
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
-  use:mathHoverPreview={getCompactInlineMathHover()}
   onclick={() => {
     isExternalAgentDropdownOpen = false
     isModelDropdownOpen = false
@@ -882,7 +880,7 @@
         <Sparkles class="w-3.5 h-3.5 text-[var(--accent-blue)] shrink-0" />
       {/if}
       <span
-        class="text-xs font-mono font-medium text-[var(--text-primary)] truncate"
+        class="text-[13px] font-mono font-medium text-[var(--text-primary)] truncate"
         title={headerTitle}
       >
         {headerTitle}
@@ -942,11 +940,11 @@
   <!-- Main Scrollable Conversation Feed -->
   <div
     bind:this={chatScrollContainer}
-    class="flex-1 overflow-y-auto {isSidebarMode ? 'px-3.5 py-4' : 'px-6 py-6'}"
+    class="flex-1 overflow-y-auto {isSidebarMode ? 'px-4 py-4' : 'px-8 py-6'}"
   >
-    <div class="{isSidebarMode ? 'w-full gap-4' : 'max-w-[700px] mx-auto gap-5'} min-h-full flex flex-col">
+    <div class="{isSidebarMode ? 'w-full gap-4' : 'w-full max-w-[1040px] mx-auto gap-5'} min-h-full flex flex-col">
       {#if isLoadingThread}
-        <div class="py-12 flex items-center justify-center gap-2.5 text-xs font-mono text-[var(--text-secondary)]">
+        <div class="py-12 flex items-center justify-center gap-2.5 text-sm font-mono text-[var(--text-secondary)]">
           <Loader2 class="w-4 h-4 text-[var(--accent-blue)] animate-spin" />
           <span>Memuat riwayat percakapan...</span>
         </div>
@@ -956,19 +954,19 @@
           <div class="w-10 h-10 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] flex items-center justify-center mb-3 shadow-sm">
             <Sparkles class="w-5 h-5 text-[var(--accent-blue)]" />
           </div>
-          <h3 class="text-sm font-mono font-semibold text-[var(--text-primary)]">
+          <h3 class="text-base font-mono font-semibold text-[var(--text-primary)]">
             Asisten Belajar AI
           </h3>
-          <p class="mt-1.5 text-xs font-sans text-[var(--text-secondary)] max-w-[280px] leading-relaxed">
+          <p class="mt-2 text-sm font-sans text-[var(--text-secondary)] max-w-[380px] leading-relaxed">
             Buat bidang baru, minta panduan konsep Software Engineering, atau diskusikan materi yang sedang kamu pelajari.
           </p>
         </div>
       {:else}
         {#snippet probingResultCard(res)}
           {@const outcome = res.outcome || 'answered'}
-          <div class="w-full rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-3.5 shadow-sm flex flex-col gap-2.5">
+          <div class="w-full rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-4 shadow-sm flex flex-col gap-3">
             <div class="flex items-center justify-between gap-2 flex-wrap">
-              <span class="text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)]">
+              <span class="text-[11px] font-mono uppercase tracking-wider text-[var(--text-muted)]">
                 {res.badge || 'Pertanyaan Probing'}
               </span>
               {#if outcome === 'correct'}
@@ -994,7 +992,7 @@
               {/if}
             </div>
 
-            <div class="ai-markdown ai-markdown-compact text-xs font-sans font-medium text-[var(--text-primary)] leading-relaxed break-words">
+            <div class="ai-markdown ai-markdown-compact text-[15px] font-sans font-medium text-[var(--text-primary)] leading-relaxed break-words">
               {@html renderMarkdown(res.prompt)}
             </div>
 
@@ -1016,7 +1014,7 @@
                   >
                     <div class="flex items-center gap-2.5 min-w-0 flex-1">
                       <span
-                        class="w-5 h-5 rounded text-[11px] font-mono font-semibold flex items-center justify-center shrink-0 {isCorrectOpt
+                        class="w-6 h-6 rounded text-xs font-mono font-semibold flex items-center justify-center shrink-0 {isCorrectOpt
                           ? 'bg-[var(--accent-green)] text-[#21252B]'
                           : isWrongSelected
                             ? 'bg-[var(--accent-red)] text-[#21252B]'
@@ -1028,17 +1026,12 @@
                       </span>
                       <div class="min-w-0 flex-1">
                         <div
-                          class="ai-markdown-inline text-xs font-sans leading-snug break-words {isCorrectOpt || isWrongSelected || isNeutralSelected
+                          class="ai-markdown-inline text-sm font-sans leading-snug break-words {isCorrectOpt || isWrongSelected || isNeutralSelected
                             ? 'text-[var(--text-primary)] font-medium'
                             : 'text-[var(--text-secondary)]'}"
                         >
                           {@html renderInlineMarkdown(opt.title)}
                         </div>
-                        {#if opt.description}
-                          <div class="ai-markdown-inline text-[11px] font-sans text-[var(--text-secondary)] mt-0.5 leading-snug break-words">
-                            {@html renderInlineMarkdown(opt.description)}
-                          </div>
-                        {/if}
                       </div>
                     </div>
 
@@ -1062,7 +1055,7 @@
 
                 {#if res.selectedKey === 'custom' && res.selectedText}
                   <div
-                    class="w-full rounded-lg border px-3 py-2 flex items-center justify-between gap-2 text-xs font-sans {outcome === 'correct'
+                    class="w-full rounded-lg border px-3.5 py-2.5 flex items-center justify-between gap-2 text-sm font-sans {outcome === 'correct'
                       ? 'border-[color-mix(in_srgb,var(--accent-green)_50%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-green)_12%,transparent)] text-[var(--text-primary)]'
                       : outcome === 'incorrect'
                         ? 'border-[color-mix(in_srgb,var(--accent-red)_50%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-red)_12%,transparent)] text-[var(--text-primary)]'
@@ -1080,7 +1073,7 @@
                 {#if res.showIDontKnow || res.selectedKey === 'idontknow'}
                   {@const isIdkSelected = res.selectedKey === 'idontknow'}
                   <div
-                    class="w-full rounded-lg border px-3 py-2 flex items-center justify-between gap-2 text-xs font-sans {isIdkSelected
+                    class="w-full rounded-lg border px-3.5 py-2.5 flex items-center justify-between gap-2 text-sm font-sans {isIdkSelected
                       ? 'border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] shadow-xs'
                       : 'border-dashed border-[var(--border-color)] bg-[var(--bg-secondary)] text-[var(--text-muted)] opacity-75'}"
                   >
@@ -1099,7 +1092,7 @@
             {/if}
 
             {#if res.explanation}
-              <div class="ai-markdown ai-markdown-compact pt-2 border-t border-[var(--border-color)] text-[11px] font-sans text-[var(--text-secondary)] leading-relaxed break-words">
+              <div class="ai-markdown ai-markdown-compact pt-2.5 border-t border-[var(--border-color)] text-[13px] font-sans text-[var(--text-secondary)] leading-relaxed break-words">
                 {@html renderMarkdown(res.explanation)}
               </div>
             {/if}
@@ -1118,7 +1111,7 @@
                 </span>
               {/if}
               <div
-                class="{isSidebarMode ? 'max-w-[92%]' : 'max-w-[82%] min-w-[180px]'} rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] px-3.5 py-2.5 text-xs font-mono text-[var(--text-primary)] shadow-sm leading-relaxed whitespace-pre-wrap break-words"
+                class="{isSidebarMode ? 'max-w-[92%]' : 'max-w-[82%] min-w-[180px]'} rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] px-4 py-3 text-sm font-mono text-[var(--text-primary)] shadow-sm leading-relaxed whitespace-pre-wrap break-words"
               >
                 {msg.text}
               </div>
@@ -1140,7 +1133,7 @@
                   <button
                     type="button"
                     onclick={() => toggleThinkingMessage(msg.id)}
-                    class="w-full px-3 py-1.5 flex items-center justify-between gap-2 text-left text-[11px] font-mono text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+                    class="w-full px-3.5 py-2 flex items-center justify-between gap-2 text-left text-xs font-mono text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
                   >
                     <span class="inline-flex items-center gap-1.5">
                       <Brain class="w-3.5 h-3.5 text-[var(--accent-purple)] shrink-0" />
@@ -1151,7 +1144,7 @@
                     />
                   </button>
                   {#if isThoughtOpen}
-                    <div class="px-3 pb-2.5 pt-1.5 border-t border-[var(--border-color)] text-[11px] font-mono text-[var(--text-secondary)] leading-relaxed whitespace-pre-wrap break-words max-h-60 overflow-y-auto">
+                    <div class="px-3.5 pb-3 pt-2 border-t border-[var(--border-color)] text-xs font-mono text-[var(--text-secondary)] leading-relaxed whitespace-pre-wrap break-words max-h-60 overflow-y-auto">
                       {msg.thinking}
                     </div>
                   {/if}
@@ -1160,7 +1153,7 @@
               {#if Array.isArray(msg.steps) && msg.steps.length > 0}
                 <div class="flex flex-col gap-1.5 pl-1">
                   {#each msg.steps as step, sIdx (step.id || sIdx)}
-                    <div class="flex items-center gap-2 text-xs font-mono text-[var(--text-secondary)]">
+                    <div class="flex items-center gap-2 text-[13px] font-mono text-[var(--text-secondary)]">
                       {#if step.status === 'loading'}
                         <Loader2 class="w-3.5 h-3.5 text-[var(--accent-blue)] animate-spin shrink-0" />
                       {:else if step.status === 'error'}
@@ -1179,7 +1172,7 @@
 
               {#if msg.text}
                 <div
-                  class="ai-markdown w-full rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)] px-3.5 py-3 text-xs font-sans text-[var(--text-primary)] leading-relaxed break-words"
+                  class="ai-markdown w-full rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)] px-4 py-3.5 text-sm font-sans text-[var(--text-primary)] leading-relaxed break-words"
                 >
                   {@html renderMarkdown(msg.text)}
                 </div>
@@ -1194,12 +1187,12 @@
                     <div class="min-w-0">
                       <div class="flex items-center gap-2">
                         <Layers class="w-4 h-4 text-[var(--accent-blue)] shrink-0" />
-                        <h3 class="text-xs font-sans font-semibold text-[var(--text-primary)] break-words">
+                        <h3 class="text-sm font-sans font-semibold text-[var(--text-primary)] break-words">
                           Rencana Bidang: {msg.syllabus.fieldName}
                         </h3>
                       </div>
                       {#if msg.syllabus.seConnection}
-                        <p class="text-[11px] text-[var(--text-secondary)] mt-1 leading-relaxed">
+                        <p class="text-[13px] text-[var(--text-secondary)] mt-1.5 leading-relaxed">
                           {msg.syllabus.seConnection}
                         </p>
                       {/if}
@@ -1253,7 +1246,7 @@
                                 <span class="text-[11px] font-mono text-[var(--accent-blue)]">
                                   {String(mIdx + 1).padStart(2, '0')}
                                 </span>
-                                <span class="text-xs font-sans font-medium text-[var(--text-primary)]">
+                                <span class="text-sm font-sans font-medium text-[var(--text-primary)]">
                                   {mod.title}
                                 </span>
                                 {#if mod.group}
@@ -1263,7 +1256,7 @@
                                 {/if}
                               </div>
                               {#if mod.description}
-                                <p class="text-[11px] text-[var(--text-secondary)] mt-0.5 leading-relaxed">
+                                <p class="text-xs text-[var(--text-secondary)] mt-1 leading-relaxed">
                                   {mod.description}
                                 </p>
                               {/if}
@@ -1354,7 +1347,7 @@
               </span>
             {/if}
             <div
-              class="{isSidebarMode ? 'max-w-[92%]' : 'max-w-[82%] min-w-[180px]'} rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] px-3.5 py-2.5 text-xs font-mono text-[var(--text-primary)] shadow-sm leading-relaxed whitespace-pre-wrap break-words"
+              class="{isSidebarMode ? 'max-w-[92%]' : 'max-w-[82%] min-w-[180px]'} rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] px-4 py-3 text-sm font-mono text-[var(--text-primary)] shadow-sm leading-relaxed whitespace-pre-wrap break-words"
             >
               {optimisticUserMsg.text}
             </div>
@@ -1369,7 +1362,7 @@
               <div class="flex flex-col items-start gap-1.5 min-w-0">
                 {#if inFlightSteps.length > 0}
                   {#each inFlightSteps as step (step.id)}
-                    <div class="flex items-start gap-2 text-xs font-mono text-[var(--text-secondary)]">
+                    <div class="flex items-start gap-2 text-[13px] font-mono text-[var(--text-secondary)]">
                       {#if step.status === 'loading'}
                         <Loader2 class="w-3.5 h-3.5 text-[var(--accent-blue)] animate-spin shrink-0 mt-0.5" />
                       {:else if step.status === 'error'}
@@ -1386,7 +1379,7 @@
                     </div>
                   {/each}
                   {#if !hasLoadingStep && !streamingText}
-                    <div class="flex items-center gap-2 text-xs font-mono text-[var(--text-secondary)]">
+                    <div class="flex items-center gap-2 text-[13px] font-mono text-[var(--text-secondary)]">
                       <Loader2 class="w-3.5 h-3.5 text-[var(--accent-purple)] animate-spin shrink-0" />
                       <span class="break-words">
                         Menyusun respons dengan {activeExternalAgent ? activeExternalAgent.name : selectedModel}...
@@ -1394,7 +1387,7 @@
                     </div>
                   {/if}
                 {:else}
-                  <div class="flex items-center gap-2 text-xs font-mono text-[var(--text-secondary)]">
+                  <div class="flex items-center gap-2 text-[13px] font-mono text-[var(--text-secondary)]">
                     <Loader2 class="w-3.5 h-3.5 text-[var(--accent-blue)] animate-spin shrink-0" />
                     <span class="break-words">
                       Berpikir & memproses dengan {activeExternalAgent ? activeExternalAgent.name : selectedModel}...
@@ -1443,7 +1436,7 @@
 
             {#if streamingText}
               <div
-                class="ai-markdown w-full rounded-xl border border-[color-mix(in_srgb,var(--accent-blue)_45%,var(--border-color))] bg-[var(--bg-secondary)] px-3.5 py-3 text-xs font-sans text-[var(--text-primary)] leading-relaxed break-words"
+                class="ai-markdown w-full rounded-xl border border-[color-mix(in_srgb,var(--accent-blue)_45%,var(--border-color))] bg-[var(--bg-secondary)] px-4 py-3.5 text-sm font-sans text-[var(--text-primary)] leading-relaxed break-words"
               >
                 {@html renderMarkdown(streamingText)}
               </div>
@@ -1457,8 +1450,8 @@
   <!-- Bottom Interactive Area -->
   <div
     class="{isSidebarMode
-      ? 'w-full px-3.5 pb-3.5 pt-2'
-      : 'w-full max-w-[700px] mx-auto px-6 pb-5 pt-2'} shrink-0 select-none flex flex-col gap-2"
+      ? 'w-full px-4 pb-4 pt-2'
+      : 'w-full max-w-[1040px] mx-auto px-8 pb-6 pt-2'} shrink-0 select-none flex flex-col gap-2.5"
   >
     <!-- Transparent Error Banner (Zero-Fallback Policy) -->
     {#if activeError}
@@ -1636,19 +1629,19 @@
     {#if pendingQuestion}
       <!-- Interactive Question / Probing Card -->
       <div
-        class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)] backdrop-blur-md p-3.5 shadow-2xl flex flex-col gap-2.5"
+        class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)] backdrop-blur-md p-4 shadow-2xl flex flex-col gap-3"
       >
         <div class="flex flex-col gap-1.5 mb-0.5">
           {#if pendingQuestion.badge}
             <div class="flex items-center justify-between gap-2">
               <span
-                class="inline-flex items-center text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded bg-[var(--bg-surface)] text-[var(--accent-blue)] border border-[var(--border-color)]"
+                class="inline-flex items-center text-[11px] font-mono uppercase tracking-wider px-2.5 py-0.5 rounded bg-[var(--bg-surface)] text-[var(--accent-blue)] border border-[var(--border-color)]"
               >
                 {pendingQuestion.badge}
               </span>
             </div>
           {/if}
-          <div class="ai-markdown ai-markdown-compact w-full min-w-0 text-xs font-sans font-medium text-[var(--text-primary)] leading-relaxed break-words">
+          <div class="ai-markdown ai-markdown-compact w-full min-w-0 text-[15px] font-sans font-medium text-[var(--text-primary)] leading-relaxed break-words">
             {@html renderMarkdown(pendingQuestion.prompt)}
           </div>
         </div>
@@ -1660,19 +1653,19 @@
                 type="button"
                 onclick={() => handleSelectOption(opt)}
                 disabled={isBusy}
-                class="group w-full text-left rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] hover:border-[var(--accent-blue)] px-3 py-2 transition-all flex items-center gap-2.5 focus:outline-none focus:border-[var(--accent-blue)] disabled:opacity-50"
+                class="group w-full text-left rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] hover:border-[var(--accent-blue)] px-3.5 py-2.5 transition-all flex items-center gap-3 focus:outline-none focus:border-[var(--accent-blue)] disabled:opacity-50"
               >
                 <span
-                  class="w-5 h-5 rounded text-[11px] font-mono font-semibold flex items-center justify-center bg-[var(--bg-secondary)] text-[var(--text-secondary)] group-hover:bg-[var(--accent-blue)] group-hover:text-[#21252B] transition-colors shrink-0"
+                  class="w-6 h-6 rounded text-xs font-mono font-semibold flex items-center justify-center bg-[var(--bg-secondary)] text-[var(--text-secondary)] group-hover:bg-[var(--accent-blue)] group-hover:text-[#21252B] transition-colors shrink-0"
                 >
                   {opt.key}
                 </span>
                 <div class="min-w-0 flex-1">
-                  <div class="ai-markdown-inline text-xs font-sans font-medium text-[var(--text-primary)] group-hover:text-[var(--accent-blue)] transition-colors leading-snug break-words">
+                  <div class="ai-markdown-inline text-sm font-sans font-medium text-[var(--text-primary)] group-hover:text-[var(--accent-blue)] transition-colors leading-snug break-words">
                     {@html renderInlineMarkdown(opt.title)}
                   </div>
-                  {#if opt.description}
-                    <div class="ai-markdown-inline text-[11px] font-sans text-[var(--text-secondary)] mt-0.5 leading-snug break-words">
+                  {#if pendingQuestion.kind !== 'probing' && opt.description}
+                    <div class="ai-markdown-inline text-xs font-sans text-[var(--text-secondary)] mt-0.5 leading-snug break-words">
                       {@html renderInlineMarkdown(opt.description)}
                     </div>
                   {/if}
@@ -1685,11 +1678,11 @@
                 type="button"
                 onclick={handleSelectIDontKnow}
                 disabled={isBusy}
-                class="w-full text-left rounded-lg border border-dashed border-[var(--border-color)] bg-transparent hover:bg-[var(--bg-surface)] px-3 py-2 transition-colors flex items-center justify-between gap-2 text-xs font-sans text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-50"
+                class="w-full text-left rounded-lg border border-dashed border-[var(--border-color)] bg-transparent hover:bg-[var(--bg-surface)] px-3.5 py-2.5 transition-colors flex items-center justify-between gap-2 text-sm font-sans text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-50"
               >
                 <span>Saya belum tahu bagian ini</span>
                 {#if !isSidebarMode}
-                  <span class="text-[10px] font-sans text-[var(--text-muted)]">Identifikasi sebagai fokus dasar</span>
+                  <span class="text-xs font-sans text-[var(--text-muted)]">Identifikasi sebagai fokus dasar</span>
                 {/if}
               </button>
             {/if}
@@ -1699,14 +1692,14 @@
         {#if pendingQuestion.allowCustom}
           <form onsubmit={handleCustomAnswerSubmit} class="mt-0.5">
             <div
-              class="h-10 flex items-center rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] focus-within:border-[var(--accent-blue)] transition-colors {customAnswerInput.trim() ? 'pr-2' : ''}"
+              class="h-11 flex items-center rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] focus-within:border-[var(--accent-blue)] transition-colors {customAnswerInput.trim() ? 'pr-2' : ''}"
             >
               <input
                 type="text"
                 bind:value={customAnswerInput}
                 disabled={isBusy}
                 placeholder={pendingQuestion.customPlaceholder || 'Tulis pilihan custom..'}
-                class="flex-1 min-w-0 h-full bg-transparent pl-3 {customAnswerInput.trim() ? 'pr-2' : 'pr-3'} text-xs font-sans text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none"
+                class="flex-1 min-w-0 h-full bg-transparent pl-3.5 {customAnswerInput.trim() ? 'pr-2' : 'pr-3.5'} text-sm font-sans text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none"
               />
               {#if customAnswerInput.trim()}
                 <button
@@ -1726,7 +1719,7 @@
       <!-- Bottom Input Bar -->
       <form onsubmit={handleFollowUpSubmit}>
         <div
-          class="h-11 flex items-center rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)] backdrop-blur-md shadow-lg focus-within:border-[var(--accent-blue)] transition-colors {followUpInput.trim() ? 'pr-2' : ''}"
+          class="h-12 flex items-center rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)] backdrop-blur-md shadow-lg focus-within:border-[var(--accent-blue)] transition-colors {followUpInput.trim() ? 'pr-2' : ''}"
         >
           <input
             type="text"
@@ -1737,7 +1730,7 @@
               : activeThread?.proposedPlan
                 ? 'Tulis revisi rencana belajar atau konfirmasi...'
                 : 'Tanya AI atau buat bidang baru...'}
-            class="flex-1 min-w-0 h-full bg-transparent pl-3.5 {followUpInput.trim() ? 'pr-2' : 'pr-3.5'} text-xs font-sans text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none"
+            class="flex-1 min-w-0 h-full bg-transparent pl-4 {followUpInput.trim() ? 'pr-2' : 'pr-4'} text-sm font-sans text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none"
           />
           {#if followUpInput.trim()}
             <button
@@ -1754,7 +1747,7 @@
     {/if}
 
     <!-- Baris Bawah: Kiri = Agen Eksekutor, Kanan = Model AI & Thinking Level -->
-    <div class="flex items-center justify-between gap-2 px-1 text-[11px] font-mono text-[var(--text-secondary)]">
+    <div class="flex items-center justify-between gap-2 px-1 text-xs font-mono text-[var(--text-secondary)]">
       <!-- Selector Agen Eksternal / Bawaan -->
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div
@@ -1770,7 +1763,7 @@
             isThinkingDropdownOpen = false
             if (nextOpen) onRefreshModels()
           }}
-          class="inline-flex items-center gap-1 max-w-[140px] transition-colors focus:outline-none {activeExternalAgent
+          class="inline-flex items-center gap-1 {isSidebarMode ? 'max-w-[160px]' : 'max-w-[260px]'} transition-colors focus:outline-none {activeExternalAgent
             ? 'text-[var(--accent-purple)] hover:opacity-85'
             : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
           title={activeExternalAgent
@@ -1868,7 +1861,7 @@
               isExternalAgentDropdownOpen = false
               if (nextOpen) onRefreshModels()
             }}
-            class="inline-flex items-center gap-1 max-w-[140px] hover:text-[var(--text-primary)] transition-colors focus:outline-none"
+            class="inline-flex items-center gap-1 {isSidebarMode ? 'max-w-[150px]' : 'max-w-[240px]'} hover:text-[var(--text-primary)] transition-colors focus:outline-none"
             title={selectedModel}
           >
             <span class="truncate">{getModelTriggerLabel(selectedModel)}</span>
