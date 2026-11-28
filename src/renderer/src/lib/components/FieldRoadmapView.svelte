@@ -25,7 +25,7 @@
     Magnet
   } from 'lucide-svelte'
   import MarkdownIt from 'markdown-it'
-  import { renderEnhancedKatexHtml } from '../markdown/mathUtils.js'
+  import { renderEnhancedKatexHtml, extractMathFromCodeSpan } from '../markdown/mathUtils.js'
   import { getCompactInlineMathHover } from '$lib/stores/mathPreferences.svelte.js'
   import RoadmapFlowNode from './RoadmapFlowNode.svelte'
   import RoadmapGroupNode from './RoadmapGroupNode.svelte'
@@ -115,7 +115,14 @@
     })
 
     const inlineCodeSegments = []
-    text = text.replace(/`([^`\n]+)`/g, (match) => {
+    text = text.replace(/`([^`\n]+)`/g, (match, inner) => {
+      const extracted = extractMathFromCodeSpan(inner)
+      if (extracted) {
+        const rendered = renderDescMathSafe(extracted.latex, extracted.displayMode)
+        if (rendered) {
+          return makeToken(buildDescMathTag(rendered, extracted.displayMode), extracted.displayMode)
+        }
+      }
       const idx = inlineCodeSegments.length
       inlineCodeSegments.push(match)
       return `@@DESC_INLINE_CODE_${idx}@@`

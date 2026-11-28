@@ -449,7 +449,7 @@ Gunakan Bahasa Indonesia yang jelas, presisi, dan akademis.
 Aturan Mutlak:
 1. Soal WAJIB relevan dengan bidang ilmu yang diminta dan penerapannya dalam Software Engineering. Tolak konten di luar konteks pembelajaran ilmu komputer / teknik / sains pendukung.
 2. Jangan pernah menyebutkan kode spesifikasi internal atau nama file tersembunyi.
-3. Mendukung penuh Markdown, rumus matematika LaTeX ($...$ dan $...$), serta blok kode dengan backtick di dalam "prompt" dan "options". Untuk pecahan singkat di dalam teks/opsi inline, utamakan notasi garis miring ($dy/dx$, $a/b$) agar mudah dibaca, dan gunakan $...$ untuk persamaan bertingkat kompleks.
+3. Mendukung penuh Markdown, rumus matematika LaTeX ($...$ inline dan $$...$$ blok), serta kode dengan backtick di dalam "prompt" dan "options". Untuk pecahan singkat di dalam teks/opsi inline, utamakan notasi garis miring ($dy/dx$, $a/b$) agar mudah dibaca, dan gunakan $$...$$ untuk persamaan bertingkat kompleks. DILARANG membungkus ekspresi/notasi LaTeX ($...$ atau $$...$$) di dalam inline code backtick (\`...\`) maupun blok kode (\`\`\`...\`\`\`) karena akan tampil mentah; tulis $...$ langsung di teks biasa dan gunakan backtick HANYA untuk kode program.
 4. Keluarkan HANYA satu objek JSON valid tanpa teks pengantar atau penutup lain.${skillsText}`
 
   const userPrompt = `Buat paket ${cleanMode === 'study_cases' ? 'Studi Kasus Mendalam' : 'Latihan Soal'} dengan spesifikasi berikut:
@@ -476,7 +476,7 @@ Kembalikan HANYA JSON valid dengan struktur tepat berikut:
     {
       "difficulty": ${cleanDiff},
       "field": "${field || 'Software Engineering'}",
-      "prompt": "Teks pertanyaan lengkap (mendukung **Markdown**, $LaTeX$, dan blok kode)",
+      "prompt": "Teks pertanyaan lengkap (mendukung **Markdown**, rumus $...$ langsung tanpa backtick, dan blok kode terpisah untuk kode program)",
       "answers": [
         {
           "type": "multiple_choice",
@@ -661,7 +661,7 @@ Kembalikan HANYA JSON valid dengan struktur tepat berikut:
 {
   "title": "Judul tantangan coding yang ringkas dan jelas",
   "field": "${field || 'Struktur Data dan Algoritma'}",
-  "descriptionMarkdown": "Deskripsi lengkap masalah dalam Markdown (meliputi Latar Belakang/Masalah, Format Input, Format Output, Batasan/Constraints, serta 2 Contoh Input/Output beserta penjelasannya). Boleh menggunakan rumus $LaTeX$.",
+  "descriptionMarkdown": "Deskripsi lengkap masalah dalam Markdown (meliputi Latar Belakang/Masalah, Format Input, Format Output, Batasan/Constraints, serta 2 Contoh Input/Output beserta penjelasannya). Boleh menggunakan rumus $...$ langsung tanpa membungkusnya dalam backtick atau blok kode.",
   "starterCode": "Kode kerangka awal siap jalan dalam bahasa ${langMeta.label} yang membaca stdin dan mencetak ke stdout (belum berisi solusi akhir)",
   "hints": [
     "Petunjuk 1 untuk membantu pendekatan awal tanpa membocorkan kode",
@@ -950,7 +950,7 @@ Tugasmu:
 1. Periksa kebenaran setiap bagian jawaban pelajar secara objektif dan mendalam (tanpa mengandalkan kunci jawaban statis).
 2. Jika pelajar memilih "idontknow" ("Saya tidak tau"), tetapkan status "idontknow" dan berikan penjelasan pedagogis yang runtut mengenai konsep & jawaban yang tepat.
 3. Untuk soal "numeric", periksa ketepatan nilai matematis/teknis (terima selisih pembulatan kecil wajar jika desimal, misal toleransi 0.01 kecuali diminta bilangan bulat persis).
-4. Berikan "explanation" dalam Bahasa Indonesia yang jelas, mendukung Markdown dan rumus LaTeX ($...$ / $...$; gunakan notasi garis miring seperti $dy/dx$ untuk pecahan singkat inline), menjelaskan mengapa jawaban benar/salah serta langkah penyelesaiannya.
+4. Berikan "explanation" dalam Bahasa Indonesia yang jelas, mendukung Markdown dan rumus LaTeX ($...$ inline / $$...$$ blok; gunakan notasi garis miring seperti $dy/dx$ untuk pecahan singkat inline). JANGAN membungkus $...$ di dalam backtick atau blok kode; tulis rumus langsung di teks biasa.
 5. Jangan pernah menyebut metadata internal aplikasi.
 6. Kembalikan HANYA satu objek JSON valid.`
 
@@ -973,7 +973,7 @@ Kembalikan HANYA JSON valid dengan format berikut:
     {
       "partIndex": 0,
       "status": "correct | incorrect | idontknow",
-      "explanation": "Penjelasan mendalam mengenai jawaban yang tepat dan analisis jawaban pelajar (mendukung Markdown & $LaTeX$)"
+      "explanation": "Penjelasan mendalam mengenai jawaban yang tepat dan analisis jawaban pelajar (mendukung Markdown & $...$ tanpa dibungkus backtick)"
     }
   ]
 }`
@@ -1601,7 +1601,7 @@ Kembalikan HANYA JSON valid dengan struktur berikut:
   "spaceComplexity": "Contoh: O(n)",
   "strengths": ["Kelebihan 1", "Kelebihan 2"],
   "improvements": ["Saran perbaikan atau edge case yang perlu ditangani"],
-  "guidance": "Panduan teknis atau analisis mendalam (mendukung Markdown & $LaTeX$)"
+  "guidance": "Panduan teknis atau analisis mendalam (mendukung Markdown & $...$ langsung tanpa dibungkus backtick)"
 }`
 
   let review = null

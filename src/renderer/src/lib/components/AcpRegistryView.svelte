@@ -1,7 +1,7 @@
 <script>
   import { onMount } from 'svelte'
+  import AcpAgentIcon from './AcpAgentIcon.svelte'
   import {
-    Plug,
     Search,
     RefreshCw,
     Download,
@@ -43,7 +43,6 @@
   let installingAgentId = $state(null)
   let installProgressByAgent = $state({}) // { [agentId]: { stage, downloadedBytes, totalBytes, percent } }
   let uninstallingAgentId = $state(null)
-  let brokenIcons = $state({})
 
   function formatBytesMb(bytes) {
     if (!bytes || bytes <= 0) return '0 MB'
@@ -460,20 +459,13 @@
             <div class="flex items-center justify-between gap-3">
               <div class="flex items-center gap-2.5 min-w-0 flex-1">
                 <div
-                  class="w-6 h-6 rounded-md bg-[var(--bg-primary)] border border-[var(--border-color)]/80 flex items-center justify-center shrink-0 overflow-hidden"
+                  class="w-7 h-7 rounded-lg bg-[var(--bg-primary)] border border-[var(--border-color)]/80 flex items-center justify-center shrink-0 overflow-hidden"
                 >
-                  {#if agent.icon && !brokenIcons[agent.id]}
-                    <img
-                      src={agent.icon}
-                      alt={agent.name}
-                      class="w-3.5 h-3.5 object-contain dark:invert opacity-90"
-                      onerror={() => {
-                        brokenIcons = { ...brokenIcons, [agent.id]: true }
-                      }}
-                    />
-                  {:else}
-                    <Plug class="w-3.5 h-3.5 text-[var(--accent-blue)]" />
-                  {/if}
+                  <AcpAgentIcon
+                    {agent}
+                    sizeClass="w-4 h-4"
+                    fallbackClass="text-[var(--accent-blue)]"
+                  />
                 </div>
 
                 <div class="flex items-baseline gap-2 min-w-0 flex-wrap">

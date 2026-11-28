@@ -1,7 +1,7 @@
 <script>
   import { onMount, tick } from 'svelte'
   import MarkdownIt from 'markdown-it'
-  import { renderEnhancedKatexHtml } from '../markdown/mathUtils.js'
+  import { renderEnhancedKatexHtml, extractMathFromCodeSpan } from '../markdown/mathUtils.js'
   import { getCompactInlineMathHover } from '$lib/stores/mathPreferences.svelte.js'
   import {
     Sparkles,
@@ -119,9 +119,17 @@
       return makeToken(buildChatMathTag(rendered, !inline), !inline)
     })
 
-    // 3. Lindungi inline code `...`
+    // 3. Lindungi inline code `...` (kecuali jika seluruh isinya ekspresi LaTeX valid)
     const inlineCodeSegments = []
-    text = text.replace(/`([^`\n]+)`/g, (match) => {
+    text = text.replace(/`([^`\n]+)`/g, (match, inner) => {
+      const extracted = extractMathFromCodeSpan(inner)
+      if (extracted) {
+        const asBlock = extracted.displayMode && !inline
+        const rendered = renderMathSafe(extracted.latex, asBlock)
+        if (rendered) {
+          return makeToken(buildChatMathTag(rendered, asBlock), asBlock)
+        }
+      }
       const idx = inlineCodeSegments.length
       inlineCodeSegments.push(match)
       return `@@CHAT_INLINE_CODE_${idx}@@`
@@ -213,6 +221,28 @@
       [msgId]: !expandedThinkingMap[msgId]
     }
   }
+
+  function getVisibleThoughtSteps(rawSteps, { includeStatus = false } = {}) {
+    if (!Array.isArray(rawSteps)) return []
+    return rawSteps.filter((step) => {
+      if (!step) return false
+      if (!includeStatus) {
+        if ((step.type === 'status' || step.type === 'thinking-status') && step.status !== 'error') {
+          return false
+        }
+        if (step.status !== 'error' && /^Terhubung ke agen eksternal\b/i.test(String(step.label || ''))) {
+          return false
+        }
+      }
+      return true
+    })
+  }
+
+  function getToolStepCount(steps) {
+    return getVisibleThoughtSteps(steps, { includeStatus: false }).filter(
+      (s) => s.type !== 'status' && s.type !== 'thinking-status'
+    ).length
+  }
   let pendingPermission = $state(null)
   let isRespondingPermission = $state(false)
   let isCancelingTurn = $state(false)
@@ -299,9 +329,7 @@
   let displayTitle = $derived(
     linkedTopicName || activeThread?.proposedPlan?.fieldName || activeThread?.title || ''
   )
-  let headerTitle = $derived(
-    displayTitle || (activeExternalAgent ? `Thread ${activeExternalAgent.name}` : 'Chat AI')
-  )
+  let headerTitle = $derived(displayTitle || 'Chat AI')
   let isBusy = $derived(isLoadingThread || isThinking || isConfirmingPlan || isAuthenticatingAcp)
 
   function getMasteryBadgeClass(mastery) {
@@ -1126,25 +1154,11 @@
               </div>
             </div>
           {:else}
-            <!-- AI Assistant Response & Tool Activity Steps -->
+            <!-- AI Assistant Response & Unified Proses Berpikir (Alat + Penalaran) -->
+            {@const visibleSteps = getVisibleThoughtSteps(msg.steps)}
+            {@const hasThoughtProcess = Boolean(msg.thinking) || visibleSteps.length > 0}
             <div class="flex flex-col items-start gap-2.5">
-              {#if msg.agentName}
-                {@const msgAgent = acpAgents.find((a) => (msg.agentId && a.id === msg.agentId) || a.name === msg.agentName) || null}
-                <span
-                  class="inline-flex items-center gap-1.5 text-[10px] font-mono px-2 py-0.5 rounded bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-color)]"
-                >
-                  <AcpAgentIcon
-                    agent={msgAgent}
-                    iconUrl={msg.agentIcon || ''}
-                    agentId={msg.agentId || ''}
-                    agentName={msg.agentName}
-                    sizeClass="w-3 h-3"
-                    fallbackClass="text-[var(--text-primary)]"
-                  />
-                  <span>{msg.agentName}</span>
-                </span>
-              {/if}
-              {#if msg.thinking}
+              {#if hasThoughtProcess}
                 {@const isThoughtOpen = Boolean(expandedThinkingMap[msg.id])}
                 <div class="w-full rounded-lg border border-[var(--border-color)] bg-[var(--bg-secondary)] overflow-hidden">
                   <button
@@ -1152,38 +1166,65 @@
                     onclick={() => toggleThinkingMessage(msg.id)}
                     class="w-full px-3.5 py-2 flex items-center justify-between gap-2 text-left text-xs font-mono text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
                   >
-                    <span class="inline-flex items-center gap-1.5">
+                    <span class="inline-flex items-center gap-1.5 min-w-0">
                       <Brain class="w-3.5 h-3.5 text-[var(--accent-purple)] shrink-0" />
                       <span>Proses Berpikir</span>
+                      {#if visibleSteps.length > 0}
+                        <span class="text-[11px] text-[var(--text-muted)] truncate">
+                          · {visibleSteps.length} alat
+                        </span>
+                      {/if}
                     </span>
                     <ChevronRight
-                      class="w-3.5 h-3.5 transition-transform duration-150 {isThoughtOpen ? 'rotate-90' : ''}"
+                      class="w-3.5 h-3.5 shrink-0 transition-transform duration-150 {isThoughtOpen ? 'rotate-90' : ''}"
                     />
                   </button>
                   {#if isThoughtOpen}
-                    <div class="px-3.5 pb-3 pt-2 border-t border-[var(--border-color)] text-xs font-mono text-[var(--text-secondary)] leading-relaxed whitespace-pre-wrap break-words max-h-60 overflow-y-auto">
-                      {msg.thinking}
+                    <div class="px-3.5 py-2.5 border-t border-[var(--border-color)] flex flex-col gap-2.5 max-h-72 overflow-y-auto">
+                      {#if visibleSteps.length > 0}
+                        <div class="flex flex-col gap-1.5">
+                          {#each visibleSteps as step, sIdx (step.id || sIdx)}
+                            <div class="rounded-md border border-[var(--border-color)]/80 bg-[var(--bg-primary)]/70 px-2.5 py-2 flex flex-col gap-1">
+                              <div class="flex items-start justify-between gap-2 text-xs font-mono">
+                                <div class="flex items-start gap-2 min-w-0">
+                                  {#if step.status === 'loading'}
+                                    <Loader2 class="w-3.5 h-3.5 text-[var(--accent-blue)] animate-spin shrink-0 mt-0.5" />
+                                  {:else if step.status === 'error'}
+                                    <AlertCircle class="w-3.5 h-3.5 text-[var(--accent-yellow)] shrink-0 mt-0.5" />
+                                  {:else}
+                                    <CheckCircle2 class="w-3.5 h-3.5 text-[var(--accent-green)] shrink-0 mt-0.5" />
+                                  {/if}
+                                  <span class="text-[var(--text-primary)] break-words leading-snug">{step.label}</span>
+                                </div>
+                                {#if step.toolName}
+                                  <span class="text-[10px] px-1.5 py-0.5 rounded bg-[var(--bg-secondary)] border border-[var(--border-color)] text-[var(--accent-cyan)] shrink-0">
+                                    {step.toolName}
+                                  </span>
+                                {/if}
+                              </div>
+                              {#if step.inputSummary}
+                                <div class="text-[11px] font-mono text-[var(--text-muted)] pl-5 break-words leading-snug">
+                                  <span class="text-[var(--text-secondary)]">Input:</span> {step.inputSummary}
+                                </div>
+                              {/if}
+                              {#if step.outputSummary || step.detail}
+                                <div class="text-[11px] font-mono text-[var(--text-secondary)] pl-5 break-words leading-snug">
+                                  <span class="text-[var(--text-muted)]">Output:</span> {step.outputSummary || step.detail}
+                                </div>
+                              {/if}
+                            </div>
+                          {/each}
+                        </div>
+                      {/if}
+                      {#if msg.thinking}
+                        <div
+                          class="{visibleSteps.length > 0 ? 'pt-2 border-t border-[var(--border-color)]/70 ' : ''}text-xs font-mono text-[var(--text-secondary)] leading-relaxed whitespace-pre-wrap break-words"
+                        >
+                          {msg.thinking}
+                        </div>
+                      {/if}
                     </div>
                   {/if}
-                </div>
-              {/if}
-              {#if Array.isArray(msg.steps) && msg.steps.length > 0}
-                <div class="flex flex-col gap-1.5 pl-1">
-                  {#each msg.steps as step, sIdx (step.id || sIdx)}
-                    <div class="flex items-center gap-2 text-[13px] font-mono text-[var(--text-secondary)]">
-                      {#if step.status === 'loading'}
-                        <Loader2 class="w-3.5 h-3.5 text-[var(--accent-blue)] animate-spin shrink-0" />
-                      {:else if step.status === 'error'}
-                        <AlertCircle class="w-3.5 h-3.5 text-[var(--accent-yellow)] shrink-0" />
-                      {:else}
-                        <CheckCircle2 class="w-3.5 h-3.5 text-[var(--accent-green)] shrink-0" />
-                      {/if}
-                      <span class="break-words">{step.label}</span>
-                      {#if step.detail}
-                        <span class="text-[10px] text-[var(--text-muted)]">· {step.detail}</span>
-                      {/if}
-                    </div>
-                  {/each}
                 </div>
               {/if}
 
@@ -1371,72 +1412,106 @@
           </div>
         {/if}
 
-        <!-- Live Activity Steps & Streaming Indicator -->
+        <!-- Live Proses Berpikir (Alat + Penalaran) & Streaming Indicator -->
         {#if isThinking}
           {@const hasLoadingStep = inFlightSteps.some((s) => s.status === 'loading')}
-          <div class="flex flex-col items-start gap-2 w-full">
-            <div class="w-full flex items-start justify-between gap-2.5 pl-1">
-              <div class="flex flex-col items-start gap-1.5 min-w-0">
-                {#if inFlightSteps.length > 0}
-                  {#each inFlightSteps as step (step.id)}
-                    <div class="flex items-start gap-2 text-[13px] font-mono text-[var(--text-secondary)]">
-                      {#if step.status === 'loading'}
-                        <Loader2 class="w-3.5 h-3.5 text-[var(--accent-blue)] animate-spin shrink-0 mt-0.5" />
-                      {:else if step.status === 'error'}
-                        <AlertCircle class="w-3.5 h-3.5 text-[var(--accent-yellow)] shrink-0 mt-0.5" />
-                      {:else}
-                        <CheckCircle2 class="w-3.5 h-3.5 text-[var(--accent-green)] shrink-0 mt-0.5" />
-                      {/if}
-                      <div class="min-w-0 flex flex-wrap items-baseline gap-x-1.5">
-                        <span class="break-words">{step.label}</span>
-                        {#if step.detail}
-                          <span class="text-[10px] text-[var(--text-muted)] break-all">· {step.detail}</span>
-                        {/if}
-                      </div>
-                    </div>
-                  {/each}
-                  {#if !hasLoadingStep && !streamingText}
-                    <div class="flex items-center gap-2 text-[13px] font-mono text-[var(--text-secondary)]">
-                      <Loader2 class="w-3.5 h-3.5 text-[var(--accent-purple)] animate-spin shrink-0" />
-                      <span class="break-words">
-                        Menyusun respons dengan {activeExternalAgent ? activeExternalAgent.name : selectedModel}...
-                      </span>
-                    </div>
-                  {/if}
-                {:else}
-                  <div class="flex items-center gap-2 text-[13px] font-mono text-[var(--text-secondary)]">
-                    <Loader2 class="w-3.5 h-3.5 text-[var(--accent-blue)] animate-spin shrink-0" />
-                    <span class="break-words">
-                      Berpikir & memproses dengan {activeExternalAgent ? activeExternalAgent.name : selectedModel}...
+          {@const liveToolCount = getToolStepCount(inFlightSteps)}
+          <div class="flex flex-col items-start gap-2.5 w-full">
+            <div class="w-full rounded-lg border border-[color-mix(in_srgb,var(--accent-purple)_35%,var(--border-color))] bg-[var(--bg-secondary)] overflow-hidden">
+              <div class="px-3.5 py-2 flex items-center justify-between gap-2 border-b border-[var(--border-color)]/80">
+                <div class="inline-flex items-center gap-1.5 text-xs font-mono text-[var(--text-primary)] min-w-0">
+                  <Brain class="w-3.5 h-3.5 text-[var(--accent-purple)] animate-pulse shrink-0" />
+                  <span>Proses Berpikir</span>
+                  {#if liveToolCount > 0}
+                    <span class="text-[11px] text-[var(--text-muted)] truncate">
+                      · {liveToolCount} alat
                     </span>
-                  </div>
+                  {/if}
+                </div>
+
+                {#if activeAcpAgentId}
+                  <button
+                    type="button"
+                    disabled={isCancelingTurn}
+                    onclick={handleCancelAcpTurn}
+                    class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-sans font-medium border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--accent-red)] hover:bg-[color-mix(in_srgb,var(--accent-red)_12%,transparent)] disabled:opacity-50 transition-colors shrink-0"
+                  >
+                    <Square class="w-2.5 h-2.5 fill-current" />
+                    <span>{isCancelingTurn ? 'Menghentikan...' : 'Hentikan'}</span>
+                  </button>
                 {/if}
               </div>
 
-              {#if activeAcpAgentId}
-                <button
-                  type="button"
-                  disabled={isCancelingTurn}
-                  onclick={handleCancelAcpTurn}
-                  class="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-sans font-medium border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--accent-red)] hover:bg-[color-mix(in_srgb,var(--accent-red)_12%,transparent)] disabled:opacity-50 transition-colors shrink-0"
-                >
-                  <Square class="w-2.5 h-2.5 fill-current" />
-                  <span>{isCancelingTurn ? 'Menghentikan...' : 'Hentikan'}</span>
-                </button>
-              {/if}
-            </div>
+              <div class="px-3.5 py-2.5 flex flex-col gap-2 max-h-72 overflow-y-auto">
+                {#if inFlightSteps.length > 0}
+                  <div class="flex flex-col gap-1.5">
+                    {#each inFlightSteps as step (step.id)}
+                      {#if step.type === 'status' || step.type === 'thinking-status'}
+                        <div class="flex items-center gap-2 text-xs font-mono text-[var(--text-secondary)] py-0.5">
+                          {#if step.status === 'loading'}
+                            <Loader2 class="w-3.5 h-3.5 text-[var(--accent-purple)] animate-spin shrink-0" />
+                          {:else if step.status === 'error'}
+                            <AlertCircle class="w-3.5 h-3.5 text-[var(--accent-yellow)] shrink-0" />
+                          {:else}
+                            <CheckCircle2 class="w-3.5 h-3.5 text-[var(--accent-green)] shrink-0" />
+                          {/if}
+                          <span class="break-words">{step.label}</span>
+                        </div>
+                      {:else}
+                        <div class="rounded-md border border-[var(--border-color)]/80 bg-[var(--bg-primary)]/70 px-2.5 py-2 flex flex-col gap-1">
+                          <div class="flex items-start justify-between gap-2 text-xs font-mono">
+                            <div class="flex items-start gap-2 min-w-0">
+                              {#if step.status === 'loading'}
+                                <Loader2 class="w-3.5 h-3.5 text-[var(--accent-blue)] animate-spin shrink-0 mt-0.5" />
+                              {:else if step.status === 'error'}
+                                <AlertCircle class="w-3.5 h-3.5 text-[var(--accent-yellow)] shrink-0 mt-0.5" />
+                              {:else}
+                                <CheckCircle2 class="w-3.5 h-3.5 text-[var(--accent-green)] shrink-0 mt-0.5" />
+                              {/if}
+                              <span class="text-[var(--text-primary)] break-words leading-snug">{step.label}</span>
+                            </div>
+                            {#if step.toolName}
+                              <span class="text-[10px] px-1.5 py-0.5 rounded bg-[var(--bg-secondary)] border border-[var(--border-color)] text-[var(--accent-cyan)] shrink-0">
+                                {step.toolName}
+                              </span>
+                            {/if}
+                          </div>
+                          {#if step.inputSummary}
+                            <div class="text-[11px] font-mono text-[var(--text-muted)] pl-5 break-words leading-snug">
+                              <span class="text-[var(--text-secondary)]">Input:</span> {step.inputSummary}
+                            </div>
+                          {/if}
+                          {#if step.outputSummary || step.detail}
+                            <div class="text-[11px] font-mono text-[var(--text-secondary)] pl-5 break-words leading-snug">
+                              <span class="text-[var(--text-muted)]">Output:</span> {step.outputSummary || step.detail}
+                            </div>
+                          {/if}
+                        </div>
+                      {/if}
+                    {/each}
+                  </div>
+                  {#if !hasLoadingStep && !streamingText}
+                    <div class="flex items-center gap-2 text-xs font-mono text-[var(--text-secondary)] pt-0.5">
+                      <Loader2 class="w-3.5 h-3.5 text-[var(--accent-purple)] animate-spin shrink-0" />
+                      <span class="break-words">Menyusun respons...</span>
+                    </div>
+                  {/if}
+                {:else}
+                  <div class="flex items-center gap-2 text-xs font-mono text-[var(--text-secondary)]">
+                    <Loader2 class="w-3.5 h-3.5 text-[var(--accent-purple)] animate-spin shrink-0" />
+                    <span class="break-words">Sedang berpikir &amp; memproses...</span>
+                  </div>
+                {/if}
 
-            {#if streamingThinking}
-              <div class="w-full rounded-lg border border-[color-mix(in_srgb,var(--accent-purple)_35%,var(--border-color))] bg-[var(--bg-secondary)] px-3 py-2.5 flex flex-col gap-1.5">
-                <div class="flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-wider text-[var(--accent-purple)]">
-                  <Brain class="w-3.5 h-3.5 animate-pulse shrink-0" />
-                  <span>Proses Berpikir</span>
-                </div>
-                <div class="text-[11px] font-mono text-[var(--text-secondary)] leading-relaxed whitespace-pre-wrap break-words max-h-44 overflow-y-auto">
-                  {streamingThinking}
-                </div>
+                {#if streamingThinking}
+                  <div
+                    class="{inFlightSteps.length > 0 ? 'pt-2 border-t border-[var(--border-color)]/70 ' : ''}text-xs font-mono text-[var(--text-secondary)] leading-relaxed whitespace-pre-wrap break-words"
+                  >
+                    {streamingThinking}
+                  </div>
+                {/if}
               </div>
-            {/if}
+            </div>
 
             {#if acpAuthProgress?.authUrl}
               <div class="pl-1">

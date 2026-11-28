@@ -145,6 +145,56 @@ export function compactSimpleInlineFractions(latex = '') {
 }
 
 /**
+ * Mendeteksi ekspresi LaTeX utuh yang terlanjur dibungkus backtick inline code
+ * (misalnya `$O(n)$`, `$n$`, `$$E = mc^2$$`, `\(x^2\)`) dan memvalidasinya dengan KaTeX.
+ * Mengembalikan { displayMode, latex } atau null jika memang kode biasa.
+ */
+export function extractMathFromCodeSpan(rawInner = '') {
+  const trimmed = String(rawInner || '').trim()
+  if (!trimmed) return null
+
+  let displayMode = false
+  let latex = ''
+
+  const blockDollar = trimmed.match(/^\$\$([\s\S]+?)\$\$$/)
+  if (blockDollar) {
+    displayMode = true
+    latex = blockDollar[1].trim()
+  } else {
+    const blockBracket = trimmed.match(/^\\\[([\s\S]+?)\\\]$/)
+    if (blockBracket) {
+      displayMode = true
+      latex = blockBracket[1].trim()
+    } else {
+      const inlineParen = trimmed.match(/^\\\(([\s\S]+?)\\\)$/)
+      if (inlineParen) {
+        displayMode = false
+        latex = inlineParen[1].trim()
+      } else {
+        const inlineDollar = trimmed.match(/^\$(?!\s|\$)([^\n$]+?)(?<!\s|\\)\$$/)
+        if (!inlineDollar) return null
+        displayMode = false
+        latex = inlineDollar[1].trim()
+      }
+    }
+  }
+
+  if (!latex) return null
+
+  try {
+    katex.renderToString(latex, {
+      displayMode,
+      throwOnError: true,
+      strict: false,
+      trust: false
+    })
+    return { displayMode, latex }
+  } catch {
+    return null
+  }
+}
+
+/**
  * Merender ekspresi KaTeX dengan opsi ringkas untuk pecahan inline
  * sembari mempertahankan sumber LaTeX asli.
  */

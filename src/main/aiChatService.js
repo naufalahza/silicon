@@ -462,7 +462,7 @@ const AI_TOOLS = [
         question: {
           type: 'string',
           description:
-            'Teks pertanyaan yang jelas, ringkas, dan fokus pada satu hal. Mendukung Markdown dan sintaks LaTeX ($...$ untuk inline, $$...$$ untuk blok). Jika memuat simbol, variabel, rumus, atau notasi matematika, WAJIB gunakan sintaks LaTeX.'
+            'Teks pertanyaan yang jelas, ringkas, dan fokus pada satu hal. Mendukung Markdown dan sintaks LaTeX ($...$ untuk inline, $$...$$ untuk blok). Jika memuat simbol, variabel, rumus, atau notasi matematika, WAJIB gunakan sintaks LaTeX secara langsung dan DILARANG membungkus $...$ di dalam backtick inline code atau blok kode.'
         },
         kind: {
           type: 'string',
@@ -476,7 +476,7 @@ const AI_TOOLS = [
         options: {
           type: 'array',
           description:
-            'Daftar 2-4 opsi jawaban terstruktur (A, B, C, D). Mendukung Markdown dan sintaks LaTeX ($...$) untuk simbol/rumus matematika. Khusus untuk kind="probing", setiap opsi HANYA boleh berisi huruf (key) dan jawaban singkat (title) — DILARANG menyertakan description atau penjelasan/petunjuk jawaban pada opsi.',
+            'Daftar 2-4 opsi jawaban terstruktur (A, B, C, D). Mendukung Markdown dan sintaks LaTeX ($...$) untuk simbol/rumus matematika — tulis $...$ langsung tanpa dibungkus backtick. Khusus untuk kind="probing", setiap opsi HANYA boleh berisi huruf (key) dan jawaban singkat (title) — DILARANG menyertakan description atau penjelasan/petunjuk jawaban pada opsi.',
           items: {
             type: 'object',
             properties: {
@@ -484,7 +484,7 @@ const AI_TOOLS = [
               title: {
                 type: 'string',
                 description:
-                  'Judul/isi utama opsi. Mendukung Markdown dan LaTeX ($...$). Gunakan LaTeX jika opsi memuat ekspresi/variabel matematika, mis. "$V - 1$ sisi". Untuk soal probing, buat ringkas & netral tanpa menyisipkan alasan atau petunjuk jawaban.'
+                  'Judul/isi utama opsi. Mendukung Markdown dan LaTeX ($...$). Gunakan LaTeX langsung tanpa backtick jika opsi memuat ekspresi/variabel matematika, mis. $V - 1$ sisi atau $O(n)$ (BUKAN \`$O(n)$\`). Untuk soal probing, buat ringkas & netral tanpa menyisipkan alasan atau petunjuk jawaban.'
               },
               description: {
                 type: 'string',
@@ -515,7 +515,7 @@ const AI_TOOLS = [
         explanation: {
           type: 'string',
           description:
-            'Opsional untuk kind="probing": penjelasan singkat 1-2 kalimat mengapa jawaban tersebut benar untuk ditampilkan di kartu hasil probing (mendukung Markdown dan LaTeX $...$).'
+            'Opsional untuk kind="probing": penjelasan singkat 1-2 kalimat mengapa jawaban tersebut benar untuk ditampilkan di kartu hasil probing (mendukung Markdown dan LaTeX $...$ langsung tanpa membungkusnya dengan backtick).'
         }
       },
       required: ['question', 'kind', 'options']
@@ -970,6 +970,105 @@ async function executeReadWorkspaceFiles(workspacePath, relativePath = 'notes') 
   }
 }
 
+function truncateStepText(val, maxLen = 140) {
+  const str = String(val ?? '').replace(/\s+/g, ' ').trim()
+  if (!str) return ''
+  return str.length > maxLen ? `${str.slice(0, maxLen - 1)}…` : str
+}
+
+function sanitizeStepText(val, maxLen = 140) {
+  const str = truncateStepText(val, maxLen)
+  if (!str) return ''
+  if (/\.app(?:[/\\]|$)/i.test(str) || /FR-\d{2}-\d{2}/i.test(str)) return ''
+  return str
+}
+
+function formatToolInputSummary(toolName, args = {}) {
+  switch (toolName) {
+    case 'web_search':
+      return args?.query ? `query: "${sanitizeStepText(args.query, 90)}"` : ''
+    case 'read_workspace_files':
+      return `path: "${sanitizeStepText(args?.relative_path || 'notes', 90) || 'notes'}"`
+    case 'ask_user_question': {
+      const kindLabel = args?.kind === 'probing' ? 'Probing' : 'Preferensi'
+      const q = sanitizeStepText(args?.question || '', 90)
+      return q ? `[${kindLabel}] ${q}` : kindLabel
+    }
+    case 'propose_topic_plan': {
+      const field = sanitizeStepText(args?.field_name || '', 60)
+      const count = Array.isArray(args?.modules) ? args.modules.length : 0
+      return [field ? `bidang: ${field}` : '', count ? `${count} node materi` : '']
+        .filter(Boolean)
+        .join(' · ')
+    }
+    case 'create_topic_field': {
+      const field = sanitizeStepText(args?.field_name || '', 60)
+      const count = Array.isArray(args?.modules) ? args.modules.length : 0
+      return [field ? `bidang: ${field}` : '', count ? `${count} node roadmap` : '']
+        .filter(Boolean)
+        .join(' · ')
+    }
+    case 'write_topic_note': {
+      const title = sanitizeStepText(args?.title || '', 60)
+      const field = sanitizeStepText(args?.field_name || '', 40)
+      return [title ? `judul: "${title}"` : '', field ? `bidang: ${field}` : '']
+        .filter(Boolean)
+        .join(' · ')
+    }
+    case 'start_field_creation':
+      return args?.field_name ? `bidang: ${sanitizeStepText(args.field_name, 70)}` : ''
+    default:
+      return ''
+  }
+}
+
+function formatToolOutputSummary(toolName, toolResult = {}, args = {}) {
+  if (!toolResult || typeof toolResult !== 'object') return ''
+  if (toolResult.ok === false) {
+    return sanitizeStepText(toolResult.error || toolResult.reason || 'Eksekusi alat gagal', 150)
+  }
+  switch (toolName) {
+    case 'web_search': {
+      const count = Number(toolResult.resultCount || 0)
+      const topTitles = Array.isArray(toolResult.results)
+        ? toolResult.results
+            .slice(0, 2)
+            .map((r) => sanitizeStepText(r?.title || '', 45))
+            .filter(Boolean)
+        : []
+      return topTitles.length > 0
+        ? `${count} hasil (${topTitles.join('; ')})`
+        : `${count} hasil ditemukan`
+    }
+    case 'read_workspace_files':
+      if (toolResult.type === 'directory') {
+        const names = Array.isArray(toolResult.items)
+          ? toolResult.items
+              .slice(0, 3)
+              .map((i) => sanitizeStepText(i?.name || '', 30))
+              .filter(Boolean)
+          : []
+        const extra = toolResult.items?.length > 3 ? ', ...' : ''
+        return names.length > 0
+          ? `${toolResult.items.length} item (${names.join(', ')}${extra})`
+          : `${toolResult.items?.length || 0} item di ${sanitizeStepText(toolResult.path || 'notes', 50)}`
+      }
+      return `File ${sanitizeStepText(toolResult.path || '', 60)} dibaca (${String(toolResult.content || '').length} karakter)`
+    case 'ask_user_question':
+      return 'Kartu pertanyaan interaktif ditampilkan kepada pelajar'
+    case 'propose_topic_plan':
+      return `Rancangan "${sanitizeStepText(toolResult.field_name || args?.field_name || '', 50)}" (${toolResult.module_count || 0} node) siap ditinjau`
+    case 'create_topic_field':
+      return `Bidang "${sanitizeStepText(toolResult.field_name || '', 50)}" & ${toolResult.roadmap_subtopics || 0} node roadmap tersimpan`
+    case 'write_topic_note':
+      return `Catatan "${sanitizeStepText(toolResult.title || args?.title || '', 60)}" tersimpan`
+    case 'start_field_creation':
+      return `Mode pembuatan bidang "${sanitizeStepText(toolResult.field_name || args?.field_name || '', 60)}" aktif`
+    default:
+      return sanitizeStepText(toolResult.message || 'Selesai', 140)
+  }
+}
+
 function getFriendlyStepLabel(toolName, args = {}) {
   switch (toolName) {
     case 'web_search':
@@ -1212,7 +1311,7 @@ Aturan Penting:
 ${pedagogicalRule}
 - Batasan Topik: Tolak secara sopan permintaan yang sama sekali tidak berkaitan dengan pembelajaran ilmu komputer, matematika/sains pendukung, atau Software Engineering.
 - Privasi Internal: Jangan pernah menyebut kode spesifikasi internal, nama file konfigurasi sistem, atau struktur direktori tersembunyi kepada pengguna.
-- Notasi Matematika (LaTeX): Jika menuliskan ekspresi, simbol variabel, rumus, persamaan, atau notasi kompleksitas matematika (baik pada chat biasa, pertanyaan probing, opsi jawaban, maupun penjelasan jawaban), WAJIB gunakan sintaks LaTeX (\`$...$\` untuk inline dan \`$...$\` untuk blok), misalnya \`$V - 1$\`, \`$V(V - 1)/2$\`, \`$dy/dx$\`, atau \`$O(n \\log n)$\`. Untuk pecahan singkat di dalam teks inline atau opsi pilihan ganda, prioritaskan notasi garis miring (mis. \`$dy/dx$\` atau \`$a/b$\`) agar tetap besar & mudah dibaca, dan gunakan blok \`$...$\` untuk persamaan bertingkat kompleks.
+- Notasi Matematika (LaTeX): Jika menuliskan ekspresi, simbol variabel, rumus, persamaan, atau notasi kompleksitas matematika (baik pada chat biasa, pertanyaan probing, opsi jawaban, maupun penjelasan jawaban), WAJIB gunakan sintaks LaTeX ($...$ untuk inline dan $$...$$ untuk blok), misalnya $V - 1$, $V(V - 1)/2$, $dy/dx$, atau $O(n \\log n)$. Untuk pecahan singkat di dalam teks inline atau opsi pilihan ganda, prioritaskan notasi garis miring (mis. $dy/dx$ atau $a/b$) agar tetap besar & mudah dibaca, dan gunakan blok $$...$$ untuk persamaan bertingkat kompleks. DILARANG KERAS membungkus rumus/ekspresi LaTeX ($...$ atau $$...$$) di dalam inline code backtick maupun blok kode karena akan tampil sebagai kode mentah; gunakan backtick HANYA untuk identifier/sintaks program (mis. \`list\`, \`dict\`, \`async/await\`).
 - Saat memanggil \`ask_user_question\`, cukup panggil SATU kali per giliran dan jangan mengulang daftar opsi A/B/C dalam teks balasan biasa karena UI akan merender kartu interaktif secara otomatis. Untuk soal probing, hasil benar/salah sudah langsung ditampilkan pada kartu hasil di UI setelah pelajar menjawab.${skillsSection}`
 }
 
@@ -2129,7 +2228,17 @@ async function executeInteractiveToolCall({
       }
     }
     turnState.askCount += 1
-    const qStep = pushStep(getFriendlyStepLabel('ask_user_question', args), 'done')
+    const qStep = pushStep(
+      getFriendlyStepLabel('ask_user_question', args),
+      'done',
+      args?.badge ? String(args.badge) : '',
+      {
+        type: 'tool',
+        toolName: 'ask_user_question',
+        inputSummary: formatToolInputSummary('ask_user_question', args),
+        outputSummary: 'Kartu pertanyaan interaktif ditampilkan kepada pelajar'
+      }
+    )
     const pendingQ = normalizeQuestionPayload(toolCallId || generateId('call'), args)
     thread.pendingQuestion = pendingQ
     turnState.pendingQuestion = pendingQ
@@ -2142,7 +2251,11 @@ async function executeInteractiveToolCall({
     }
   }
 
-  const step = pushStep(getFriendlyStepLabel(toolName, args), 'loading')
+  const step = pushStep(getFriendlyStepLabel(toolName, args), 'loading', '', {
+    type: 'tool',
+    toolName,
+    inputSummary: formatToolInputSummary(toolName, args)
+  })
   let toolResult = {}
 
   try {
@@ -2151,7 +2264,8 @@ async function executeInteractiveToolCall({
       updateStep(
         step,
         toolResult.ok ? 'done' : 'error',
-        toolResult.ok ? `${toolResult.resultCount} referensi ditemukan` : toolResult.error
+        toolResult.ok ? `${toolResult.resultCount} referensi ditemukan` : toolResult.error,
+        { outputSummary: formatToolOutputSummary(toolName, toolResult, args) }
       )
     } else if (toolName === 'read_workspace_files') {
       toolResult = await executeReadWorkspaceFiles(workspacePath, args?.relative_path)
@@ -2160,7 +2274,9 @@ async function executeInteractiveToolCall({
           ? `${toolResult.items?.length || 0} item di ${toolResult.path}`
           : toolResult.path
         : toolResult.error
-      updateStep(step, toolResult.ok ? 'done' : 'error', detail)
+      updateStep(step, toolResult.ok ? 'done' : 'error', detail, {
+        outputSummary: formatToolOutputSummary(toolName, toolResult, args)
+      })
     } else if (toolName === 'propose_topic_plan') {
       const plan = normalizeProposedPlan(args)
       const titleSet = new Set(plan.modules.map((m) => m.title.toLowerCase()))
@@ -2196,7 +2312,9 @@ async function executeInteractiveToolCall({
           current_count: plan.modules.length,
           minimum_required: 50
         }
-        updateStep(step, 'error', `Baru ${plan.modules.length} node — melengkapi hingga minimal 50 materi spesifik...`)
+        updateStep(step, 'error', `Baru ${plan.modules.length} node — melengkapi hingga minimal 50 materi spesifik...`, {
+          outputSummary: formatToolOutputSummary(toolName, toolResult, args)
+        })
       } else if (plan.modules.length >= 20 && (explicitEdgeCount === 0 || fanOutCount < 2) && (turnState.dagNudgeCount || 0) < 1) {
         turnState.dagNudgeCount = (turnState.dagNudgeCount || 0) + 1
         const errMsg = `Struktur roadmap saat ini masih linear 1 jalur (${explicitEdgeCount} sisi eksplisit, ${fanOutCount} percabangan) sehingga akan sangat panjang ke bawah. WAJIB susun sebagai graf pohon/DAG bercabang menggunakan 'links' (dan/atau 'prerequisites'): pecah tahap Inti & Terapan menjadi 2-4 jalur konsep paralel yang bercabang dari fondasi (minimal 2 node memiliki >=2 target di 'links') dan saling konvergen di tahap lanjutan. Sertakan juga 'group' pada setiap node, lalu panggil ulang propose_topic_plan.`
@@ -2206,7 +2324,9 @@ async function executeInteractiveToolCall({
           explicit_edges: explicitEdgeCount,
           branching_nodes: fanOutCount
         }
-        updateStep(step, 'error', 'Rancangan masih 1 jalur linear — menyusun percabangan DAG...')
+        updateStep(step, 'error', 'Rancangan masih 1 jalur linear — menyusun percabangan DAG...', {
+          outputSummary: formatToolOutputSummary(toolName, toolResult, args)
+        })
       } else if (
         plan.modules.length >= 15 &&
         (() => {
@@ -2222,7 +2342,9 @@ async function executeInteractiveToolCall({
           ok: false,
           error: errMsg
         }
-        updateStep(step, 'error', 'Menyusun pengelompokan node roadmap...')
+        updateStep(step, 'error', 'Menyusun pengelompokan node roadmap...', {
+          outputSummary: formatToolOutputSummary(toolName, toolResult, args)
+        })
       } else {
         thread.proposedPlan = plan
         if (!thread.topicName && plan.fieldName) {
@@ -2237,7 +2359,9 @@ async function executeInteractiveToolCall({
           message:
             'Rancangan topik berhasil ditampilkan kepada pelajar. Sampaikan ringkasan singkat dan tanyakan apakah pelajar ingin merevisi atau mengonfirmasi pembuatan bidang.'
         }
-        updateStep(step, 'done', `${plan.modules.length} node materi roadmap dirancang`)
+        updateStep(step, 'done', `${plan.modules.length} node materi roadmap dirancang`, {
+          outputSummary: formatToolOutputSummary(toolName, toolResult, args)
+        })
       }
     } else if (toolName === 'create_topic_field') {
       const fieldName = String(args?.field_name || thread.proposedPlan?.fieldName || '').trim()
@@ -2283,12 +2407,16 @@ async function executeInteractiveToolCall({
         message:
           'Bidang dan struktur roadmap berhasil dibuat tanpa membuat folder maupun file catatan otomatis. Arahkan pelajar membuka Menu Bidang / Roadmap untuk mulai belajar dan membuat catatan mandiri.'
       }
-      updateStep(step, 'done', `Bidang "${createdRes.createdField}" & roadmap dibuat`)
+      updateStep(step, 'done', `Bidang "${createdRes.createdField}" & roadmap dibuat`, {
+        outputSummary: formatToolOutputSummary(toolName, toolResult, args)
+      })
     } else if (toolName === 'write_topic_note') {
       if (!thread?.topicName) {
         const errorMsg =
           'AI tidak diperbolehkan membuat file catatan saat membentuk bidang baru. Gunakan create_topic_field untuk membuat bidang dan roadmap saja; catatan dibuat mandiri oleh pelajar.'
-        updateStep(step, 'error', 'Ditolak: catatan tidak dibuat saat membentuk bidang')
+        updateStep(step, 'error', 'Ditolak: catatan tidak dibuat saat membentuk bidang', {
+          outputSummary: errorMsg
+        })
         return { ok: false, error: errorMsg }
       }
       const fieldName = String(args?.field_name || thread.topicName || '').trim()
@@ -2309,11 +2437,13 @@ async function executeInteractiveToolCall({
         field_name: fieldName,
         title
       }
-      updateStep(step, 'done', `Catatan "${title}" tersimpan`)
+      updateStep(step, 'done', `Catatan "${title}" tersimpan`, {
+        outputSummary: formatToolOutputSummary(toolName, toolResult, args)
+      })
     } else if (toolName === 'start_field_creation') {
       if (thread?.topicName) {
         const errorMsg = `Thread ini sudah terhubung dengan topik "${thread.topicName}". Buka obrolan baru atau gunakan bilah Buat Bidang untuk membuat bidang lain.`
-        updateStep(step, 'error', errorMsg)
+        updateStep(step, 'error', errorMsg, { outputSummary: errorMsg })
         toolResult = { ok: false, error: errorMsg }
       } else {
         const fieldName = String(args?.field_name || '').trim() || 'Bidang Baru'
@@ -2327,7 +2457,6 @@ async function executeInteractiveToolCall({
           thread.title = fieldName
         }
         turnState.refreshSystemPrompt = true
-        updateStep(step, 'done', `Mode pembuatan bidang "${fieldName}" aktif`)
         toolResult = turnState.isExternalAcp
           ? {
               ok: true,
@@ -2341,14 +2470,17 @@ async function executeInteractiveToolCall({
               field_name: fieldName,
               message: `Mode pembuatan bidang untuk "${fieldName}" kini aktif dan alat ask_user_question, propose_topic_plan, serta create_topic_field sudah tersedia. Segera lanjutkan dengan memanggil ask_user_question (kind: "preference") untuk klarifikasi fokus belajar.`
             }
+        updateStep(step, 'done', `Mode pembuatan bidang "${fieldName}" aktif`, {
+          outputSummary: formatToolOutputSummary(toolName, toolResult, args)
+        })
       }
     } else {
       toolResult = { ok: false, error: `Fungsi "${toolName}" tidak dikenali.` }
-      updateStep(step, 'error')
+      updateStep(step, 'error', toolResult.error, { outputSummary: toolResult.error })
     }
   } catch (toolErr) {
     toolResult = { ok: false, error: toolErr?.message || 'Gagal mengeksekusi alat.' }
-    updateStep(step, 'error', toolErr?.message || '')
+    updateStep(step, 'error', toolErr?.message || '', { outputSummary: toolResult.error })
   }
 
   return toolResult
@@ -2396,17 +2528,30 @@ async function runAgentLoop({
     })
   }
 
-  const pushStep = (label, status = 'loading', detail = '') => {
-    const step = { id: generateId('step'), label, status, detail }
+  const pushStep = (label, status = 'loading', detail = '', meta = {}) => {
+    const step = {
+      id: generateId('step'),
+      label,
+      status,
+      detail,
+      ...(meta && typeof meta === 'object' ? meta : {})
+    }
     turnSteps.push(step)
     emitProgress()
     return step
   }
 
-  const updateStep = (step, status, detail = '') => {
+  const updateStep = (step, status, detail = '', meta = {}) => {
     if (!step) return
     step.status = status
-    if (detail) step.detail = detail
+    if (detail !== undefined && detail !== '') step.detail = detail
+    if (meta && typeof meta === 'object') {
+      if (meta.label) step.label = meta.label
+      if (meta.type) step.type = meta.type
+      if (meta.toolName) step.toolName = meta.toolName
+      if (meta.inputSummary) step.inputSummary = meta.inputSummary
+      if (meta.outputSummary) step.outputSummary = meta.outputSummary
+    }
     emitProgress()
   }
 
@@ -2417,7 +2562,9 @@ async function runAgentLoop({
     }
     const thinkStep = pushStep(
       iter === 0 ? 'Sedang berpikir & menganalisis...' : 'Melanjutkan penalaran...',
-      'loading'
+      'loading',
+      '',
+      { type: 'thinking-status' }
     )
 
     const response = await invokeProviderModel({
@@ -2431,7 +2578,11 @@ async function runAgentLoop({
     if (response.thoughtText) {
       thinkingChunks.push(response.thoughtText)
     }
-    updateStep(thinkStep, 'done')
+    const thinkIdx = turnSteps.indexOf(thinkStep)
+    if (thinkIdx !== -1) {
+      turnSteps.splice(thinkIdx, 1)
+    }
+    emitProgress()
 
     const assistantEntry = {
       role: 'assistant',
@@ -2502,11 +2653,14 @@ async function runAgentLoop({
       })
 
       const combinedThinking = thinkingChunks.join('\n\n').trim()
-      if (finalAssistantText || turnSteps.length > 0 || turnState.turnSyllabus || combinedThinking) {
+      const persistedSteps = turnSteps.filter(
+        (s) => (s.type !== 'status' && s.type !== 'thinking-status') || s.status === 'error'
+      )
+      if (finalAssistantText || persistedSteps.length > 0 || turnState.turnSyllabus || combinedThinking) {
         thread.uiMessages.push({
           id: generateId('msg'),
           role: 'assistant',
-          steps: turnSteps.filter((s) => s.id !== turnState.questionStepId || turnSteps.length === 1),
+          steps: persistedSteps,
           text: finalAssistantText || '',
           ...(combinedThinking ? { thinking: combinedThinking } : {}),
           ...(turnState.turnSyllabus ? { syllabus: turnState.turnSyllabus } : {}),
@@ -2526,11 +2680,14 @@ async function runAgentLoop({
   }
 
   const combinedThinking = thinkingChunks.join('\n\n').trim()
-  if (finalAssistantText || turnSteps.length > 0 || turnState.turnSyllabus || combinedThinking) {
+  const persistedSteps = turnSteps.filter(
+    (s) => (s.type !== 'status' && s.type !== 'thinking-status') || s.status === 'error'
+  )
+  if (finalAssistantText || persistedSteps.length > 0 || turnState.turnSyllabus || combinedThinking) {
     thread.uiMessages.push({
       id: generateId('msg'),
       role: 'assistant',
-      steps: turnSteps,
+      steps: persistedSteps,
       text:
         finalAssistantText ||
         (turnState.turnSyllabus ? 'Berikut rancangan rencana pembelajaran yang telah disusun:' : ''),
@@ -2590,7 +2747,7 @@ async function buildAcpSystemPrompt(workspacePath, thread) {
 INSTRUKSI KHUSUS LINGKUNGAN APLIKASI (WAJIB DIPATUHI):
 - Kamu sedang berjalan di dalam aplikasi pembelajaran Software Engineering melalui server MCP \`notebook_app\`.
 - JANGAN menjalankan perintah shell/terminal (\`dir\`, \`ls\`, \`pwd\`, \`find\`, dll.) atau membuat file secara manual untuk mengelola topik atau catatan. Gunakan HANYA alat MCP dari \`notebook_app\`: ${allowedMcpList}.${modeSpecificBlock}
-- Saat membuat pertanyaan, opsi jawaban, penjelasan, atau balasan yang memuat sintaks/notasi/rumus matematika, WAJIB gunakan sintaks LaTeX (\`$...$\` inline atau \`$$...$$\` blok); untuk pecahan inline singkat utamakan notasi garis miring seperti \`$dy/dx$\` atau \`$V(V-1)/2$\`.`
+- Saat membuat pertanyaan, opsi jawaban, penjelasan, atau balasan yang memuat sintaks/notasi/rumus matematika, WAJIB gunakan sintaks LaTeX ($...$ inline atau $$...$$ blok) secara langsung di teks biasa; untuk pecahan inline singkat utamakan notasi garis miring seperti $dy/dx$ atau $V(V-1)/2$. DILARANG membungkus notasi LaTeX ($...$ / $$...$$) di dalam inline code backtick maupun blok kode; gunakan backtick hanya untuk sintaks kode pemrograman.`
 }
 
 async function resolveActiveAcpAgent({ externalAgentId, model, thread } = {}) {
@@ -2722,15 +2879,13 @@ async function executeExternalAcpTurn({
           : '')
 
   const uiSteps = (acpRes.steps || []).filter(
-    (s) =>
-      !turnState.pendingQuestion ||
-      s.id !== turnState.questionStepId ||
-      (acpRes.steps || []).length === 1
+    (s) => (s.type !== 'status' && s.type !== 'thinking-status') || s.status === 'error'
   )
 
   if (
     assistantText ||
     uiSteps.length > 0 ||
+    acpRes.thinking ||
     turnState.turnSyllabus ||
     turnState.createdTopicName
   ) {
@@ -2741,9 +2896,6 @@ async function executeExternalAcpTurn({
     thread.uiMessages.push({
       id: generateId('msg'),
       role: 'assistant',
-      agentId: acpAgent.id,
-      agentName: acpAgent.name,
-      agentIcon: acpAgent.icon || `https://cdn.agentclientprotocol.com/registry/v1/latest/${encodeURIComponent(acpAgent.id)}.svg`,
       steps: uiSteps,
       text: assistantText,
       ...(acpRes.thinking ? { thinking: acpRes.thinking } : {}),

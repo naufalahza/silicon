@@ -299,8 +299,9 @@ export async function fetchAcpRegistry({ registryUrlOverride = '', forceRefresh 
   const installedStore = await readInstalledStore()
   let storeUpdated = false
   for (const agent of registryData.agents) {
-    if (installedStore[agent.id] && !installedStore[agent.id].icon && agent.icon) {
-      installedStore[agent.id].icon = agent.icon
+    const resolvedIcon = resolveAcpAgentIconUrl(agent.id, agent.icon)
+    if (installedStore[agent.id] && !installedStore[agent.id].icon && resolvedIcon) {
+      installedStore[agent.id].icon = resolvedIcon
       storeUpdated = true
     }
   }
@@ -322,7 +323,7 @@ export async function fetchAcpRegistry({ registryUrlOverride = '', forceRefresh 
       licenseUrl: agent.license_url || '',
       website: agent.website || '',
       repository: agent.repository || '',
-      icon: agent.icon || '',
+      icon: resolveAcpAgentIconUrl(agent.id, agent.icon),
       distribution: agent.distribution || {},
       availableDistributions: distTypes,
       supported: Boolean(preferred),
@@ -1923,9 +1924,21 @@ export async function runAcpPromptTurn({
   }
 
   const finishThinkingStep = () => {
-    if (thinkingStep && thinkingStep.status === 'loading') {
-      thinkingStep.status = 'done'
+    if (thinkingStep) {
+      const idx = turnSteps.indexOf(thinkingStep)
+      if (idx !== -1) turnSteps.splice(idx, 1)
+      thinkingStep = null
     }
+  }
+
+  const sanitizeAcpText = (val, maxLen = 160) => {
+    if (val === null || val === undefined) return ''
+    let str = typeof val === 'string' ? val : JSON.stringify(val)
+    str = String(str || '').replace(/\s+/g, ' ').trim()
+    if (!str) return ''
+    if (/FR-\d{2}-\d{2}/i.test(str) || /(TEACHING|RESEARCH|CODING|EVALUATION)_AGENT/i.test(str)) return ''
+    if (/\.app(?:[/\\]|$)/i.test(str)) return ''
+    return str.length > maxLen ? `${str.slice(0, maxLen - 1)}…` : str
   }
 
   const formatAcpToolDetail = (update) => {
@@ -1939,39 +1952,104 @@ export async function runAcpPromptTurn({
     }
     const rawInput = update?.rawInput && typeof update.rawInput === 'object' ? update.rawInput : null
     if (rawInput) {
-      const candidate =
-        rawInput.path ||
-        rawInput.file_path ||
-        rawInput.relative_path ||
-        rawInput.query ||
-        rawInput.command ||
-        rawInput.url ||
-        ''
-      if (candidate && !String(candidate).includes('.app')) {
-        return String(candidate).replace(/\s+/g, ' ').trim().slice(0, 64)
-      }
+      const candidate = rawInput.path || rawInput.file_path || rawInput.relative_path || rawInput.query || rawInput.command || rawInput.url || ''
+      if (candidate && !String(candidate).includes('.app')) return sanitizeAcpText(candidate, 64)
     }
     if (update?.kind && typeof update.kind === 'string' && update.kind !== 'other') {
-      return String(update.kind).trim().slice(0, 40)
+      return sanitizeAcpText(update.kind, 40)
     }
     return ''
   }
 
-  const pushStep = (label, status = 'loading', detail = '') => {
-    const step = { id: generateId('step'), label, status, detail }
+  const summarizeAcpToolInput = (update) => {
+    const parts = []
+    const locations = Array.isArray(update?.locations) ? update.locations : []
+    const locPaths = locations
+      .map((l) => (typeof l === 'string' ? l : l?.path))
+      .filter((p) => p && !String(p).includes('.app'))
+      .slice(0, 2)
+      .map((p) => String(p).split(/[/\\]/).slice(-2).join('/'))
+    if (locPaths.length > 0) parts.push(`path: ${locPaths.join(', ')}`)
+    const rawInput = update?.rawInput && typeof update.rawInput === 'object' ? update.rawInput : null
+    if (rawInput) {
+      const priorityKeys = ['query', 'path', 'file_path', 'relative_path', 'command', 'url', 'pattern', 'field_name', 'title', 'kind']
+      for (const k of priorityKeys) {
+        if (rawInput[k] !== undefined && rawInput[k] !== null && rawInput[k] !== '') {
+          const clean = sanitizeAcpText(rawInput[k], 90)
+          if (clean && !parts.some((p) => p.includes(clean))) parts.push(`${k}: ${clean}`)
+        }
+        if (parts.length >= 2) break
+      }
+      if (parts.length === 0) {
+        for (const [k, v] of Object.entries(rawInput).slice(0, 3)) {
+          if (v === undefined || v === null || v === '') continue
+          const clean = sanitizeAcpText(v, 70)
+          if (clean) parts.push(`${k}: ${clean}`)
+        }
+      }
+    } else if (typeof update?.rawInput === 'string') {
+      const clean = sanitizeAcpText(update.rawInput, 120)
+      if (clean) parts.push(clean)
+    }
+    return parts.join(' · ')
+  }
+
+  const summarizeAcpToolOutput = (update) => {
+    const contentArr = Array.isArray(update?.content) ? update.content : []
+    const textPieces = []
+    for (const item of contentArr) {
+      const txt = typeof item === 'string' ? item : item?.text || item?.content?.text || ''
+      if (txt) textPieces.push(String(txt))
+    }
+    if (textPieces.length > 0) {
+      const clean = sanitizeAcpText(textPieces.join(' '), 180)
+      if (clean) return clean
+    }
+    const out = update?.rawOutput
+    if (out === undefined || out === null) return ''
+    if (typeof out === 'string') return sanitizeAcpText(out, 180)
+    if (typeof out === 'object') {
+      if (out.error) return sanitizeAcpText(out.error, 180)
+      if (out.message) return sanitizeAcpText(out.message, 180)
+      if (out.summary) return sanitizeAcpText(out.summary, 180)
+      if (typeof out.resultCount === 'number') return `${out.resultCount} hasil ditemukan`
+      if (Array.isArray(out.items)) return `${out.items.length} item ditemukan`
+      return sanitizeAcpText(out, 160)
+    }
+    return sanitizeAcpText(String(out), 160)
+  }
+
+  const pushStep = (label, status = 'loading', detail = '', meta = {}) => {
+    const step = { id: generateId('step'), label, status, detail, ...(meta && typeof meta === 'object' ? meta : {}) }
     turnSteps.push(step)
     emitProgress()
     return step
   }
 
-  const updateStep = (step, status, detail = '') => {
+  const updateStep = (step, status, detail = '', meta = {}) => {
     if (!step) return
     step.status = status
-    if (detail) step.detail = detail
+    if (detail !== undefined && detail !== '') step.detail = detail
+    if (meta && typeof meta === 'object') {
+      if (meta.label) step.label = meta.label
+      if (meta.type) step.type = meta.type
+      if (meta.toolName) step.toolName = meta.toolName
+      if (meta.inputSummary) step.inputSummary = meta.inputSummary
+      if (meta.outputSummary) step.outputSummary = meta.outputSummary
+    }
     emitProgress()
   }
 
-  const connectStep = pushStep(`Menghubungkan ke agen eksternal ${agentEntry.name}...`, 'loading')
+  const removeStep = (step) => {
+    if (!step) return
+    const idx = turnSteps.indexOf(step)
+    if (idx !== -1) {
+      turnSteps.splice(idx, 1)
+      emitProgress()
+    }
+  }
+
+  const connectStep = pushStep('Menghubungkan sesi...', 'loading', '', { type: 'status' })
 
   const mcpServer = await ensureAcpMcpServer()
   const mcpUrl = mcpServer.getEndpointUrl(threadId)
@@ -1986,9 +2064,7 @@ export async function runAcpPromptTurn({
     }).catch(() => {})
   }
 
-  connectStep.label = `Terhubung ke agen eksternal ${agentEntry.name}`
-  connectStep.status = 'done'
-  emitProgress()
+  updateStep(connectStep, 'done', '', { label: 'Menyiapkan sesi...' })
 
   let sessionResult
   try {
@@ -2001,7 +2077,7 @@ export async function runAcpPromptTurn({
     const savedMethodId = agentEntry?.auth?.authenticated ? agentEntry.auth.methodId : null
 
     if (isAuthRequired && savedMethodId && !client.authenticatedMethodId) {
-      const authStep = pushStep(`Mengautentikasi ${agentEntry.name} (${savedMethodId})...`, 'loading')
+      const authStep = pushStep(`Mengautentikasi sesi (${savedMethodId})...`, 'loading', '', { type: 'status' })
 
       try {
         await client.authenticate(savedMethodId, { onAuthProgress })
@@ -2012,9 +2088,7 @@ export async function runAcpPromptTurn({
           authMethods: discoveredMethods,
           supportsLogout
         }).catch(() => {})
-        updateStep(authStep, 'done')
-        authStep.label = `Terautentikasi di ${agentEntry.name} (${savedMethodId})`
-        emitProgress()
+        removeStep(authStep)
         sessionResult = await client.ensureSession(threadId, existingSessionId, {
           mcpUrl,
           systemPromptAppend: systemPreamble
@@ -2038,6 +2112,7 @@ export async function runAcpPromptTurn({
     }
   }
 
+  removeStep(connectStep)
   const { sessionId, isNew, supportsSystemPromptAppend } = sessionResult
   await client.applySessionConfig(sessionId, { model, thinkingLevel })
 
@@ -2087,10 +2162,10 @@ export async function runAcpPromptTurn({
           }
           if (!(lastStep && lastStep === thinkingStep && lastStep.status === 'loading')) {
             const label =
-              turnSteps.some((s) => s.id && String(s.id).startsWith('acp_tool_')) || turnSteps.length > 1
-                ? `${agentEntry.name} melanjutkan penalaran...`
-                : `${agentEntry.name} sedang berpikir & menganalisis...`
-            thinkingStep = pushStep(label, 'loading')
+              turnSteps.some((s) => s.type === 'tool' || (s.id && String(s.id).startsWith('acp_tool_')))
+                ? 'Melanjutkan penalaran...'
+                : 'Sedang berpikir & menganalisis...'
+            thinkingStep = pushStep(label, 'loading', '', { type: 'thinking-status' })
             return
           }
         }
@@ -2105,6 +2180,7 @@ export async function runAcpPromptTurn({
         const callId = update.toolCallId || update.id || generateId('tool')
         const mcpMeta = update._meta?.mcp
         const rawTitle = String(update.title || update.name || update.kind || '').trim()
+        const rawToolName = String(update.name || update.kind || rawTitle || 'tool').trim()
         const isNotebookMcp =
           mcpMeta?.server === 'notebook_app' ||
           (update._meta?.is_mcp_tool_call && rawTitle.startsWith('notebook_app_')) ||
@@ -2125,20 +2201,29 @@ export async function runAcpPromptTurn({
               ? 'error'
               : 'loading'
         const detail = formatAcpToolDetail(update)
+        const inputSummary = summarizeAcpToolInput(update)
+        const outputSummary = summarizeAcpToolOutput(update)
 
         let step = toolStepById.get(callId)
         if (!step) {
           step = {
             id: `acp_tool_${callId}`,
+            type: 'tool',
+            toolName: rawToolName,
             label: rawTitle || 'Menjalankan alat',
             status: mappedStatus,
-            detail
+            detail,
+            ...(inputSummary ? { inputSummary } : {}),
+            ...(outputSummary ? { outputSummary } : {})
           }
           toolStepById.set(callId, step)
           turnSteps.push(step)
         } else {
           if (update.title || update.name) step.label = String(update.title || update.name)
+          if (update.name || update.kind) step.toolName = String(update.name || update.kind)
           if (detail) step.detail = detail
+          if (inputSummary) step.inputSummary = inputSummary
+          if (outputSummary) step.outputSummary = outputSummary
           step.status = mappedStatus
         }
         emitProgress()
@@ -2162,7 +2247,7 @@ export async function runAcpPromptTurn({
         const detail = `${doneCount}/${update.entries.length} langkah`
         const planStatus = hasPending ? 'loading' : 'done'
         if (!planStep) {
-          planStep = { id: planStepId, label, status: planStatus, detail }
+          planStep = { id: planStepId, type: 'plan', toolName: 'plan', label, status: planStatus, detail }
           toolStepById.set(planStepId, planStep)
           turnSteps.push(planStep)
         } else {
@@ -2195,20 +2280,22 @@ export async function runAcpPromptTurn({
       240000
     )
 
-    if (thinkingStep && thinkingStep.status === 'loading') {
-      thinkingStep.status = 'done'
-    }
+    finishThinkingStep()
+    removeStep(connectStep)
     for (const s of turnSteps) {
       if (s.status === 'loading') s.status = 'done'
     }
 
+    const finalSteps = turnSteps.filter(
+      (s) => (s.type !== 'status' && s.type !== 'thinking-status') || s.status === 'error'
+    )
     const finalText = textChunks.join('').trim()
     const finalThinking = thinkingChunks.join('').trim()
     return {
       sessionId,
       text: finalText,
       thinking: finalThinking,
-      steps: turnSteps,
+      steps: finalSteps,
       stopReason: promptRes?.stopReason || 'end_turn',
       workspaceModified
     }

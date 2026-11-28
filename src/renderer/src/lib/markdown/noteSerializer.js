@@ -1,5 +1,5 @@
 import MarkdownIt from 'markdown-it'
-import { renderEnhancedKatexHtml } from './mathUtils.js'
+import { renderEnhancedKatexHtml, extractMathFromCodeSpan } from './mathUtils.js'
 
 export const CODE_LANGUAGES = [
   'plaintext',
@@ -334,9 +334,15 @@ function preprocessCustomSyntax(markdownBody, editable = true, options = {}) {
     return `${lead}${makeToken(buildMathBlockHtml(latex, editable), true)}`
   })
 
-  // 3. Lindungi inline code `...`
+  // 3. Lindungi inline code `...` (kecuali jika seluruh isinya adalah ekspresi LaTeX valid)
   const inlineCodeSegments = []
-  text = text.replace(/`([^`\n]+)`/g, (match) => {
+  text = text.replace(/`([^`\n]+)`/g, (match, inner) => {
+    const extracted = extractMathFromCodeSpan(inner)
+    if (extracted) {
+      return extracted.displayMode
+        ? makeToken(buildMathBlockHtml(extracted.latex, editable), true)
+        : makeToken(buildInlineMathHtml(extracted.latex, editable, compactInlineFractions), false)
+    }
     const idx = inlineCodeSegments.length
     inlineCodeSegments.push(match)
     return `@@INLINE_CODE_KEEP_${idx}@@`

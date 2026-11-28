@@ -18,6 +18,7 @@
     X,
     Store
   } from 'lucide-svelte'
+  import AcpAgentIcon from './AcpAgentIcon.svelte'
 
   const OFFICIAL_REGISTRY_URL =
     'https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json'
@@ -46,9 +47,6 @@
   let editingEnvAgentId = $state(null)
   let envEditorText = $state('')
   let isSavingEnv = $state(false)
-
-  // Track broken icon URLs so we gracefully fall back to Lucide Plug icon
-  let brokenIcons = $state({})
 
   let enabledCount = $derived(
     installedAgents.filter((a) => a.enabled !== false).length
@@ -525,18 +523,11 @@
               <div
                 class="w-8 h-8 rounded-lg bg-[var(--bg-primary)] border border-[var(--border-color)] flex items-center justify-center shrink-0 overflow-hidden mt-0.5"
               >
-                {#if agent.icon && !brokenIcons[agent.id]}
-                  <img
-                    src={agent.icon}
-                    alt={agent.name}
-                    class="w-4 h-4 object-contain dark:invert opacity-85"
-                    onerror={() => {
-                      brokenIcons = { ...brokenIcons, [agent.id]: true }
-                    }}
-                  />
-                {:else}
-                  <Plug class="w-4 h-4 text-[var(--accent-blue)]" />
-                {/if}
+                <AcpAgentIcon
+                  {agent}
+                  sizeClass="w-4 h-4"
+                  fallbackClass="text-[var(--accent-blue)]"
+                />
               </div>
 
               <div class="min-w-0 flex-1">
