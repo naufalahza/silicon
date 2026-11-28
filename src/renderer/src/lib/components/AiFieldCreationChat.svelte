@@ -6,7 +6,6 @@
   import {
     Sparkles,
     Brain,
-    ChevronDown,
     ChevronRight,
     Check,
     ArrowUpRight,
@@ -31,6 +30,7 @@
     Minimize2,
     Store
   } from 'lucide-svelte'
+  import AcpAgentIcon from './AcpAgentIcon.svelte'
 
   const md = new MarkdownIt({
     html: false,
@@ -884,7 +884,7 @@
   >
     <div class="flex items-center gap-2 min-w-0">
       {#if activeExternalAgent}
-        <Plug class="w-3.5 h-3.5 text-[var(--accent-purple)] shrink-0" />
+        <AcpAgentIcon agent={activeExternalAgent} sizeClass="w-3.5 h-3.5" fallbackClass="text-[var(--text-primary)]" />
       {:else}
         <Sparkles class="w-3.5 h-3.5 text-[var(--accent-blue)] shrink-0" />
       {/if}
@@ -1129,10 +1129,18 @@
             <!-- AI Assistant Response & Tool Activity Steps -->
             <div class="flex flex-col items-start gap-2.5">
               {#if msg.agentName}
+                {@const msgAgent = acpAgents.find((a) => (msg.agentId && a.id === msg.agentId) || a.name === msg.agentName) || null}
                 <span
-                  class="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded bg-[color-mix(in_srgb,var(--accent-purple)_12%,transparent)] text-[var(--accent-purple)] border border-[color-mix(in_srgb,var(--accent-purple)_35%,var(--border-color))]"
+                  class="inline-flex items-center gap-1.5 text-[10px] font-mono px-2 py-0.5 rounded bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-color)]"
                 >
-                  <Plug class="w-2.5 h-2.5" />
+                  <AcpAgentIcon
+                    agent={msgAgent}
+                    iconUrl={msg.agentIcon || ''}
+                    agentId={msg.agentId || ''}
+                    agentName={msg.agentName}
+                    sizeClass="w-3 h-3"
+                    fallbackClass="text-[var(--text-primary)]"
+                  />
                   <span>{msg.agentName}</span>
                 </span>
               {/if}
@@ -1772,18 +1780,21 @@
             isThinkingDropdownOpen = false
             if (nextOpen) onRefreshModels()
           }}
-          class="inline-flex items-center gap-1 {isSidebarMode ? 'max-w-[160px]' : 'max-w-[260px]'} transition-colors focus:outline-none {activeExternalAgent
-            ? 'text-[var(--accent-purple)] hover:opacity-85'
+          class="inline-flex items-center gap-1.5 {isSidebarMode ? 'max-w-[175px]' : 'max-w-[260px]'} transition-colors focus:outline-none {activeExternalAgent
+            ? 'text-[var(--text-primary)] font-medium hover:opacity-80'
             : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
           title={activeExternalAgent
             ? `Menggunakan agen eksternal: ${activeExternalAgent.name}`
             : 'Menggunakan agen bawaan aplikasi'}
         >
-          <Plug class="w-3 h-3 shrink-0" />
+          {#if activeExternalAgent}
+            <AcpAgentIcon agent={activeExternalAgent} sizeClass="w-3.5 h-3.5" fallbackClass="text-[var(--text-primary)]" />
+          {:else}
+            <Plug class="w-3 h-3 shrink-0" />
+          {/if}
           <span class="truncate">
             {activeExternalAgent ? activeExternalAgent.name : 'Agen Bawaan'}
           </span>
-          <ChevronDown class="w-3 h-3 opacity-70 shrink-0" />
         </button>
 
         {#if isExternalAgentDropdownOpen}
@@ -1814,14 +1825,17 @@
                 <button
                   type="button"
                   onclick={() => selectExternalAgent(agent.id)}
-                  class="w-full px-3 py-1.5 text-left text-xs font-mono flex items-center justify-between hover:bg-[var(--bg-hover)] transition-colors {selectedExternalAgentId ===
+                  class="w-full px-3 py-1.5 text-left text-xs font-mono flex items-center justify-between gap-2 hover:bg-[var(--bg-hover)] transition-colors {selectedExternalAgentId ===
                   agent.id
-                    ? 'text-[var(--accent-purple)] font-medium'
+                    ? 'text-[var(--accent-blue)] font-medium'
                     : 'text-[var(--text-primary)]'}"
                 >
-                  <span class="truncate pr-2" title={agent.name}>{agent.name}</span>
+                  <span class="inline-flex items-center gap-2 min-w-0">
+                    <AcpAgentIcon {agent} sizeClass="w-3.5 h-3.5" />
+                    <span class="truncate" title={agent.name}>{agent.name}</span>
+                  </span>
                   {#if selectedExternalAgentId === agent.id}
-                    <Check class="w-3.5 h-3.5 text-[var(--accent-purple)] shrink-0" />
+                    <Check class="w-3.5 h-3.5 text-[var(--accent-blue)] shrink-0" />
                   {/if}
                 </button>
               {/each}
@@ -1874,7 +1888,6 @@
             title={selectedModel}
           >
             <span class="truncate">{getModelTriggerLabel(selectedModel)}</span>
-            <ChevronDown class="w-3 h-3 opacity-70 shrink-0" />
           </button>
 
           {#if isModelDropdownOpen}
@@ -1922,7 +1935,6 @@
             class="inline-flex items-center gap-1 hover:text-[var(--text-primary)] transition-colors focus:outline-none"
           >
             <span>{selectedThinking}</span>
-            <ChevronDown class="w-3 h-3 opacity-70" />
           </button>
 
           {#if isThinkingDropdownOpen}

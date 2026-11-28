@@ -17,6 +17,17 @@ const execFileAsync = promisify(execFile)
 
 export const DEFAULT_ACP_REGISTRY_URL =
   'https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json'
+const DEFAULT_ACP_REGISTRY_ICON_BASE = 'https://cdn.agentclientprotocol.com/registry/v1/latest'
+
+function resolveAcpAgentIconUrl(agentId, explicitIcon = '', cachedById = null) {
+  const direct = String(explicitIcon || '').trim()
+  if (direct) return direct
+  const cleanId = String(agentId || '').trim()
+  if (!cleanId) return ''
+  const cached = cachedById?.get?.(cleanId)?.icon
+  if (cached) return String(cached).trim()
+  return `${DEFAULT_ACP_REGISTRY_ICON_BASE}/${encodeURIComponent(cleanId)}.svg`
+}
 
 const ACTIVE_CLIENTS = new Map() // key: `${agentId}::${workspacePath}` -> AcpClientProcess
 const PENDING_PERMISSIONS = new Map() // key: permissionRequestId -> { resolve, reject, sessionId, threadId }
@@ -157,7 +168,20 @@ async function writeRegistryCache(data) {
 
 export async function listInstalledAcpAgents() {
   const store = await readInstalledStore()
-  return Object.values(store).sort((a, b) => (a.name || a.id).localeCompare(b.name || b.id, 'id'))
+  const entries = Object.values(store)
+  let cachedById = null
+  if (entries.some((a) => !a?.icon)) {
+    const cached = await readRegistryCache()
+    if (Array.isArray(cached?.agents)) {
+      cachedById = new Map(cached.agents.map((a) => [a.id, a]))
+    }
+  }
+  return entries
+    .map((a) => ({
+      ...a,
+      icon: resolveAcpAgentIconUrl(a.id, a.icon, cachedById)
+    }))
+    .sort((a, b) => (a.name || a.id).localeCompare(b.name || b.id, 'id'))
 }
 
 export async function listEnabledAcpAgents() {
@@ -273,6 +297,16 @@ export async function fetchAcpRegistry({ registryUrlOverride = '', forceRefresh 
   }
 
   const installedStore = await readInstalledStore()
+  let storeUpdated = false
+  for (const agent of registryData.agents) {
+    if (installedStore[agent.id] && !installedStore[agent.id].icon && agent.icon) {
+      installedStore[agent.id].icon = agent.icon
+      storeUpdated = true
+    }
+  }
+  if (storeUpdated) {
+    await writeInstalledStore(installedStore)
+  }
   const enrichedAgents = registryData.agents.map((agent) => {
     const preferred = pickPreferredDistribution(agent)
     const installedEntry = installedStore[agent.id] || null

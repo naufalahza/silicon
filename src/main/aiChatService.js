@@ -1364,6 +1364,7 @@ export async function detectAvailableModels(options = {}) {
     id: a.id,
     name: a.name,
     version: a.version,
+    icon: a.icon || `https://cdn.agentclientprotocol.com/registry/v1/latest/${encodeURIComponent(a.id)}.svg`,
     distributionType: a.distributionType,
     selectionValue: `acp:${a.id}`,
     displayName: a.name
@@ -2740,7 +2741,9 @@ async function executeExternalAcpTurn({
     thread.uiMessages.push({
       id: generateId('msg'),
       role: 'assistant',
+      agentId: acpAgent.id,
       agentName: acpAgent.name,
+      agentIcon: acpAgent.icon || `https://cdn.agentclientprotocol.com/registry/v1/latest/${encodeURIComponent(acpAgent.id)}.svg`,
       steps: uiSteps,
       text: assistantText,
       ...(acpRes.thinking ? { thinking: acpRes.thinking } : {}),

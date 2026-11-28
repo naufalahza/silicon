@@ -50,6 +50,7 @@
   import NoteWysiwygEditor from './NoteWysiwygEditor.svelte'
   import PracticeHubView from './practice/PracticeHubView.svelte'
   import AcpRegistryView from './AcpRegistryView.svelte'
+  import AcpAgentIcon from './AcpAgentIcon.svelte'
 
   let {
     workspace,
@@ -1772,17 +1773,6 @@
     aiChatRef?.startNewFieldThread?.(clean)
   }
 
-  // Memulai pembuatan bidang baru dengan AI dari halaman Menu Bidang
-  async function handleCreateNewFieldFromRoadmapMenu(promptName) {
-    const clean = String(promptName || '').trim()
-    if (!clean) return
-    rightSidebarTab = 'chat'
-    isAiChatOpen = true
-    isAiChatExpanded = false
-    await tick()
-    aiChatRef?.startNewFieldThread?.(clean)
-  }
-
   // Membuat bidang kosong secara manual tanpa AI dari halaman Menu Bidang
   async function handleCreateEmptyFieldFromRoadmapMenu({ fieldName, description = '' } = {}) {
     const clean = String(fieldName || '').trim()
@@ -2406,7 +2396,6 @@
               activeMainPane = 'field-menu'
             }
           }}
-          onCreateNewFieldPrompt={handleCreateNewFieldFromRoadmapMenu}
           onCreateEmptyField={handleCreateEmptyFieldFromRoadmapMenu}
           onDeleteField={handleDeleteField}
           onCreateNoteInWorkspace={handleCreateTopicNote}
@@ -2833,16 +2822,16 @@
       onmousedown={(e) => e.stopPropagation()}
       class="absolute bottom-5 left-1/2 -translate-x-1/2 z-30 w-full max-w-[650px] px-4"
     >
-      <form onsubmit={handleCreateFieldSubmit} class="flex flex-col">
+      <form onsubmit={handleCreateFieldSubmit} class="flex flex-col gap-2.5">
         <div
-          class="h-11 flex items-center rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)]/95 backdrop-blur-md shadow-2xl focus-within:border-[var(--accent-blue)] transition-colors {fieldPromptText.trim() ? 'pr-2' : ''}"
+          class="h-12 flex items-center rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)] backdrop-blur-md shadow-lg focus-within:border-[var(--accent-blue)] transition-colors {fieldPromptText.trim() ? 'pr-2' : ''}"
         >
           <input
             type="text"
             bind:value={fieldPromptText}
             disabled={isCreatingField}
             placeholder="Buat Bidang yang ingin dipelajari"
-            class="flex-1 min-w-0 h-full bg-transparent pl-4 {fieldPromptText.trim() ? 'pr-2' : 'pr-4'} text-xs font-sans text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none"
+            class="flex-1 min-w-0 h-full bg-transparent pl-4 {fieldPromptText.trim() ? 'pr-2' : 'pr-4'} text-sm font-sans text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none"
           />
           {#if fieldPromptText.trim()}
             <button
@@ -2857,7 +2846,7 @@
         </div>
 
         <!-- Baris Bawah: Kiri = Indikator Agen Eksternal, Kanan = Pilihan Model AI & Level Thinking -->
-        <div class="flex items-center justify-between gap-4 mt-1.5 px-1.5 text-xs font-mono text-[var(--text-secondary)]">
+        <div class="flex items-center justify-between gap-2 px-1 text-xs font-mono text-[var(--text-secondary)]">
           <div class="relative min-w-0">
             <button
               type="button"
@@ -2868,18 +2857,21 @@
                 isThinkingDropdownOpen = false
                 if (nextOpen) refreshAvailableModels()
               }}
-              class="inline-flex items-center gap-1.5 max-w-[280px] transition-colors focus:outline-none {activeExternalAgent
-                ? 'text-[var(--accent-purple)] hover:opacity-85'
+              class="inline-flex items-center gap-1.5 max-w-[260px] transition-colors focus:outline-none {activeExternalAgent
+                ? 'text-[var(--text-primary)] font-medium hover:opacity-80'
                 : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
               title={activeExternalAgent
                 ? `Menggunakan agen eksternal: ${activeExternalAgent.name}`
                 : 'Menggunakan agen bawaan aplikasi'}
             >
-              <Plug class="w-3 h-3 shrink-0" />
+              {#if activeExternalAgent}
+                <AcpAgentIcon agent={activeExternalAgent} sizeClass="w-3.5 h-3.5" fallbackClass="text-[var(--text-primary)]" />
+              {:else}
+                <Plug class="w-3 h-3 shrink-0" />
+              {/if}
               <span class="truncate">
-                {activeExternalAgent ? `${activeExternalAgent.name} (External Agent)` : 'Agen Bawaan'}
+                {activeExternalAgent ? activeExternalAgent.name : 'Agen Bawaan'}
               </span>
-              <ChevronDown class="w-3 h-3 opacity-70 shrink-0" />
             </button>
 
             {#if isExternalAgentDropdownOpen}
@@ -2910,14 +2902,17 @@
                     <button
                       type="button"
                       onclick={() => selectExternalAgent(agent.id)}
-                      class="w-full px-3 py-1.5 text-left text-xs font-mono flex items-center justify-between hover:bg-[var(--bg-hover)] transition-colors {selectedExternalAgentId ===
+                      class="w-full px-3 py-1.5 text-left text-xs font-mono flex items-center justify-between gap-2 hover:bg-[var(--bg-hover)] transition-colors {selectedExternalAgentId ===
                       agent.id
-                        ? 'text-[var(--accent-purple)] font-medium'
+                        ? 'text-[var(--accent-blue)] font-medium'
                         : 'text-[var(--text-primary)]'}"
                     >
-                      <span class="truncate pr-2" title={agent.name}>{agent.name} (External Agent)</span>
+                      <span class="inline-flex items-center gap-2 min-w-0">
+                        <AcpAgentIcon {agent} sizeClass="w-3.5 h-3.5" />
+                        <span class="truncate" title={agent.name}>{agent.name}</span>
+                      </span>
                       {#if selectedExternalAgentId === agent.id}
-                        <Check class="w-3.5 h-3.5 text-[var(--accent-purple)] shrink-0" />
+                        <Check class="w-3.5 h-3.5 text-[var(--accent-blue)] shrink-0" />
                       {/if}
                     </button>
                   {/each}
@@ -2950,7 +2945,7 @@
           </div>
 
           <!-- Kanan: Pilihan Model AI & Level Thinking -->
-          <div class="flex items-center gap-4 shrink-0">
+          <div class="flex items-center gap-2.5 shrink-0">
             <div class="relative">
               <button
                 type="button"
@@ -2964,7 +2959,6 @@
                 class="inline-flex items-center gap-1 hover:text-[var(--text-primary)] transition-colors focus:outline-none"
               >
                 <span>{getModelTriggerLabel(selectedModel)}</span>
-                <ChevronDown class="w-3 h-3 opacity-70" />
               </button>
 
               {#if isModelDropdownOpen}
@@ -3007,7 +3001,6 @@
                 class="inline-flex items-center gap-1 hover:text-[var(--text-primary)] transition-colors focus:outline-none"
               >
                 <span>{selectedThinking}</span>
-                <ChevronDown class="w-3 h-3 opacity-70" />
               </button>
 
               {#if isThinkingDropdownOpen}
@@ -3215,7 +3208,12 @@
                         {#if thread.topicName}
                           <Layers class="w-3.5 h-3.5 shrink-0 {isCurrent ? 'text-[var(--accent-blue)]' : 'text-[var(--accent-green)]'}" />
                         {:else if thread.acpAgentId}
-                          <Plug class="w-3.5 h-3.5 shrink-0 text-[var(--accent-purple)]" />
+                          <AcpAgentIcon
+                            agent={acpAgents.find((a) => a.id === thread.acpAgentId) || null}
+                            agentId={thread.acpAgentId}
+                            sizeClass="w-3.5 h-3.5"
+                            fallbackClass="text-[var(--text-primary)]"
+                          />
                         {:else}
                           <MessageSquare class="w-3.5 h-3.5 shrink-0 {isCurrent ? 'text-[var(--accent-blue)]' : 'text-[var(--text-secondary)]'}" />
                         {/if}

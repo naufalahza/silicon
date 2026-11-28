@@ -19,7 +19,6 @@
     ArrowUpRight,
     ArrowDownLeft,
     ArrowRight,
-    Sparkles,
     Pencil,
     Box,
     Layers,
@@ -162,7 +161,6 @@
     activeField = null,
     hideTabBar = false,
     onSelectField = () => {},
-    onCreateNewFieldPrompt = () => {},
     onCreateEmptyField = async () => {},
     onDeleteField = async () => {},
     onCreateNoteInWorkspace = async () => {},
@@ -217,9 +215,6 @@
   // Latihan soal & coding terhubung langsung ke halaman Latihan
 
 
-  // Modal buat bidang dengan AI
-  let isNewFieldModalOpen = $state(false)
-  let newFieldInput = $state('')
 
   // Modal buat bidang kosong manual
   let isEmptyFieldModalOpen = $state(false)
@@ -1652,14 +1647,6 @@
     window.api?.workspace?.openExternalUrl?.(url)
   }
 
-  function handleNewFieldSubmit(e) {
-    e?.preventDefault()
-    const clean = newFieldInput.trim()
-    if (!clean) return
-    isNewFieldModalOpen = false
-    newFieldInput = ''
-    onCreateNewFieldPrompt(clean)
-  }
 
   async function openEmptyFieldModal() {
     emptyFieldNameInput = ''
@@ -1735,10 +1722,6 @@
         isEmptyFieldModalOpen = false
         return
       }
-      if (isNewFieldModalOpen) {
-        isNewFieldModalOpen = false
-        return
-      }
       if (!fieldPendingDelete && (selectedNodeId || selectedGroupId || selectedEdgeId)) {
         selectedNodeId = null
         selectedGroupId = null
@@ -1775,15 +1758,6 @@
       </div>
 
       <div class="flex items-center gap-2 shrink-0">
-        <button
-          type="button"
-          onclick={() => (isNewFieldModalOpen = true)}
-          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-mono font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 transition-opacity cursor-pointer"
-        >
-          <Sparkles class="w-3.5 h-3.5" />
-          <span>Buat dengan AI</span>
-        </button>
-
         <button
           type="button"
           onclick={openEmptyFieldModal}
@@ -1862,17 +1836,9 @@
               Belum ada bidang pembelajaran
             </h2>
             <p class="mt-2 text-xs font-sans text-[var(--text-secondary)] leading-relaxed">
-              Mulai dengan menyusun kurikulum dan roadmap otomatis bersama AI, atau buat bidang kosong untuk merancang peta topik sendiri secara manual.
+              Buat bidang kosong untuk merancang peta topik sendiri secara manual, atau minta AI menyusun kurikulum melalui Graf Catatan dan Chat AI.
             </p>
             <div class="mt-6 flex items-center justify-center gap-2.5 flex-wrap">
-              <button
-                type="button"
-                onclick={() => (isNewFieldModalOpen = true)}
-                class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-mono font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 transition-opacity cursor-pointer"
-              >
-                <Sparkles class="w-3.5 h-3.5" />
-                <span>Buat dengan AI</span>
-              </button>
               <button
                 type="button"
                 onclick={openEmptyFieldModal}
@@ -2964,62 +2930,6 @@
           </div>
         </aside>
       {/if}
-    </div>
-  {/if}
-
-  <!-- Modal Tambah Bidang Baru (saat klik Kartu "+") -->
-  {#if isNewFieldModalOpen}
-    <!-- svelte-ignore a11y_click_events_have_key_events -->
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div
-      onclick={() => (isNewFieldModalOpen = false)}
-      class="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
-    >
-      <div
-        onclick={(e) => e.stopPropagation()}
-        class="w-full max-w-md rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-6 shadow-2xl"
-      >
-        <div class="flex items-center justify-between mb-3">
-          <h3 class="text-sm font-mono font-semibold text-[var(--text-primary)]">
-            Buat Bidang Pembelajaran Baru
-          </h3>
-          <button
-            type="button"
-            onclick={() => (isNewFieldModalOpen = false)}
-            class="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-          >
-            <X class="w-4 h-4" />
-          </button>
-        </div>
-        <p class="text-xs font-sans text-[var(--text-secondary)] mb-4 leading-relaxed">
-          Masukkan nama bidang ilmu yang ingin dipelajari. Tutor AI akan membantu menyusun silabus, memetakan pemahaman awal, dan membuat roadmap kurikulumnya.
-        </p>
-        <form onsubmit={handleNewFieldSubmit} class="space-y-4">
-          <input
-            type="text"
-            bind:value={newFieldInput}
-            placeholder="Contoh: Bahasa Pemrograman C++, Sistem Terdistribusi..."
-            class="w-full h-10 px-3.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-primary)] text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)]"
-          />
-          <div class="flex items-center justify-end gap-2">
-            <button
-              type="button"
-              onclick={() => (isNewFieldModalOpen = false)}
-              class="px-3.5 py-2 rounded-lg text-xs font-sans text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
-            >
-              Batal
-            </button>
-            <button
-              type="submit"
-              disabled={!newFieldInput.trim()}
-              class="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 disabled:opacity-50"
-            >
-              <Sparkles class="w-3.5 h-3.5" />
-              <span>Susun Kurikulum & Roadmap</span>
-            </button>
-          </div>
-        </form>
-      </div>
     </div>
   {/if}
 
