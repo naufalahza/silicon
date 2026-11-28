@@ -510,20 +510,13 @@
       <!-- TAB 1: INFORMASI BIDANG                                       -->
       <!-- ============================================================= -->
       <section class="space-y-3">
-        <div class="flex items-start justify-between gap-2">
-          <div class="min-w-0">
-            <div class="text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)]">
-              Informasi Bidang
-            </div>
-            <h2 class="mt-0.5 text-sm font-mono font-bold text-[var(--text-primary)] break-words">
-              {activeField}
-            </h2>
+        <div class="min-w-0">
+          <div class="text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)]">
+            Informasi Bidang
           </div>
-          {#if roadmap?.isManual}
-            <span class="px-2 py-0.5 rounded-full text-[10px] font-mono border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-secondary)] shrink-0">
-              Manual
-            </span>
-          {/if}
+          <h2 class="mt-0.5 text-sm font-mono font-bold text-[var(--text-primary)] break-words">
+            {activeField}
+          </h2>
         </div>
 
         <!-- Deskripsi Bidang -->

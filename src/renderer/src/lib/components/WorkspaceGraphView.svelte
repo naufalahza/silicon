@@ -168,6 +168,9 @@
   let openNoteTabs = $derived(workspaceTabs.filter((t) => t.kind === 'note'))
   let activeNotePath = $state(null)
   let activeNoteTab = $derived(openNoteTabs.find((t) => t.path === activeNotePath) || null)
+  let latestRequestedNotePath = null
+  const pendingNoteOpenPreview = new Map()
+  const inFlightNoteReads = new Set()
   let isCreateNoteModalOpen = $state(false)
   let createNoteDefaultField = $state(null)
   let nodeDragOrigin = { x: 0, y: 0, moved: false }
@@ -704,7 +707,7 @@
     isCreateNoteModalOpen = true
   }
 
-  function openNoteTabFromPayload(noteObj) {
+  function openNoteTabFromPayload(noteObj, { preview = false } = {}) {
     if (!noteObj?.path) return
     const existingIdx = workspaceTabs.findIndex(
       (t) => t.kind === 'note' && t.path === noteObj.path
@@ -712,58 +715,106 @@
     const fallbackTitle = (noteObj.fileName || 'Catatan').replace(/\.md$/i, '')
     if (existingIdx !== -1) {
       const existing = workspaceTabs[existingIdx]
-      if (!existing.isDirty && typeof noteObj.content === 'string') {
+      const nextIsPreview = preview ? Boolean(existing.isPreview) : false
+      const shouldUpdateContent = !existing.isDirty && typeof noteObj.content === 'string'
+      if (shouldUpdateContent || nextIsPreview !== Boolean(existing.isPreview)) {
         const nextTabs = [...workspaceTabs]
         nextTabs[existingIdx] = {
           ...existing,
           fileName: noteObj.fileName || existing.fileName,
           relativePath: noteObj.relativePath || existing.relativePath,
           title: noteObj.title || existing.title || fallbackTitle,
-          content: noteObj.content
+          content: shouldUpdateContent ? noteObj.content : existing.content,
+          isPreview: nextIsPreview
         }
         workspaceTabs = nextTabs
       }
     } else {
-      workspaceTabs = [
-        ...workspaceTabs,
-        {
-          id: `note:${noteObj.path}`,
-          kind: 'note',
-          path: noteObj.path,
-          relativePath: noteObj.relativePath || noteObj.fileName || '',
-          fileName: noteObj.fileName || 'Catatan.md',
-          title: noteObj.title || fallbackTitle,
-          content: noteObj.content || '',
-          isDirty: false
+      const newTab = {
+        id: `note:${noteObj.path}`,
+        kind: 'note',
+        path: noteObj.path,
+        relativePath: noteObj.relativePath || noteObj.fileName || '',
+        fileName: noteObj.fileName || 'Catatan.md',
+        title: noteObj.title || fallbackTitle,
+        content: noteObj.content || '',
+        isDirty: false,
+        isPreview: Boolean(preview)
+      }
+      if (preview) {
+        const previewIdx = workspaceTabs.findIndex(
+          (t) => t.kind === 'note' && t.isPreview && !t.isDirty
+        )
+        if (previewIdx !== -1) {
+          const nextTabs = [...workspaceTabs]
+          nextTabs[previewIdx] = newTab
+          workspaceTabs = nextTabs
+        } else {
+          workspaceTabs = [...workspaceTabs, newTab]
         }
-      ]
+      } else {
+        workspaceTabs = [...workspaceTabs, newTab]
+      }
     }
     activeNotePath = noteObj.path
     activeMainPane = 'note'
     isAiChatExpanded = false
   }
 
-  async function openNoteByFilePath(filePath) {
+  function pinNoteTab(tabPath) {
+    if (!tabPath) return
+    const idx = workspaceTabs.findIndex((t) => t.kind === 'note' && t.path === tabPath)
+    if (idx === -1 || !workspaceTabs[idx].isPreview) return
+    const nextTabs = [...workspaceTabs]
+    nextTabs[idx] = { ...workspaceTabs[idx], isPreview: false }
+    workspaceTabs = nextTabs
+  }
+
+  async function openNoteByFilePath(filePath, { preview = false } = {}) {
     if (!filePath || !workspace?.path) return
-    await noteEditorRef?.flushSave?.()
-    fieldRoadmapRef?.flushPendingPersist?.()
-    const existing = workspaceTabs.find((t) => t.kind === 'note' && t.path === filePath)
-    if (existing) {
-      activeNotePath = existing.path
-      activeMainPane = 'note'
-      isAiChatExpanded = false
+    latestRequestedNotePath = filePath
+    const existingIdx = workspaceTabs.findIndex((t) => t.kind === 'note' && t.path === filePath)
+    if (existingIdx !== -1) {
+      pendingNoteOpenPreview.delete(filePath)
+      const existing = workspaceTabs[existingIdx]
+      if (!preview && existing.isPreview) {
+        pinNoteTab(existing.path)
+      }
+      if (activeNotePath !== existing.path || activeMainPane !== 'note') {
+        await noteEditorRef?.flushSave?.()
+        fieldRoadmapRef?.flushPendingPersist?.()
+      }
+      if (latestRequestedNotePath === filePath) {
+        activeNotePath = existing.path
+        activeMainPane = 'note'
+        isAiChatExpanded = false
+      }
       return
     }
+
+    const prevWanted = pendingNoteOpenPreview.get(filePath)
+    pendingNoteOpenPreview.set(filePath, prevWanted === false ? false : Boolean(preview))
+    if (inFlightNoteReads.has(filePath)) {
+      return
+    }
+    inFlightNoteReads.add(filePath)
+
     try {
+      await noteEditorRef?.flushSave?.()
+      fieldRoadmapRef?.flushPendingPersist?.()
       const readRes = await window.api?.workspace?.readNote({
         workspacePath: workspace.path,
         filePath
       })
-      if (readRes?.path) {
-        openNoteTabFromPayload(readRes)
+      const finalPreview = pendingNoteOpenPreview.get(filePath) ?? Boolean(preview)
+      if (readRes?.path && latestRequestedNotePath === filePath) {
+        openNoteTabFromPayload(readRes, { preview: finalPreview })
       }
     } catch (err) {
       onNotify('Gagal membuka catatan', err?.message || 'File catatan tidak dapat dibaca.')
+    } finally {
+      inFlightNoteReads.delete(filePath)
+      pendingNoteOpenPreview.delete(filePath)
     }
   }
 
@@ -885,17 +936,19 @@
     selectedTreePath = item.relativePath || null
   }
 
-  async function handleFileTreeOpen(item) {
+  async function handleFileTreeOpen(item, { preview = false } = {}) {
     if (!item || item.type !== 'file') return
     selectedTreePath = item.relativePath || null
     const rel = normalizeSlashes(item.relativePath).toLowerCase()
     if (item.extension === '.md' || item.name?.toLowerCase().endsWith('.md')) {
       if (rel.startsWith('practice/')) {
-        openPracticeFileFromTree(item.path)
+        if (!preview) {
+          openPracticeFileFromTree(item.path)
+        }
         return
       }
-      openNoteByFilePath(item.path)
-    } else {
+      openNoteByFilePath(item.path, { preview })
+    } else if (!preview) {
       try {
         await window.api?.workspace?.openInDefaultApp?.({
           workspacePath: workspace?.path,
@@ -1206,7 +1259,9 @@
 
   function handleNoteDirtyChange(tabPath, dirty) {
     workspaceTabs = workspaceTabs.map((t) =>
-      t.kind === 'note' && t.path === tabPath ? { ...t, isDirty: dirty } : t
+      t.kind === 'note' && t.path === tabPath
+        ? { ...t, isDirty: dirty, isPreview: dirty ? false : t.isPreview }
+        : t
     )
   }
 
@@ -2188,6 +2243,7 @@
               tabindex="0"
               aria-selected={isTabActive}
               onclick={() => activateWorkspaceTab(tab)}
+              ondblclick={() => pinNoteTab(tab.path)}
               onkeydown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault()
@@ -2206,7 +2262,14 @@
                   ? 'text-[var(--accent-blue)]'
                   : 'text-[var(--text-muted)]'}"
               />
-              <span class="truncate" title={tab.relativePath || tab.fileName}>{tab.fileName}</span>
+              <span
+                class="truncate {tab.isPreview ? 'italic' : ''}"
+                title={tab.isPreview
+                  ? `${tab.relativePath || tab.fileName} (Tab pratinjau — klik 2x untuk sematkan)`
+                  : tab.relativePath || tab.fileName}
+              >
+                {tab.fileName}
+              </span>
               {#if tab.isDirty}
                 <span
                   class="w-1.5 h-1.5 rounded-full bg-[var(--accent-blue)] shrink-0"
@@ -3318,7 +3381,6 @@
 
   {#if isCreateNoteModalOpen}
     <CreateNoteModal
-      {fields}
       defaultField={createNoteDefaultField}
       isSubmitting={isCreatingNote}
       onClose={() => (isCreateNoteModalOpen = false)}

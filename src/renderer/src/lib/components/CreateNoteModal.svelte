@@ -3,18 +3,11 @@
   import {
     FilePlus2,
     X,
-    Folder,
     Tag,
-    Plus,
-    FileText,
-    BookOpen,
-    Layers,
     ArrowRight
   } from 'lucide-svelte'
-  import { NOTE_TEMPLATES } from '$lib/markdown/noteSerializer.js'
 
   let {
-    fields = [],
     defaultField = null,
     isSubmitting = false,
     onClose = () => {},
@@ -25,15 +18,8 @@
   let selectedField = $state('')
   let customTags = $state([])
   let tagInput = $state('')
-  let selectedTemplateId = $state('blank')
   let errorMsg = $state('')
   let titleInputEl = $state(null)
-
-  const TEMPLATE_ICONS = {
-    blank: FileText,
-    summary: BookOpen,
-    concept: Layers
-  }
 
   function sanitizePreviewName(raw) {
     const clean = String(raw || '')
@@ -42,23 +28,6 @@
       .trim()
     return clean || 'Catatan Baru'
   }
-
-  let effectiveTags = $derived.by(() => {
-    const list = []
-    const seen = new Set()
-    if (selectedField) {
-      list.push(selectedField)
-      seen.add(selectedField.toLowerCase())
-    }
-    for (const t of customTags) {
-      const k = t.toLowerCase()
-      if (!seen.has(k)) {
-        seen.add(k)
-        list.push(t)
-      }
-    }
-    return list
-  })
 
   let pathPreview = $derived.by(() => {
     const fileName = `${sanitizePreviewName(title)}.md`
@@ -71,10 +40,7 @@
   function addTagFromInput() {
     const clean = tagInput.trim()
     if (!clean) return
-    if (
-      clean.toLowerCase() !== selectedField.toLowerCase() &&
-      !customTags.some((t) => t.toLowerCase() === clean.toLowerCase())
-    ) {
+    if (!customTags.some((t) => t.toLowerCase() === clean.toLowerCase())) {
       customTags = [...customTags, clean]
     }
     tagInput = ''
@@ -90,11 +56,7 @@
   }
 
   function removeCustomTag(tagToRemove) {
-    if (tagToRemove.toLowerCase() === selectedField.toLowerCase()) {
-      selectedField = ''
-    } else {
-      customTags = customTags.filter((t) => t !== tagToRemove)
-    }
+    customTags = customTags.filter((t) => t !== tagToRemove)
   }
 
   async function handleSubmit(e) {
@@ -110,15 +72,12 @@
       addTagFromInput()
     }
 
-    const template = NOTE_TEMPLATES.find((t) => t.id === selectedTemplateId) || NOTE_TEMPLATES[0]
-    const body = template.buildBody(cleanTitle)
-
     try {
       await onCreate({
         title: cleanTitle,
         field: selectedField || null,
-        tags: effectiveTags,
-        body
+        tags: customTags,
+        body: ''
       })
     } catch (err) {
       errorMsg = err?.message || 'Gagal membuat catatan baru.'
@@ -132,7 +91,10 @@
   }
 
   onMount(async () => {
-    if (defaultField) selectedField = defaultField
+    if (defaultField) {
+      selectedField = defaultField
+      customTags = [defaultField]
+    }
     await tick()
     titleInputEl?.focus()
   })
@@ -201,25 +163,6 @@
         {/if}
       </div>
 
-      <!-- Bidang / Folder Penyimpanan -->
-      <div>
-        <label for="new-note-field-select" class="flex items-center gap-1.5 text-xs font-sans font-medium text-[var(--text-primary)] mb-1.5">
-          <Folder class="w-3.5 h-3.5 text-[var(--text-secondary)]" />
-          <span>Bidang / Folder</span>
-        </label>
-        <select
-          id="new-note-field-select"
-          bind:value={selectedField}
-          disabled={isSubmitting}
-          class="w-full h-9 px-3 rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-xs font-sans text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)] transition-colors"
-        >
-          <option value="">Catatan Umum (notes/)</option>
-          {#each fields as f (f.name)}
-            <option value={f.name}>{f.name}</option>
-          {/each}
-        </select>
-      </div>
-
       <!-- Topik / Tags -->
       <div>
         <span class="flex items-center gap-1.5 text-xs font-sans font-medium text-[var(--text-primary)] mb-1.5">
@@ -227,7 +170,7 @@
           <span>Topik & Tag</span>
         </span>
         <div class="min-h-[38px] px-2.5 py-1.5 rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] flex flex-wrap items-center gap-1.5 focus-within:border-[var(--accent-blue)] transition-colors">
-          {#each effectiveTags as tag (tag)}
+          {#each customTags as tag (tag)}
             <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-sans font-medium bg-[var(--accent-blue)]/15 text-[var(--accent-blue)] border border-[var(--accent-blue)]/25">
               <span>{tag}</span>
               <button
@@ -246,47 +189,16 @@
             onkeydown={handleTagKeydown}
             onblur={addTagFromInput}
             disabled={isSubmitting}
-            placeholder={effectiveTags.length === 0 ? 'Ketik topik lalu tekan Enter...' : 'Tambah tag...'}
+            placeholder={customTags.length === 0 ? 'Ketik topik lalu tekan Enter...' : 'Tambah tag...'}
             class="flex-1 min-w-[120px] bg-transparent text-xs font-sans text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none select-text py-0.5"
           />
         </div>
       </div>
 
-      <!-- Struktur Awal / Template -->
-      <div>
-        <span class="block text-xs font-sans font-medium text-[var(--text-primary)] mb-1.5">
-          Struktur Awal
-        </span>
-        <div class="grid grid-cols-3 gap-2.5">
-          {#each NOTE_TEMPLATES as tpl (tpl.id)}
-            {@const TplIcon = TEMPLATE_ICONS[tpl.id] || FileText}
-            {@const active = selectedTemplateId === tpl.id}
-            <button
-              type="button"
-              onclick={() => (selectedTemplateId = tpl.id)}
-              disabled={isSubmitting}
-              class="text-left p-2.5 rounded-xl border transition-all duration-150 flex flex-col gap-1.5 {active
-                ? 'border-[var(--accent-blue)] bg-[var(--accent-blue)]/10'
-                : 'border-[var(--border-color)] bg-[var(--bg-primary)]/60 hover:bg-[var(--bg-hover)]/60'}"
-            >
-              <div class="flex items-center gap-1.5">
-                <TplIcon class="w-3.5 h-3.5 shrink-0 {active ? 'text-[var(--accent-blue)]' : 'text-[var(--text-secondary)]'}" />
-                <span class="text-xs font-sans font-medium truncate {active ? 'text-[var(--accent-blue)]' : 'text-[var(--text-primary)]'}">
-                  {tpl.name}
-                </span>
-              </div>
-              <p class="text-[10.5px] font-sans text-[var(--text-secondary)] leading-snug line-clamp-2">
-                {tpl.description}
-              </p>
-            </button>
-          {/each}
-        </div>
-      </div>
-
       <!-- Lokasi File Preview -->
-      <div class="px-3 py-2 rounded-lg bg-[var(--bg-secondary)]/80 border border-[var(--border-color)]/60 flex items-center justify-between gap-2">
-        <span class="text-[11px] font-sans text-[var(--text-muted)] shrink-0">Lokasi file</span>
-        <span class="text-[11px] font-mono text-[var(--text-secondary)] truncate" title={pathPreview}>
+      <div class="flex flex-col gap-0.5 pt-0.5">
+        <span class="text-[11px] font-sans text-[var(--text-muted)]">Lokasi file</span>
+        <span class="text-[11px] font-mono text-[var(--text-secondary)] break-all" title={pathPreview}>
           {pathPreview}
         </span>
       </div>

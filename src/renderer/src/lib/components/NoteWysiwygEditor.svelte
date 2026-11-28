@@ -89,6 +89,7 @@
   // Element refs
   let editorEl = $state(null)
   let editorScrollEl = $state(null)
+  let sourceTextareaEl = $state(null)
   let titleInputEl = $state(null)
   let tagInputEl = $state(null)
 
@@ -298,9 +299,26 @@
     }
   }
 
+  function resizeSourceTextarea() {
+    if (!sourceTextareaEl) return
+    const prevScrollTop = editorScrollEl?.scrollTop ?? 0
+    sourceTextareaEl.style.height = 'auto'
+    sourceTextareaEl.style.height = `${Math.max(420, sourceTextareaEl.scrollHeight)}px`
+    if (editorScrollEl && editorScrollEl.scrollTop !== prevScrollTop) {
+      editorScrollEl.scrollTop = prevScrollTop
+    }
+  }
+
   $effect(() => {
     if (note?.path && note.path !== loadedNotePath) {
       loadNoteIntoEditor(note)
+    }
+  })
+
+  $effect(() => {
+    if (editorMode === 'source' && sourceTextareaEl) {
+      void markdownBody
+      resizeSourceTextarea()
     }
   })
 
@@ -2375,12 +2393,16 @@
         ></div>
       {:else if editorMode === 'source'}
         <textarea
+          bind:this={sourceTextareaEl}
           bind:value={markdownBody}
-          oninput={markDirtyAndScheduleSave}
+          oninput={() => {
+            resizeSourceTextarea()
+            markDirtyAndScheduleSave()
+          }}
           onkeydown={handleSourceKeydown}
           spellcheck="false"
           placeholder="Tulis isi catatan dalam format Markdown..."
-          class="w-full min-h-[480px] bg-[var(--bg-secondary)]/55 border border-[var(--border-color)] rounded-xl p-4 font-mono text-[13.5px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)] resize-y select-text"
+          class="w-full min-h-[420px] bg-transparent border-0 rounded-none p-0 font-mono text-[13.5px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none resize-none overflow-hidden select-text"
         ></textarea>
       {:else}
         <!-- svelte-ignore a11y_click_events_have_key_events -->

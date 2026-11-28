@@ -51,6 +51,12 @@
   let isDropTarget = $derived(
     Boolean(item.type === 'directory' && dropTargetDirPath && dropTargetDirPath === item.path)
   )
+  let isMarkdownFile = $derived(
+    Boolean(
+      item?.type === 'file' &&
+        (item.extension === '.md' || item.name?.toLowerCase().endsWith('.md'))
+    )
+  )
 
   $effect(() => {
     if (isRenaming) {
@@ -109,6 +115,8 @@
     onSelectItem(item)
     if (item.type === 'directory') {
       userToggled = !isExpanded
+    } else if (item.type === 'file') {
+      onOpenFile(item, { preview: true })
     }
   }
 
@@ -116,7 +124,7 @@
     if (isRenaming) return
     e.stopPropagation()
     if (item.type === 'file') {
-      onOpenFile(item)
+      onOpenFile(item, { preview: false })
     }
   }
 
@@ -139,7 +147,7 @@
       if (item.type === 'directory') {
         userToggled = !isExpanded
       } else {
-        onOpenFile(item)
+        onOpenFile(item, { preview: false })
       }
     } else if (e.key === ' ') {
       e.preventDefault()
@@ -222,7 +230,11 @@
     ondragleave={handleDragLeave}
     ondrop={handleDrop}
     style="padding-left: {depth * 12 + 10}px"
-    title={item.type === 'file' ? `${item.relativePath} (Klik 2x untuk membuka)` : item.relativePath}
+    title={item.type === 'file'
+      ? isMarkdownFile
+        ? `${item.relativePath} (Klik 1x pratinjau, 2x tab permanen)`
+        : `${item.relativePath} (Klik 2x untuk membuka)`
+      : item.relativePath}
     class="group relative w-full flex items-center gap-1.5 pr-2.5 py-1.5 text-left text-xs font-sans rounded-md transition-colors cursor-pointer focus:outline-none {isDraggingSelf
       ? 'opacity-45'
       : ''} {isDropTarget

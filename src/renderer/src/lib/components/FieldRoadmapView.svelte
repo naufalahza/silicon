@@ -1813,15 +1813,10 @@
               >
                 <div>
                   <div class="flex items-start justify-between gap-2">
-                    <div class="flex items-center gap-2 min-w-0 flex-wrap">
+                    <div class="min-w-0">
                       <h2 class="text-base font-mono font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent-blue)] transition-colors leading-snug break-words">
                         {field.name}
                       </h2>
-                      {#if meta.isManual}
-                        <span class="px-1.5 py-0.5 rounded text-[10px] font-mono border border-[var(--border-color)] bg-[var(--bg-secondary)] text-[var(--text-muted)] shrink-0">
-                          Manual
-                        </span>
-                      {/if}
                     </div>
                     <button
                       type="button"
