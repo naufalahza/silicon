@@ -3,6 +3,7 @@ import fs from 'fs/promises'
 import { existsSync } from 'fs'
 import {
   readAppSettings,
+  readWorkspaceSettingsCached,
   getProviderApiKey,
   listWorkspaceSkills
 } from './settingsService.js'
@@ -1483,7 +1484,7 @@ export async function detectAvailableModels(options = {}) {
 }
 
 async function resolveProviderConfig(modelDisplayName, appSettings) {
-  const name = String(modelDisplayName || appSettings?.ai?.defaultModel || 'Gemini 3.8 Flash').trim()
+  const name = String(modelDisplayName || 'Gemini 3.8 Flash').trim()
   const lower = name.toLowerCase()
   const providers = appSettings?.ai?.providers || {}
 
@@ -3398,12 +3399,13 @@ export async function runStructuredAiCompletion({
     })
   }
 
-  const appSettings = await readAppSettings()
+  const wsSettings = workspacePath ? await readWorkspaceSettingsCached(workspacePath) : null
+  const wsDefaults = wsSettings?.aiDefaults || {}
   const resolvedModel =
     (typeof model === 'string' && !model.toLowerCase().startsWith('acp:') && model.trim()) ||
-    appSettings?.ai?.defaultModel ||
+    wsDefaults.model ||
     'Gemini 3.8 Flash'
-  const resolvedThinking = thinkingLevel || appSettings?.ai?.defaultThinkingLevel || 'Medium'
+  const resolvedThinking = thinkingLevel || wsDefaults.thinkingLevel || 'Medium'
 
   const acpAgent = await resolveActiveAcpAgent({
     externalAgentId,

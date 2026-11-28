@@ -22,10 +22,6 @@
     AlertCircle,
     CheckCircle2,
     ShieldCheck,
-    BookOpen,
-    Compass,
-    Code2,
-    ClipboardCheck,
     Settings,
     Plug,
     Layers,
@@ -40,7 +36,7 @@
       id: 'ai',
       label: 'AI',
       icon: Sparkles,
-      subtitle: 'Model Default & Per-Aspek',
+      subtitle: 'Posisi & Tampilan Chat AI',
       children: [
         { id: 'llm-providers', label: 'Provider LLM', icon: KeyRound, subtitle: 'API Key Cloud & AI Lokal' },
         { id: 'external-agents', label: 'Agen Eksternal', icon: Plug, subtitle: 'Agen ACP Terinstal & Auth' },
@@ -84,44 +80,6 @@
       id: 'both',
       label: 'Keduanya (Initial & Terminal)',
       description: 'Memperlihatkan seluruh panah prasyarat dan lanjutan yang bertetangga.'
-    }
-  ]
-
-  const BASE_CLOUD_MODELS = [
-    'Gemini 4 Neon',
-    'Gemini 4 Argon',
-    'Gemini 4 Hydrogen',
-    'Gemini 3.8 Flash',
-    'Claude Opus 5.5',
-    'Claude Sonnet 5.5'
-  ]
-
-  const THINKING_LEVELS = ['Low', 'Medium', 'High']
-
-  const AI_ASPECTS = [
-    {
-      id: 'teaching',
-      label: 'Tutor & Kurikulum',
-      description: 'Menyusun silabus, peta belajar, dan evaluasi pemahaman awal',
-      icon: BookOpen
-    },
-    {
-      id: 'research',
-      label: 'Riset & Referensi',
-      description: 'Menelusuri bacaan eksternal dan memvalidasi materi belajar',
-      icon: Compass
-    },
-    {
-      id: 'coding',
-      label: 'Mentor Coding',
-      description: 'Merancang latihan pemrograman, pengujian kode, dan bimbingan proyek',
-      icon: Code2
-    },
-    {
-      id: 'evaluation',
-      label: 'Evaluator',
-      description: 'Membuat soal latihan, memeriksa jawaban, dan menilai sesi blurting',
-      icon: ClipboardCheck
     }
   ]
 
@@ -171,7 +129,7 @@
 
   // Active tab tetap dipertahankan selama interaksi; tidak pernah di-reset ke 'general' saat Apply/ubah nilai
   let activeTab = $state(startTab)
-  let expandedMenus = $state({ ai: true })
+  let expandedMenus = $state({ ai: ['llm-providers', 'external-agents', 'skills'].includes(startTab) })
   let searchQuery = $state('')
   let isMaximized = $state(false)
   let isLoading = $state(false)
@@ -199,16 +157,10 @@
         roadmapHoverEdgeMode: 'both'
       },
       ai: {
-        defaultModel: 'Gemini 3.8 Flash',
-        defaultThinkingLevel: 'Medium',
-        usageLimitWarning: true,
-        usageWarningThreshold: 80,
-        aspectModels: {
-          teaching: { model: 'Gemini 3.8 Flash', thinkingLevel: 'Medium' },
-          research: { model: 'Gemini 4 Neon', thinkingLevel: 'High' },
-          coding: { model: 'Claude Sonnet 5.5', thinkingLevel: 'Medium' },
-          evaluation: { model: 'Gemini 4 Hydrogen', thinkingLevel: 'Medium' }
-        },
+        chatButtonPosition: 'right',
+        threadButtonPosition: 'right',
+        openChatByDefault: false,
+        openThreadByDefault: false,
         providers: {
           google: { enabled: true, defaultModel: 'Gemini 3.8 Flash' },
           anthropic: { enabled: false, defaultModel: 'Claude Sonnet 5.5' },
@@ -250,33 +202,9 @@
     ollama: { testing: false, result: null },
     llamaCpp: { testing: false, result: null }
   })
-  let detectedLocalModels = $state([])
   let acpInstalledAgents = $state([])
   let hasLoadedAiMetadata = $state(false)
   let isLoadingAiMetadata = $state(false)
-
-  let availableModels = $derived.by(() => {
-    const merged = [...BASE_CLOUD_MODELS]
-    const seen = new Set(merged.map((m) => m.toLowerCase()))
-    const appendIfNew = (name) => {
-      const clean = String(name || '').trim()
-      if (!clean) return
-      const key = clean.toLowerCase()
-      if (key.startsWith('acp:')) return
-      if (!seen.has(key)) {
-        seen.add(key)
-        merged.push(clean)
-      }
-    }
-    for (const lm of detectedLocalModels) appendIfNew(lm)
-    appendIfNew(settings?.ai?.defaultModel)
-    if (settings?.ai?.aspectModels) {
-      for (const cfg of Object.values(settings.ai.aspectModels)) {
-        appendIfNew(cfg?.model)
-      }
-    }
-    return merged
-  })
 
   // Skills state
   let skills = $state([])
@@ -371,15 +299,15 @@
       aiGeneral: match(
         'ai',
         'general',
-        'model',
-        'thinking',
-        'tutor',
-        'kurikulum',
-        'riset',
-        'coding',
-        'evaluator',
-        'limit',
-        'kuota'
+        'chat',
+        'thread',
+        'posisi',
+        'tombol',
+        'kiri',
+        'kanan',
+        'default',
+        'workspace',
+        'panel'
       ),
       aiProviders: match(
         'ai',
@@ -445,9 +373,8 @@
     if (isLoadingAiMetadata || (hasLoadedAiMetadata && !force)) return
     isLoadingAiMetadata = true
     try {
-      const [aiDetailsRes, modelsRes, installedRes] = await Promise.allSettled([
+      const [aiDetailsRes, installedRes] = await Promise.allSettled([
         window.api?.settings?.loadAiDetails(workspacePath || null),
-        window.api?.ai?.listModels(),
         window.api?.acp?.listInstalled()
       ])
       if (aiDetailsRes.status === 'fulfilled' && aiDetailsRes.value) {
@@ -457,9 +384,6 @@
         if (Array.isArray(aiDetailsRes.value.skills)) {
           skills = aiDetailsRes.value.skills
         }
-      }
-      if (modelsRes.status === 'fulfilled' && Array.isArray(modelsRes.value?.localModels)) {
-        detectedLocalModels = modelsRes.value.localModels.map((m) => m.name)
       }
       if (installedRes.status === 'fulfilled' && Array.isArray(installedRes.value)) {
         acpInstalledAgents = installedRes.value
@@ -479,7 +403,8 @@
           ...(res.appSettings.appearance || {})
         },
         ai: {
-          ...res.appSettings.ai,
+          ...createDefaultSettings().ai,
+          ...(res.appSettings.ai || {}),
           acp: {
             registryUrl: 'https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json',
             activeAgentId: null,
@@ -732,8 +657,6 @@
         if (!settings.ai.providers[providerId].defaultModel) {
           settings.ai.providers[providerId].defaultModel = res.models[0]
         }
-        const mergedLocal = Array.from(new Set([...detectedLocalModels, ...res.models]))
-        detectedLocalModels = mergedLocal
       }
     } catch (err) {
       localTestStatus[providerId] = {
@@ -896,8 +819,8 @@
           const pathChanged = nextPath !== workspacePath
           if (ctx?.tab && ALLOWED_TABS.includes(ctx.tab)) {
             activeTab = ctx.tab
-            if (['llm-providers', 'external-agents', 'skills'].includes(ctx.tab)) {
-              expandedMenus = { ...expandedMenus, ai: true }
+            expandedMenus = {
+              ai: ['llm-providers', 'external-agents', 'skills'].includes(ctx.tab)
             }
           }
           if (pathChanged) {
@@ -1060,9 +983,6 @@
                 onclick={() => {
                   searchQuery = ''
                   activeTab = tab.id
-                  if (hasChildren) {
-                    expandedMenus = { ...expandedMenus, [tab.id]: true }
-                  }
                 }}
                 class="flex-1 min-w-0 text-left px-3 py-2 flex items-center gap-2.5 focus:outline-none"
               >
@@ -1669,130 +1589,109 @@
                     General
                   </h2>
                   <p class="text-xs text-[var(--text-muted)] mt-0.5">
-                    Pemilihan model AI default, konfigurasi per aspek pembelajaran, serta pemantauan kuota provider.
+                    Atur posisi tombol akses Chat AI dan Thread pada bilah samping serta panel yang terbuka saat membuka workspace.
                   </p>
                 </div>
 
                 <div
                   class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] divide-y divide-[var(--border-color)]/60"
                 >
-                  <!-- Default Model & Thinking -->
+                  <!-- Posisi Tombol Akses Chat AI -->
                   <div class="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div>
-                      <div class="text-xs font-medium text-[var(--text-primary)]">
-                        Model & Penalaran Default
-                      </div>
+                      <label for="ai-chat-pos-combobox" class="text-xs font-medium text-[var(--text-primary)]">
+                        Posisi Tombol Akses Chat AI
+                      </label>
                       <div class="text-[11px] text-[var(--text-muted)] mt-0.5">
-                        Digunakan pada bilah perintah cepat dan sesi tanya-jawab umum.
+                        Pilih bilah sisi kiri atau kanan untuk menampilkan tombol akses Chat AI.
                       </div>
                     </div>
-                    <div class="flex items-center gap-2 shrink-0">
-                      <select
-                        bind:value={settings.ai.defaultModel}
-                        class="px-2.5 py-1.5 text-xs rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)]"
-                      >
-                        {#each availableModels as m}
-                          <option value={m}>{m}</option>
-                        {/each}
-                      </select>
-                      <select
-                        bind:value={settings.ai.defaultThinkingLevel}
-                        class="px-2.5 py-1.5 text-xs rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)]"
-                      >
-                        {#each THINKING_LEVELS as lvl}
-                          <option value={lvl}>{lvl}</option>
-                        {/each}
-                      </select>
-                    </div>
+                    <select
+                      id="ai-chat-pos-combobox"
+                      bind:value={settings.ai.chatButtonPosition}
+                      class="px-3 py-1.5 text-xs rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)] shrink-0"
+                    >
+                      <option value="left">Kiri</option>
+                      <option value="right">Kanan</option>
+                    </select>
                   </div>
 
-                  <!-- Per-Aspect Model Selection -->
-                  <div class="p-4 space-y-3">
-                    <div class="text-xs font-medium text-[var(--text-primary)]">
-                      Pilihan Model per Aspek Penggunaan AI
+                  <!-- Posisi Tombol Akses Thread -->
+                  <div class="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <label for="ai-thread-pos-combobox" class="text-xs font-medium text-[var(--text-primary)]">
+                        Posisi Tombol Akses Thread
+                      </label>
+                      <div class="text-[11px] text-[var(--text-muted)] mt-0.5">
+                        Pilih bilah sisi kiri atau kanan untuk menampilkan tombol akses daftar Thread.
+                      </div>
                     </div>
-                    <div class="space-y-2">
-                      {#each AI_ASPECTS as aspect (aspect.id)}
-                        {@const AspectIcon = aspect.icon}
-                        <div
-                          class="rounded-lg border border-[var(--border-color)]/70 bg-[var(--bg-primary)]/70 px-3 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
-                        >
-                          <div class="flex items-start gap-2.5 min-w-0">
-                            <AspectIcon class="w-4 h-4 text-[var(--accent-purple)] shrink-0 mt-0.5" />
-                            <div class="min-w-0">
-                              <div class="text-xs font-medium text-[var(--text-primary)]">
-                                {aspect.label}
-                              </div>
-                              <div class="text-[11px] text-[var(--text-muted)] truncate">
-                                {aspect.description}
-                              </div>
-                            </div>
-                          </div>
-                          <div class="flex items-center gap-1.5 shrink-0">
-                            <select
-                              bind:value={settings.ai.aspectModels[aspect.id].model}
-                              aria-label={`Model untuk ${aspect.label}`}
-                              class="px-2 py-1 text-[11px] rounded-md border border-[var(--border-color)] bg-[var(--bg-secondary)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)]"
-                            >
-                              {#each availableModels as m}
-                                <option value={m}>{m}</option>
-                              {/each}
-                            </select>
-                            <select
-                              bind:value={settings.ai.aspectModels[aspect.id].thinkingLevel}
-                              aria-label={`Thinking level untuk ${aspect.label}`}
-                              class="px-2 py-1 text-[11px] rounded-md border border-[var(--border-color)] bg-[var(--bg-secondary)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)]"
-                            >
-                              {#each THINKING_LEVELS as lvl}
-                                <option value={lvl}>{lvl}</option>
-                              {/each}
-                            </select>
-                          </div>
-                        </div>
-                      {/each}
-                    </div>
+                    <select
+                      id="ai-thread-pos-combobox"
+                      bind:value={settings.ai.threadButtonPosition}
+                      class="px-3 py-1.5 text-xs rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)] shrink-0"
+                    >
+                      <option value="left">Kiri</option>
+                      <option value="right">Kanan</option>
+                    </select>
                   </div>
 
-                  <!-- Usage Limit Warning -->
+                  <!-- Buka Chat AI Secara Default -->
                   <div class="p-4 flex items-center justify-between gap-4">
                     <div>
                       <div class="text-xs font-medium text-[var(--text-primary)]">
-                        Peringatan Limit Penggunaan Provider
+                        Buka Chat AI Secara Default
                       </div>
                       <div class="text-[11px] text-[var(--text-muted)] mt-0.5">
-                        Tampilkan peringatan dini saat mendekati batas kuota atau rate limit API.
+                        Otomatis menampilkan panel Chat AI ketika membuka workspace.
                       </div>
                     </div>
-                    <div class="flex items-center gap-3 shrink-0">
-                      {#if settings.ai.usageLimitWarning}
-                        <select
-                          bind:value={settings.ai.usageWarningThreshold}
-                          aria-label="Ambang batas peringatan kuota"
-                          class="px-2 py-1 text-[11px] font-mono rounded-md border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--accent-yellow)] focus:outline-none focus:border-[var(--accent-blue)]"
-                        >
-                          <option value={70}>70%</option>
-                          <option value={80}>80%</option>
-                          <option value={90}>90%</option>
-                        </select>
-                      {/if}
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={settings.ai.usageLimitWarning}
-                        aria-label="Peringatan Limit Penggunaan Provider"
-                        onclick={() =>
-                          (settings.ai.usageLimitWarning = !settings.ai.usageLimitWarning)}
-                        class="w-9 h-5 rounded-full transition-colors p-0.5 {settings.ai.usageLimitWarning
-                          ? 'bg-[var(--accent-blue)]'
-                          : 'bg-[var(--border-color)]'}"
-                      >
-                        <span
-                          class="block w-4 h-4 rounded-full bg-white shadow transition-transform {settings.ai.usageLimitWarning
-                            ? 'translate-x-4'
-                            : 'translate-x-0'}"
-                        ></span>
-                      </button>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={settings.ai.openChatByDefault}
+                      aria-label="Buka Chat AI Secara Default"
+                      onclick={() =>
+                        (settings.ai.openChatByDefault = !settings.ai.openChatByDefault)}
+                      class="w-9 h-5 rounded-full transition-colors p-0.5 shrink-0 {settings.ai.openChatByDefault
+                        ? 'bg-[var(--accent-blue)]'
+                        : 'bg-[var(--border-color)]'}"
+                    >
+                      <span
+                        class="block w-4 h-4 rounded-full bg-white shadow transition-transform {settings.ai.openChatByDefault
+                          ? 'translate-x-4'
+                          : 'translate-x-0'}"
+                      ></span>
+                    </button>
+                  </div>
+
+                  <!-- Buka Thread Secara Default -->
+                  <div class="p-4 flex items-center justify-between gap-4">
+                    <div>
+                      <div class="text-xs font-medium text-[var(--text-primary)]">
+                        Buka Thread Secara Default
+                      </div>
+                      <div class="text-[11px] text-[var(--text-muted)] mt-0.5">
+                        Otomatis menampilkan panel daftar Thread ketika membuka workspace.
+                      </div>
                     </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={settings.ai.openThreadByDefault}
+                      aria-label="Buka Thread Secara Default"
+                      onclick={() =>
+                        (settings.ai.openThreadByDefault = !settings.ai.openThreadByDefault)}
+                      class="w-9 h-5 rounded-full transition-colors p-0.5 shrink-0 {settings.ai.openThreadByDefault
+                        ? 'bg-[var(--accent-blue)]'
+                        : 'bg-[var(--border-color)]'}"
+                    >
+                      <span
+                        class="block w-4 h-4 rounded-full bg-white shadow transition-transform {settings.ai.openThreadByDefault
+                          ? 'translate-x-4'
+                          : 'translate-x-0'}"
+                      ></span>
+                    </button>
                   </div>
                 </div>
               </div>

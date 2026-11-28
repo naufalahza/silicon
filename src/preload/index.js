@@ -63,6 +63,7 @@ const api = {
     revealInExplorer: (payload) => ipcRenderer.invoke('workspace:reveal-in-explorer', payload),
     openInDefaultApp: (payload) => ipcRenderer.invoke('workspace:open-in-default-app', payload),
     saveRoadmap: (payload) => ipcRenderer.invoke('workspace:save-roadmap', payload),
+    saveAiDefaults: (payload) => ipcRenderer.invoke('workspace:save-ai-defaults', payload),
     importSourceFiles: (payload) => ipcRenderer.invoke('workspace:import-source-files', payload),
     openExternalUrl: (url) => ipcRenderer.invoke('workspace:open-external-url', url)
   },

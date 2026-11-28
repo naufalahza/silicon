@@ -9,6 +9,7 @@ import {
   loadSettingsAiDetails,
   invalidateWorkspaceSettingsCache,
   saveAllSettings,
+  saveWorkspaceAiDefaults,
   setActiveAcpAgentId,
   saveProviderCredential,
   testLocalProviderConnection,
@@ -1148,6 +1149,11 @@ app.whenReady().then(() => {
       ...importRes,
       fileTree
     }
+  })
+
+  ipcMain.handle('workspace:save-ai-defaults', async (_event, payload) => {
+    const { workspacePath, model, thinkingLevel } = payload || {}
+    return await saveWorkspaceAiDefaults(workspacePath, { model, thinkingLevel })
   })
 
   // Membuka URL referensi web eksternal di browser default

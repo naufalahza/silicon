@@ -200,6 +200,8 @@
     onOpenAcpRegistry = () => {},
     onWorkspaceDataUpdated = () => {},
     onOpenRoadmap = () => {},
+    initialThreadId = null,
+    onAiDefaultsChanged = () => {},
     onThreadsUpdated = () => {},
     onActiveThreadChanged = () => {}
   } = $props()
@@ -930,6 +932,10 @@
   }
 
   onMount(() => {
+    if (initialThreadId && !activeThread && workspacePath) {
+      openThreadById(initialThreadId)
+    }
+
     const unsubProgress = window.api?.ai?.onProgress?.((payload) => {
       if (!payload) return
       if (activeThread?.id && payload.threadId === activeThread.id) {
@@ -2153,6 +2159,7 @@
                     onclick={() => {
                       selectedModel = modelName
                       isModelDropdownOpen = false
+                      onAiDefaultsChanged(modelName, selectedThinking)
                     }}
                     class="w-full px-3 py-1.5 text-left text-xs font-mono flex items-center justify-between hover:bg-[var(--bg-hover)] transition-colors {selectedModel ===
                     modelName
@@ -2205,6 +2212,7 @@
                         onSelectExternalThinking(activeExternalAgent.id, lvl)
                       } else {
                         selectedThinking = lvl
+                        onAiDefaultsChanged(selectedModel, lvl)
                       }
                       isThinkingDropdownOpen = false
                     }}

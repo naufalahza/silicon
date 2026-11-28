@@ -332,15 +332,53 @@
 
   const THINKING_LEVELS = ['Low', 'Medium', 'High']
 
+  // AI Panel Placement & Default Visibility from Settings
+  let chatButtonPosition = $derived(
+    appSettings?.ai?.chatButtonPosition === 'left' ? 'left' : 'right'
+  )
+  let threadButtonPosition = $derived(
+    appSettings?.ai?.threadButtonPosition === 'left' ? 'left' : 'right'
+  )
+  let hasRightRailButtons = $derived(
+    chatButtonPosition === 'right' || threadButtonPosition === 'right'
+  )
+
   // Activity Rail & Sidebar states
   let isFileTreeOpen = $state(false)
   let fileTreeWidth = $state(230)
-  let isAiChatOpen = $state(false)
+  let isChatPanelOpen = $state(false)
+  let isThreadsPanelOpen = $state(false)
   let isAiChatExpanded = $state(false)
-  let rightSidebarTab = $state('chat') // 'chat' | 'threads'
-  let aiChatSidebarWidth = $state(480)
-  let activeResizer = $state(null) // 'filetree' | 'aichat' | null
+  let leftAiSidebarWidth = $state(460)
+  let rightAiSidebarWidth = $state(480)
+  let activeResizer = $state(null) // 'filetree' | 'leftai' | 'rightai' | null
   let hoveredRailId = $state(null)
+
+  let leftActivePanel = $derived.by(() => {
+    if (isChatPanelOpen && chatButtonPosition === 'left') return 'chat'
+    if (isThreadsPanelOpen && threadButtonPosition === 'left') return 'threads'
+    if (isFileTreeOpen) return 'file-tree'
+    return null
+  })
+  let rightActivePanel = $derived.by(() => {
+    if (isChatPanelOpen && chatButtonPosition === 'right') return 'chat'
+    if (isThreadsPanelOpen && threadButtonPosition === 'right') return 'threads'
+    return null
+  })
+  let isLeftExpandedChat = $derived(
+    isAiChatExpanded && isChatPanelOpen && chatButtonPosition === 'left'
+  )
+  let isRightExpandedChat = $derived(
+    isAiChatExpanded && isChatPanelOpen && chatButtonPosition === 'right'
+  )
+  let shouldMountLeftChat = $derived(
+    chatButtonPosition === 'left' &&
+      (isChatPanelOpen || (isThreadsPanelOpen && threadButtonPosition === 'left'))
+  )
+  let shouldMountRightChat = $derived(
+    chatButtonPosition === 'right' &&
+      (isChatPanelOpen || (isThreadsPanelOpen && threadButtonPosition === 'right'))
+  )
 
   // Daftar semua thread AI pada workspace
   let workspaceThreads = $state([])
@@ -419,7 +457,7 @@
 
   // Floating AI Prompt Bar State (Buat Bidang yang ingin dipelajari)
   let fieldPromptText = $state('')
-  let selectedModel = $state('Gemini 4 Hydrogen')
+  let selectedModel = $state('Gemini 3.8 Flash')
   let selectedThinking = $state('Medium')
   let isModelDropdownOpen = $state(false)
   let isThinkingDropdownOpen = $state(false)
@@ -1792,7 +1830,7 @@
       isAiChatExpanded = false
       activeMainPane = 'graph'
     } else if (actionId === 'file-tree') {
-      isFileTreeOpen = !isFileTreeOpen
+      handleToggleFileTree()
     } else if (actionId === 'topic-menu') {
       await noteEditorRef?.flushSave?.()
       fieldRoadmapRef?.flushPendingPersist?.()
@@ -1831,46 +1869,83 @@
     }
   }
 
-  // Menekan ribbon kanan "Chat AI" membuka/menutup tab Chat AI di sidebar kanan
-  function handleRightAiRailClick() {
-    if (isAiChatOpen && rightSidebarTab === 'chat') {
-      isAiChatOpen = false
+  async function persistWorkspaceAiDefaults(
+    nextModel = selectedModel,
+    nextThinking = selectedThinking
+  ) {
+    if (!workspace?.path) return
+    try {
+      await window.api?.workspace?.saveAiDefaults?.({
+        workspacePath: workspace.path,
+        model: nextModel,
+        thinkingLevel: nextThinking
+      })
+    } catch {
+      // Abaikan kegagalan penyimpanan diam-diam di luar Electron
+    }
+  }
+
+  function closeConflictingPanelsOnSide(side, keepPanel) {
+    if (side === 'left') {
+      if (keepPanel !== 'file-tree') isFileTreeOpen = false
+      if (keepPanel !== 'chat' && chatButtonPosition === 'left') isChatPanelOpen = false
+      if (keepPanel !== 'threads' && threadButtonPosition === 'left') isThreadsPanelOpen = false
+    } else if (side === 'right') {
+      if (keepPanel !== 'chat' && chatButtonPosition === 'right') isChatPanelOpen = false
+      if (keepPanel !== 'threads' && threadButtonPosition === 'right') isThreadsPanelOpen = false
+    }
+  }
+
+  function handleToggleFileTree() {
+    if (isFileTreeOpen) {
+      isFileTreeOpen = false
+      return
+    }
+    if (isLeftExpandedChat) isAiChatExpanded = false
+    closeConflictingPanelsOnSide('left', 'file-tree')
+    isFileTreeOpen = true
+  }
+
+  // Menekan tombol "Chat AI" membuka/menutup panel Chat AI pada sisi sesuai setelan
+  function handleAiChatRailClick() {
+    if (isChatPanelOpen) {
+      isChatPanelOpen = false
       isAiChatExpanded = false
       return
     }
-    rightSidebarTab = 'chat'
     isAiChatExpanded = false
-    isAiChatOpen = true
+    closeConflictingPanelsOnSide(chatButtonPosition, 'chat')
+    isChatPanelOpen = true
   }
 
-  // Menekan ribbon kanan "Semua Thread" membuka/menutup sidebar kanan daftar semua thread
-  function handleRightThreadsRailClick() {
-    if (isAiChatOpen && rightSidebarTab === 'threads' && !isAiChatExpanded) {
-      isAiChatOpen = false
+  // Menekan tombol "Semua Thread" membuka/menutup panel daftar thread pada sisi sesuai setelan
+  function handleThreadsRailClick() {
+    if (isThreadsPanelOpen && !isAiChatExpanded) {
+      isThreadsPanelOpen = false
       return
     }
     confirmDeleteThreadId = null
-    rightSidebarTab = 'threads'
     isAiChatExpanded = false
-    isAiChatOpen = true
+    closeConflictingPanelsOnSide(threadButtonPosition, 'threads')
+    isThreadsPanelOpen = true
     loadWorkspaceThreads()
   }
 
   async function openThreadFromSidebar(threadId) {
     if (!threadId) return
     confirmDeleteThreadId = null
-    rightSidebarTab = 'chat'
     isAiChatExpanded = false
-    isAiChatOpen = true
+    closeConflictingPanelsOnSide(chatButtonPosition, 'chat')
+    isChatPanelOpen = true
     await tick()
     await aiChatRef?.openThreadById?.(threadId)
   }
 
   async function startFreshThreadFromSidebar() {
     confirmDeleteThreadId = null
-    rightSidebarTab = 'chat'
     isAiChatExpanded = false
-    isAiChatOpen = true
+    closeConflictingPanelsOnSide(chatButtonPosition, 'chat')
+    isChatPanelOpen = true
     await tick()
     aiChatRef?.startFreshIdleThread?.()
   }
@@ -1944,14 +2019,16 @@
 
   function handleGlobalMouseMove(e) {
     if (activeResizer === 'filetree') {
-      const nextW = Math.min(400, Math.max(170, e.clientX - 44))
-      fileTreeWidth = nextW
+      fileTreeWidth = Math.min(400, Math.max(170, e.clientX - 44))
       return
     }
-
-    if (activeResizer === 'aichat') {
-      const nextW = Math.min(820, Math.max(340, window.innerWidth - e.clientX - 44))
-      aiChatSidebarWidth = nextW
+    if (activeResizer === 'leftai') {
+      leftAiSidebarWidth = Math.min(820, Math.max(320, e.clientX - 44))
+      return
+    }
+    if (activeResizer === 'rightai') {
+      const rightRailOffset = hasRightRailButtons ? 44 : 0
+      rightAiSidebarWidth = Math.min(820, Math.max(320, window.innerWidth - e.clientX - rightRailOffset))
       return
     }
 
@@ -2012,9 +2089,9 @@
     isModelDropdownOpen = false
     isThinkingDropdownOpen = false
     fieldPromptText = ''
-    rightSidebarTab = 'chat'
-    isAiChatOpen = true
     isAiChatExpanded = false
+    closeConflictingPanelsOnSide(chatButtonPosition, 'chat')
+    isChatPanelOpen = true
     await tick()
     aiChatRef?.startNewFieldThread?.(clean)
   }
@@ -2221,10 +2298,46 @@
   })
 
   let lastLoadedWorkspacePath = null
+  let appliedDefaultsForWorkspace = null
+
+  function applyWorkspaceDefaultPanels(wsPath) {
+    if (!wsPath || appliedDefaultsForWorkspace === wsPath) return
+    appliedDefaultsForWorkspace = wsPath
+
+    isAiChatExpanded = false
+    isFileTreeOpen = false
+    isChatPanelOpen = false
+    isThreadsPanelOpen = false
+
+    const wantTree = appSettings?.general?.defaultWorkspaceView === 'graph-with-tree'
+    const wantChat = appSettings?.ai?.openChatByDefault === true
+    const wantThreads = appSettings?.ai?.openThreadByDefault !== false
+
+    if (wantThreads) {
+      isThreadsPanelOpen = true
+    }
+    if (wantChat) {
+      if (chatButtonPosition === threadButtonPosition) {
+        isThreadsPanelOpen = false
+      }
+      isChatPanelOpen = true
+    }
+    if (wantTree) {
+      const leftOccupied =
+        (isChatPanelOpen && chatButtonPosition === 'left') ||
+        (isThreadsPanelOpen && threadButtonPosition === 'left')
+      if (!leftOccupied) {
+        isFileTreeOpen = true
+      }
+    }
+  }
+
   $effect(() => {
     const wsPath = workspace?.path || null
     if (wsPath && wsPath !== lastLoadedWorkspacePath) {
       lastLoadedWorkspacePath = wsPath
+      appliedDefaultsForWorkspace = null
+      activeAiThreadId = null
       selectedFieldFilter = ''
       isFieldFilterDropdownOpen = false
       fieldFilterSearchQuery = ''
@@ -2234,28 +2347,40 @@
       activeMainPane = 'graph'
       threadSearchQuery = ''
       confirmDeleteThreadId = null
+      if (appSettings) {
+        applyWorkspaceDefaultPanels(wsPath)
+      }
       loadWorkspaceGraph()
       loadWorkspaceThreads()
     }
   })
 
   $effect(() => {
-    if (appSettings?.ai) {
-      const candidateModel = appSettings.ai.defaultModel
-      if (candidateModel && !String(candidateModel).startsWith('acp:')) {
-        selectedModel = candidateModel
-      } else if (String(selectedModel || '').startsWith('acp:')) {
-        selectedModel = 'Gemini 3.8 Flash'
-      }
-      selectedThinking = appSettings.ai.defaultThinkingLevel || selectedThinking
-      selectedExternalAgentId = appSettings.ai.acp?.activeAgentId || null
-      refreshAvailableModels()
+    const wsPath = workspace?.path || null
+    if (wsPath && appSettings && appliedDefaultsForWorkspace !== wsPath) {
+      applyWorkspaceDefaultPanels(wsPath)
+    }
+  })
+
+  // Selesaikan konflik panel pada sisi yang sama bila posisi tombol diubah langsung dari Setelan
+  $effect(() => {
+    const cPos = chatButtonPosition
+    const tPos = threadButtonPosition
+    if (isChatPanelOpen && isThreadsPanelOpen && cPos === tPos) {
+      isThreadsPanelOpen = false
+    }
+    if (
+      isFileTreeOpen &&
+      ((isChatPanelOpen && cPos === 'left') || (isThreadsPanelOpen && tPos === 'left'))
+    ) {
+      isFileTreeOpen = false
     }
   })
 
   $effect(() => {
-    if (appSettings?.general?.defaultWorkspaceView === 'graph-with-tree') {
-      isFileTreeOpen = true
+    if (appSettings?.ai) {
+      selectedExternalAgentId = appSettings.ai.acp?.activeAgentId || null
+      refreshAvailableModels()
     }
   })
 </script>
@@ -2285,10 +2410,10 @@
       {#each ACTIVITY_ITEMS as item (item.id)}
         {@const IconComponent = item.icon}
         {@const isActive =
-          (item.id === 'graph-view' && activeMainPane === 'graph' && !(isAiChatOpen && isAiChatExpanded)) ||
+          (item.id === 'graph-view' && activeMainPane === 'graph' && !(isChatPanelOpen && isAiChatExpanded)) ||
           (item.id === 'file-tree' && isFileTreeOpen) ||
-          (item.id === 'topic-menu' && activeMainPane === 'field-menu' && !(isAiChatOpen && isAiChatExpanded)) ||
-          (item.id === 'practice' && activeMainPane === 'practice' && !(isAiChatOpen && isAiChatExpanded))}
+          (item.id === 'topic-menu' && activeMainPane === 'field-menu' && !(isChatPanelOpen && isAiChatExpanded)) ||
+          (item.id === 'practice' && activeMainPane === 'practice' && !(isChatPanelOpen && isAiChatExpanded))}
         <div class="relative w-full flex justify-center">
           {#if isActive}
             <span
@@ -2323,6 +2448,80 @@
           {/if}
         </div>
       {/each}
+
+      {#if chatButtonPosition === 'left' || threadButtonPosition === 'left'}
+        <div class="w-5 h-[1px] bg-[var(--border-color)]/70 my-0.5" aria-hidden="true"></div>
+      {/if}
+
+      {#if chatButtonPosition === 'left'}
+        {@const isLeftChatBtnActive = isChatPanelOpen}
+        <div class="relative w-full flex justify-center">
+          {#if isLeftChatBtnActive}
+            <span
+              class="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-r bg-[var(--accent-blue)]"
+              aria-hidden="true"
+            ></span>
+          {/if}
+          <button
+            type="button"
+            onclick={handleAiChatRailClick}
+            onmouseenter={() => (hoveredRailId = 'ai-assistant')}
+            onmouseleave={() => {
+              if (hoveredRailId === 'ai-assistant') hoveredRailId = null
+            }}
+            aria-label="Chat AI"
+            class="w-8 h-8 rounded-md flex items-center justify-center transition-colors focus:outline-none {isLeftChatBtnActive
+              ? 'bg-[var(--bg-hover)] text-[var(--accent-blue)]'
+              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
+          >
+            <Sparkles class="w-4 h-4 stroke-[1.85]" />
+          </button>
+
+          {#if hoveredRailId === 'ai-assistant'}
+            <div
+              role="tooltip"
+              class="pointer-events-none absolute left-full ml-2 top-1/2 -translate-y-1/2 px-2.5 py-1 rounded-md bg-[var(--bg-surface)] border border-[var(--border-color)] text-xs font-sans font-medium text-[var(--text-primary)] shadow-lg whitespace-nowrap z-50"
+            >
+              Chat AI
+            </div>
+          {/if}
+        </div>
+      {/if}
+
+      {#if threadButtonPosition === 'left'}
+        {@const isLeftThreadsBtnActive = isThreadsPanelOpen && !isAiChatExpanded}
+        <div class="relative w-full flex justify-center">
+          {#if isLeftThreadsBtnActive}
+            <span
+              class="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-r bg-[var(--accent-blue)]"
+              aria-hidden="true"
+            ></span>
+          {/if}
+          <button
+            type="button"
+            onclick={handleThreadsRailClick}
+            onmouseenter={() => (hoveredRailId = 'ai-threads')}
+            onmouseleave={() => {
+              if (hoveredRailId === 'ai-threads') hoveredRailId = null
+            }}
+            aria-label="Semua Thread"
+            class="w-8 h-8 rounded-md flex items-center justify-center transition-colors focus:outline-none {isLeftThreadsBtnActive
+              ? 'bg-[var(--bg-hover)] text-[var(--accent-blue)]'
+              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
+          >
+            <MessagesSquare class="w-4 h-4 stroke-[1.85]" />
+          </button>
+
+          {#if hoveredRailId === 'ai-threads'}
+            <div
+              role="tooltip"
+              class="pointer-events-none absolute left-full ml-2 top-1/2 -translate-y-1/2 px-2.5 py-1 rounded-md bg-[var(--bg-surface)] border border-[var(--border-color)] text-xs font-sans font-medium text-[var(--text-primary)] shadow-lg whitespace-nowrap z-50"
+            >
+              Semua Thread
+            </div>
+          {/if}
+        </div>
+      {/if}
     </div>
 
     <div class="flex flex-col items-center gap-1.5 w-full">
@@ -2351,13 +2550,26 @@
     </div>
   </aside>
 
-  <!-- 2. Collapsible & Resizable File Tree Sidebar -->
-  {#if isFileTreeOpen}
+  <!-- 2. Collapsible & Resizable Left Docked Sidebar (Pohon Folder / Chat AI / Semua Thread) -->
+  {#if (leftActivePanel !== null || shouldMountLeftChat) && !isRightExpandedChat}
     <section
-      aria-label="Pohon File Workspace"
-      style="width: {fileTreeWidth}px"
-      class="shrink-0 h-full bg-[var(--bg-secondary)] border-r border-[var(--border-color)] flex flex-col select-none z-20"
+      aria-label={leftActivePanel === 'chat' || isLeftExpandedChat
+        ? 'Sidebar Chat AI'
+        : leftActivePanel === 'threads'
+          ? 'Sidebar Semua Thread'
+          : 'Pohon File Workspace'}
+      style={isLeftExpandedChat
+        ? ''
+        : `width: ${leftActivePanel === 'file-tree' ? fileTreeWidth : leftAiSidebarWidth}px`}
+      class="{isLeftExpandedChat
+        ? 'flex-1 min-w-0'
+        : leftActivePanel === null
+          ? 'hidden'
+          : 'shrink-0 border-r border-[var(--border-color)]'} h-full {leftActivePanel === 'file-tree'
+        ? 'bg-[var(--bg-secondary)] select-none'
+        : 'bg-[var(--bg-primary)]'} flex flex-col z-20"
     >
+      {#if leftActivePanel === 'file-tree' && !isLeftExpandedChat}
       <div class="h-9 px-3 border-b border-[var(--border-color)] flex items-center justify-between shrink-0">
         <span class="text-[11px] font-sans font-semibold uppercase tracking-wider text-[var(--text-secondary)] truncate">
           Pohon Folder
@@ -2445,22 +2657,35 @@
           {/each}
         {/if}
       </div>
+      {/if}
+
+      {#if shouldMountLeftChat}
+        <div class={leftActivePanel === 'chat' || isLeftExpandedChat ? 'flex-1 min-h-0 flex flex-col' : 'hidden'}>
+          {@render aiChatSidebarContent()}
+        </div>
+      {/if}
+
+      {#if leftActivePanel === 'threads' && !isLeftExpandedChat}
+        {@render threadsSidebarContent()}
+      {/if}
     </section>
 
-    <!-- Resize Sash File Tree -->
-    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-    <div
-      role="separator"
-      aria-orientation="vertical"
-      onmousedown={() => (activeResizer = 'filetree')}
-      class="w-1 h-full cursor-col-resize bg-transparent hover:bg-[var(--accent-blue)]/60 active:bg-[var(--accent-blue)] transition-colors shrink-0 z-20"
-    ></div>
+    {#if leftActivePanel !== null && !isLeftExpandedChat}
+      <!-- Resize Sash Left Sidebar -->
+      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        onmousedown={() => (activeResizer = leftActivePanel === 'file-tree' ? 'filetree' : 'leftai')}
+        class="w-1 h-full cursor-col-resize bg-transparent hover:bg-[var(--accent-blue)]/60 active:bg-[var(--accent-blue)] transition-colors shrink-0 z-20"
+      ></div>
+    {/if}
   {/if}
 
   <!-- 3. Area Utama Tengah: Workspace Tab Bar + Editor Catatan / Menu Bidang / Graph View -->
   <div
-    class="flex-1 h-full flex flex-col min-w-0 min-h-0 overflow-hidden bg-[var(--bg-primary)] {isAiChatOpen &&
-    isAiChatExpanded
+    class="flex-1 h-full flex flex-col min-w-0 min-h-0 overflow-hidden bg-[var(--bg-primary)] {isAiChatExpanded &&
+    isChatPanelOpen
       ? 'hidden'
       : ''}"
   >
@@ -3317,6 +3542,7 @@
                         onclick={() => {
                           selectedModel = modelName
                           isModelDropdownOpen = false
+                          persistWorkspaceAiDefaults(modelName, selectedThinking)
                         }}
                         class="w-full px-3 py-1.5 text-left text-xs font-mono flex items-center justify-between hover:bg-[var(--bg-hover)] transition-colors {selectedModel ===
                         modelName
@@ -3364,6 +3590,7 @@
                             selectExternalAgentThinking(activeExternalAgent.id, lvl)
                           } else {
                             selectedThinking = lvl
+                            persistWorkspaceAiDefaults(selectedModel, lvl)
                           }
                           isThinkingDropdownOpen = false
                         }}
@@ -3391,353 +3618,373 @@
     </div>
   </div>
 
-  <!-- 8. Docked / Expandable Right AI Chat Sidebar -->
-  {#if isAiChatOpen}
-    {#if !isAiChatExpanded}
-      <!-- Resize Sash AI Chat Sidebar -->
+{#snippet aiChatSidebarContent()}
+  <AiFieldCreationChat
+    bind:this={aiChatRef}
+    workspacePath={workspace?.path || ''}
+    initialThreadId={activeAiThreadId}
+    isSidebarMode={!isAiChatExpanded}
+    isExpanded={isAiChatExpanded}
+    bind:selectedModel
+    bind:selectedThinking
+    bind:selectedExternalAgentId
+    aiModels={availableModels}
+    {acpAgents}
+    thinkingLevels={THINKING_LEVELS}
+    externalAgentModelsState={activeExternalModelState}
+    selectedExternalModel={activeExternalModelValue}
+    selectedExternalThinking={activeExternalThinkingValue}
+    onAiDefaultsChanged={(nextModel, nextThinking) =>
+      persistWorkspaceAiDefaults(nextModel, nextThinking)}
+    onFetchExternalAgentModels={(agentId, force = false) =>
+      fetchExternalAgentModels(agentId, { forceRefresh: force })}
+    onSelectExternalModel={(agentId, modelId) => selectExternalAgentModel(agentId, modelId)}
+    onSelectExternalThinking={(agentId, lvl) => selectExternalAgentThinking(agentId, lvl)}
+    onRefreshModels={refreshAvailableModels}
+    onToggleExpand={() => (isAiChatExpanded = !isAiChatExpanded)}
+    onClose={() => {
+      isChatPanelOpen = false
+      isAiChatExpanded = false
+    }}
+    onOpenAiSettings={(tab = 'ai') => onOpenSettings(tab)}
+    onOpenAcpRegistry={() => openAcpRegistryTab()}
+    onWorkspaceDataUpdated={handleAiWorkspaceDataUpdated}
+    onOpenRoadmap={(topicName) => openFieldRoadmapPage(topicName)}
+    onThreadsUpdated={loadWorkspaceThreads}
+    onActiveThreadChanged={(id) => (activeAiThreadId = id)}
+  />
+{/snippet}
+
+{#snippet threadsSidebarContent()}
+  <div class="flex-1 min-h-0 flex flex-col bg-[var(--bg-primary)] text-[var(--text-primary)] select-none">
+    <!-- Header Sidebar Daftar Thread -->
+    <div class="h-9 px-3 border-b border-[var(--border-color)] bg-[var(--bg-secondary)] flex items-center justify-between gap-2 shrink-0">
+      <div class="flex items-center gap-2 min-w-0">
+        <MessagesSquare class="w-3.5 h-3.5 text-[var(--accent-blue)] shrink-0" />
+        <span class="text-[11px] font-sans font-semibold uppercase tracking-wider text-[var(--text-secondary)] truncate">
+          Semua Thread
+        </span>
+        {#if workspaceThreads.length > 0}
+          <span class="text-[10px] font-mono px-1.5 py-0.2 rounded bg-[var(--bg-surface)] text-[var(--text-muted)] border border-[var(--border-color)]/70">
+            {workspaceThreads.length}
+          </span>
+        {/if}
+      </div>
+      <div class="flex items-center gap-1 shrink-0">
+        <button
+          type="button"
+          onclick={startFreshThreadFromSidebar}
+          title="Thread Baru"
+          aria-label="Thread Baru"
+          class="p-1 rounded text-[var(--text-muted)] hover:text-[var(--accent-blue)] hover:bg-[var(--bg-hover)] transition-colors"
+        >
+          <Plus class="w-3.5 h-3.5" />
+        </button>
+        <button
+          type="button"
+          onclick={loadWorkspaceThreads}
+          title="Muat ulang daftar thread"
+          aria-label="Muat ulang daftar thread"
+          class="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+        >
+          <RefreshCw class="w-3 h-3 {isLoadingThreads ? 'animate-spin' : ''}" />
+        </button>
+        <button
+          type="button"
+          onclick={() => {
+            isThreadsPanelOpen = false
+          }}
+          title="Tutup Daftar Thread"
+          aria-label="Tutup Daftar Thread"
+          class="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+        >
+          <X class="w-3 h-3" />
+        </button>
+      </div>
+    </div>
+
+    <!-- Search Bar Thread -->
+    <div class="p-2.5 border-b border-[var(--border-color)]/70 bg-[var(--bg-secondary)]/40 shrink-0">
+      <div class="h-8 flex items-center rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] focus-within:border-[var(--accent-blue)] transition-colors">
+        <Search class="w-3.5 h-3.5 text-[var(--text-muted)] ml-2.5 shrink-0 pointer-events-none" />
+        <input
+          type="text"
+          bind:value={threadSearchQuery}
+          placeholder="Cari thread atau topik..."
+          class="flex-1 min-w-0 h-full bg-transparent px-2 text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+        />
+        {#if threadSearchQuery}
+          <button
+            type="button"
+            onclick={() => (threadSearchQuery = '')}
+            aria-label="Bersihkan pencarian"
+            class="p-1 mr-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
+          >
+            <X class="w-3 h-3" />
+          </button>
+        {/if}
+      </div>
+    </div>
+
+    <!-- Daftar Thread -->
+    <div class="flex-1 overflow-y-auto p-2.5 space-y-2">
+      {#if isLoadingThreads && workspaceThreads.length === 0}
+        <div class="py-12 flex flex-col items-center justify-center gap-2 text-xs font-mono text-[var(--text-secondary)]">
+          <Loader2 class="w-4 h-4 text-[var(--accent-blue)] animate-spin" />
+          <span>Memuat daftar thread...</span>
+        </div>
+      {:else if filteredThreads.length === 0}
+        <div class="py-12 px-4 flex flex-col items-center justify-center text-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] flex items-center justify-center text-[var(--text-muted)]">
+            <MessagesSquare class="w-4 h-4" />
+          </div>
+          <div class="text-xs font-sans font-medium text-[var(--text-primary)]">
+            {threadSearchQuery ? 'Thread tidak ditemukan' : 'Belum ada thread percakapan'}
+          </div>
+          <p class="text-[11px] font-sans text-[var(--text-secondary)] leading-relaxed max-w-[230px]">
+            {threadSearchQuery
+              ? 'Coba kata kunci lain atau bersihkan kolom pencarian.'
+              : 'Mulai percakapan baru untuk berdiskusi materi dengan AI atau membuat bidang belajar.'}
+          </p>
+          {#if !threadSearchQuery}
+            <button
+              type="button"
+              onclick={startFreshThreadFromSidebar}
+              class="mt-1 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 transition-opacity"
+            >
+              <Plus class="w-3.5 h-3.5" />
+              <span>Buat Thread Baru</span>
+            </button>
+          {/if}
+        </div>
+      {:else}
+        {#each filteredThreads as thread (thread.id)}
+          {@const isCurrent = thread.id === activeAiThreadId}
+          <div
+            class="group relative rounded-xl border transition-colors {isCurrent
+              ? 'border-[var(--accent-blue)]/60 bg-[var(--accent-blue)]/10'
+              : 'border-[var(--border-color)]/75 bg-[var(--bg-secondary)]/65 hover:bg-[var(--bg-hover)] hover:border-[var(--border-color)]'}"
+          >
+            <button
+              type="button"
+              onclick={() => openThreadFromSidebar(thread.id)}
+              class="w-full text-left px-3 py-2.5 flex flex-col gap-1.5 focus:outline-none rounded-xl"
+            >
+              <div class="flex items-center justify-between gap-2 min-w-0 pr-6">
+                <div class="flex items-center gap-1.5 min-w-0">
+                  {#if thread.topicName}
+                    <Layers class="w-3.5 h-3.5 shrink-0 {isCurrent ? 'text-[var(--accent-blue)]' : 'text-[var(--accent-green)]'}" />
+                  {:else if thread.acpAgentId}
+                    <AcpAgentIcon
+                      agent={acpAgents.find((a) => a.id === thread.acpAgentId) || null}
+                      agentId={thread.acpAgentId}
+                      sizeClass="w-3.5 h-3.5"
+                      fallbackClass="text-[var(--text-primary)]"
+                    />
+                  {:else}
+                    <MessageSquare class="w-3.5 h-3.5 shrink-0 {isCurrent ? 'text-[var(--accent-blue)]' : 'text-[var(--text-secondary)]'}" />
+                  {/if}
+                  <span
+                    class="text-xs font-mono font-medium truncate {isCurrent
+                      ? 'text-[var(--accent-blue)]'
+                      : 'text-[var(--text-primary)]'}"
+                    title={thread.title}
+                  >
+                    {thread.title}
+                  </span>
+                </div>
+                <span class="text-[10px] font-mono text-[var(--text-muted)] shrink-0">
+                  {formatThreadRelativeTime(thread.updatedAt)}
+                </span>
+              </div>
+
+              {#if thread.lastMessagePreview}
+                <p class="text-[11px] font-sans text-[var(--text-secondary)] line-clamp-2 leading-snug break-words">
+                  {thread.lastMessagePreview}
+                </p>
+              {/if}
+
+              <div class="flex items-center gap-1.5 flex-wrap pt-0.5">
+                {#if thread.topicName}
+                  <span class="text-[10px] font-mono px-1.5 py-0.5 rounded border border-[var(--accent-green)]/30 bg-[var(--accent-green)]/10 text-[var(--accent-green)] truncate max-w-[160px]">
+                    {thread.topicName}
+                  </span>
+                {:else if thread.mode === 'create-field'}
+                  <span class="text-[10px] font-mono px-1.5 py-0.5 rounded border border-[color-mix(in_srgb,var(--accent-blue)_35%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-blue)_10%,transparent)] text-[var(--accent-blue)]">
+                    Pembuatan Bidang
+                  </span>
+                {:else}
+                  <span class="text-[10px] font-mono px-1.5 py-0.5 rounded border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-secondary)]">
+                    Obrolan AI
+                  </span>
+                {/if}
+                <span class="text-[10px] font-mono text-[var(--text-muted)]">
+                  {thread.messageCount} pesan
+                </span>
+                {#if thread.hasPendingQuestion}
+                  <span class="inline-flex items-center gap-0.5 text-[10px] font-mono text-[var(--accent-yellow)]">
+                    <HelpCircle class="w-2.5 h-2.5" />
+                    <span>Menunggu</span>
+                  </span>
+                {/if}
+              </div>
+            </button>
+
+            <!-- Aksi Hapus Thread -->
+            {#if confirmDeleteThreadId === thread.id}
+              <div class="px-3 pb-2.5 pt-1 border-t border-[var(--border-color)]/60 flex items-center justify-between gap-2">
+                <span class="text-[10px] font-sans text-[var(--accent-red)]">Hapus thread ini?</span>
+                <div class="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onclick={() => (confirmDeleteThreadId = null)}
+                    class="px-2 py-0.5 rounded text-[10px] font-sans text-[var(--text-secondary)] hover:bg-[var(--bg-surface)] transition-colors"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="button"
+                    onclick={() => handleDeleteThreadFromSidebar(thread.id)}
+                    class="px-2 py-0.5 rounded text-[10px] font-sans font-medium bg-[var(--accent-red)] text-[#21252B] hover:opacity-90 transition-opacity"
+                  >
+                    Hapus
+                  </button>
+                </div>
+              </div>
+            {:else}
+              <button
+                type="button"
+                onclick={(e) => {
+                  e.stopPropagation()
+                  confirmDeleteThreadId = thread.id
+                }}
+                title="Hapus thread"
+                aria-label="Hapus thread"
+                class="absolute top-2 right-2 p-1 rounded opacity-0 group-hover:opacity-100 text-[var(--text-muted)] hover:text-[var(--accent-red)] hover:bg-[var(--bg-surface)] transition-all"
+              >
+                <Trash2 class="w-3 h-3" />
+              </button>
+            {/if}
+          </div>
+        {/each}
+      {/if}
+    </div>
+  </div>
+{/snippet}
+
+  <!-- 8. Docked / Expandable Right AI Sidebar (Chat AI / Semua Thread) -->
+  {#if (rightActivePanel !== null || shouldMountRightChat) && !isLeftExpandedChat}
+    {#if rightActivePanel !== null && !isRightExpandedChat}
+      <!-- Resize Sash Right Sidebar -->
       <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
       <div
         role="separator"
         aria-orientation="vertical"
-        onmousedown={() => (activeResizer = 'aichat')}
+        onmousedown={() => (activeResizer = 'rightai')}
         class="w-1 h-full cursor-col-resize bg-transparent hover:bg-[var(--accent-blue)]/60 active:bg-[var(--accent-blue)] transition-colors shrink-0 z-20"
       ></div>
     {/if}
 
     <section
-      aria-label={rightSidebarTab === 'threads' && !isAiChatExpanded ? 'Sidebar Semua Thread' : 'Sidebar Chat AI'}
-      style={isAiChatExpanded ? '' : `width: ${aiChatSidebarWidth}px`}
-      class="{isAiChatExpanded
+      aria-label={rightActivePanel === 'threads' && !isRightExpandedChat ? 'Sidebar Semua Thread' : 'Sidebar Chat AI'}
+      style={isRightExpandedChat ? '' : `width: ${rightAiSidebarWidth}px`}
+      class="{isRightExpandedChat
         ? 'flex-1 min-w-0'
-        : 'shrink-0 border-l border-[var(--border-color)]'} h-full flex flex-col z-20 bg-[var(--bg-primary)]"
+        : rightActivePanel === null
+          ? 'hidden'
+          : 'shrink-0 border-l border-[var(--border-color)]'} h-full flex flex-col z-20 bg-[var(--bg-primary)]"
     >
-      <div class={rightSidebarTab === 'chat' || isAiChatExpanded ? 'flex-1 min-h-0 flex flex-col' : 'hidden'}>
-        <AiFieldCreationChat
-          bind:this={aiChatRef}
-          workspacePath={workspace?.path || ''}
-          isSidebarMode={!isAiChatExpanded}
-          isExpanded={isAiChatExpanded}
-          bind:selectedModel
-          bind:selectedThinking
-          bind:selectedExternalAgentId
-          aiModels={availableModels}
-          {acpAgents}
-          thinkingLevels={THINKING_LEVELS}
-          externalAgentModelsState={activeExternalModelState}
-          selectedExternalModel={activeExternalModelValue}
-          selectedExternalThinking={activeExternalThinkingValue}
-          onFetchExternalAgentModels={(agentId, force = false) =>
-            fetchExternalAgentModels(agentId, { forceRefresh: force })}
-          onSelectExternalModel={(agentId, modelId) => selectExternalAgentModel(agentId, modelId)}
-          onSelectExternalThinking={(agentId, lvl) => selectExternalAgentThinking(agentId, lvl)}
-          onRefreshModels={refreshAvailableModels}
-          onToggleExpand={() => (isAiChatExpanded = !isAiChatExpanded)}
-          onClose={() => {
-            isAiChatOpen = false
-            isAiChatExpanded = false
-          }}
-          onOpenAiSettings={(tab = 'ai') => onOpenSettings(tab)}
-          onOpenAcpRegistry={() => openAcpRegistryTab()}
-          onWorkspaceDataUpdated={handleAiWorkspaceDataUpdated}
-          onOpenRoadmap={(topicName) => openFieldRoadmapPage(topicName)}
-          onThreadsUpdated={loadWorkspaceThreads}
-          onActiveThreadChanged={(id) => (activeAiThreadId = id)}
-        />
-      </div>
-
-      {#if rightSidebarTab === 'threads' && !isAiChatExpanded}
-        <div class="flex-1 min-h-0 flex flex-col bg-[var(--bg-primary)] text-[var(--text-primary)] select-none">
-          <!-- Header Sidebar Daftar Thread -->
-          <div class="h-9 px-3 border-b border-[var(--border-color)] bg-[var(--bg-secondary)] flex items-center justify-between gap-2 shrink-0">
-            <div class="flex items-center gap-2 min-w-0">
-              <MessagesSquare class="w-3.5 h-3.5 text-[var(--accent-blue)] shrink-0" />
-              <span class="text-[11px] font-sans font-semibold uppercase tracking-wider text-[var(--text-secondary)] truncate">
-                Semua Thread
-              </span>
-              {#if workspaceThreads.length > 0}
-                <span class="text-[10px] font-mono px-1.5 py-0.2 rounded bg-[var(--bg-surface)] text-[var(--text-muted)] border border-[var(--border-color)]/70">
-                  {workspaceThreads.length}
-                </span>
-              {/if}
-            </div>
-            <div class="flex items-center gap-1 shrink-0">
-              <button
-                type="button"
-                onclick={startFreshThreadFromSidebar}
-                title="Thread Baru"
-                aria-label="Thread Baru"
-                class="p-1 rounded text-[var(--text-muted)] hover:text-[var(--accent-blue)] hover:bg-[var(--bg-hover)] transition-colors"
-              >
-                <Plus class="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onclick={loadWorkspaceThreads}
-                title="Muat ulang daftar thread"
-                aria-label="Muat ulang daftar thread"
-                class="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
-              >
-                <RefreshCw class="w-3 h-3 {isLoadingThreads ? 'animate-spin' : ''}" />
-              </button>
-              <button
-                type="button"
-                onclick={() => {
-                  isAiChatOpen = false
-                  isAiChatExpanded = false
-                }}
-                title="Tutup Daftar Thread"
-                aria-label="Tutup Daftar Thread"
-                class="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
-              >
-                <X class="w-3 h-3" />
-              </button>
-            </div>
-          </div>
-
-          <!-- Search Bar Thread -->
-          <div class="p-2.5 border-b border-[var(--border-color)]/70 bg-[var(--bg-secondary)]/40 shrink-0">
-            <div class="h-8 flex items-center rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] focus-within:border-[var(--accent-blue)] transition-colors">
-              <Search class="w-3.5 h-3.5 text-[var(--text-muted)] ml-2.5 shrink-0 pointer-events-none" />
-              <input
-                type="text"
-                bind:value={threadSearchQuery}
-                placeholder="Cari thread atau topik..."
-                class="flex-1 min-w-0 h-full bg-transparent px-2 text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
-              />
-              {#if threadSearchQuery}
-                <button
-                  type="button"
-                  onclick={() => (threadSearchQuery = '')}
-                  aria-label="Bersihkan pencarian"
-                  class="p-1 mr-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
-                >
-                  <X class="w-3 h-3" />
-                </button>
-              {/if}
-            </div>
-          </div>
-
-          <!-- Daftar Thread -->
-          <div class="flex-1 overflow-y-auto p-2.5 space-y-2">
-            {#if isLoadingThreads && workspaceThreads.length === 0}
-              <div class="py-12 flex flex-col items-center justify-center gap-2 text-xs font-mono text-[var(--text-secondary)]">
-                <Loader2 class="w-4 h-4 text-[var(--accent-blue)] animate-spin" />
-                <span>Memuat daftar thread...</span>
-              </div>
-            {:else if filteredThreads.length === 0}
-              <div class="py-12 px-4 flex flex-col items-center justify-center text-center gap-2.5">
-                <div class="w-9 h-9 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] flex items-center justify-center text-[var(--text-muted)]">
-                  <MessagesSquare class="w-4 h-4" />
-                </div>
-                <div class="text-xs font-sans font-medium text-[var(--text-primary)]">
-                  {threadSearchQuery ? 'Thread tidak ditemukan' : 'Belum ada thread percakapan'}
-                </div>
-                <p class="text-[11px] font-sans text-[var(--text-secondary)] leading-relaxed max-w-[230px]">
-                  {threadSearchQuery
-                    ? 'Coba kata kunci lain atau bersihkan kolom pencarian.'
-                    : 'Mulai percakapan baru untuk berdiskusi materi dengan AI atau membuat bidang belajar.'}
-                </p>
-                {#if !threadSearchQuery}
-                  <button
-                    type="button"
-                    onclick={startFreshThreadFromSidebar}
-                    class="mt-1 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 transition-opacity"
-                  >
-                    <Plus class="w-3.5 h-3.5" />
-                    <span>Buat Thread Baru</span>
-                  </button>
-                {/if}
-              </div>
-            {:else}
-              {#each filteredThreads as thread (thread.id)}
-                {@const isCurrent = thread.id === activeAiThreadId}
-                <div
-                  class="group relative rounded-xl border transition-colors {isCurrent
-                    ? 'border-[var(--accent-blue)]/60 bg-[var(--accent-blue)]/10'
-                    : 'border-[var(--border-color)]/75 bg-[var(--bg-secondary)]/65 hover:bg-[var(--bg-hover)] hover:border-[var(--border-color)]'}"
-                >
-                  <button
-                    type="button"
-                    onclick={() => openThreadFromSidebar(thread.id)}
-                    class="w-full text-left px-3 py-2.5 flex flex-col gap-1.5 focus:outline-none rounded-xl"
-                  >
-                    <div class="flex items-center justify-between gap-2 min-w-0 pr-6">
-                      <div class="flex items-center gap-1.5 min-w-0">
-                        {#if thread.topicName}
-                          <Layers class="w-3.5 h-3.5 shrink-0 {isCurrent ? 'text-[var(--accent-blue)]' : 'text-[var(--accent-green)]'}" />
-                        {:else if thread.acpAgentId}
-                          <AcpAgentIcon
-                            agent={acpAgents.find((a) => a.id === thread.acpAgentId) || null}
-                            agentId={thread.acpAgentId}
-                            sizeClass="w-3.5 h-3.5"
-                            fallbackClass="text-[var(--text-primary)]"
-                          />
-                        {:else}
-                          <MessageSquare class="w-3.5 h-3.5 shrink-0 {isCurrent ? 'text-[var(--accent-blue)]' : 'text-[var(--text-secondary)]'}" />
-                        {/if}
-                        <span
-                          class="text-xs font-mono font-medium truncate {isCurrent
-                            ? 'text-[var(--accent-blue)]'
-                            : 'text-[var(--text-primary)]'}"
-                          title={thread.title}
-                        >
-                          {thread.title}
-                        </span>
-                      </div>
-                      <span class="text-[10px] font-mono text-[var(--text-muted)] shrink-0">
-                        {formatThreadRelativeTime(thread.updatedAt)}
-                      </span>
-                    </div>
-
-                    {#if thread.lastMessagePreview}
-                      <p class="text-[11px] font-sans text-[var(--text-secondary)] line-clamp-2 leading-snug break-words">
-                        {thread.lastMessagePreview}
-                      </p>
-                    {/if}
-
-                    <div class="flex items-center gap-1.5 flex-wrap pt-0.5">
-                      {#if thread.topicName}
-                        <span class="text-[10px] font-mono px-1.5 py-0.5 rounded border border-[var(--accent-green)]/30 bg-[var(--accent-green)]/10 text-[var(--accent-green)] truncate max-w-[160px]">
-                          {thread.topicName}
-                        </span>
-                      {:else if thread.mode === 'create-field'}
-                        <span class="text-[10px] font-mono px-1.5 py-0.5 rounded border border-[color-mix(in_srgb,var(--accent-blue)_35%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-blue)_10%,transparent)] text-[var(--accent-blue)]">
-                          Pembuatan Bidang
-                        </span>
-                      {:else}
-                        <span class="text-[10px] font-mono px-1.5 py-0.5 rounded border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-secondary)]">
-                          Obrolan AI
-                        </span>
-                      {/if}
-                      <span class="text-[10px] font-mono text-[var(--text-muted)]">
-                        {thread.messageCount} pesan
-                      </span>
-                      {#if thread.hasPendingQuestion}
-                        <span class="inline-flex items-center gap-0.5 text-[10px] font-mono text-[var(--accent-yellow)]">
-                          <HelpCircle class="w-2.5 h-2.5" />
-                          <span>Menunggu</span>
-                        </span>
-                      {/if}
-                    </div>
-                  </button>
-
-                  <!-- Aksi Hapus Thread -->
-                  {#if confirmDeleteThreadId === thread.id}
-                    <div class="px-3 pb-2.5 pt-1 border-t border-[var(--border-color)]/60 flex items-center justify-between gap-2">
-                      <span class="text-[10px] font-sans text-[var(--accent-red)]">Hapus thread ini?</span>
-                      <div class="flex items-center gap-1">
-                        <button
-                          type="button"
-                          onclick={() => (confirmDeleteThreadId = null)}
-                          class="px-2 py-0.5 rounded text-[10px] font-sans text-[var(--text-secondary)] hover:bg-[var(--bg-surface)] transition-colors"
-                        >
-                          Batal
-                        </button>
-                        <button
-                          type="button"
-                          onclick={() => handleDeleteThreadFromSidebar(thread.id)}
-                          class="px-2 py-0.5 rounded text-[10px] font-sans font-medium bg-[var(--accent-red)] text-[#21252B] hover:opacity-90 transition-opacity"
-                        >
-                          Hapus
-                        </button>
-                      </div>
-                    </div>
-                  {:else}
-                    <button
-                      type="button"
-                      onclick={(e) => {
-                        e.stopPropagation()
-                        confirmDeleteThreadId = thread.id
-                      }}
-                      title="Hapus thread"
-                      aria-label="Hapus thread"
-                      class="absolute top-2 right-2 p-1 rounded opacity-0 group-hover:opacity-100 text-[var(--text-muted)] hover:text-[var(--accent-red)] hover:bg-[var(--bg-surface)] transition-all"
-                    >
-                      <Trash2 class="w-3 h-3" />
-                    </button>
-                  {/if}
-                </div>
-              {/each}
-            {/if}
-          </div>
+      {#if shouldMountRightChat}
+        <div class={rightActivePanel === 'chat' || isRightExpandedChat ? 'flex-1 min-h-0 flex flex-col' : 'hidden'}>
+          {@render aiChatSidebarContent()}
         </div>
+      {/if}
+
+      {#if rightActivePanel === 'threads' && !isRightExpandedChat}
+        {@render threadsSidebarContent()}
       {/if}
     </section>
   {/if}
 
-  <!-- 9. Right Activity Rail (AI Assistant & Thread History Toggles) -->
-  <aside
-    aria-label="Panel Asisten AI"
-    class="w-11 shrink-0 h-full bg-[var(--bg-secondary)] border-l border-[var(--border-color)] flex flex-col items-center justify-between py-2.5 z-30 select-none"
-  >
-    <div class="flex flex-col items-center gap-1.5 w-full">
-      <!-- Chat AI -->
-      <div class="relative w-full flex justify-center">
-        {#if isAiChatOpen && (rightSidebarTab === 'chat' || isAiChatExpanded)}
-          <span
-            class="absolute right-0 top-1.5 bottom-1.5 w-[2px] rounded-l bg-[var(--accent-blue)]"
-            aria-hidden="true"
-          ></span>
-        {/if}
-        <button
-          type="button"
-          onclick={handleRightAiRailClick}
-          onmouseenter={() => (hoveredRailId = 'ai-assistant')}
-          onmouseleave={() => {
-            if (hoveredRailId === 'ai-assistant') hoveredRailId = null
-          }}
-          aria-label="Chat AI"
-          class="w-8 h-8 rounded-md flex items-center justify-center transition-colors focus:outline-none {isAiChatOpen && (rightSidebarTab === 'chat' || isAiChatExpanded)
-            ? 'bg-[var(--bg-hover)] text-[var(--accent-blue)]'
-            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
-        >
-          <Sparkles class="w-4 h-4 stroke-[1.85]" />
-        </button>
+  <!-- 9. Right Activity Rail (Ditampilkan bila ada tombol Chat AI / Thread di kanan) -->
+  {#if hasRightRailButtons}
+    <aside
+      aria-label="Panel Asisten AI"
+      class="w-11 shrink-0 h-full bg-[var(--bg-secondary)] border-l border-[var(--border-color)] flex flex-col items-center justify-between py-2.5 z-30 select-none"
+    >
+      <div class="flex flex-col items-center gap-1.5 w-full">
+        {#if chatButtonPosition === 'right'}
+          {@const isRightChatBtnActive = isChatPanelOpen}
+          <div class="relative w-full flex justify-center">
+            {#if isRightChatBtnActive}
+              <span
+                class="absolute right-0 top-1.5 bottom-1.5 w-[2px] rounded-l bg-[var(--accent-blue)]"
+                aria-hidden="true"
+              ></span>
+            {/if}
+            <button
+              type="button"
+              onclick={handleAiChatRailClick}
+              onmouseenter={() => (hoveredRailId = 'ai-assistant')}
+              onmouseleave={() => {
+                if (hoveredRailId === 'ai-assistant') hoveredRailId = null
+              }}
+              aria-label="Chat AI"
+              class="w-8 h-8 rounded-md flex items-center justify-center transition-colors focus:outline-none {isRightChatBtnActive
+                ? 'bg-[var(--bg-hover)] text-[var(--accent-blue)]'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
+            >
+              <Sparkles class="w-4 h-4 stroke-[1.85]" />
+            </button>
 
-        {#if hoveredRailId === 'ai-assistant'}
-          <div
-            role="tooltip"
-            class="pointer-events-none absolute right-full mr-2 top-1/2 -translate-y-1/2 px-2.5 py-1 rounded-md bg-[var(--bg-surface)] border border-[var(--border-color)] text-xs font-sans font-medium text-[var(--text-primary)] shadow-lg whitespace-nowrap z-50"
-          >
-            Chat AI
+            {#if hoveredRailId === 'ai-assistant'}
+              <div
+                role="tooltip"
+                class="pointer-events-none absolute right-full mr-2 top-1/2 -translate-y-1/2 px-2.5 py-1 rounded-md bg-[var(--bg-surface)] border border-[var(--border-color)] text-xs font-sans font-medium text-[var(--text-primary)] shadow-lg whitespace-nowrap z-50"
+              >
+                Chat AI
+              </div>
+            {/if}
+          </div>
+        {/if}
+
+        {#if threadButtonPosition === 'right'}
+          {@const isRightThreadsBtnActive = isThreadsPanelOpen && !isAiChatExpanded}
+          <div class="relative w-full flex justify-center">
+            {#if isRightThreadsBtnActive}
+              <span
+                class="absolute right-0 top-1.5 bottom-1.5 w-[2px] rounded-l bg-[var(--accent-blue)]"
+                aria-hidden="true"
+              ></span>
+            {/if}
+            <button
+              type="button"
+              onclick={handleThreadsRailClick}
+              onmouseenter={() => (hoveredRailId = 'ai-threads')}
+              onmouseleave={() => {
+                if (hoveredRailId === 'ai-threads') hoveredRailId = null
+              }}
+              aria-label="Semua Thread"
+              class="w-8 h-8 rounded-md flex items-center justify-center transition-colors focus:outline-none {isRightThreadsBtnActive
+                ? 'bg-[var(--bg-hover)] text-[var(--accent-blue)]'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
+            >
+              <MessagesSquare class="w-4 h-4 stroke-[1.85]" />
+            </button>
+
+            {#if hoveredRailId === 'ai-threads'}
+              <div
+                role="tooltip"
+                class="pointer-events-none absolute right-full mr-2 top-1/2 -translate-y-1/2 px-2.5 py-1 rounded-md bg-[var(--bg-surface)] border border-[var(--border-color)] text-xs font-sans font-medium text-[var(--text-primary)] shadow-lg whitespace-nowrap z-50"
+              >
+                Semua Thread
+              </div>
+            {/if}
           </div>
         {/if}
       </div>
-
-      <!-- Semua Thread (di bawah Chat AI) -->
-      <div class="relative w-full flex justify-center">
-        {#if isAiChatOpen && rightSidebarTab === 'threads' && !isAiChatExpanded}
-          <span
-            class="absolute right-0 top-1.5 bottom-1.5 w-[2px] rounded-l bg-[var(--accent-blue)]"
-            aria-hidden="true"
-          ></span>
-        {/if}
-        <button
-          type="button"
-          onclick={handleRightThreadsRailClick}
-          onmouseenter={() => (hoveredRailId = 'ai-threads')}
-          onmouseleave={() => {
-            if (hoveredRailId === 'ai-threads') hoveredRailId = null
-          }}
-          aria-label="Semua Thread"
-          class="w-8 h-8 rounded-md flex items-center justify-center transition-colors focus:outline-none {isAiChatOpen && rightSidebarTab === 'threads' && !isAiChatExpanded
-            ? 'bg-[var(--bg-hover)] text-[var(--accent-blue)]'
-            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
-        >
-          <MessagesSquare class="w-4 h-4 stroke-[1.85]" />
-        </button>
-
-        {#if hoveredRailId === 'ai-threads'}
-          <div
-            role="tooltip"
-            class="pointer-events-none absolute right-full mr-2 top-1/2 -translate-y-1/2 px-2.5 py-1 rounded-md bg-[var(--bg-surface)] border border-[var(--border-color)] text-xs font-sans font-medium text-[var(--text-primary)] shadow-lg whitespace-nowrap z-50"
-          >
-            Semua Thread
-          </div>
-        {/if}
-      </div>
-    </div>
-  </aside>
+    </aside>
+  {/if}
 
   {#if isCreateNoteModalOpen}
     <CreateNoteModal

@@ -17,6 +17,12 @@ function sanitizeFontSize(value) {
   return Math.min(24, Math.max(10, parsed))
 }
 
+function sanitizeDockPosition(pos, fallback = 'right') {
+  const clean = String(pos || '').trim().toLowerCase()
+  if (clean === 'left' || clean === 'right') return clean
+  return fallback
+}
+
 export const DEFAULT_APP_SETTINGS = {
   general: {
     autoSaveNotes: true,
@@ -33,16 +39,10 @@ export const DEFAULT_APP_SETTINGS = {
     roadmapHoverEdgeMode: 'both'
   },
   ai: {
-    defaultModel: 'Gemini 3.8 Flash',
-    defaultThinkingLevel: 'Medium',
-    usageLimitWarning: true,
-    usageWarningThreshold: 80,
-    aspectModels: {
-      teaching: { model: 'Gemini 3.8 Flash', thinkingLevel: 'Medium' },
-      research: { model: 'Gemini 4 Neon', thinkingLevel: 'High' },
-      coding: { model: 'Claude Sonnet 5.5', thinkingLevel: 'Medium' },
-      evaluation: { model: 'Gemini 4 Hydrogen', thinkingLevel: 'Medium' }
-    },
+    chatButtonPosition: 'right',
+    threadButtonPosition: 'right',
+    openChatByDefault: false,
+    openThreadByDefault: true,
     providers: {
       google: { enabled: true, defaultModel: 'Gemini 3.8 Flash' },
       anthropic: { enabled: false, defaultModel: 'Claude Sonnet 5.5' },
@@ -65,17 +65,10 @@ function getCredentialsPath() {
   return join(app.getPath('userData'), 'ai-credentials.json')
 }
 
-function sanitizeNonAcpModel(modelVal, fallback) {
-  const clean = String(modelVal || '').trim()
-  if (!clean || clean.toLowerCase().startsWith('acp:')) return fallback
-  return clean
-}
-
 function mergeAppSettings(raw = {}) {
   const rawGeneral = raw.general || {}
   const rawAppearance = raw.appearance || {}
   const rawAi = raw.ai || {}
-  const rawAspect = rawAi.aspectModels || {}
   const rawProviders = rawAi.providers || {}
   const rawAcp = rawAi.acp || {}
 
@@ -102,46 +95,22 @@ function mergeAppSettings(raw = {}) {
       roadmapHoverEdgeMode: sanitizeRoadmapHoverEdgeMode(rawAppearance.roadmapHoverEdgeMode)
     },
     ai: {
-      ...DEFAULT_APP_SETTINGS.ai,
-      ...rawAi,
-      defaultModel: sanitizeNonAcpModel(
-        rawAi.defaultModel,
-        DEFAULT_APP_SETTINGS.ai.defaultModel
+      chatButtonPosition: sanitizeDockPosition(
+        rawAi.chatButtonPosition,
+        DEFAULT_APP_SETTINGS.ai.chatButtonPosition
       ),
-      aspectModels: {
-        teaching: {
-          ...DEFAULT_APP_SETTINGS.ai.aspectModels.teaching,
-          ...(rawAspect.teaching || {}),
-          model: sanitizeNonAcpModel(
-            rawAspect.teaching?.model,
-            DEFAULT_APP_SETTINGS.ai.aspectModels.teaching.model
-          )
-        },
-        research: {
-          ...DEFAULT_APP_SETTINGS.ai.aspectModels.research,
-          ...(rawAspect.research || {}),
-          model: sanitizeNonAcpModel(
-            rawAspect.research?.model,
-            DEFAULT_APP_SETTINGS.ai.aspectModels.research.model
-          )
-        },
-        coding: {
-          ...DEFAULT_APP_SETTINGS.ai.aspectModels.coding,
-          ...(rawAspect.coding || {}),
-          model: sanitizeNonAcpModel(
-            rawAspect.coding?.model,
-            DEFAULT_APP_SETTINGS.ai.aspectModels.coding.model
-          )
-        },
-        evaluation: {
-          ...DEFAULT_APP_SETTINGS.ai.aspectModels.evaluation,
-          ...(rawAspect.evaluation || {}),
-          model: sanitizeNonAcpModel(
-            rawAspect.evaluation?.model,
-            DEFAULT_APP_SETTINGS.ai.aspectModels.evaluation.model
-          )
-        }
-      },
+      threadButtonPosition: sanitizeDockPosition(
+        rawAi.threadButtonPosition,
+        DEFAULT_APP_SETTINGS.ai.threadButtonPosition
+      ),
+      openChatByDefault:
+        typeof rawAi.openChatByDefault === 'boolean'
+          ? rawAi.openChatByDefault
+          : DEFAULT_APP_SETTINGS.ai.openChatByDefault,
+      openThreadByDefault:
+        typeof rawAi.openThreadByDefault === 'boolean'
+          ? rawAi.openThreadByDefault
+          : DEFAULT_APP_SETTINGS.ai.openThreadByDefault,
       providers: {
         google: {
           ...DEFAULT_APP_SETTINGS.ai.providers.google,
@@ -474,7 +443,7 @@ export function invalidateWorkspaceSettingsCache(workspacePath = null) {
   cachedWorkspaceSkillsMap.delete(key)
 }
 
-async function readWorkspaceSettingsCached(workspacePath, forceRefresh = false) {
+export async function readWorkspaceSettingsCached(workspacePath, forceRefresh = false) {
   if (!workspacePath) return null
   const key = normalizeWorkspaceKey(workspacePath)
   if (!forceRefresh && cachedWorkspaceSettingsMap.has(key)) {
@@ -613,6 +582,40 @@ export async function loadAllSettings(workspacePath = null, options = {}) {
   }
 }
 
+export async function saveWorkspaceAiDefaults(workspacePath, { model, thinkingLevel } = {}) {
+  if (!workspacePath) {
+    throw new Error('Path workspace wajib disertakan.')
+  }
+  const wsDir = join(workspacePath, '.app')
+  await fs.mkdir(wsDir, { recursive: true })
+  const wsSettingsPath = join(wsDir, 'settings.json')
+  let existing = (await readWorkspaceSettingsCached(workspacePath)) || {}
+  if (!existing || typeof existing !== 'object') {
+    existing = {}
+  }
+
+  const prevDefaults = existing.aiDefaults || {}
+  const cleanModel = String(model || '').trim()
+  const nextModel =
+    cleanModel && !cleanModel.toLowerCase().startsWith('acp:')
+      ? cleanModel
+      : prevDefaults.model || 'Gemini 3.8 Flash'
+  const cleanThinking = String(thinkingLevel || '').trim()
+  const nextThinking = cleanThinking || prevDefaults.thinkingLevel || 'Medium'
+
+  const updated = {
+    ...existing,
+    aiDefaults: {
+      model: nextModel,
+      thinkingLevel: nextThinking
+    }
+  }
+
+  cachedWorkspaceSettingsMap.set(normalizeWorkspaceKey(workspacePath), updated)
+  await fs.writeFile(wsSettingsPath, JSON.stringify(updated, null, 2), 'utf-8')
+  return updated.aiDefaults
+}
+
 export async function saveAllSettings({ workspacePath = null, appSettings, workspaceMeta = null }) {
   const savedApp = await writeAppSettings(appSettings)
   let savedWorkspace = null
@@ -641,10 +644,6 @@ export async function saveAllSettings({ workspacePath = null, appSettings, works
         fontSize: savedApp.appearance.fontSize,
         compactInlineMathHover: savedApp.appearance.compactInlineMathHover !== false,
         roadmapHoverEdgeMode: sanitizeRoadmapHoverEdgeMode(savedApp.appearance.roadmapHoverEdgeMode)
-      },
-      aiDefaults: {
-        model: savedApp.ai.defaultModel,
-        thinkingLevel: savedApp.ai.defaultThinkingLevel
       }
     }
 
