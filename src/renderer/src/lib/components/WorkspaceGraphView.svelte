@@ -177,7 +177,7 @@
 
   // Floating AI Prompt Bar State (Buat Bidang yang ingin dipelajari)
   let fieldPromptText = $state('')
-  let selectedModel = $state('Gemini 3.8 Flash')
+  let selectedModel = $state('Gemini 4 Hydrogen')
   let selectedThinking = $state('Medium')
   let isModelDropdownOpen = $state(false)
   let isThinkingDropdownOpen = $state(false)
@@ -2842,7 +2842,7 @@
             bind:value={fieldPromptText}
             disabled={isCreatingField}
             placeholder="Buat Bidang yang ingin dipelajari"
-            class="flex-1 min-w-0 h-full bg-transparent pl-4 {fieldPromptText.trim() ? 'pr-2' : 'pr-4'} text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none"
+            class="flex-1 min-w-0 h-full bg-transparent pl-4 {fieldPromptText.trim() ? 'pr-2' : 'pr-4'} text-xs font-sans text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none"
           />
           {#if fieldPromptText.trim()}
             <button
@@ -3184,7 +3184,7 @@
                 <p class="text-[11px] font-sans text-[var(--text-secondary)] leading-relaxed max-w-[230px]">
                   {threadSearchQuery
                     ? 'Coba kata kunci lain atau bersihkan kolom pencarian.'
-                    : 'Mulai percakapan baru dengan AI untuk membuat bidang belajar atau mendiskusikan topik.'}
+                    : 'Mulai percakapan baru untuk berdiskusi materi dengan AI atau membuat bidang belajar.'}
                 </p>
                 {#if !threadSearchQuery}
                   <button
@@ -3244,9 +3244,13 @@
                         <span class="text-[10px] font-mono px-1.5 py-0.5 rounded border border-[var(--accent-green)]/30 bg-[var(--accent-green)]/10 text-[var(--accent-green)] truncate max-w-[160px]">
                           {thread.topicName}
                         </span>
+                      {:else if thread.mode === 'create-field'}
+                        <span class="text-[10px] font-mono px-1.5 py-0.5 rounded border border-[color-mix(in_srgb,var(--accent-blue)_35%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-blue)_10%,transparent)] text-[var(--accent-blue)]">
+                          Pembuatan Bidang
+                        </span>
                       {:else}
                         <span class="text-[10px] font-mono px-1.5 py-0.5 rounded border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-secondary)]">
-                          Pembuatan Bidang
+                          Obrolan AI
                         </span>
                       {/if}
                       <span class="text-[10px] font-mono text-[var(--text-muted)]">

@@ -1772,9 +1772,6 @@
         <h1 class="text-sm font-mono font-semibold text-[var(--text-primary)] tracking-tight truncate">
           Materi Belajar
         </h1>
-        <span class="px-2 py-0.5 rounded-full text-[10px] font-mono border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-secondary)] shrink-0">
-          {fields.length} bidang
-        </span>
       </div>
 
       <div class="flex items-center gap-2 shrink-0">
@@ -1814,7 +1811,7 @@
                 <div>
                   <div class="flex items-start justify-between gap-2">
                     <div class="min-w-0">
-                      <h2 class="text-base font-mono font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent-blue)] transition-colors leading-snug break-words">
+                      <h2 class="text-base font-sans font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent-blue)] transition-colors leading-snug break-words">
                         {field.name}
                       </h2>
                     </div>
@@ -1833,7 +1830,7 @@
                     </button>
                   </div>
                   <p
-                    class="mt-2.5 text-xs font-mono leading-relaxed line-clamp-2 {meta.isDescriptionEmpty
+                    class="mt-2.5 text-xs font-sans leading-relaxed line-clamp-2 {meta.isDescriptionEmpty
                       ? 'italic text-[var(--text-muted)]'
                       : 'text-[var(--text-secondary)]'}"
                   >

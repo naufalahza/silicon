@@ -395,7 +395,7 @@
     }
   }
 
-  export async function startNewFieldThread(promptText) {
+  async function createAndDispatchThread(promptText, mode = 'general') {
     const cleanPrompt = String(promptText || '').trim()
     if (!cleanPrompt || !workspacePath) return
 
@@ -418,7 +418,8 @@
         model: selectedModel,
         thinkingLevel: selectedThinking,
         externalAgentId: selectedExternalAgentId || null,
-        initialTitle: cleanPrompt.slice(0, 64)
+        initialTitle: cleanPrompt.slice(0, 64),
+        mode
       })
       activeThread = created
       onThreadsUpdated()
@@ -436,6 +437,14 @@
     }
 
     await dispatchUserMessage(cleanPrompt)
+  }
+
+  export async function startNewChatThread(promptText) {
+    await createAndDispatchThread(promptText, 'general')
+  }
+
+  export async function startNewFieldThread(promptText) {
+    await createAndDispatchThread(promptText, 'create-field')
   }
 
   export async function openLinkedTopicThread(topicName, fieldNodes = []) {
@@ -658,7 +667,7 @@
     followUpInput = ''
 
     if (!activeThread) {
-      await startNewFieldThread(clean)
+      await startNewChatThread(clean)
       return
     }
 
@@ -957,8 +966,8 @@
           <h3 class="text-base font-mono font-semibold text-[var(--text-primary)]">
             Asisten Belajar AI
           </h3>
-          <p class="mt-2 text-sm font-sans text-[var(--text-secondary)] max-w-[380px] leading-relaxed">
-            Buat bidang baru, minta panduan konsep Software Engineering, atau diskusikan materi yang sedang kamu pelajari.
+          <p class="mt-2 text-sm font-sans text-[var(--text-secondary)] max-w-[400px] leading-relaxed">
+            Tanyakan konsep Software Engineering, bedah kode, atau diskusikan materi yang sedang kamu pelajari.
           </p>
         </div>
       {:else}
@@ -1729,7 +1738,7 @@
               ? `Tanya tentang ${linkedTopicName}...`
               : activeThread?.proposedPlan
                 ? 'Tulis revisi rencana belajar atau konfirmasi...'
-                : 'Tanya AI atau buat bidang baru...'}
+                : 'Tanya AI...'}
             class="flex-1 min-w-0 h-full bg-transparent pl-4 {followUpInput.trim() ? 'pr-2' : 'pr-4'} text-sm font-sans text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none"
           />
           {#if followUpInput.trim()}

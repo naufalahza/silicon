@@ -128,7 +128,7 @@ export async function deleteFieldResources(workspacePath, fieldName) {
             if (t?.topicName && String(t.topicName).trim().toLowerCase() === lowerTarget) {
               if (t.id) unlinkedThreadIds.add(t.id)
               t.topicName = null
-              t.mode = 'create-field'
+              t.mode = 'general'
               indexModified = true
             }
           }
@@ -146,7 +146,7 @@ export async function deleteFieldResources(workspacePath, fieldName) {
               const threadObj = JSON.parse(await fs.readFile(threadFile, 'utf-8'))
               if (threadObj && typeof threadObj === 'object') {
                 threadObj.topicName = null
-                threadObj.mode = 'create-field'
+                threadObj.mode = 'general'
                 await fs.writeFile(threadFile, JSON.stringify(threadObj, null, 2), 'utf-8')
               }
             } catch {

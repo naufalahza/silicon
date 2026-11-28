@@ -1164,12 +1164,14 @@ app.whenReady().then(() => {
   })
 
   ipcMain.handle('ai:create-thread', async (_event, payload) => {
-    const { workspacePath, model, thinkingLevel, initialTitle, externalAgentId } = payload || {}
+    const { workspacePath, model, thinkingLevel, initialTitle, externalAgentId, mode } =
+      payload || {}
     return await createTopicCreationThread(workspacePath, {
       model,
       thinkingLevel,
       initialTitle,
-      externalAgentId
+      externalAgentId,
+      mode
     })
   })
 

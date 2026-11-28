@@ -14,7 +14,7 @@ import {
   AcpError
 } from './acpService.js'
 
-const MAX_TOOL_ITERATIONS = 6
+const MAX_TOOL_ITERATIONS = 8
 
 export class AiServiceError extends Error {
   constructor(message, { code = 'AI_ERROR', provider = '', isRateLimit = false, needsSettings = false } = {}) {
@@ -89,11 +89,21 @@ export async function writeThread(workspacePath, thread) {
 
   const index = await readThreadsIndex(workspacePath)
   const existingIdx = index.threads.findIndex((t) => t.id === thread.id)
+  const resolvedMode =
+    thread.mode ||
+    (thread.topicName
+      ? 'topic-linked'
+      : thread.proposedPlan || thread.pendingQuestion
+        ? 'create-field'
+        : 'general')
   const summary = {
     id: thread.id,
     topicName: thread.topicName || null,
-    title: thread.topicName || thread.title || 'Sesi Pembuatan Bidang',
-    mode: thread.mode || 'create-field',
+    title:
+      thread.topicName ||
+      thread.title ||
+      (resolvedMode === 'create-field' ? 'Sesi Pembuatan Bidang' : 'Obrolan AI'),
+    mode: resolvedMode,
     createdAt: thread.createdAt,
     updatedAt: thread.updatedAt
   }
@@ -156,11 +166,22 @@ export async function listWorkspaceThreads(workspacePath) {
     Array.from(idSet).map(async (id) => {
       const thread = await readThread(workspacePath, id)
       if (!thread?.id) return null
+      const resolvedMode =
+        thread.mode ||
+        (thread.topicName
+          ? 'topic-linked'
+          : thread.proposedPlan || thread.pendingQuestion
+            ? 'create-field'
+            : 'general')
       return {
         id: thread.id,
-        title: thread.topicName || thread.proposedPlan?.fieldName || thread.title || 'Percakapan Baru',
+        title:
+          thread.topicName ||
+          thread.proposedPlan?.fieldName ||
+          thread.title ||
+          (resolvedMode === 'create-field' ? 'Sesi Pembuatan Bidang' : 'Obrolan AI'),
         topicName: thread.topicName || null,
-        mode: thread.mode || (thread.topicName ? 'topic-linked' : 'create-field'),
+        mode: resolvedMode,
         model: thread.model || null,
         acpAgentId: thread.acpAgentId || null,
         messageCount: Array.isArray(thread.uiMessages) ? thread.uiMessages.length : 0,
@@ -224,11 +245,95 @@ export async function findThreadIdForTopic(workspacePath, topicName) {
   return null
 }
 
+function cleanExtractedFieldHint(raw = '') {
+  let hint = String(raw || '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/[.!?]+$/g, '')
+    .trim()
+  hint = hint
+    .replace(/^(?:mengenai|tentang|soal|ilmu|materi|topik|bidang)\s+/i, '')
+    .replace(
+      /\s+(?:dari\s+awal|dari\s+nol|secara\s+mendalam|secara\s+lengkap|di\s+workspace(?:\s+ini)?|untuk\s+pemula)$/i,
+      ''
+    )
+    .replace(/^["'`]+|["'`]+$/g, '')
+    .trim()
+  if (/^baru$/i.test(hint)) return ''
+  return hint.length > 64 ? hint.slice(0, 64).trim() : hint
+}
+
+export function detectFieldCreationTrigger(text = '') {
+  const clean = String(text || '').replace(/\s+/g, ' ').trim()
+  if (!clean) {
+    return { triggered: false, fieldHint: '' }
+  }
+
+  // Abaikan kalimat tanya / permintaan penjelasan konsep biasa
+  const startsWithInterrogative =
+    /^(?:apa(?:kah)?|bagaimana|gimana|mengapa|kenapa|kapan|di\s*mana|dimana|siapa|berapa|jelaskan|terangkan|ceritakan|bandingkan|bedanya)\b/i.test(
+      clean
+    )
+  if (startsWithInterrogative) {
+    return { triggered: false, fieldHint: '' }
+  }
+
+  const explicitPatterns = [
+    /^(?:tolong\s+|coba\s+|bantu\s+|mohon\s+|silakan\s+)?(?:buat(?:kan)?|bikin(?:kan)?|tambah(?:kan)?|bentuk(?:kan)?|mulai|inisiasi)\s+(?:bidang|topik|field|topic|roadmap(?:\s+belajar)?)(?:\s+baru)?(?:\s+(?:tentang|mengenai|soal|belajar|ilmu))?\s*[:\-]?\s*(.*)$/i,
+    /^(?:saya|aku|gue|gw|kita)\s+(?:mau|ingin|pengen|hendak)\s+(?:buat|bikin|menambah(?:kan)?|membuat)\s+(?:bidang|topik|field|topic|roadmap(?:\s+belajar)?)(?:\s+baru)?(?:\s+(?:tentang|mengenai|soal|belajar|ilmu))?\s*[:\-]?\s*(.*)$/i,
+    /^(?:create|make|add|start|build)\s+(?:a\s+)?(?:new\s+)?(?:field|topic|roadmap)(?:\s+(?:on|about|for))?\s*[:\-]?\s*(.*)$/i
+  ]
+
+  for (const re of explicitPatterns) {
+    const match = clean.match(re)
+    if (match) {
+      return {
+        triggered: true,
+        fieldHint: cleanExtractedFieldHint(match[1] || '')
+      }
+    }
+  }
+
+  if (clean.endsWith('?')) {
+    return { triggered: false, fieldHint: '' }
+  }
+
+  const declarativePatterns = [
+    /^(?:saya|aku|kami|kita)\s+(?:ingin|mau|pengen|hendak)\s+(?:mempelajari|belajar|mendalami|menguasai)\s+(?:(?:mengenai|tentang|soal|bidang|topik|ilmu)\s+)?(.+)$/i,
+    /^(?:ingin|mau|pengen)\s+(?:mempelajari|belajar|mendalami)\s+(?:(?:mengenai|tentang|soal|bidang|topik|ilmu)\s+)?(.+)$/i,
+    /^(?:i\s+want\s+to|i'd\s+like\s+to|i\s+would\s+like\s+to)\s+(?:learn|study)\s+(?:about\s+)?(.+)$/i
+  ]
+
+  for (const re of declarativePatterns) {
+    const match = clean.match(re)
+    if (match) {
+      const rawTarget = String(match[1] || '').trim()
+      if (
+        /^(?:mengapa|kenapa|bagaimana|gimana|apa(?:kah)?|perbedaan|bedanya|alasannya|kapan|siapa|berapa|mana)\b/i.test(
+          rawTarget
+        )
+      ) {
+        return { triggered: false, fieldHint: '' }
+      }
+      const fieldHint = cleanExtractedFieldHint(rawTarget)
+      if (fieldHint.length >= 2) {
+        return {
+          triggered: true,
+          fieldHint
+        }
+      }
+    }
+  }
+
+  return { triggered: false, fieldHint: '' }
+}
+
 export async function createTopicCreationThread(
   workspacePath,
-  { model, thinkingLevel, initialTitle = '', externalAgentId = null } = {}
+  { model, thinkingLevel, initialTitle = '', externalAgentId = null, mode = 'general' } = {}
 ) {
   const now = new Date().toISOString()
+  const resolvedMode = mode === 'create-field' ? 'create-field' : 'general'
   const cleanModel =
     typeof model === 'string' && !model.toLowerCase().startsWith('acp:') && model.trim()
       ? model.trim()
@@ -236,8 +341,9 @@ export async function createTopicCreationThread(
   const thread = {
     id: generateId('thread'),
     topicName: null,
-    title: initialTitle || 'Pembuatan Bidang Baru',
-    mode: 'create-field',
+    title:
+      initialTitle || (resolvedMode === 'create-field' ? 'Pembuatan Bidang Baru' : 'Obrolan Baru'),
+    mode: resolvedMode,
     model: cleanModel,
     thinkingLevel: thinkingLevel || 'Medium',
     acpAgentId: externalAgentId || null,
@@ -640,15 +746,56 @@ const AI_TOOLS = [
       },
       required: ['field_name', 'title', 'summary']
     }
+  },
+  {
+    name: 'start_field_creation',
+    description:
+      'Mengaktifkan alur pembuatan Bidang & Roadmap belajar baru di workspace ketika pelajar meminta dibuatkan bidang baru, topik belajar baru, atau roadmap kurikulum terstruktur (mis. "Buat Bidang X" atau "Saya ingin mempelajari mengenai X"). Jangan panggil untuk pertanyaan konsep biasa.',
+    parameters: {
+      type: 'object',
+      properties: {
+        field_name: {
+          type: 'string',
+          description: 'Nama bidang atau topik belajar yang ingin dibuat.'
+        },
+        user_goal: {
+          type: 'string',
+          description: 'Ringkasan singkat tujuan atau konteks belajar yang disampaikan pelajar.'
+        }
+      },
+      required: ['field_name']
+    }
   }
 ]
 
 export function getActiveToolsForThread(thread) {
   if (thread?.topicName) {
-    return AI_TOOLS
+    return AI_TOOLS.filter((t) =>
+      ['web_search', 'read_workspace_files', 'ask_user_question', 'write_topic_note'].includes(
+        t.name
+      )
+    )
   }
-  // Saat pembentukan bidang baru, AI dilarang membuat file catatan apa pun
-  return AI_TOOLS.filter((t) => t.name !== 'write_topic_note')
+  const isCreateField =
+    thread?.mode === 'create-field' ||
+    Boolean(thread?.proposedPlan) ||
+    Boolean(thread?.pendingQuestion)
+  if (isCreateField) {
+    // Saat pembentukan bidang baru, AI dilarang membuat file catatan apa pun
+    return AI_TOOLS.filter((t) =>
+      [
+        'web_search',
+        'read_workspace_files',
+        'ask_user_question',
+        'propose_topic_plan',
+        'create_topic_field'
+      ].includes(t.name)
+    )
+  }
+  // Mode obrolan umum khusus pelajar: chatbot belajar + tool pemicu pembuatan bidang
+  return AI_TOOLS.filter((t) =>
+    ['web_search', 'read_workspace_files', 'start_field_creation'].includes(t.name)
+  )
 }
 
 // =============================================================================
@@ -847,6 +994,10 @@ function getFriendlyStepLabel(toolName, args = {}) {
       return args?.title
         ? `Menyimpan catatan "${args.title}"...`
         : 'Menyimpan catatan baru...'
+    case 'start_field_creation':
+      return args?.field_name
+        ? `Menyiapkan pembuatan bidang "${args.field_name}"...`
+        : 'Mengaktifkan alur pembuatan bidang...'
     default:
       return 'Memproses langkah pembelajaran...'
   }
@@ -1010,14 +1161,20 @@ async function buildSystemPrompt(workspacePath, thread) {
   }
 
   const isTopicLinked = Boolean(thread?.topicName)
+  const isCreateFieldMode =
+    !isTopicLinked &&
+    (thread?.mode === 'create-field' ||
+      Boolean(thread?.proposedPlan) ||
+      Boolean(thread?.pendingQuestion))
+
   const topicContext = isTopicLinked
     ? `Thread percakapan ini SUDAH TERSAMBUNG dengan topik/bidang "${thread.topicName}" di workspace pelajar.
 Fokus tugasmu sekarang:
-- Melanjutkan konteks percakapan dari proses pembentukan topik sebelumnya secara berkesinambungan.
-- Membantu pelajar memahami konsep dalam "${thread.topicName}" serta keterkaitannya dengan Software Engineering.
-- Menggunakan pendekatan Discovery-Based Learning: berikan arahan belajar, rekomendasi sumber eksternal yang kredibel (gunakan \`web_search\` bila perlu), dan bantu menyusun kerangka node catatan menggunakan \`write_topic_note\` jika pelajar memintanya.
-- Kamu dapat memeriksa catatan yang sudah ada di workspace dengan \`read_workspace_files\` atau mengajukan pertanyaan diagnostik dengan \`ask_user_question\`.`
-    : `Thread percakapan ini sedang dalam tahap PEMBENTUKAN BIDANG/TOPIK BARU untuk workspace pelajar.
+- Berperan sebagai chatbot asisten belajar khusus pelajar untuk topik "${thread.topicName}": jawab langsung pertanyaan konsep pelajar secara jelas, terstruktur, lengkap dengan contoh kode, analogi intuitif, dan notasi LaTeX bila relevan.
+- Bantu pelajar membedah soal, meninjau kode, membandingkan pendekatan, serta merekomendasikan sumber belajar eksternal yang kredibel (gunakan \`web_search\` bila perlu).
+- Kamu dapat memeriksa catatan yang sudah ada di workspace dengan \`read_workspace_files\`, mengajukan kuis singkat opsional dengan \`ask_user_question\`, atau menyusun kerangka node catatan menggunakan \`write_topic_note\` hanya jika pelajar memintanya secara eksplisit.`
+    : isCreateFieldMode
+      ? `Thread percakapan ini sedang dalam tahap PEMBENTUKAN BIDANG/TOPIK BARU untuk workspace pelajar.
 Ikuti alur pedagogis berikut secara alami dan terstruktur:
 1. Analisis bidang ilmu yang diminta pelajar dan kaitkan secara eksplisit dengan Software Engineering. Bila diperlukan, gunakan \`web_search\` untuk mencari silabus perguruan tinggi terpercaya atau \`read_workspace_files\` untuk melihat topik yang sudah ada di workspace.
 2. Sebelum menyusun rencana final, gunakan function call \`ask_user_question\` untuk menanyakan:
@@ -1033,15 +1190,26 @@ Ikuti alur pedagogis berikut secara alami dan terstruktur:
      * Pastikan setiap node terhubung melalui \`links\` atau \`prerequisites\` yang merujuk PERSIS ke \`title\` node lain pada \`modules\`.
 4. Jika pelajar mengonfirmasi rancangan (atau secara eksplisit meminta langsung dibuatkan tanpa menunggu lagi), panggil \`create_topic_field\` untuk membuat bidang dan struktur roadmap pembelajaran di workspace — TANPA membuat folder maupun file catatan Markdown apa pun!
 5. Setelah \`create_topic_field\` berhasil, sampaikan secara ringkas bahwa bidang beserta roadmap pembelajarannya telah siap, percakapan ini tersambung dengan topik tersebut, dan arahkan pelajar untuk mulai menelusuri sumber belajar lalu membuat catatannya sendiri.`
+      : `Mode aktif saat ini adalah OBROLAN UMUM KHUSUS PELAJAR (Chatbot AI Pembelajaran).
+Fokus tugasmu:
+- Berperan seperti AI chatbot pendidikan yang responsif, ramah, akurat, dan terstruktur untuk membantu pelajar memahami Software Engineering, Ilmu Komputer, serta matematika dan sains pendukungnya.
+- **Jawab langsung setiap pertanyaan atau diskusi pelajar**: berikan penjelasan konsep yang jernih, bertahap, lengkap dengan contoh kode, analogi, studi kasus, dan notasi LaTeX bila relevan.
+- Bantu pelajar menelusuri catatan workspace dengan \`read_workspace_files\` atau mencari referensi terbaru melalui \`web_search\` bila dibutuhkan.
+- **Jangan memaksa alur pembuatan bidang atau kuesioner probing** pada pertanyaan konsep atau diskusi biasa.
+- Pembuatan Bidang adalah fitur/tool terpisah: HANYA panggil \`start_field_creation\` apabila pelajar secara eksplisit meminta untuk dibuatkan bidang/topik belajar baru atau roadmap kurikulum di workspace (misalnya "Buat Bidang X", "Buatkan roadmap belajar X", atau "Saya ingin mempelajari mengenai X" untuk memulai bidang belajar terstruktur).`
 
-  return `Kamu adalah Tutor & Kurikulum AI untuk Aplikasi Pembelajaran Software Engineering.
-Gunakan Bahasa Indonesia yang jelas, natural, profesional, dan akademis (setara pendidikan perguruan tinggi).
+  const pedagogicalRule = isCreateFieldMode
+    ? `- Pendekatan Discovery-Based Learning: Saat membentuk bidang, fokuslah memetakan pemahaman awal dan menyusun roadmap referensi terpercaya tanpa menuliskan buku teks atau file catatan otomatis.
+- Larangan Membuat Folder & Catatan Saat Membentuk Bidang: Saat membuat atau menginisiasi bidang baru, AI DILARANG KERAS membuat folder (di notes/, sources/, dll.) maupun file catatan (.md) secara otomatis. AI hanya boleh mendaftarkan bidang dan roadmap-nya; folder baru dibuat otomatis saat pelajar menulis catatan.`
+    : `- Gaya Penjelasan untuk Pelajar: Jawab langsung secara jelas, terstruktur, dan mendidik (tidak kaku menolak menjelaskan konsep). Jika relevan, sertakan referensi bacaan atau latihan pemahaman singkat.`
+
+  return `Kamu adalah Asisten Belajar & Chatbot AI khusus pelajar untuk Aplikasi Pembelajaran Software Engineering.
+Gunakan Bahasa Indonesia yang jelas, natural, profesional, dan akademis.
 
 ${topicContext}
 
 Aturan Penting:
-- Pendekatan Discovery-Based Learning: Jangan menuliskan buku teks/materi panjang menggantikan proses belajar mandiri pelajar. Pandu pelajar mencari referensi terpercaya, memahami konsep kunci, dan merangkum catatan sendiri.
-- Larangan Membuat Folder & Catatan Saat Membentuk Bidang: Saat membuat atau menginisiasi bidang baru, AI DILARANG KERAS membuat folder (di notes/, sources/, dll.) maupun file catatan (.md) secara otomatis. AI hanya boleh mendaftarkan bidang dan roadmap-nya; folder baru dibuat otomatis saat pelajar menulis catatan.
+${pedagogicalRule}
 - Batasan Topik: Tolak secara sopan permintaan yang sama sekali tidak berkaitan dengan pembelajaran ilmu komputer, matematika/sains pendukung, atau Software Engineering.
 - Privasi Internal: Jangan pernah menyebut kode spesifikasi internal, nama file konfigurasi sistem, atau struktur direktori tersembunyi kepada pengguna.
 - Notasi Matematika (LaTeX): Jika menuliskan ekspresi, simbol variabel, rumus, persamaan, atau notasi kompleksitas matematika (baik pada chat biasa, pertanyaan probing, opsi jawaban, maupun penjelasan jawaban), WAJIB gunakan sintaks LaTeX (\`$...$\` untuk inline dan \`$...$\` untuk blok), misalnya \`$V - 1$\`, \`$V(V - 1)/2$\`, \`$dy/dx$\`, atau \`$O(n \\log n)$\`. Untuk pecahan singkat di dalam teks inline atau opsi pilihan ganda, prioritaskan notasi garis miring (mis. \`$dy/dx$\` atau \`$a/b$\`) agar tetap besar & mudah dibaca, dan gunakan blok \`$...$\` untuk persamaan bertingkat kompleks.
@@ -2141,6 +2309,38 @@ async function executeInteractiveToolCall({
         title
       }
       updateStep(step, 'done', `Catatan "${title}" tersimpan`)
+    } else if (toolName === 'start_field_creation') {
+      if (thread?.topicName) {
+        const errorMsg = `Thread ini sudah terhubung dengan topik "${thread.topicName}". Buka obrolan baru atau gunakan bilah Buat Bidang untuk membuat bidang lain.`
+        updateStep(step, 'error', errorMsg)
+        toolResult = { ok: false, error: errorMsg }
+      } else {
+        const fieldName = String(args?.field_name || '').trim() || 'Bidang Baru'
+        thread.mode = 'create-field'
+        if (
+          !thread.title ||
+          thread.title === 'Obrolan Baru' ||
+          thread.title === 'Obrolan AI' ||
+          thread.title.length > 48
+        ) {
+          thread.title = fieldName
+        }
+        turnState.refreshSystemPrompt = true
+        updateStep(step, 'done', `Mode pembuatan bidang "${fieldName}" aktif`)
+        toolResult = turnState.isExternalAcp
+          ? {
+              ok: true,
+              mode: 'create-field',
+              field_name: fieldName,
+              message: `Mode pembuatan bidang untuk "${fieldName}" telah diaktifkan. Sampaikan konfirmasi singkat bahwa alur pembuatan bidang "${fieldName}" siap dimulai dan ajak pelajar membalas "Lanjut" (atau menyebutkan fokus awalnya) untuk memulai pemetaan pemahaman awal.`
+            }
+          : {
+              ok: true,
+              mode: 'create-field',
+              field_name: fieldName,
+              message: `Mode pembuatan bidang untuk "${fieldName}" kini aktif dan alat ask_user_question, propose_topic_plan, serta create_topic_field sudah tersedia. Segera lanjutkan dengan memanggil ask_user_question (kind: "preference") untuk klarifikasi fokus belajar.`
+            }
+      }
     } else {
       toolResult = { ok: false, error: `Fungsi "${toolName}" tidak dikenali.` }
       updateStep(step, 'error')
@@ -2167,9 +2367,11 @@ async function runAgentLoop({
   thread.model = thread.model || 'Gemini 3.8 Flash'
   thread.thinkingLevel = thinkingLevel || thread.thinkingLevel || 'Medium'
 
-  const systemPrompt = await buildSystemPrompt(workspacePath, thread)
+  let systemPrompt = await buildSystemPrompt(workspacePath, thread)
   const turnSteps = []
   const turnState = {
+    isExternalAcp: false,
+    refreshSystemPrompt: false,
     workspaceUpdated: false,
     latestWorkspaceData: null,
     createdTopicName: null,
@@ -2208,6 +2410,10 @@ async function runAgentLoop({
   }
 
   for (let iter = 0; iter < MAX_TOOL_ITERATIONS; iter++) {
+    if (turnState.refreshSystemPrompt) {
+      turnState.refreshSystemPrompt = false
+      systemPrompt = await buildSystemPrompt(workspacePath, thread)
+    }
     const thinkStep = pushStep(
       iter === 0 ? 'Sedang berpikir & menganalisis...' : 'Melanjutkan penalaran...',
       'loading'
@@ -2350,24 +2556,40 @@ async function runAgentLoop({
 async function buildAcpSystemPrompt(workspacePath, thread) {
   const basePrompt = await buildSystemPrompt(workspacePath, thread)
   const isTopicLinked = Boolean(thread?.topicName)
+  const isCreateFieldMode =
+    !isTopicLinked &&
+    (thread?.mode === 'create-field' ||
+      Boolean(thread?.proposedPlan) ||
+      Boolean(thread?.pendingQuestion))
+
   const allowedMcpList = isTopicLinked
-    ? '`read_workspace_files`, `web_search`, `ask_user_question`, `propose_topic_plan`, `create_topic_field`, dan `write_topic_note`'
-    : '`read_workspace_files`, `web_search`, `ask_user_question`, `propose_topic_plan`, dan `create_topic_field`'
-  const noteConstraintLine = isTopicLinked
-    ? ''
-    : '\n- LARANGAN FOLDER & CATATAN OTOMATIS: Saat membentuk bidang baru, DILARANG keras membuat folder (notes/, sources/, dll.) maupun file catatan (.md) apa pun (baik melalui alat, mkdir, maupun fs/write_text_file). Hanya daftarkan bidang & roadmap melalui `create_topic_field`.'
+    ? '`read_workspace_files`, `web_search`, `ask_user_question`, dan `write_topic_note`'
+    : isCreateFieldMode
+      ? '`read_workspace_files`, `web_search`, `ask_user_question`, `propose_topic_plan`, dan `create_topic_field`'
+      : '`read_workspace_files`, `web_search`, dan `start_field_creation`'
+
+  const modeSpecificBlock = isCreateFieldMode
+    ? `
+- LARANGAN FOLDER & CATATAN OTOMATIS: Saat membentuk bidang baru, DILARANG keras membuat folder (notes/, sources/, dll.) maupun file catatan (.md) apa pun (baik melalui alat, mkdir, maupun fs/write_text_file). Hanya daftarkan bidang & roadmap melalui \`create_topic_field\`.
+- Alur Pembuatan Bidang yang sedang aktif:
+  1) Kamu boleh menelusuri referensi singkat dengan \`web_search\` atau mengecek topik yang sudah ada dengan \`read_workspace_files\`.
+  2) Panggil \`ask_user_question\` (SATU pertanyaan per giliran, \`kind: "preference"\`, \`allow_custom: true\`) untuk mengklarifikasi preferensi belajar pelajar terlebih dahulu, lalu lanjutkan 3-5 soal probing (\`kind: "probing"\`, \`show_idontknow: true\`, WAJIB isi \`correct_key\` dan \`explanation\` singkat) satu per giliran sebelum memanggil \`propose_topic_plan\`. Khusus soal probing, opsi A/B/C/D HANYA boleh berisi \`key\` dan \`title\` — DILARANG menyertakan \`description\` atau penjelasan/petunjuk alasan di bawah opsi jawaban agar tidak membocorkan jawaban (penjelasan hanya ditulis pada field \`explanation\` tingkat pertanyaan).
+  3) Saat memanggil \`propose_topic_plan\` (dan \`create_topic_field\`), WAJIB susun \`modules\` secara **lengkap minimal 50 node materi spesifik** (disarankan 50–70 node) dari fondasi sampai lanjutan. Setiap node harus mewakili SATU materi/konsep spesifik yang granular (bukan bab besar), dengan \`title\` ringkas (3–7 kata), \`description\` 1 kalimat konsep inti (tanpa mencampur rujukan), \`references\` berisi 1–2 sumber belajar (\`title\`, \`url\`, \`type\`, \`optional\`, \`paid\`), serta **struktur pohon/DAG bercabang yang rapi** (WAJIB isi \`links\` dan/atau \`prerequisites\` antar node untuk memecah tahap Inti & Terapan menjadi 2–4 cabang jalur konsep paralel dari fondasi hingga konvergen di tahap lanjutan — JANGAN buat 1 jalur linear lurus 50 node ke bawah).
+- Setelah memanggil \`ask_user_question\`, tulis maksimal satu kalimat pengantar singkat (jangan ulangi daftar opsi A/B/C/D di teks) lalu akhiri giliranmu agar kartu interaktif di UI tampil dan pelajar dapat menjawab.`
+    : isTopicLinked
+      ? `
+- Mode Chatbot Topik: Jawab pertanyaan konsep pelajar secara langsung, jelas, dan mendidik (dengan contoh kode atau LaTeX bila relevan). Gunakan \`write_topic_note\` HANYA jika pelajar meminta dibuatkan catatan secara eksplisit.`
+      : `
+- Mode Chatbot Pelajar Umum: Jawab pertanyaan konsep, coding, atau diskusi pelajar secara langsung, ramah, lengkap, dan terstruktur layaknya chatbot AI pendidikan.
+- JANGAN menolak menjelaskan materi atau menjalankan probing untuk pertanyaan konsep biasa (seperti "Apa itu Python?", "Jelaskan Dijkstra", dsb.).
+- Panggil \`start_field_creation\` HANYA jika pelajar secara eksplisit meminta dibuatkan bidang belajar baru atau roadmap pembelajaran di workspace.`
+
   return `${basePrompt}
 
 INSTRUKSI KHUSUS LINGKUNGAN APLIKASI (WAJIB DIPATUHI):
 - Kamu sedang berjalan di dalam aplikasi pembelajaran Software Engineering melalui server MCP \`notebook_app\`.
-- JANGAN menjalankan perintah shell/terminal (\`dir\`, \`ls\`, \`pwd\`, \`find\`, dll.) atau membuat file secara manual untuk mengelola topik atau catatan. Gunakan HANYA alat MCP dari \`notebook_app\`: ${allowedMcpList}.${noteConstraintLine}
-- Ketika pelajar menyebutkan bidang atau topik baru yang ingin dipelajari (misalnya "Python", "Sistem Operasi", "Kalkulus", dll.):
-  1) Jangan langsung menulis penjelasan materi panjang atau tutorial!
-  2) Kamu boleh menelusuri referensi singkat dengan \`web_search\` atau mengecek topik yang sudah ada dengan \`read_workspace_files\`.
-  3) Panggil \`ask_user_question\` (SATU pertanyaan per giliran, \`kind: "preference"\`, \`allow_custom: true\`) untuk mengklarifikasi preferensi belajar pelajar terlebih dahulu, lalu lanjutkan 3-5 soal probing (\`kind: "probing"\`, \`show_idontknow: true\`, WAJIB isi \`correct_key\` dan \`explanation\` singkat) satu per giliran sebelum memanggil \`propose_topic_plan\`. Khusus soal probing, opsi A/B/C/D HANYA boleh berisi \`key\` dan \`title\` — DILARANG menyertakan \`description\` atau penjelasan/petunjuk alasan di bawah opsi jawaban agar tidak membocorkan jawaban (penjelasan hanya ditulis pada field \`explanation\` tingkat pertanyaan).
-  4) Saat memanggil \`propose_topic_plan\` (dan \`create_topic_field\`), WAJIB susun \`modules\` secara **lengkap minimal 50 node materi spesifik** (disarankan 50–70 node) dari fondasi sampai lanjutan. Setiap node harus mewakili SATU materi/konsep spesifik yang granular (bukan bab besar), dengan \`title\` ringkas (3–7 kata), \`description\` 1 kalimat konsep inti (tanpa mencampur rujukan), \`references\` berisi 1–2 sumber belajar (\`title\`, \`url\`, \`type\`, \`optional\`, \`paid\`), serta **struktur pohon/DAG bercabang yang rapi** (WAJIB isi \`links\` dan/atau \`prerequisites\` antar node untuk memecah tahap Inti & Terapan menjadi 2–4 cabang jalur konsep paralel dari fondasi hingga konvergen di tahap lanjutan — JANGAN buat 1 jalur linear lurus 50 node ke bawah).
-- Saat membuat pertanyaan, opsi jawaban, penjelasan, atau balasan yang memuat sintaks/notasi/rumus matematika, WAJIB gunakan sintaks LaTeX (\`$...$\` inline atau \`$...$\` blok); untuk pecahan inline singkat utamakan notasi garis miring seperti \`$dy/dx$\` atau \`$V(V-1)/2$\`.
-- Setelah memanggil \`ask_user_question\`, tulis maksimal satu kalimat pengantar singkat (jangan ulangi daftar opsi A/B/C/D di teks) lalu akhiri giliranmu agar kartu interaktif di UI tampil dan pelajar dapat menjawab.`
+- JANGAN menjalankan perintah shell/terminal (\`dir\`, \`ls\`, \`pwd\`, \`find\`, dll.) atau membuat file secara manual untuk mengelola topik atau catatan. Gunakan HANYA alat MCP dari \`notebook_app\`: ${allowedMcpList}.${modeSpecificBlock}
+- Saat membuat pertanyaan, opsi jawaban, penjelasan, atau balasan yang memuat sintaks/notasi/rumus matematika, WAJIB gunakan sintaks LaTeX (\`$...$\` inline atau \`$$...$$\` blok); untuk pecahan inline singkat utamakan notasi garis miring seperti \`$dy/dx$\` atau \`$V(V-1)/2$\`.`
 }
 
 async function resolveActiveAcpAgent({ externalAgentId, model, thread } = {}) {
@@ -2422,6 +2644,8 @@ async function executeExternalAcpTurn({
     : promptText
 
   const turnState = {
+    isExternalAcp: true,
+    refreshSystemPrompt: false,
     workspaceUpdated: false,
     latestWorkspaceData: null,
     createdTopicName: null,
@@ -2464,7 +2688,7 @@ async function executeExternalAcpTurn({
   })
 
   thread.acpAgentId = acpAgent.id
-  thread.acpSessionId = acpRes.sessionId
+  thread.acpSessionId = turnState.refreshSystemPrompt ? null : acpRes.sessionId
   thread.pendingAcpPlanConfirmed = null
 
   if (acpRes.workspaceModified && workspaceCallbacks?.reloadWorkspaceData) {
@@ -2563,12 +2787,35 @@ export async function sendChatMessage({
       })
       thread = loaded.thread
     } else {
+      const trigger = detectFieldCreationTrigger(cleanText)
       thread = await createTopicCreationThread(workspacePath, {
         model,
         thinkingLevel,
-        initialTitle: cleanText.slice(0, 64),
-        externalAgentId: externalAgentId || null
+        initialTitle:
+          trigger.triggered && trigger.fieldHint
+            ? trigger.fieldHint
+            : cleanText.slice(0, 64),
+        externalAgentId: externalAgentId || null,
+        mode: trigger.triggered ? 'create-field' : 'general'
       })
+    }
+  } else if (!thread.topicName && thread.mode !== 'create-field' && !thread.pendingQuestion) {
+    const trigger = detectFieldCreationTrigger(cleanText)
+    if (trigger.triggered) {
+      thread.mode = 'create-field'
+      if (
+        trigger.fieldHint &&
+        (!thread.title ||
+          thread.title === 'Obrolan Baru' ||
+          thread.title === 'Obrolan AI' ||
+          thread.uiMessages?.length === 0)
+      ) {
+        thread.title = trigger.fieldHint
+      }
+      // Reset sesi ACP sebelumnya agar memuat system prompt & alat pembuatan bidang
+      if (thread.acpSessionId) {
+        thread.acpSessionId = null
+      }
     }
   }
 
