@@ -38,6 +38,7 @@
     MessageSquare,
     Search,
     Layers,
+    Map as MapIcon,
     HelpCircle,
     Loader2,
     Store
@@ -155,15 +156,16 @@
   })
   let activeRoadmapField = $state(null)
 
-  // Mode tampilan tengah: 'graph' | 'field-menu' | 'note' | 'practice' | 'acp-registry'
+  // Mode tampilan tengah: 'graph' | 'field-menu' | 'roadmap' | 'note' | 'practice' | 'acp-registry'
   let activeMainPane = $state('graph')
   let aiChatRef = $state(null)
   let noteEditorRef = $state(null)
+  let fieldRoadmapRef = $state(null)
   let practiceHubRef = $state(null)
 
-  // Tab ACP Registry & Multi-tab Catatan
-  let isAcpRegistryTabOpen = $state(false)
-  let openNoteTabs = $state([])
+  // Tab Terpadu Workspace (Catatan, Roadmap Bidang, & ACP Registry)
+  let workspaceTabs = $state([])
+  let openNoteTabs = $derived(workspaceTabs.filter((t) => t.kind === 'note'))
   let activeNotePath = $state(null)
   let activeNoteTab = $derived(openNoteTabs.find((t) => t.path === activeNotePath) || null)
   let isCreateNoteModalOpen = $state(false)
@@ -649,10 +651,33 @@
     panY = canvasHeight / 2 - 20
   }
 
-  function openFieldRoadmapPage(fieldName = null) {
-    activeRoadmapField = fieldName
-    activeMainPane = 'field-menu'
+  async function openFieldRoadmapPage(fieldName = null) {
+    await noteEditorRef?.flushSave?.()
+    fieldRoadmapRef?.flushPendingPersist?.()
     isAiChatExpanded = false
+    const cleanField = String(fieldName || '').trim()
+    if (!cleanField) {
+      activeRoadmapField = null
+      activeMainPane = 'field-menu'
+      refreshWorkspaceRoadmapsAndTree()
+      return
+    }
+    const existingTab = workspaceTabs.find(
+      (t) => t.kind === 'roadmap' && t.fieldName.toLowerCase() === cleanField.toLowerCase()
+    )
+    const resolvedFieldName = existingTab?.fieldName || cleanField
+    if (!existingTab) {
+      workspaceTabs = [
+        ...workspaceTabs,
+        {
+          id: `roadmap:${resolvedFieldName}`,
+          kind: 'roadmap',
+          fieldName: resolvedFieldName
+        }
+      ]
+    }
+    activeRoadmapField = resolvedFieldName
+    activeMainPane = 'roadmap'
   }
 
   function syncWorkspaceDataSnapshot(data) {
@@ -672,18 +697,23 @@
   }
 
   function openCreateNoteModal(defaultField = null) {
-    createNoteDefaultField = defaultField ?? activeRoadmapField ?? (selectedFieldFilter || null)
+    createNoteDefaultField =
+      defaultField ??
+      (activeMainPane === 'roadmap' ? activeRoadmapField : null) ??
+      (selectedFieldFilter || null)
     isCreateNoteModalOpen = true
   }
 
   function openNoteTabFromPayload(noteObj) {
     if (!noteObj?.path) return
-    const existingIdx = openNoteTabs.findIndex((t) => t.path === noteObj.path)
-    const fallbackTitle = (noteObj.fileName || 'Catatan').replace(/.md$/i, '')
+    const existingIdx = workspaceTabs.findIndex(
+      (t) => t.kind === 'note' && t.path === noteObj.path
+    )
+    const fallbackTitle = (noteObj.fileName || 'Catatan').replace(/\.md$/i, '')
     if (existingIdx !== -1) {
-      const existing = openNoteTabs[existingIdx]
+      const existing = workspaceTabs[existingIdx]
       if (!existing.isDirty && typeof noteObj.content === 'string') {
-        const nextTabs = [...openNoteTabs]
+        const nextTabs = [...workspaceTabs]
         nextTabs[existingIdx] = {
           ...existing,
           fileName: noteObj.fileName || existing.fileName,
@@ -691,12 +721,14 @@
           title: noteObj.title || existing.title || fallbackTitle,
           content: noteObj.content
         }
-        openNoteTabs = nextTabs
+        workspaceTabs = nextTabs
       }
     } else {
-      openNoteTabs = [
-        ...openNoteTabs,
+      workspaceTabs = [
+        ...workspaceTabs,
         {
+          id: `note:${noteObj.path}`,
+          kind: 'note',
           path: noteObj.path,
           relativePath: noteObj.relativePath || noteObj.fileName || '',
           fileName: noteObj.fileName || 'Catatan.md',
@@ -714,7 +746,8 @@
   async function openNoteByFilePath(filePath) {
     if (!filePath || !workspace?.path) return
     await noteEditorRef?.flushSave?.()
-    const existing = openNoteTabs.find((t) => t.path === filePath)
+    fieldRoadmapRef?.flushPendingPersist?.()
+    const existing = workspaceTabs.find((t) => t.kind === 'note' && t.path === filePath)
     if (existing) {
       activeNotePath = existing.path
       activeMainPane = 'note'
@@ -896,12 +929,14 @@
     }
 
     let updatedActivePath = activeNotePath
-    openNoteTabs = openNoteTabs.map((tab) => {
+    workspaceTabs = workspaceTabs.map((tab) => {
+      if (tab.kind !== 'note') return tab
       const tabNorm = normalizeSlashes(tab.path)
       if (!isDirectory && tabNorm === oldNorm) {
         if (activeNotePath === tab.path) updatedActivePath = newPath
         return {
           ...tab,
+          id: `note:${newPath}`,
           path: newPath,
           relativePath: newRelativePath,
           fileName: newFileName || tab.fileName
@@ -917,6 +952,7 @@
         if (activeNotePath === tab.path) updatedActivePath = nextTabPath
         return {
           ...tab,
+          id: `note:${nextTabPath}`,
           path: nextTabPath,
           relativePath: nextRelPath
         }
@@ -1027,55 +1063,129 @@
     await handleTreeDrop(e, null)
   }
 
+  function handleTabBarWheel(e) {
+    const el = e.currentTarget
+    if (!el || el.scrollWidth <= el.clientWidth) return
+    const rawDelta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX
+    if (rawDelta !== 0) {
+      e.preventDefault()
+      const multiplier = e.deltaMode === 1 ? 24 : e.deltaMode === 2 ? el.clientWidth : 1
+      el.scrollLeft += rawDelta * multiplier
+    }
+  }
+
+  async function activateWorkspaceTab(tab) {
+    if (!tab) return
+    if (activeMainPane === 'note' && (tab.kind !== 'note' || tab.path !== activeNotePath)) {
+      await noteEditorRef?.flushSave?.()
+    }
+    if (
+      activeMainPane === 'roadmap' &&
+      (tab.kind !== 'roadmap' || tab.fieldName !== activeRoadmapField)
+    ) {
+      fieldRoadmapRef?.flushPendingPersist?.()
+    }
+    isAiChatExpanded = false
+    if (tab.kind === 'note') {
+      activeNotePath = tab.path
+      activeMainPane = 'note'
+    } else if (tab.kind === 'roadmap') {
+      activeRoadmapField = tab.fieldName
+      activeMainPane = 'roadmap'
+    } else if (tab.kind === 'acp-registry') {
+      activeMainPane = 'acp-registry'
+    }
+  }
+
+  function activateFallbackTabAfterClose(closedIdx, nextTabs) {
+    if (nextTabs.length > 0) {
+      const nextIdx = Math.min(Math.max(closedIdx, 0), nextTabs.length - 1)
+      const fallback = nextTabs[nextIdx]
+      if (fallback.kind === 'note') {
+        activeNotePath = fallback.path
+        activeMainPane = 'note'
+      } else if (fallback.kind === 'roadmap') {
+        activeRoadmapField = fallback.fieldName
+        activeMainPane = 'roadmap'
+      } else if (fallback.kind === 'acp-registry') {
+        activeMainPane = 'acp-registry'
+      }
+    } else {
+      activeNotePath = null
+      activeRoadmapField = null
+      activeMainPane = 'graph'
+    }
+  }
+
   export async function openAcpRegistryTab() {
     await noteEditorRef?.flushSave?.()
+    fieldRoadmapRef?.flushPendingPersist?.()
     isAiChatExpanded = false
-    isAcpRegistryTabOpen = true
+    if (!workspaceTabs.some((t) => t.kind === 'acp-registry')) {
+      workspaceTabs = [...workspaceTabs, { id: 'acp-registry', kind: 'acp-registry' }]
+    }
     activeMainPane = 'acp-registry'
   }
 
   function closeAcpRegistryTab(e) {
     e?.stopPropagation()
-    isAcpRegistryTabOpen = false
+    const idx = workspaceTabs.findIndex((t) => t.kind === 'acp-registry')
+    if (idx === -1) return
+    const nextTabs = workspaceTabs.filter((t) => t.kind !== 'acp-registry')
+    workspaceTabs = nextTabs
     if (activeMainPane === 'acp-registry') {
-      if (openNoteTabs.length > 0) {
-        const fallbackNote = openNoteTabs.find((t) => t.path === activeNotePath) || openNoteTabs[0]
-        activeNotePath = fallbackNote.path
-        activeMainPane = 'note'
-      } else {
-        activeMainPane = 'graph'
-      }
+      activateFallbackTabAfterClose(idx, nextTabs)
+    }
+  }
+
+  function closeRoadmapTab(fieldName, e) {
+    e?.stopPropagation()
+    const isCurrentRoadmap = activeMainPane === 'roadmap' && activeRoadmapField === fieldName
+    if (isCurrentRoadmap) {
+      fieldRoadmapRef?.flushPendingPersist?.()
+    }
+    const idx = workspaceTabs.findIndex((t) => t.kind === 'roadmap' && t.fieldName === fieldName)
+    if (idx === -1) return
+    const nextTabs = workspaceTabs.filter(
+      (t) => !(t.kind === 'roadmap' && t.fieldName === fieldName)
+    )
+    workspaceTabs = nextTabs
+    if (activeRoadmapField === fieldName) {
+      const nextRoadmap = nextTabs.find((t) => t.kind === 'roadmap')
+      activeRoadmapField = nextRoadmap ? nextRoadmap.fieldName : null
+    }
+    if (isCurrentRoadmap) {
+      activateFallbackTabAfterClose(idx, nextTabs)
     }
   }
 
   async function closeNoteTab(tabPath, e) {
     e?.stopPropagation()
-    if (tabPath === activeNotePath) {
+    const isCurrentNote = activeMainPane === 'note' && tabPath === activeNotePath
+    if (isCurrentNote) {
       await noteEditorRef?.flushSave?.()
     }
-    const idx = openNoteTabs.findIndex((t) => t.path === tabPath)
+    const idx = workspaceTabs.findIndex((t) => t.kind === 'note' && t.path === tabPath)
     if (idx === -1) return
-    const nextTabs = openNoteTabs.filter((t) => t.path !== tabPath)
-    openNoteTabs = nextTabs
+    const nextTabs = workspaceTabs.filter((t) => !(t.kind === 'note' && t.path === tabPath))
+    workspaceTabs = nextTabs
 
     if (activeNotePath === tabPath) {
-      if (nextTabs.length > 0) {
-        const nextIdx = Math.min(idx, nextTabs.length - 1)
-        activeNotePath = nextTabs[nextIdx].path
-        activeMainPane = 'note'
-      } else {
-        activeNotePath = null
-        activeMainPane = isAcpRegistryTabOpen ? 'acp-registry' : 'graph'
-      }
+      const nextNote = nextTabs.find((t) => t.kind === 'note')
+      activeNotePath = nextNote ? nextNote.path : null
+    }
+    if (isCurrentNote) {
+      activateFallbackTabAfterClose(idx, nextTabs)
     }
   }
 
   function handleNoteSaved({ previousPath, note, workspaceData }) {
     if (note) {
-      openNoteTabs = openNoteTabs.map((t) =>
-        t.path === previousPath || t.path === note.path
+      workspaceTabs = workspaceTabs.map((t) =>
+        t.kind === 'note' && (t.path === previousPath || t.path === note.path)
           ? {
               ...t,
+              id: `note:${note.path}`,
               path: note.path,
               relativePath: note.relativePath,
               fileName: note.fileName,
@@ -1095,21 +1205,22 @@
   }
 
   function handleNoteDirtyChange(tabPath, dirty) {
-    openNoteTabs = openNoteTabs.map((t) => (t.path === tabPath ? { ...t, isDirty: dirty } : t))
+    workspaceTabs = workspaceTabs.map((t) =>
+      t.kind === 'note' && t.path === tabPath ? { ...t, isDirty: dirty } : t
+    )
   }
 
   function handleNoteDeleted({ deletedPath, workspaceData }) {
-    const idx = openNoteTabs.findIndex((t) => t.path === deletedPath)
-    const nextTabs = openNoteTabs.filter((t) => t.path !== deletedPath)
-    openNoteTabs = nextTabs
+    const idx = workspaceTabs.findIndex((t) => t.kind === 'note' && t.path === deletedPath)
+    const nextTabs = workspaceTabs.filter((t) => !(t.kind === 'note' && t.path === deletedPath))
+    workspaceTabs = nextTabs
+    const wasActive = activeMainPane === 'note' && activeNotePath === deletedPath
     if (activeNotePath === deletedPath) {
-      if (nextTabs.length > 0) {
-        activeNotePath = nextTabs[Math.min(Math.max(idx, 0), nextTabs.length - 1)].path
-        activeMainPane = 'note'
-      } else {
-        activeNotePath = null
-        activeMainPane = 'graph'
-      }
+      const nextNote = nextTabs.find((t) => t.kind === 'note')
+      activeNotePath = nextNote ? nextNote.path : null
+    }
+    if (wasActive) {
+      activateFallbackTabAfterClose(idx, nextTabs)
     }
     if (workspaceData) {
       syncWorkspaceDataSnapshot(workspaceData)
@@ -1248,20 +1359,22 @@
         const delRelNorm = normalizeSlashes(res.deletedRelativePath || item.relativePath)
         const isDir = Boolean(res.isDirectory)
 
-        const remainingTabs = openNoteTabs.filter((t) => {
+        const remainingTabs = workspaceTabs.filter((t) => {
+          if (t.kind !== 'note') return true
           const tNorm = normalizeSlashes(t.path)
           return isDir ? tNorm !== delNorm && !tNorm.startsWith(`${delNorm}/`) : tNorm !== delNorm
         })
-        if (remainingTabs.length !== openNoteTabs.length) {
-          const activeWasRemoved = activeNotePath && !remainingTabs.some((t) => t.path === activeNotePath)
-          openNoteTabs = remainingTabs
+        if (remainingTabs.length !== workspaceTabs.length) {
+          const activeWasRemoved =
+            activeNotePath &&
+            !remainingTabs.some((t) => t.kind === 'note' && t.path === activeNotePath)
+          workspaceTabs = remainingTabs
           if (activeWasRemoved) {
-            if (remainingTabs.length > 0) {
-              activeNotePath = remainingTabs[0].path
-              activeMainPane = 'note'
+            if (activeMainPane === 'note') {
+              activateFallbackTabAfterClose(0, remainingTabs)
             } else {
-              activeNotePath = null
-              if (activeMainPane === 'note') activeMainPane = 'graph'
+              const nextNote = remainingTabs.find((t) => t.kind === 'note')
+              activeNotePath = nextNote ? nextNote.path : null
             }
           }
         }
@@ -1373,20 +1486,18 @@
   async function handleActivityRailClick(actionId) {
     if (actionId === 'graph-view') {
       await noteEditorRef?.flushSave?.()
+      fieldRoadmapRef?.flushPendingPersist?.()
       isAiChatExpanded = false
       activeMainPane = 'graph'
     } else if (actionId === 'file-tree') {
       isFileTreeOpen = !isFileTreeOpen
     } else if (actionId === 'topic-menu') {
+      await noteEditorRef?.flushSave?.()
+      fieldRoadmapRef?.flushPendingPersist?.()
       isAiChatExpanded = false
       if (activeMainPane === 'field-menu') {
-        if (activeRoadmapField) {
-          activeRoadmapField = null
-        } else {
-          activeMainPane = 'graph'
-        }
+        activeMainPane = 'graph'
       } else {
-        activeRoadmapField = null
         activeMainPane = 'field-menu'
         refreshWorkspaceRoadmapsAndTree()
       }
@@ -1395,7 +1506,8 @@
       if (activeMainPane === 'practice') {
         activeMainPane = 'graph'
       } else {
-        noteEditorRef?.flushSave?.()
+        await noteEditorRef?.flushSave?.()
+        fieldRoadmapRef?.flushPendingPersist?.()
         activeMainPane = 'practice'
       }
     }
@@ -1726,23 +1838,26 @@
     )
 
     const shouldCloseTab = (tab) => {
+      if (tab.kind === 'roadmap') {
+        return String(tab.fieldName || '').trim().toLowerCase() === lowerField
+      }
+      if (tab.kind !== 'note') return false
       if (isNoteInsideDeletedField(tab, cleanField)) return true
       const tabPath = String(tab?.path || '').replace(/\\/g, '/').toLowerCase()
       return removedDirs.some((dir) => tabPath.startsWith(`${dir}/`))
     }
 
-    const remainingTabs = openNoteTabs.filter((tab) => !shouldCloseTab(tab))
-    if (remainingTabs.length !== openNoteTabs.length) {
-      const activeWasRemoved = activeNotePath && !remainingTabs.some((t) => t.path === activeNotePath)
-      openNoteTabs = remainingTabs
-      if (activeWasRemoved) {
-        if (remainingTabs.length > 0) {
-          activeNotePath = remainingTabs[0].path
+    const remainingTabs = workspaceTabs.filter((tab) => !shouldCloseTab(tab))
+    if (remainingTabs.length !== workspaceTabs.length) {
+      const activeNoteWasRemoved =
+        activeNotePath && !remainingTabs.some((t) => t.kind === 'note' && t.path === activeNotePath)
+      workspaceTabs = remainingTabs
+      if (activeNoteWasRemoved) {
+        if (activeMainPane === 'note') {
+          activateFallbackTabAfterClose(0, remainingTabs)
         } else {
-          activeNotePath = null
-          if (activeMainPane === 'note') {
-            activeMainPane = 'graph'
-          }
+          const nextNote = remainingTabs.find((t) => t.kind === 'note')
+          activeNotePath = nextNote ? nextNote.path : null
         }
       }
     }
@@ -1751,7 +1866,11 @@
       selectedFieldFilter = ''
     }
     if (activeRoadmapField && activeRoadmapField.trim().toLowerCase() === lowerField) {
-      activeRoadmapField = null
+      const nextRoadmap = remainingTabs.find((t) => t.kind === 'roadmap')
+      activeRoadmapField = nextRoadmap ? nextRoadmap.fieldName : null
+      if (activeMainPane === 'roadmap') {
+        activeMainPane = 'field-menu'
+      }
     }
 
     if (res) {
@@ -1818,9 +1937,9 @@
       selectedFieldFilter = ''
       isFieldFilterDropdownOpen = false
       fieldFilterSearchQuery = ''
-      isAcpRegistryTabOpen = false
-      openNoteTabs = []
+      workspaceTabs = []
       activeNotePath = null
+      activeRoadmapField = null
       activeMainPane = 'graph'
       threadSearchQuery = ''
       confirmDeleteThreadId = null
@@ -2054,109 +2173,130 @@
       ? 'hidden'
       : ''}"
   >
-    {#if openNoteTabs.length > 0 || isAcpRegistryTabOpen}
+    {#if workspaceTabs.length > 0}
       <div
         role="tablist"
         aria-label="Tab Workspace"
-        class="h-9 bg-[var(--bg-secondary)] border-b border-[var(--border-color)] flex items-stretch overflow-x-auto shrink-0 select-none"
+        onwheel={handleTabBarWheel}
+        class="h-9 bg-[var(--bg-secondary)] border-b border-[var(--border-color)] flex items-stretch overflow-x-auto no-scrollbar shrink-0 select-none"
       >
-        <!-- Tab Catatan Terbuka -->
-        {#each openNoteTabs as tab (tab.path)}
-          {@const isTabActive = activeMainPane === 'note' && activeNotePath === tab.path}
-          <div
-            role="tab"
-            tabindex="0"
-            aria-selected={isTabActive}
-            onclick={async () => {
-              if (activeNotePath !== tab.path) {
-                await noteEditorRef?.flushSave?.()
-              }
-              activeNotePath = tab.path
-              activeMainPane = 'note'
-            }}
-            onkeydown={async (e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault()
-                if (activeNotePath !== tab.path) {
-                  await noteEditorRef?.flushSave?.()
+        {#each workspaceTabs as tab (tab.id)}
+          {#if tab.kind === 'note'}
+            {@const isTabActive = activeMainPane === 'note' && activeNotePath === tab.path}
+            <div
+              role="tab"
+              tabindex="0"
+              aria-selected={isTabActive}
+              onclick={() => activateWorkspaceTab(tab)}
+              onkeydown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault()
+                  activateWorkspaceTab(tab)
                 }
-                activeNotePath = tab.path
-                activeMainPane = 'note'
-              }
-            }}
-            onauxclick={(e) => {
-              if (e.button === 1) closeNoteTab(tab.path, e)
-            }}
-            class="group inline-flex items-center gap-2 pl-3 pr-2 border-r border-[var(--border-color)] text-xs font-mono cursor-pointer transition-colors shrink-0 max-w-[220px] {isTabActive
-              ? 'bg-[var(--bg-primary)] text-[var(--text-primary)] font-medium border-t-2 border-t-[var(--accent-blue)]'
-              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/60 border-t-2 border-t-transparent'}"
-          >
-            <FileText
-              class="w-3.5 h-3.5 shrink-0 {isTabActive
-                ? 'text-[var(--accent-blue)]'
-                : 'text-[var(--text-muted)]'}"
-            />
-            <span class="truncate" title={tab.relativePath || tab.fileName}>{tab.fileName}</span>
-            {#if tab.isDirty}
-              <span
-                class="w-1.5 h-1.5 rounded-full bg-[var(--accent-blue)] shrink-0"
-                title="Perubahan belum tersimpan"
-              ></span>
-            {/if}
-            <button
-              type="button"
-              onclick={(e) => closeNoteTab(tab.path, e)}
-              title="Tutup tab"
-              aria-label="Tutup tab {tab.fileName}"
-              class="p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors shrink-0"
+              }}
+              onauxclick={(e) => {
+                if (e.button === 1) closeNoteTab(tab.path, e)
+              }}
+              class="group inline-flex items-center gap-2 pl-3 pr-2 border-r border-[var(--border-color)] text-xs font-mono cursor-pointer transition-colors shrink-0 max-w-[220px] {isTabActive
+                ? 'bg-[var(--bg-primary)] text-[var(--text-primary)] font-medium border-t-2 border-t-[var(--accent-blue)]'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/60 border-t-2 border-t-transparent'}"
             >
-              <X class="w-3 h-3" />
-            </button>
-          </div>
+              <FileText
+                class="w-3.5 h-3.5 shrink-0 {isTabActive
+                  ? 'text-[var(--accent-blue)]'
+                  : 'text-[var(--text-muted)]'}"
+              />
+              <span class="truncate" title={tab.relativePath || tab.fileName}>{tab.fileName}</span>
+              {#if tab.isDirty}
+                <span
+                  class="w-1.5 h-1.5 rounded-full bg-[var(--accent-blue)] shrink-0"
+                  title="Perubahan belum tersimpan"
+                ></span>
+              {/if}
+              <button
+                type="button"
+                onclick={(e) => closeNoteTab(tab.path, e)}
+                title="Tutup tab"
+                aria-label="Tutup tab {tab.fileName}"
+                class="p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors shrink-0"
+              >
+                <X class="w-3 h-3" />
+              </button>
+            </div>
+          {:else if tab.kind === 'roadmap'}
+            {@const isRoadmapActive = activeMainPane === 'roadmap' && activeRoadmapField === tab.fieldName}
+            <div
+              role="tab"
+              tabindex="0"
+              aria-selected={isRoadmapActive}
+              onclick={() => activateWorkspaceTab(tab)}
+              onkeydown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault()
+                  activateWorkspaceTab(tab)
+                }
+              }}
+              onauxclick={(e) => {
+                if (e.button === 1) closeRoadmapTab(tab.fieldName, e)
+              }}
+              class="group inline-flex items-center gap-2 pl-3 pr-2 border-r border-[var(--border-color)] text-xs font-mono cursor-pointer transition-colors shrink-0 max-w-[260px] {isRoadmapActive
+                ? 'bg-[var(--bg-primary)] text-[var(--text-primary)] font-medium border-t-2 border-t-[var(--accent-blue)]'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/60 border-t-2 border-t-transparent'}"
+            >
+              <MapIcon
+                class="w-3.5 h-3.5 shrink-0 {isRoadmapActive
+                  ? 'text-[var(--accent-blue)]'
+                  : 'text-[var(--text-muted)]'}"
+              />
+              <span class="truncate" title="Roadmap {tab.fieldName}">Roadmap {tab.fieldName}</span>
+              <button
+                type="button"
+                onclick={(e) => closeRoadmapTab(tab.fieldName, e)}
+                title="Tutup tab Roadmap"
+                aria-label="Tutup tab Roadmap {tab.fieldName}"
+                class="p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors shrink-0"
+              >
+                <X class="w-3 h-3" />
+              </button>
+            </div>
+          {:else if tab.kind === 'acp-registry'}
+            {@const isRegistryActive = activeMainPane === 'acp-registry'}
+            <div
+              role="tab"
+              tabindex="0"
+              aria-selected={isRegistryActive}
+              onclick={() => activateWorkspaceTab(tab)}
+              onkeydown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault()
+                  activateWorkspaceTab(tab)
+                }
+              }}
+              onauxclick={(e) => {
+                if (e.button === 1) closeAcpRegistryTab(e)
+              }}
+              class="group inline-flex items-center gap-2 pl-3 pr-2 border-r border-[var(--border-color)] text-xs font-sans cursor-pointer transition-colors shrink-0 max-w-[200px] {isRegistryActive
+                ? 'bg-[var(--bg-primary)] text-[var(--text-primary)] font-medium border-t-2 border-t-[var(--accent-blue)]'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/60 border-t-2 border-t-transparent'}"
+            >
+              <Plug
+                class="w-3.5 h-3.5 shrink-0 {isRegistryActive
+                  ? 'text-[var(--accent-blue)]'
+                  : 'text-[var(--text-muted)]'}"
+              />
+              <span class="truncate">ACP Registry</span>
+              <button
+                type="button"
+                onclick={(e) => closeAcpRegistryTab(e)}
+                title="Tutup tab ACP Registry"
+                aria-label="Tutup tab ACP Registry"
+                class="p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors shrink-0"
+              >
+                <X class="w-3 h-3" />
+              </button>
+            </div>
+          {/if}
         {/each}
-
-        <!-- Tab ACP Registry -->
-        {#if isAcpRegistryTabOpen}
-          {@const isRegistryActive = activeMainPane === 'acp-registry'}
-          <div
-            role="tab"
-            tabindex="0"
-            aria-selected={isRegistryActive}
-            onclick={async () => {
-              await noteEditorRef?.flushSave?.()
-              activeMainPane = 'acp-registry'
-            }}
-            onkeydown={async (e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault()
-                await noteEditorRef?.flushSave?.()
-                activeMainPane = 'acp-registry'
-              }
-            }}
-            onauxclick={(e) => {
-              if (e.button === 1) closeAcpRegistryTab(e)
-            }}
-            class="group inline-flex items-center gap-2 pl-3 pr-2 border-r border-[var(--border-color)] text-xs font-sans cursor-pointer transition-colors shrink-0 max-w-[200px] {isRegistryActive
-              ? 'bg-[var(--bg-primary)] text-[var(--text-primary)] font-medium border-t-2 border-t-[var(--accent-blue)]'
-              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/60 border-t-2 border-t-transparent'}"
-          >
-            <Plug
-              class="w-3.5 h-3.5 shrink-0 {isRegistryActive
-                ? 'text-[var(--accent-blue)]'
-                : 'text-[var(--text-muted)]'}"
-            />
-            <span class="truncate">ACP Registry</span>
-            <button
-              type="button"
-              onclick={(e) => closeAcpRegistryTab(e)}
-              title="Tutup tab ACP Registry"
-              aria-label="Tutup tab ACP Registry"
-              class="p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors shrink-0"
-            >
-              <X class="w-3 h-3" />
-            </button>
-          </div>
-        {/if}
 
         <!-- Tombol Cepat Tambah Catatan di Tab Bar -->
         <button
@@ -2186,15 +2326,23 @@
           onDeleted={handleNoteDeleted}
           {onNotify}
         />
-      {:else if activeMainPane === 'field-menu'}
+      {:else if activeMainPane === 'field-menu' || activeMainPane === 'roadmap'}
         <FieldRoadmapView
+          bind:this={fieldRoadmapRef}
           workspacePath={workspace?.path || ''}
           {fields}
           {roadmaps}
           allNotes={rawNodes}
           roadmapHoverEdgeMode={appSettings?.appearance?.roadmapHoverEdgeMode || 'both'}
-          bind:activeField={activeRoadmapField}
-          onSelectField={() => {}}
+          activeField={activeMainPane === 'roadmap' ? activeRoadmapField : null}
+          hideTabBar={true}
+          onSelectField={(fieldName) => {
+            if (fieldName) {
+              openFieldRoadmapPage(fieldName)
+            } else {
+              activeMainPane = 'field-menu'
+            }
+          }}
           onCreateNewFieldPrompt={handleCreateNewFieldFromRoadmapMenu}
           onCreateEmptyField={handleCreateEmptyFieldFromRoadmapMenu}
           onDeleteField={handleDeleteField}

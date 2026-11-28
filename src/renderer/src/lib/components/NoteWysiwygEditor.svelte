@@ -17,9 +17,16 @@
     Link2,
     Table,
     Minus,
-    Undo2,
-    Redo2,
     Eye,
+    ExternalLink,
+    Paintbrush,
+    Pilcrow,
+    ListPlus,
+    ChevronRight,
+    Scissors,
+    ClipboardPaste,
+    ClipboardType,
+    SquareDashedMousePointer,
     FileText,
     Code2,
     Save,
@@ -114,15 +121,19 @@
     selectedIndex: 0
   })
 
-  // Interactive KaTeX Math Popover
+  // Interactive KaTeX Math Popover (Live Editor)
   let mathPopover = $state({
     visible: false,
     top: 0,
     left: 0,
     latex: '',
     displayMode: false,
-    targetEl: null // null = insert baru, HTMLElement = edit existing
+    targetEl: null
   })
+  let mathPopoverEl = $state(null)
+  let mathTextareaEl = $state(null)
+  let mathMeasureEl = $state(null)
+  let mathBoxWidth = $state(200)
 
   // Link Insert Popover
   let linkPopover = $state({
@@ -132,6 +143,21 @@
     text: '',
     url: ''
   })
+
+  // Obsidian-Style Right-Click Context Menu
+  let editorContextMenu = $state({
+    visible: false,
+    x: 0,
+    y: 0,
+    clientX: 0,
+    clientY: 0,
+    flipSubmenuLeft: false,
+    flipSubmenuUp: false,
+    activeSubmenu: null,
+    hasSelection: false,
+    inCodeBlock: false
+  })
+  let editorContextMenuEl = $state(null)
 
   let savedSelectionRange = null
   let autoSaveTimer = null
@@ -152,15 +178,6 @@
     { id: 'wikilink', label: 'Tautan Catatan [[...]]', desc: 'Hubungkan ke catatan lain di graf', keywords: 'wikilink link catatan koneksi graf', icon: Link2 },
     { id: 'table', label: 'Tabel', desc: 'Sisipkan tabel 3 kolom', keywords: 'table tabel grid', icon: Table },
     { id: 'divider', label: 'Garis Pemisah', desc: 'Pembatas horizontal antar bagian', keywords: 'divider hr garis pemisah', icon: Minus }
-  ]
-
-  const MATH_SNIPPETS = [
-    { label: 'Pecahan', code: '\\frac{a}{b}' },
-    { label: 'Sigma', code: '\\sum_{i=1}^{n} x_i' },
-    { label: 'Integral', code: '\\int_{a}^{b} f(x)\\,dx' },
-    { label: 'Akar', code: '\\sqrt{x^2 + y^2}' },
-    { label: 'Big-O', code: 'O(n \\log n)' },
-    { label: 'Limit', code: '\\lim_{x \\to \\infty} f(x)' }
   ]
 
   let filteredSlashCommands = $derived.by(() => {
@@ -288,13 +305,18 @@
   })
 
   function closeAllPopovers() {
+    if (mathPopover.visible) {
+      closeMathEditor({ restoreEditorCaret: false })
+    } else {
+      mathPopover = { visible: false, top: 0, left: 0, latex: '', displayMode: false, targetEl: null }
+    }
     bubbleMenu = { visible: false, top: 0, left: 0 }
     slashMenu = { visible: false, top: 0, left: 0, query: '', selectedIndex: 0 }
     wikiMenu = { visible: false, top: 0, left: 0, query: '', selectedIndex: 0 }
-    mathPopover = { visible: false, top: 0, left: 0, latex: '', displayMode: false, targetEl: null }
     linkPopover = { visible: false, top: 0, left: 0, text: '', url: '' }
     isMoreMenuOpen = false
     isConfirmingDelete = false
+    closeEditorContextMenu()
   }
 
   function markDirtyAndScheduleSave() {
@@ -471,15 +493,83 @@
   // =========================================================================
   // Selection, Caret Positioning & Formatting Commands
   // =========================================================================
-  function getRelativeCoordsFromRange(range) {
-    if (!range || !editorScrollEl) return { top: 80, left: 40 }
+  function isNonZeroRect(rect) {
+    return Boolean(rect && (rect.width > 0 || rect.height > 0 || rect.top > 0 || rect.left > 0))
+  }
+
+  function getValidRangeRect(range) {
+    if (!range) return null
     const rect = range.getBoundingClientRect()
+    if (isNonZeroRect(rect)) return rect
+
+    const clientRects = range.getClientRects?.()
+    if (clientRects && clientRects.length > 0) {
+      const candidate = clientRects[clientRects.length - 1]
+      if (isNonZeroRect(candidate)) return candidate
+    }
+
+    let node = range.startContainer
+    if (node && editorEl && node === editorEl) {
+      const children = editorEl.children
+      if (children.length > 0) {
+        const idx = Math.min(Math.max(0, range.startOffset), children.length - 1)
+        const childRect = children[idx]?.getBoundingClientRect?.()
+        if (isNonZeroRect(childRect)) return childRect
+      }
+    }
+
+    if (node && node.nodeType === Node.TEXT_NODE) {
+      node = node.parentElement
+    } else if (node && node.nodeType === Node.ELEMENT_NODE && node.childNodes.length > 0) {
+      const idx = Math.min(Math.max(0, range.startOffset), node.childNodes.length - 1)
+      const childAtOffset = node.childNodes[idx]
+      if (childAtOffset && childAtOffset.nodeType === Node.ELEMENT_NODE && childAtOffset.tagName !== 'BR') {
+        const childRect = childAtOffset.getBoundingClientRect?.()
+        if (isNonZeroRect(childRect)) return childRect
+      }
+    }
+
+    if (node && node.nodeType === Node.ELEMENT_NODE) {
+      const elRect = node.getBoundingClientRect()
+      if (isNonZeroRect(elRect)) return elRect
+    }
+
+    return null
+  }
+
+  function getRelativeCoordsFromRange(range, { popupWidth = 288, popupHeight = 220, fallbackClient = null } = {}) {
+    if (!editorScrollEl) return { top: 80, left: 40 }
     const containerRect = editorScrollEl.getBoundingClientRect()
-    const top = rect.bottom - containerRect.top + editorScrollEl.scrollTop + 6
-    const left = Math.max(
-      16,
-      Math.min(containerRect.width - 280, rect.left - containerRect.left)
-    )
+    const rect = getValidRangeRect(range)
+
+    let rawTop
+    let rawLeft
+    if (rect) {
+      rawTop = rect.bottom - containerRect.top + editorScrollEl.scrollTop + 6
+      rawLeft = rect.left - containerRect.left
+    } else if (fallbackClient && (fallbackClient.x > 0 || fallbackClient.y > 0)) {
+      rawTop = fallbackClient.y - containerRect.top + editorScrollEl.scrollTop + 6
+      rawLeft = fallbackClient.x - containerRect.left
+    } else {
+      rawTop = editorScrollEl.scrollTop + 80
+      rawLeft = 48
+    }
+
+    const minVisibleTop = editorScrollEl.scrollTop + 12
+    const maxVisibleTop = editorScrollEl.scrollTop + Math.max(40, editorScrollEl.clientHeight - popupHeight - 12)
+    let top = Math.max(minVisibleTop, rawTop)
+    if (top > maxVisibleTop) {
+      const anchorTop = rect
+        ? rect.top - containerRect.top + editorScrollEl.scrollTop
+        : fallbackClient
+          ? fallbackClient.y - containerRect.top + editorScrollEl.scrollTop
+          : rawTop
+      const flippedTop = anchorTop - popupHeight - 6
+      top = flippedTop >= minVisibleTop ? flippedTop : maxVisibleTop
+    }
+
+    const maxLeft = Math.max(16, containerRect.width - popupWidth - 16)
+    const left = Math.max(16, Math.min(maxLeft, rawLeft))
     return { top, left }
   }
 
@@ -613,7 +703,8 @@
     syncMarkdownFromDom()
   }
 
-  function insertHtmlBlockAtSelection(htmlString, focusSelector = null) {
+  function insertHtmlBlockAtSelection(htmlString, focusSelector = null, options = {}) {
+    const { focusAfter = true } = options
     if (!editorEl) return
     editorEl.focus()
 
@@ -641,14 +732,16 @@
       newNode.after(p)
     }
 
-    if (focusSelector) {
-      const target = newNode.querySelector(focusSelector)
-      if (target) {
-        target.focus()
-        placeCaretAtEnd(target)
+    if (focusAfter) {
+      if (focusSelector) {
+        const target = newNode.querySelector(focusSelector)
+        if (target) {
+          target.focus()
+          placeCaretAtEnd(target)
+        }
+      } else if (newNode.nextElementSibling) {
+        placeCaretAtEnd(newNode.nextElementSibling)
       }
-    } else if (newNode.nextElementSibling) {
-      placeCaretAtEnd(newNode.nextElementSibling)
     }
 
     syncMarkdownFromDom()
@@ -677,93 +770,267 @@
     insertHtmlBlockAtSelection('<hr />')
   }
 
-  function openMathEditor({ displayMode = false, targetEl = null } = {}) {
+  function resizeMathTextarea() {
+    if (!mathTextareaEl) return
+    const raw = mathPopover.latex || ''
+    const lines = raw.split('\n')
+    const longestLine = lines.reduce((best, line) => (line.length > best.length ? line : best), '')
+    const measureSample = raw ? longestLine : 'x^2 + y^2 = r^2'
+    const containerWidth = editorScrollEl?.clientWidth || 720
+    const minW = 200
+    const maxW = Math.max(minW, Math.min(580, containerWidth - 36))
+
+    if (mathMeasureEl) {
+      mathMeasureEl.textContent = measureSample || ' '
+      const measuredW = Math.ceil(mathMeasureEl.getBoundingClientRect().width + 32)
+      mathBoxWidth = Math.max(minW, Math.min(maxW, measuredW))
+    } else {
+      mathBoxWidth = minW
+    }
+
+    if (mathPopoverEl) {
+      mathPopoverEl.style.width = `${mathBoxWidth}px`
+    }
+    mathTextareaEl.style.height = 'auto'
+    const nextH = Math.min(320, Math.max(24, mathTextareaEl.scrollHeight))
+    mathTextareaEl.style.height = `${nextH}px`
+    mathTextareaEl.style.overflowY = mathTextareaEl.scrollHeight > 320 ? 'auto' : 'hidden'
+  }
+
+  function repositionMathPopover() {
+    const targetEl = mathPopover.targetEl
+    if (!targetEl || !editorScrollEl) return
+    const rect = targetEl.getBoundingClientRect()
+    const cRect = editorScrollEl.getBoundingClientRect()
+    const boxW = mathBoxWidth || 200
+    const maxLeft = Math.max(16, cRect.width - boxW - 16)
+    const nextTop = rect.bottom - cRect.top + editorScrollEl.scrollTop + 6
+    const nextLeft = Math.max(16, Math.min(maxLeft, rect.left - cRect.left))
+    if (mathPopover.top !== nextTop || mathPopover.left !== nextLeft) {
+      mathPopover = { ...mathPopover, top: nextTop, left: nextLeft }
+    }
+  }
+
+  function updateTargetMathLive(rawLatex = '') {
+    const targetEl = mathPopover.targetEl
+    if (!targetEl) return
+    const cleanLatex = String(rawLatex || '').trim()
+    targetEl.setAttribute('data-latex', cleanLatex)
+    targetEl.setAttribute('data-math-latex', cleanLatex)
+    if (mathPopover.displayMode) {
+      const holder = targetEl.querySelector('.wysiwyg-math-rendered')
+      if (holder) {
+        holder.innerHTML = renderKatexHtml(cleanLatex, true)
+      }
+    } else if (!cleanLatex) {
+      targetEl.innerHTML = '<span class="wysiwyg-math-empty">rumus</span>'
+      targetEl.classList.remove('is-compacted-math')
+    } else {
+      const res = renderEnhancedKatexHtml(cleanLatex, {
+        displayMode: false,
+        compactInlineFractions: getCompactInlineMathHover()
+      })
+      targetEl.innerHTML =
+        res.html ||
+        renderKatexHtml(cleanLatex, false, {
+          compactInlineFractions: getCompactInlineMathHover()
+        })
+      targetEl.classList.toggle('is-compacted-math', Boolean(res.wasCompacted))
+    }
+  }
+
+  async function handleMathInput() {
+    updateTargetMathLive(mathPopover.latex)
+    resizeMathTextarea()
+    syncMarkdownFromDom()
+    await tick()
+    repositionMathPopover()
+  }
+
+  function closeMathEditor({ restoreEditorCaret = false } = {}) {
+    const targetEl = mathPopover.targetEl
+    const cleanLatex = (mathPopover.latex || '').trim()
+    if (targetEl) {
+      targetEl.classList.remove('is-math-editing')
+      if (!cleanLatex) {
+        const fallbackSibling = targetEl.nextElementSibling || targetEl.previousElementSibling
+        targetEl.remove()
+        if (editorEl && !editorEl.innerHTML.trim()) {
+          editorEl.innerHTML = '<p><br></p>'
+        }
+        syncMarkdownFromDom()
+        if (restoreEditorCaret && editorEl) {
+          editorEl.focus()
+          if (fallbackSibling && editorEl.contains(fallbackSibling)) {
+            placeCaretAtEnd(fallbackSibling)
+          } else if (editorEl.firstElementChild) {
+            placeCaretAtEnd(editorEl.firstElementChild)
+          }
+        }
+      } else if (restoreEditorCaret && editorEl && targetEl.isConnected) {
+        editorEl.focus()
+        if (mathPopover.displayMode) {
+          const nextEl = targetEl.nextElementSibling
+          if (nextEl) {
+            placeCaretAtEnd(nextEl)
+          } else {
+            placeCaretAfterNode(targetEl)
+          }
+        } else {
+          const nextSib = targetEl.nextSibling
+          if (nextSib && nextSib.nodeType === Node.TEXT_NODE) {
+            const range = document.createRange()
+            const offset = nextSib.nodeValue?.startsWith('\u00A0') ? 1 : 0
+            range.setStart(nextSib, offset)
+            range.collapse(true)
+            const sel = window.getSelection()
+            sel?.removeAllRanges()
+            sel?.addRange(range)
+          } else {
+            placeCaretAfterNode(targetEl)
+          }
+        }
+      }
+    }
+    mathPopover = { visible: false, top: 0, left: 0, latex: '', displayMode: false, targetEl: null }
+  }
+
+  function closeEditorContextMenu() {
+    if (!editorContextMenu.visible && !editorContextMenu.activeSubmenu) return
+    editorContextMenu = {
+      visible: false,
+      x: 0,
+      y: 0,
+      clientX: 0,
+      clientY: 0,
+      flipSubmenuLeft: false,
+      flipSubmenuUp: false,
+      activeSubmenu: null,
+      hasSelection: false,
+      inCodeBlock: false
+    }
+  }
+
+  function handleWindowMouseDown(e) {
+    const target = e.target
+    if (!(target instanceof Node)) return
+    if (editorContextMenu.visible && !editorContextMenuEl?.contains(target)) {
+      closeEditorContextMenu()
+    }
+    if (!mathPopover.visible) return
+    if (mathPopoverEl?.contains(target)) return
+    if (mathPopover.targetEl?.contains(target)) return
+    closeMathEditor({ restoreEditorCaret: false })
+  }
+
+  function handleWindowKeydown(e) {
+    if (e.key === 'Escape' && editorContextMenu.visible) {
+      e.preventDefault()
+      closeEditorContextMenu()
+      restoreSavedSelection()
+    }
+  }
+
+  async function openMathEditor({ displayMode = false, targetEl = null } = {}) {
+    if (mathPopover.visible) {
+      if (targetEl && mathPopover.targetEl === targetEl) {
+        await tick()
+        mathTextareaEl?.focus()
+        return
+      }
+      closeMathEditor({ restoreEditorCaret: false })
+    }
+
     saveCurrentSelection()
+    let resolvedTarget = targetEl
+    const isBlock = targetEl ? targetEl.classList.contains('wysiwyg-math-block') : Boolean(displayMode)
+    let initialLatex = targetEl
+      ? targetEl.getAttribute('data-latex') || targetEl.getAttribute('data-math-latex') || ''
+      : ''
+
+    if (!resolvedTarget) {
+      restoreSavedSelection()
+      if (isBlock) {
+        resolvedTarget = insertHtmlBlockAtSelection(buildMathBlockHtml(initialLatex, true), null, {
+          focusAfter: false
+        })
+      } else {
+        const sel = window.getSelection()
+        if (sel && sel.rangeCount > 0 && editorEl?.contains(sel.anchorNode)) {
+          const range = sel.getRangeAt(0)
+          const selectedText = range.toString().trim()
+          if (selectedText && !selectedText.includes('\n')) {
+            initialLatex = selectedText
+          }
+          const temp = document.createElement('span')
+          temp.innerHTML = buildInlineMathHtml(initialLatex, true, getCompactInlineMathHover())
+          resolvedTarget = temp.firstElementChild
+          range.deleteContents()
+          range.insertNode(resolvedTarget)
+          const nextSib = resolvedTarget.nextSibling
+          if (
+            !nextSib ||
+            (nextSib.nodeType === Node.TEXT_NODE &&
+              !(nextSib.nodeValue || '').startsWith('\u00A0') &&
+              !(nextSib.nodeValue || '').startsWith(' '))
+          ) {
+            const space = document.createTextNode('\u00A0')
+            resolvedTarget.after(space)
+          }
+          syncMarkdownFromDom()
+        } else {
+          resolvedTarget = insertHtmlBlockAtSelection(
+            `<p>${buildInlineMathHtml(initialLatex, true, getCompactInlineMathHover())}\u00A0</p>`,
+            null,
+            { focusAfter: false }
+          )?.querySelector('.wysiwyg-math-inline')
+        }
+      }
+    }
+
+    if (!resolvedTarget) return
+    resolvedTarget.classList.add('is-math-editing')
+
     let coords = { top: 90, left: 48 }
-    if (targetEl && editorScrollEl) {
-      const rect = targetEl.getBoundingClientRect()
+    if (editorScrollEl) {
+      const rect = resolvedTarget.getBoundingClientRect()
       const cRect = editorScrollEl.getBoundingClientRect()
       coords = {
         top: rect.bottom - cRect.top + editorScrollEl.scrollTop + 6,
-        left: Math.max(16, Math.min(cRect.width - 360, rect.left - cRect.left))
+        left: Math.max(16, Math.min(cRect.width - 220, rect.left - cRect.left))
       }
-    } else if (savedSelectionRange) {
-      coords = getRelativeCoordsFromRange(savedSelectionRange)
     }
 
     mathPopover = {
       visible: true,
       top: coords.top,
       left: coords.left,
-      latex: targetEl ? targetEl.getAttribute('data-latex') || '' : '',
-      displayMode: targetEl ? targetEl.classList.contains('wysiwyg-math-block') : displayMode,
-      targetEl
-    }
-  }
-
-  function applyMathPopover() {
-    const cleanLatex = mathPopover.latex.trim()
-    if (mathPopover.targetEl) {
-      if (!cleanLatex) {
-        mathPopover.targetEl.remove()
-      } else {
-        mathPopover.targetEl.setAttribute('data-latex', cleanLatex)
-        mathPopover.targetEl.setAttribute('data-math-latex', cleanLatex)
-        if (mathPopover.displayMode) {
-          const holder = mathPopover.targetEl.querySelector('.wysiwyg-math-rendered')
-          if (holder) holder.innerHTML = renderKatexHtml(cleanLatex, true)
-        } else {
-          const res = renderEnhancedKatexHtml(cleanLatex, {
-            displayMode: false,
-            compactInlineFractions: getCompactInlineMathHover()
-          })
-          mathPopover.targetEl.innerHTML =
-            res.html ||
-            renderKatexHtml(cleanLatex, false, {
-              compactInlineFractions: getCompactInlineMathHover()
-            })
-          mathPopover.targetEl.classList.toggle('is-compacted-math', Boolean(res.wasCompacted))
-        }
-      }
-    } else if (cleanLatex) {
-      if (mathPopover.displayMode) {
-        restoreSavedSelection()
-        insertHtmlBlockAtSelection(buildMathBlockHtml(cleanLatex, true))
-      } else {
-        restoreSavedSelection()
-        const sel = window.getSelection()
-        if (sel && sel.rangeCount > 0) {
-          const range = sel.getRangeAt(0)
-          const temp = document.createElement('span')
-          temp.innerHTML = buildInlineMathHtml(cleanLatex, true, getCompactInlineMathHover())
-          const mathNode = temp.firstElementChild
-          range.deleteContents()
-          range.insertNode(mathNode)
-          const space = document.createTextNode('\u00A0')
-          mathNode.after(space)
-          placeCaretAfterNode(space)
-        }
-      }
+      latex: initialLatex,
+      displayMode: isBlock,
+      targetEl: resolvedTarget
     }
 
-    mathPopover = { visible: false, top: 0, left: 0, latex: '', displayMode: false, targetEl: null }
-    syncMarkdownFromDom()
-  }
-
-  function deleteMathTarget() {
-    if (mathPopover.targetEl) {
-      mathPopover.targetEl.remove()
-      syncMarkdownFromDom()
+    await tick()
+    resizeMathTextarea()
+    repositionMathPopover()
+    await tick()
+    mathTextareaEl?.focus()
+    if (mathTextareaEl) {
+      const len = mathTextareaEl.value.length
+      mathTextareaEl.setSelectionRange(len, len)
     }
-    mathPopover = { visible: false, top: 0, left: 0, latex: '', displayMode: false, targetEl: null }
+    mathPopoverEl?.scrollIntoView?.({ block: 'nearest' })
   }
 
-  function openLinkEditor() {
+  function openLinkEditor(fallbackClient = null) {
     saveCurrentSelection()
     const selectedText = savedSelectionRange ? savedSelectionRange.toString() : ''
-    const coords = savedSelectionRange
-      ? getRelativeCoordsFromRange(savedSelectionRange)
-      : { top: 90, left: 48 }
+    const validFallback = fallbackClient && typeof fallbackClient.x === 'number' ? fallbackClient : null
+    const coords = getRelativeCoordsFromRange(savedSelectionRange, {
+      popupWidth: 288,
+      popupHeight: 196,
+      fallbackClient: validFallback
+    })
     linkPopover = {
       visible: true,
       top: coords.top,
@@ -836,12 +1103,15 @@
     syncMarkdownFromDom()
   }
 
-  function triggerWikilinkFromToolbar() {
+  function triggerWikilinkFromToolbar(fallbackClient = null) {
     if (editorMode !== 'visual' || !editorEl) return
     saveCurrentSelection()
-    const coords = savedSelectionRange
-      ? getRelativeCoordsFromRange(savedSelectionRange)
-      : { top: 80, left: 48 }
+    const validFallback = fallbackClient && typeof fallbackClient.x === 'number' ? fallbackClient : null
+    const coords = getRelativeCoordsFromRange(savedSelectionRange, {
+      popupWidth: 288,
+      popupHeight: 260,
+      fallbackClient: validFallback
+    })
     wikiMenu = {
       visible: true,
       top: coords.top,
@@ -1374,19 +1644,14 @@
     }
   }
 
-  function handleEditorPaste(e) {
-    if (editorMode !== 'visual') return
-    e.preventDefault()
-    const plain = e.clipboardData?.getData('text/plain') || ''
-    if (!plain) return
-
-    if (isSelectionInsideCodeBlock()) {
+  function insertPastedText(plain, { asPlainText = false } = {}) {
+    if (!plain || editorMode !== 'visual' || !editorEl) return
+    if (asPlainText || isSelectionInsideCodeBlock()) {
       document.execCommand('insertText', false, plain)
       syncMarkdownFromDom()
       return
     }
 
-    // Jika teks tempelan mengandung sintaks Markdown terstruktur, render bersih ke WYSIWYG
     const looksLikeMarkdown = /(^#{1,6}\s|^[-*]\s|^\d+\.\s|\*\*[^*]+\*\*|```|\$\$|\[\[[^\]]+\]\])/m.test(plain)
     if (looksLikeMarkdown) {
       const html = markdownToEditorHtml(plain, {
@@ -1397,6 +1662,146 @@
       document.execCommand('insertText', false, plain)
     }
     syncMarkdownFromDom()
+  }
+
+  function handleEditorPaste(e) {
+    if (editorMode !== 'visual') return
+    e.preventDefault()
+    const plain = e.clipboardData?.getData('text/plain') || ''
+    if (!plain) return
+    insertPastedText(plain, { asPlainText: false })
+  }
+
+  function handleEditorContextMenu(e) {
+    if (editorMode !== 'visual' || !editorEl) return
+    e.preventDefault()
+    e.stopPropagation()
+
+    if (mathPopover.visible) closeMathEditor({ restoreEditorCaret: false })
+    bubbleMenu = { ...bubbleMenu, visible: false }
+    slashMenu = { ...slashMenu, visible: false }
+    wikiMenu = { ...wikiMenu, visible: false }
+    linkPopover = { ...linkPopover, visible: false }
+    isMoreMenuOpen = false
+
+    const sel = window.getSelection()
+    const hasActiveInEditor =
+      sel && sel.rangeCount > 0 && editorEl.contains(sel.getRangeAt(0).commonAncestorContainer)
+
+    if (!hasActiveInEditor && document.caretRangeFromPoint) {
+      const caretRange = document.caretRangeFromPoint(e.clientX, e.clientY)
+      if (caretRange && editorEl.contains(caretRange.startContainer)) {
+        sel?.removeAllRanges()
+        sel?.addRange(caretRange)
+      }
+    }
+
+    saveCurrentSelection()
+    const updatedSel = window.getSelection()
+    const hasSelection = Boolean(
+      updatedSel &&
+        updatedSel.rangeCount > 0 &&
+        !updatedSel.isCollapsed &&
+        editorEl.contains(updatedSel.getRangeAt(0).commonAncestorContainer) &&
+        updatedSel.toString().length > 0
+    )
+
+    const MENU_W = 244
+    const MENU_H = 360
+    const SUBMENU_W = 212
+    const pad = 8
+    const x = Math.max(pad, Math.min(window.innerWidth - MENU_W - pad, e.clientX))
+    const y = Math.max(pad, Math.min(window.innerHeight - MENU_H - pad, e.clientY))
+    const flipSubmenuLeft = x + MENU_W + SUBMENU_W + pad > window.innerWidth
+    const flipSubmenuUp = y + 360 > window.innerHeight
+
+    editorContextMenu = {
+      visible: true,
+      x,
+      y,
+      clientX: e.clientX,
+      clientY: e.clientY,
+      flipSubmenuLeft,
+      flipSubmenuUp,
+      activeSubmenu: null,
+      hasSelection,
+      inCodeBlock: isSelectionInsideCodeBlock()
+    }
+  }
+
+  function runContextAction(actionFn) {
+    const fallbackClient = editorContextMenu.visible
+      ? { x: editorContextMenu.clientX, y: editorContextMenu.clientY }
+      : null
+    closeEditorContextMenu()
+    restoreSavedSelection()
+    actionFn(fallbackClient)
+  }
+
+  async function handleContextCopy() {
+    closeEditorContextMenu()
+    restoreSavedSelection()
+    const sel = window.getSelection()
+    const text = sel?.toString() || ''
+    if (!text) return
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text)
+      } else {
+        document.execCommand('copy')
+      }
+    } catch {
+      document.execCommand('copy')
+    }
+  }
+
+  async function handleContextCut() {
+    closeEditorContextMenu()
+    restoreSavedSelection()
+    const sel = window.getSelection()
+    const text = sel?.toString() || ''
+    if (!text || !sel || sel.rangeCount === 0) return
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text)
+      } else {
+        document.execCommand('copy')
+      }
+    } catch {
+      document.execCommand('copy')
+    }
+    const range = sel.getRangeAt(0)
+    range.deleteContents()
+    if (editorEl && !editorEl.innerHTML.trim()) {
+      editorEl.innerHTML = '<p><br></p>'
+    }
+    syncMarkdownFromDom()
+  }
+
+  async function handleContextPaste(asPlainText = false) {
+    closeEditorContextMenu()
+    restoreSavedSelection()
+    try {
+      const plain = await navigator.clipboard?.readText?.()
+      if (plain) {
+        insertPastedText(plain, { asPlainText })
+      }
+    } catch {
+      onNotify('Gagal menempel', 'Gunakan pintasan Ctrl+V untuk menempel teks dari papan klip.')
+    }
+  }
+
+  function handleContextSelectAll() {
+    closeEditorContextMenu()
+    if (editorMode !== 'visual' || !editorEl) return
+    editorEl.focus()
+    const range = document.createRange()
+    range.selectNodeContents(editorEl)
+    const sel = window.getSelection()
+    sel?.removeAllRanges()
+    sel?.addRange(range)
+    saveCurrentSelection()
+    handleSelectionCheck()
   }
 
   function handleEditorClick(e) {
@@ -1540,6 +1945,63 @@
     }
   }
 
+  function closestMathContainer(node) {
+    const el = node instanceof Element ? node : node?.parentElement
+    return el?.closest?.('.wysiwyg-math-block, .wysiwyg-math-inline, .katex') || null
+  }
+
+  function handleReadModeCopy(e) {
+    if (editorMode !== 'read' || !e.clipboardData) return
+    const sel = window.getSelection()
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0) return
+
+    const range = sel.getRangeAt(0).cloneRange()
+    const startMath = closestMathContainer(range.startContainer)
+    if (startMath) range.setStartBefore(startMath)
+    const endMath = closestMathContainer(range.endContainer)
+    if (endMath) range.setEndAfter(endMath)
+
+    const fragment = range.cloneContents()
+    if (!fragment.querySelector('.wysiwyg-math-block, .wysiwyg-math-inline, .katex-mathml')) {
+      return
+    }
+
+    const htmlContents = Array.from(fragment.childNodes)
+      .map((node) => (node instanceof Text ? node.textContent : node.outerHTML))
+      .join('')
+    e.clipboardData.setData('text/html', htmlContents)
+
+    fragment.querySelectorAll('.wysiwyg-math-block').forEach((blockEl) => {
+      const rawLatex = blockEl.getAttribute('data-latex') || blockEl.querySelector('annotation')?.textContent || ''
+      const clean = rawLatex.trim()
+      const tex = clean.includes('\n') ? `$$\n${clean}\n$$` : `$$${clean}$$`
+      blockEl.replaceWith(document.createTextNode(tex))
+    })
+
+    fragment.querySelectorAll('.wysiwyg-math-inline').forEach((inlineEl) => {
+      const rawLatex = inlineEl.getAttribute('data-latex') || inlineEl.querySelector('annotation')?.textContent || ''
+      const clean = rawLatex.trim()
+      inlineEl.replaceWith(document.createTextNode(`$${clean}$`))
+    })
+
+    fragment.querySelectorAll('.katex').forEach((katexEl) => {
+      const ann = katexEl.querySelector('annotation')?.textContent?.trim() || ''
+      const isDisp = Boolean(katexEl.closest('.katex-display'))
+      const tex = isDisp ? `$$${ann}$$` : `$${ann}$`
+      katexEl.replaceWith(document.createTextNode(tex))
+    })
+
+    const scratch = document.createElement('div')
+    scratch.style.cssText = 'position:fixed;left:-99999px;top:0;white-space:pre-wrap;pointer-events:none;'
+    scratch.appendChild(fragment)
+    document.body.appendChild(scratch)
+    const plainText = scratch.innerText
+    scratch.remove()
+
+    e.clipboardData.setData('text/plain', plainText)
+    e.preventDefault()
+  }
+
   function handleSourceKeydown(e) {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
       e.preventDefault()
@@ -1576,201 +2038,34 @@
 
   onDestroy(() => {
     clearTimeout(autoSaveTimer)
+    if (mathPopover.targetEl) {
+      mathPopover.targetEl.classList.remove('is-math-editing')
+      if (!(mathPopover.latex || '').trim()) {
+        mathPopover.targetEl.remove()
+      }
+    }
     if (isDirty) {
       persistNote(false)
     }
   })
 </script>
 
+<svelte:window onmousedown={handleWindowMouseDown} onkeydown={handleWindowKeydown} />
+
 <div class="flex-1 h-full flex flex-col bg-[var(--bg-primary)] text-[var(--text-primary)] min-w-0 min-h-0 relative">
-  <!-- 1. Top Formatting & Mode Toolbar -->
+  <!-- 1. Top Mode & Document Action Bar -->
   <div class="h-10 px-3 border-b border-[var(--border-color)]/80 bg-[var(--bg-primary)] flex items-center justify-between gap-2 shrink-0 select-none">
-    <!-- Left: Formatting Controls (WYSIWYG Visual Mode) -->
-    <div class="flex items-center gap-0.5 overflow-x-auto min-w-0 py-1">
-      {#if editorMode === 'visual'}
-        <button
-          type="button"
-          onmousedown={(e) => e.preventDefault()}
-          onclick={() => applyHeading(1)}
-          title="Heading 1 (# )"
-          class="p-1.5 rounded-md text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
-        >
-          <Heading1 class="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          onmousedown={(e) => e.preventDefault()}
-          onclick={() => applyHeading(2)}
-          title="Heading 2 (## )"
-          class="p-1.5 rounded-md text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
-        >
-          <Heading2 class="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          onmousedown={(e) => e.preventDefault()}
-          onclick={() => applyHeading(3)}
-          title="Heading 3 (### )"
-          class="p-1.5 rounded-md text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
-        >
-          <Heading3 class="w-3.5 h-3.5" />
-        </button>
-
-        <div class="w-[1px] h-4 bg-[var(--border-color)] mx-1 shrink-0"></div>
-
-        <button
-          type="button"
-          onmousedown={(e) => e.preventDefault()}
-          onclick={() => execFormat('bold')}
-          title="Tebal (Ctrl+B)"
-          class="p-1.5 rounded-md text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
-        >
-          <Bold class="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          onmousedown={(e) => e.preventDefault()}
-          onclick={() => execFormat('italic')}
-          title="Miring (Ctrl+I)"
-          class="p-1.5 rounded-md text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
-        >
-          <Italic class="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          onmousedown={(e) => e.preventDefault()}
-          onclick={() => execFormat('strikeThrough')}
-          title="Coret (~~teks~~)"
-          class="p-1.5 rounded-md text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
-        >
-          <Strikethrough class="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          onmousedown={(e) => e.preventDefault()}
-          onclick={toggleInlineCode}
-          title="Kode Inline (Ctrl+E)"
-          class="p-1.5 rounded-md text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
-        >
-          <Code class="w-3.5 h-3.5" />
-        </button>
-
-        <div class="w-[1px] h-4 bg-[var(--border-color)] mx-1 shrink-0"></div>
-
-        <button
-          type="button"
-          onmousedown={(e) => e.preventDefault()}
-          onclick={() => execFormat('insertUnorderedList')}
-          title="Daftar Poin (- )"
-          class="p-1.5 rounded-md text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
-        >
-          <List class="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          onmousedown={(e) => e.preventDefault()}
-          onclick={() => execFormat('insertOrderedList')}
-          title="Daftar Bernomor (1. )"
-          class="p-1.5 rounded-md text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
-        >
-          <ListOrdered class="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          onmousedown={(e) => e.preventDefault()}
-          onclick={() => insertTaskItem('')}
-          title="Daftar Periksa (- [ ] )"
-          class="p-1.5 rounded-md text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
-        >
-          <ListTodo class="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          onmousedown={(e) => e.preventDefault()}
-          onclick={() => execFormat('formatBlock', 'blockquote')}
-          title="Kutipan (> )"
-          class="p-1.5 rounded-md text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
-        >
-          <Quote class="w-3.5 h-3.5" />
-        </button>
-
-        <div class="w-[1px] h-4 bg-[var(--border-color)] mx-1 shrink-0"></div>
-
-        <button
-          type="button"
-          onmousedown={(e) => e.preventDefault()}
-          onclick={() => insertCodeBlock('plaintext', '')}
-          title="Blok Kode (```)"
-          class="p-1.5 rounded-md text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
-        >
-          <FileCode2 class="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          onmousedown={(e) => e.preventDefault()}
-          onclick={() => openMathEditor({ displayMode: true, targetEl: null })}
-          title="Rumus Matematika LaTeX ($$)"
-          class="p-1.5 rounded-md text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
-        >
-          <Sigma class="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          onmousedown={(e) => e.preventDefault()}
-          onclick={triggerWikilinkFromToolbar}
-          title="Tautan Catatan ([[...]])"
-          class="p-1.5 rounded-md text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
-        >
-          <Link2 class="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          onmousedown={(e) => e.preventDefault()}
-          onclick={insertTableBlock}
-          title="Sisipkan Tabel"
-          class="p-1.5 rounded-md text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
-        >
-          <Table class="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          onmousedown={(e) => e.preventDefault()}
-          onclick={insertHorizontalRule}
-          title="Garis Pemisah (---)"
-          class="p-1.5 rounded-md text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
-        >
-          <Minus class="w-3.5 h-3.5" />
-        </button>
-
-        <div class="w-[1px] h-4 bg-[var(--border-color)] mx-1 shrink-0"></div>
-
-        <button
-          type="button"
-          onmousedown={(e) => e.preventDefault()}
-          onclick={() => execFormat('undo')}
-          title="Urungkan (Ctrl+Z)"
-          class="p-1.5 rounded-md text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
-        >
-          <Undo2 class="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          onmousedown={(e) => e.preventDefault()}
-          onclick={() => execFormat('redo')}
-          title="Ulangi (Ctrl+Y)"
-          class="p-1.5 rounded-md text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
-        >
-          <Redo2 class="w-3.5 h-3.5" />
-        </button>
-      {:else if editorMode === 'source'}
-        <span class="px-2 text-[11px] font-mono text-[var(--text-secondary)]">
+    <!-- Left: Subtle Mode Label -->
+    <div class="flex items-center gap-2 min-w-0">
+      <span class="px-1.5 text-[11px] font-sans text-[var(--text-secondary)] truncate">
+        {#if editorMode === 'visual'}
+          Mode Visual
+        {:else if editorMode === 'source'}
           Mode Sumber Markdown
-        </span>
-      {:else}
-        <span class="px-2 text-[11px] font-sans text-[var(--text-secondary)]">
+        {:else}
           Mode Baca (Pratinjau)
-        </span>
-      {/if}
+        {/if}
+      </span>
     </div>
 
     <!-- Right: Mode Switcher, Save & More Menu -->
@@ -1913,6 +2208,9 @@
   <!-- 2. Main Scrollable Document Surface -->
   <div
     bind:this={editorScrollEl}
+    onscroll={() => {
+      if (editorContextMenu.visible) closeEditorContextMenu()
+    }}
     class="flex-1 overflow-y-auto relative min-h-0"
   >
     <div class="max-w-[780px] mx-auto px-8 sm:px-12 pt-9 pb-28">
@@ -2072,6 +2370,7 @@
           onchange={handleEditorChange}
           onmouseup={handleSelectionCheck}
           onkeyup={handleSelectionCheck}
+          oncontextmenu={handleEditorContextMenu}
           class="note-wysiwyg-prose min-h-[420px] relative {isCanvasEmpty ? 'is-empty' : ''}"
         ></div>
       {:else if editorMode === 'source'}
@@ -2086,7 +2385,7 @@
       {:else}
         <!-- svelte-ignore a11y_click_events_have_key_events -->
         <!-- svelte-ignore a11y_no_static_element_interactions -->
-        <div onclick={handleReadModeClick} class="note-wysiwyg-prose min-h-[420px]">
+        <div onclick={handleReadModeClick} oncopy={handleReadModeCopy} class="note-wysiwyg-prose is-read-mode min-h-[420px]">
           {#if readHtml}
             {@html readHtml}
           {:else}
@@ -2287,88 +2586,48 @@
     {/if}
 
     <!-- =================================================================== -->
-    <!-- Interactive KaTeX Formula Editor Popover                            -->
+    <!-- Interactive KaTeX Formula Editor Popover (Live Editor)              -->
     <!-- =================================================================== -->
     {#if mathPopover.visible}
       <div
-        style="top: {mathPopover.top}px; left: {mathPopover.left}px"
-        class="absolute z-40 w-[360px] rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-3.5 shadow-2xl space-y-2.5 select-none"
+        bind:this={mathPopoverEl}
+        style="top: {mathPopover.top}px; left: {mathPopover.left}px; width: {mathBoxWidth}px"
+        class="absolute z-40 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] shadow-2xl overflow-hidden select-none"
       >
-        <div class="flex items-center justify-between">
-          <span class="text-xs font-sans font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
-            <Sigma class="w-3.5 h-3.5 text-[var(--accent-blue)]" />
-            <span>{mathPopover.displayMode ? 'Rumus Blok (LaTeX)' : 'Rumus Inline (LaTeX)'}</span>
+        <div class="px-3 py-2 border-b border-[var(--border-color)] flex items-center">
+          <span class="text-xs font-mono font-semibold text-[var(--text-primary)] tracking-tight">
+            TeX
           </span>
-          <button
-            type="button"
-            onclick={() => (mathPopover = { ...mathPopover, visible: false })}
-            class="p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-          >
-            <X class="w-3.5 h-3.5" />
-          </button>
         </div>
 
-        <textarea
-          bind:value={mathPopover.latex}
-          rows="2"
-          placeholder="Contoh: T(n) = 2T(n/2) + O(n)"
-          onkeydown={(e) => {
-            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey || !mathPopover.displayMode)) {
-              e.preventDefault()
-              applyMathPopover()
-            } else if (e.key === 'Escape') {
-              mathPopover = { ...mathPopover, visible: false }
-            }
-          }}
-          class="w-full px-2.5 py-2 rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] font-mono text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)] select-text"
-        ></textarea>
-
-        <!-- Quick LaTeX Snippets -->
-        <div class="flex flex-wrap gap-1">
-          {#each MATH_SNIPPETS as snip (snip.label)}
-            <button
-              type="button"
-              onclick={() => (mathPopover = { ...mathPopover, latex: mathPopover.latex ? `${mathPopover.latex} ${snip.code}` : snip.code })}
-              class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-[var(--bg-secondary)] border border-[var(--border-color)]/70 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--accent-blue)]/50 transition-colors"
-            >
-              {snip.label}
-            </button>
-          {/each}
-        </div>
-
-        <!-- Live KaTeX Preview -->
-        <div class="min-h-[42px] px-3 py-2 rounded-lg bg-[var(--bg-primary)]/80 border border-[var(--border-color)]/60 flex items-center justify-center overflow-x-auto">
-          {@html renderKatexHtml(mathPopover.latex, mathPopover.displayMode)}
-        </div>
-
-        <div class="flex items-center justify-between pt-0.5">
-          {#if mathPopover.targetEl}
-            <button
-              type="button"
-              onclick={deleteMathTarget}
-              class="text-xs font-sans text-[var(--accent-red)] hover:underline"
-            >
-              Hapus
-            </button>
-          {:else}
-            <span class="text-[10px] font-mono text-[var(--text-muted)]">Ctrl+Enter terapkan</span>
-          {/if}
-          <div class="flex items-center gap-1.5">
-            <button
-              type="button"
-              onclick={() => (mathPopover = { ...mathPopover, visible: false })}
-              class="px-2.5 py-1 rounded-md text-xs font-sans text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
-            >
-              Batal
-            </button>
-            <button
-              type="button"
-              onclick={applyMathPopover}
-              class="px-3 py-1 rounded-md text-xs font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90"
-            >
-              Terapkan
-            </button>
-          </div>
+        <div class="relative px-3 py-2">
+          <span
+            bind:this={mathMeasureEl}
+            aria-hidden="true"
+            class="invisible fixed -top-[9999px] -left-[9999px] whitespace-pre font-mono text-[13px] leading-relaxed pointer-events-none"
+          ></span>
+          <textarea
+            bind:this={mathTextareaEl}
+            bind:value={mathPopover.latex}
+            rows="1"
+            spellcheck="false"
+            placeholder="x^2 + y^2 = r^2"
+            oninput={handleMathInput}
+            onkeydown={(e) => {
+              if (e.key === 'Escape') {
+                e.preventDefault()
+                closeMathEditor({ restoreEditorCaret: true })
+              } else if (
+                e.key === 'Enter' &&
+                ((!mathPopover.displayMode && !e.shiftKey) ||
+                  (mathPopover.displayMode && (e.ctrlKey || e.metaKey)))
+              ) {
+                e.preventDefault()
+                closeMathEditor({ restoreEditorCaret: true })
+              }
+            }}
+            class="block w-full bg-transparent font-mono text-[13px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none resize-none overflow-hidden select-text"
+          ></textarea>
         </div>
       </div>
     {/if}
@@ -2423,6 +2682,425 @@
       </form>
     {/if}
   </div>
+
+  <!-- =================================================================== -->
+  <!-- Obsidian-Style Right-Click Context Menu                             -->
+  <!-- =================================================================== -->
+  {#if editorContextMenu.visible && editorMode === 'visual'}
+    <div
+      bind:this={editorContextMenuEl}
+      role="menu"
+      tabindex="-1"
+      style="top: {editorContextMenu.y}px; left: {editorContextMenu.x}px"
+      oncontextmenu={(e) => e.preventDefault()}
+      class="fixed z-50 w-[244px] rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] py-1.5 shadow-2xl select-none text-xs font-sans"
+    >
+      <!-- Group 1: Links -->
+      <div class="px-1 space-y-0.5">
+        <button
+          type="button"
+          role="menuitem"
+          onmousedown={(e) => e.preventDefault()}
+          onmouseenter={() => (editorContextMenu = { ...editorContextMenu, activeSubmenu: null })}
+          onclick={() => runContextAction(triggerWikilinkFromToolbar)}
+          class="w-full px-2.5 py-1.5 rounded-lg text-left flex items-center gap-2.5 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+        >
+          <Link2 class="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
+          <span class="truncate">Tambah tautan catatan</span>
+        </button>
+        <button
+          type="button"
+          role="menuitem"
+          onmousedown={(e) => e.preventDefault()}
+          onmouseenter={() => (editorContextMenu = { ...editorContextMenu, activeSubmenu: null })}
+          onclick={() => runContextAction(openLinkEditor)}
+          class="w-full px-2.5 py-1.5 rounded-lg text-left flex items-center gap-2.5 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+        >
+          <ExternalLink class="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
+          <span class="truncate">Tambah tautan eksternal</span>
+        </button>
+      </div>
+
+      <div class="my-1.5 border-t border-[var(--border-color)]/75"></div>
+
+      <!-- Group 2: Format, Paragraph, Insert (Cascading Submenus) -->
+      <div class="px-1 space-y-0.5">
+        <!-- Format Submenu -->
+        <div
+          role="none"
+          class="relative"
+          onmouseenter={() => (editorContextMenu = { ...editorContextMenu, activeSubmenu: 'format' })}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            aria-haspopup="menu"
+            aria-expanded={editorContextMenu.activeSubmenu === 'format'}
+            onmousedown={(e) => e.preventDefault()}
+            onclick={() =>
+              (editorContextMenu = {
+                ...editorContextMenu,
+                activeSubmenu: editorContextMenu.activeSubmenu === 'format' ? null : 'format'
+              })}
+            class="w-full px-2.5 py-1.5 rounded-lg text-left flex items-center justify-between gap-2 text-[var(--text-primary)] transition-colors {editorContextMenu.activeSubmenu === 'format'
+              ? 'bg-[var(--bg-hover)]'
+              : 'hover:bg-[var(--bg-hover)]'}"
+          >
+            <span class="flex items-center gap-2.5 min-w-0">
+              <Paintbrush class="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
+              <span class="truncate">Format</span>
+            </span>
+            <ChevronRight class="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+          </button>
+
+          {#if editorContextMenu.activeSubmenu === 'format'}
+            <div
+              class="absolute {editorContextMenu.flipSubmenuLeft ? 'right-full pr-1' : 'left-full pl-1'} {editorContextMenu.flipSubmenuUp ? 'bottom-0' : 'top-0'} z-50"
+            >
+              <div
+                role="menu"
+                class="w-52 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] py-1.5 px-1 shadow-2xl space-y-0.5"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onmousedown={(e) => e.preventDefault()}
+                  onclick={() => runContextAction(() => execFormat('bold'))}
+                  class="w-full px-2.5 py-1.5 rounded-lg text-left flex items-center justify-between gap-2 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+                >
+                  <span class="flex items-center gap-2.5">
+                    <Bold class="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+                    <span>Tebal</span>
+                  </span>
+                  <span class="text-[10.5px] font-mono text-[var(--text-muted)]">Ctrl+B</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onmousedown={(e) => e.preventDefault()}
+                  onclick={() => runContextAction(() => execFormat('italic'))}
+                  class="w-full px-2.5 py-1.5 rounded-lg text-left flex items-center justify-between gap-2 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+                >
+                  <span class="flex items-center gap-2.5">
+                    <Italic class="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+                    <span>Miring</span>
+                  </span>
+                  <span class="text-[10.5px] font-mono text-[var(--text-muted)]">Ctrl+I</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onmousedown={(e) => e.preventDefault()}
+                  onclick={() => runContextAction(() => execFormat('strikeThrough'))}
+                  class="w-full px-2.5 py-1.5 rounded-lg text-left flex items-center justify-between gap-2 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+                >
+                  <span class="flex items-center gap-2.5">
+                    <Strikethrough class="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+                    <span>Coret</span>
+                  </span>
+                  <span class="text-[10.5px] font-mono text-[var(--text-muted)]">~~teks~~</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onmousedown={(e) => e.preventDefault()}
+                  onclick={() => runContextAction(toggleInlineCode)}
+                  class="w-full px-2.5 py-1.5 rounded-lg text-left flex items-center justify-between gap-2 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+                >
+                  <span class="flex items-center gap-2.5">
+                    <Code class="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+                    <span>Kode inline</span>
+                  </span>
+                  <span class="text-[10.5px] font-mono text-[var(--text-muted)]">Ctrl+E</span>
+                </button>
+              </div>
+            </div>
+          {/if}
+        </div>
+
+        <!-- Paragraph Submenu -->
+        <div
+          role="none"
+          class="relative"
+          onmouseenter={() => (editorContextMenu = { ...editorContextMenu, activeSubmenu: 'paragraph' })}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            aria-haspopup="menu"
+            aria-expanded={editorContextMenu.activeSubmenu === 'paragraph'}
+            onmousedown={(e) => e.preventDefault()}
+            onclick={() =>
+              (editorContextMenu = {
+                ...editorContextMenu,
+                activeSubmenu: editorContextMenu.activeSubmenu === 'paragraph' ? null : 'paragraph'
+              })}
+            class="w-full px-2.5 py-1.5 rounded-lg text-left flex items-center justify-between gap-2 text-[var(--text-primary)] transition-colors {editorContextMenu.activeSubmenu === 'paragraph'
+              ? 'bg-[var(--bg-hover)]'
+              : 'hover:bg-[var(--bg-hover)]'}"
+          >
+            <span class="flex items-center gap-2.5 min-w-0">
+              <Pilcrow class="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
+              <span class="truncate">Paragraf</span>
+            </span>
+            <ChevronRight class="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+          </button>
+
+          {#if editorContextMenu.activeSubmenu === 'paragraph'}
+            <div
+              class="absolute {editorContextMenu.flipSubmenuLeft ? 'right-full pr-1' : 'left-full pl-1'} {editorContextMenu.flipSubmenuUp ? 'bottom-0' : 'top-0'} z-50"
+            >
+              <div
+                role="menu"
+                class="w-52 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] py-1.5 px-1 shadow-2xl space-y-0.5"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onmousedown={(e) => e.preventDefault()}
+                  onclick={() => runContextAction(() => applyHeading(1))}
+                  class="w-full px-2.5 py-1.5 rounded-lg text-left flex items-center gap-2.5 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+                >
+                  <Heading1 class="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+                  <span>Heading 1</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onmousedown={(e) => e.preventDefault()}
+                  onclick={() => runContextAction(() => applyHeading(2))}
+                  class="w-full px-2.5 py-1.5 rounded-lg text-left flex items-center gap-2.5 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+                >
+                  <Heading2 class="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+                  <span>Heading 2</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onmousedown={(e) => e.preventDefault()}
+                  onclick={() => runContextAction(() => applyHeading(3))}
+                  class="w-full px-2.5 py-1.5 rounded-lg text-left flex items-center gap-2.5 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+                >
+                  <Heading3 class="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+                  <span>Heading 3</span>
+                </button>
+
+                <div class="my-1 border-t border-[var(--border-color)]/75"></div>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onmousedown={(e) => e.preventDefault()}
+                  onclick={() => runContextAction(() => execFormat('insertUnorderedList'))}
+                  class="w-full px-2.5 py-1.5 rounded-lg text-left flex items-center gap-2.5 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+                >
+                  <List class="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+                  <span>Daftar poin</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onmousedown={(e) => e.preventDefault()}
+                  onclick={() => runContextAction(() => execFormat('insertOrderedList'))}
+                  class="w-full px-2.5 py-1.5 rounded-lg text-left flex items-center gap-2.5 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+                >
+                  <ListOrdered class="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+                  <span>Daftar bernomor</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onmousedown={(e) => e.preventDefault()}
+                  onclick={() => runContextAction(() => insertTaskItem(''))}
+                  class="w-full px-2.5 py-1.5 rounded-lg text-left flex items-center gap-2.5 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+                >
+                  <ListTodo class="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+                  <span>Daftar periksa</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onmousedown={(e) => e.preventDefault()}
+                  onclick={() => runContextAction(() => execFormat('formatBlock', 'blockquote'))}
+                  class="w-full px-2.5 py-1.5 rounded-lg text-left flex items-center gap-2.5 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+                >
+                  <Quote class="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+                  <span>Kutipan</span>
+                </button>
+              </div>
+            </div>
+          {/if}
+        </div>
+
+        <!-- Insert Submenu -->
+        <div
+          role="none"
+          class="relative"
+          onmouseenter={() => (editorContextMenu = { ...editorContextMenu, activeSubmenu: 'insert' })}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            aria-haspopup="menu"
+            aria-expanded={editorContextMenu.activeSubmenu === 'insert'}
+            onmousedown={(e) => e.preventDefault()}
+            onclick={() =>
+              (editorContextMenu = {
+                ...editorContextMenu,
+                activeSubmenu: editorContextMenu.activeSubmenu === 'insert' ? null : 'insert'
+              })}
+            class="w-full px-2.5 py-1.5 rounded-lg text-left flex items-center justify-between gap-2 text-[var(--text-primary)] transition-colors {editorContextMenu.activeSubmenu === 'insert'
+              ? 'bg-[var(--bg-hover)]'
+              : 'hover:bg-[var(--bg-hover)]'}"
+          >
+            <span class="flex items-center gap-2.5 min-w-0">
+              <ListPlus class="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
+              <span class="truncate">Sisipkan</span>
+            </span>
+            <ChevronRight class="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+          </button>
+
+          {#if editorContextMenu.activeSubmenu === 'insert'}
+            <div
+              class="absolute {editorContextMenu.flipSubmenuLeft ? 'right-full pr-1' : 'left-full pl-1'} {editorContextMenu.flipSubmenuUp ? 'bottom-0' : 'top-0'} z-50"
+            >
+              <div
+                role="menu"
+                class="w-52 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] py-1.5 px-1 shadow-2xl space-y-0.5"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onmousedown={(e) => e.preventDefault()}
+                  onclick={() => runContextAction(insertTableBlock)}
+                  class="w-full px-2.5 py-1.5 rounded-lg text-left flex items-center gap-2.5 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+                >
+                  <Table class="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+                  <span>Tabel</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onmousedown={(e) => e.preventDefault()}
+                  onclick={() => runContextAction(() => execFormat('formatBlock', 'blockquote'))}
+                  class="w-full px-2.5 py-1.5 rounded-lg text-left flex items-center gap-2.5 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+                >
+                  <Quote class="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+                  <span>Kutipan</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onmousedown={(e) => e.preventDefault()}
+                  onclick={() => runContextAction(insertHorizontalRule)}
+                  class="w-full px-2.5 py-1.5 rounded-lg text-left flex items-center gap-2.5 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+                >
+                  <Minus class="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+                  <span>Garis pemisah</span>
+                </button>
+
+                <div class="my-1 border-t border-[var(--border-color)]/75"></div>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onmousedown={(e) => e.preventDefault()}
+                  onclick={() => runContextAction(() => insertCodeBlock('plaintext', ''))}
+                  class="w-full px-2.5 py-1.5 rounded-lg text-left flex items-center gap-2.5 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+                >
+                  <FileCode2 class="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+                  <span>Blok kode</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onmousedown={(e) => e.preventDefault()}
+                  onclick={() => runContextAction(() => openMathEditor({ displayMode: true, targetEl: null }))}
+                  class="w-full px-2.5 py-1.5 rounded-lg text-left flex items-center gap-2.5 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+                >
+                  <Sigma class="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+                  <span>Rumus blok</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onmousedown={(e) => e.preventDefault()}
+                  onclick={() => runContextAction(() => openMathEditor({ displayMode: false, targetEl: null }))}
+                  class="w-full px-2.5 py-1.5 rounded-lg text-left flex items-center gap-2.5 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+                >
+                  <Sigma class="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+                  <span>Rumus inline</span>
+                </button>
+              </div>
+            </div>
+          {/if}
+        </div>
+      </div>
+
+      <div class="my-1.5 border-t border-[var(--border-color)]/75"></div>
+
+      <!-- Group 3: Clipboard & Selection -->
+      <div class="px-1 space-y-0.5">
+        <button
+          type="button"
+          role="menuitem"
+          disabled={!editorContextMenu.hasSelection}
+          onmousedown={(e) => e.preventDefault()}
+          onmouseenter={() => (editorContextMenu = { ...editorContextMenu, activeSubmenu: null })}
+          onclick={handleContextCut}
+          class="w-full px-2.5 py-1.5 rounded-lg text-left flex items-center gap-2.5 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent transition-colors"
+        >
+          <Scissors class="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
+          <span>Potong</span>
+        </button>
+        <button
+          type="button"
+          role="menuitem"
+          disabled={!editorContextMenu.hasSelection}
+          onmousedown={(e) => e.preventDefault()}
+          onmouseenter={() => (editorContextMenu = { ...editorContextMenu, activeSubmenu: null })}
+          onclick={handleContextCopy}
+          class="w-full px-2.5 py-1.5 rounded-lg text-left flex items-center gap-2.5 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent transition-colors"
+        >
+          <Copy class="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
+          <span>Salin</span>
+        </button>
+        <button
+          type="button"
+          role="menuitem"
+          onmousedown={(e) => e.preventDefault()}
+          onmouseenter={() => (editorContextMenu = { ...editorContextMenu, activeSubmenu: null })}
+          onclick={() => handleContextPaste(false)}
+          class="w-full px-2.5 py-1.5 rounded-lg text-left flex items-center gap-2.5 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+        >
+          <ClipboardPaste class="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
+          <span>Tempel</span>
+        </button>
+        <button
+          type="button"
+          role="menuitem"
+          onmousedown={(e) => e.preventDefault()}
+          onmouseenter={() => (editorContextMenu = { ...editorContextMenu, activeSubmenu: null })}
+          onclick={() => handleContextPaste(true)}
+          class="w-full px-2.5 py-1.5 rounded-lg text-left flex items-center gap-2.5 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+        >
+          <ClipboardType class="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
+          <span>Tempel sebagai teks polos</span>
+        </button>
+        <button
+          type="button"
+          role="menuitem"
+          onmousedown={(e) => e.preventDefault()}
+          onmouseenter={() => (editorContextMenu = { ...editorContextMenu, activeSubmenu: null })}
+          onclick={handleContextSelectAll}
+          class="w-full px-2.5 py-1.5 rounded-lg text-left flex items-center gap-2.5 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+        >
+          <SquareDashedMousePointer class="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
+          <span>Pilih semua</span>
+        </button>
+      </div>
+    </div>
+  {/if}
 
   <!-- 3. Subtle Bottom Status Bar (Obsidian / Zed Style) -->
   <footer class="h-7 px-3.5 border-t border-[var(--border-color)]/80 bg-[var(--bg-secondary)] flex items-center justify-between gap-4 text-[11px] text-[var(--text-secondary)] shrink-0 select-none">

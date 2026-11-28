@@ -180,6 +180,15 @@ body {
   background: var(--text-muted);
 }
 
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
 /* ========================================================================= */
 /* WYSIWYG Markdown Note Editor Prose Styles (Obsidian / Zed / Atom One)     */
 /* ========================================================================= */
@@ -541,6 +550,13 @@ body {
   background-color: color-mix(in srgb, var(--accent-blue) 8%, transparent);
 }
 
+.note-wysiwyg-prose .wysiwyg-math-inline.is-math-editing,
+.note-wysiwyg-prose .wysiwyg-math-block.is-math-editing {
+  border-color: var(--accent-blue);
+  background-color: color-mix(in srgb, var(--accent-blue) 10%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-blue) 35%, transparent);
+}
+
 .note-wysiwyg-prose .wysiwyg-math-empty {
   font-family: var(--font-mono);
   font-size: 12px;
@@ -550,5 +566,50 @@ body {
 
 .note-wysiwyg-prose .wysiwyg-math-error {
   color: var(--accent-red);
+}
+
+/* Mode Baca: persamaan matematika tanpa latar belakang dan menyatu sebagai teks yang dapat diseleksi */
+.note-wysiwyg-prose.is-read-mode .wysiwyg-math-inline {
+  padding: 0 0.06rem;
+  margin: 0;
+  border-radius: 0;
+  background-color: transparent;
+  border: none;
+  cursor: text;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.note-wysiwyg-prose.is-read-mode .wysiwyg-math-inline:hover {
+  background-color: transparent;
+  border-color: transparent;
+}
+
+.note-wysiwyg-prose.is-read-mode .wysiwyg-math-block {
+  margin: 0.25rem 0;
+  padding: 0.15rem 0;
+  border-radius: 0;
+  background-color: transparent;
+  border: none;
+  cursor: text;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.note-wysiwyg-prose.is-read-mode .wysiwyg-math-block:hover {
+  background-color: transparent;
+  border-color: transparent;
+}
+
+.note-wysiwyg-prose.is-read-mode .wysiwyg-math-inline .katex,
+.note-wysiwyg-prose.is-read-mode .wysiwyg-math-block .katex,
+.note-wysiwyg-prose.is-read-mode .wysiwyg-math-block .katex-display {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.note-wysiwyg-prose.is-read-mode .katex .katex-mathml {
+  user-select: none;
+  -webkit-user-select: none;
 }
 

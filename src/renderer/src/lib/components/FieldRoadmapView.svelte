@@ -159,7 +159,8 @@
     fields = [],
     roadmaps = {},
     allNotes = [],
-    activeField = $bindable(null),
+    activeField = null,
+    hideTabBar = false,
     onSelectField = () => {},
     onCreateNewFieldPrompt = () => {},
     onCreateEmptyField = async () => {},
@@ -631,7 +632,7 @@
     return 'roadmap-ref-tag-article'
   }
 
-  function flushPendingPersist() {
+  export function flushPendingPersist() {
     if (pendingPersistTimer) {
       clearTimeout(pendingPersistTimer)
       pendingPersistTimer = null
@@ -649,9 +650,32 @@
     flushPendingPersist()
   })
 
+  let prevObservedField = null
+  let nextEditorModeOverride = null
+
+  $effect(() => {
+    const f = activeField || null
+    if (f !== prevObservedField) {
+      prevObservedField = f
+      selectedNodeId = null
+      selectedGroupId = null
+      selectedEdgeId = null
+      hoveredNodeId = null
+      liveDragPos = null
+      isAddingNote = false
+      isAddingReference = false
+      if (nextEditorModeOverride !== null) {
+        isEditorMode = nextEditorModeOverride
+        nextEditorModeOverride = null
+      } else {
+        isEditorMode = false
+      }
+    }
+  })
+
   function openFieldRoadmap(fieldName, { editorMode = false } = {}) {
     flushPendingPersist()
-    activeField = fieldName
+    nextEditorModeOverride = Boolean(editorMode)
     isEditorMode = Boolean(editorMode)
     selectedNodeId = null
     selectedGroupId = null
@@ -665,7 +689,7 @@
 
   function closeFieldRoadmap() {
     flushPendingPersist()
-    activeField = null
+    nextEditorModeOverride = null
     isEditorMode = false
     selectedNodeId = null
     selectedGroupId = null
@@ -1689,7 +1713,6 @@
     try {
       await onDeleteField(targetField)
       if (activeField && activeField.trim().toLowerCase() === targetField.trim().toLowerCase()) {
-        activeField = null
         isEditorMode = false
         selectedNodeId = null
         selectedGroupId = null
@@ -1878,28 +1901,30 @@
     {@const progress = currentRoadmap?.progress || { completed: 0, total: 0 }}
     {@const progressPct = progress.total > 0 ? Math.min(100, Math.round((progress.completed / progress.total) * 100)) : 0}
 
-    <!-- Top Tab Bar: Roadmap [Nama_Topik] x -->
-    <div class="h-9 border-b border-[var(--border-color)] bg-[var(--bg-secondary)] flex items-stretch justify-between pr-3 shrink-0">
-      <div class="flex items-stretch">
-        <div class="inline-flex items-center gap-2.5 px-3.5 bg-[var(--bg-surface)] border-r border-[var(--border-color)] text-xs font-mono font-medium text-[var(--text-primary)]">
-          <span class="truncate max-w-[320px]">Roadmap {activeField}</span>
-          {#if isEditorMode}
-            <span class="roadmap-editor-tab-badge px-1.5 py-0.5 rounded text-[10px] font-mono">
-              Editor
-            </span>
-          {/if}
-          <button
-            type="button"
-            onclick={closeFieldRoadmap}
-            title="Tutup tab Roadmap"
-            aria-label="Tutup tab Roadmap"
-            class="p-0.5 rounded text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
-          >
-            <X class="w-3.5 h-3.5" />
-          </button>
+    {#if !hideTabBar}
+      <!-- Top Tab Bar: Roadmap [Nama_Topik] x -->
+      <div class="h-9 border-b border-[var(--border-color)] bg-[var(--bg-secondary)] flex items-stretch justify-between pr-3 shrink-0">
+        <div class="flex items-stretch">
+          <div class="inline-flex items-center gap-2.5 px-3.5 bg-[var(--bg-surface)] border-r border-[var(--border-color)] text-xs font-mono font-medium text-[var(--text-primary)]">
+            <span class="truncate max-w-[320px]">Roadmap {activeField}</span>
+            {#if isEditorMode}
+              <span class="roadmap-editor-tab-badge px-1.5 py-0.5 rounded text-[10px] font-mono">
+                Editor
+              </span>
+            {/if}
+            <button
+              type="button"
+              onclick={closeFieldRoadmap}
+              title="Tutup tab Roadmap"
+              aria-label="Tutup tab Roadmap"
+              class="p-0.5 rounded text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+            >
+              <X class="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
       </div>
-    </div>
+    {/if}
 
     <!-- Main Body: [Area Utama: Kanvas Svelte Flow DAG] + [Inspektor Editor / Drawer Kanan] -->
     <div class="relative flex-1 flex overflow-hidden min-h-0">
