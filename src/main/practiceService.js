@@ -232,7 +232,6 @@ export async function listPracticeItems(workspacePath) {
 
   const categories = [
     { dir: join(workspacePath, 'practice', 'questions'), category: 'questions' },
-    { dir: join(workspacePath, 'practice', 'study_cases'), category: 'study_cases' },
     { dir: join(workspacePath, 'practice', 'coding'), category: 'coding' }
   ]
 
@@ -278,7 +277,7 @@ export async function listPracticeItems(workspacePath) {
             path: filePath,
             relativePath: relPath,
             fileName: basename(filePath),
-            category: parsed.meta.type === 'study_cases' ? 'study_cases' : category,
+            category,
             title: parsed.meta.title || fallbackTitle,
             field: parsed.meta.field || 'Umum',
             subtopic: parsed.meta.subtopic || '',
@@ -355,17 +354,13 @@ export async function readPracticeItem(workspacePath, filePath) {
   }
 
   const parsed = parseQuestionPracticeDocument(raw, fallbackTitle)
-  const category =
-    relPath.toLowerCase().startsWith('practice/study_cases/') || parsed.meta.type === 'study_cases'
-      ? 'study_cases'
-      : 'questions'
 
   return {
     id: relPath,
     path: safePath,
     relativePath: relPath,
     fileName: basename(safePath),
-    category,
+    category: 'questions',
     meta: parsed.meta,
     introMarkdown: parsed.introMarkdown,
     questions: parsed.questions,
@@ -400,12 +395,12 @@ export async function deletePracticeItem(workspacePath, filePath) {
 }
 
 // =============================================================================
-// 2. AI GENERATION: LATIHAN SOAL & STUDI KASUS (EVALUATION AGENT)
+// 2. AI GENERATION: LATIHAN SOAL (EVALUATION AGENT)
 // =============================================================================
 
 export async function generateQuestionPractice({
   workspacePath,
-  mode = 'questions', // 'questions' | 'study_cases'
+  mode = 'questions',
   field = '',
   subtopic = '',
   selectedNotePaths = [],
@@ -422,12 +417,9 @@ export async function generateQuestionPractice({
     throw new Error('Workspace aktif belum dipilih.')
   }
 
-  const cleanMode = mode === 'study_cases' ? 'study_cases' : 'questions'
+  const cleanMode = 'questions'
   const cleanDiff = Math.min(10, Math.max(1, Math.round(Number(difficulty) || 2)))
-  const cleanCount =
-    cleanMode === 'study_cases'
-      ? Math.min(4, Math.max(1, Number(questionCount) || 2))
-      : Math.min(10, Math.max(1, Number(questionCount) || 5))
+  const cleanCount = Math.min(10, Math.max(1, Number(questionCount) || 5))
 
   const { resolvedPaths, contextText } = await loadSelectedNotesContext(
     workspacePath,
@@ -440,9 +432,7 @@ export async function generateQuestionPractice({
       ? 'Semua jawaban bertipe "multiple_choice" dengan 4 opsi (A, B, C, D).'
       : answerFormat === 'numeric'
         ? 'Semua jawaban bertipe "numeric" yang menuntut perhitungan angka/matematika/kompleksitas teknik dengan petunjuk satuan/format yang jelas di field "hint".'
-        : cleanMode === 'study_cases'
-          ? 'Setiap soal studi kasus dapat memiliki 1 atau 2 sub-jawaban (gabungan "multiple_choice" dan/atau "numeric") yang menguji analisis skenario secara bertahap.'
-          : 'Kombinasikan tipe "multiple_choice" (4 opsi A, B, C, D) dan "numeric" (soal perhitungan teknik/matematika dengan "hint" satuan) secara proporsional sesuai materi.'
+        : 'Kombinasikan tipe "multiple_choice" (4 opsi A, B, C, D) dan "numeric" (soal perhitungan teknik/matematika dengan "hint" satuan) secara proporsional sesuai materi.'
 
   const systemPrompt = `Kamu adalah Evaluator & Perancang Soal Ahli untuk Aplikasi Pembelajaran Software Engineering tingkat perguruan tinggi.
 Gunakan Bahasa Indonesia yang jelas, presisi, dan akademis.
@@ -452,7 +442,7 @@ Aturan Mutlak:
 3. Mendukung penuh Markdown, rumus matematika LaTeX ($...$ inline dan $$...$$ blok), serta kode dengan backtick di dalam "prompt" dan "options". Untuk pecahan singkat di dalam teks/opsi inline, utamakan notasi garis miring ($dy/dx$, $a/b$) agar mudah dibaca, dan gunakan $$...$$ untuk persamaan bertingkat kompleks. DILARANG membungkus ekspresi/notasi LaTeX ($...$ atau $$...$$) di dalam inline code backtick (\`...\`) maupun blok kode (\`\`\`...\`\`\`) karena akan tampil mentah; tulis $...$ langsung di teks biasa dan gunakan backtick HANYA untuk kode program.
 4. Keluarkan HANYA satu objek JSON valid tanpa teks pengantar atau penutup lain.${skillsText}`
 
-  const userPrompt = `Buat paket ${cleanMode === 'study_cases' ? 'Studi Kasus Mendalam' : 'Latihan Soal'} dengan spesifikasi berikut:
+  const userPrompt = `Buat paket Latihan Soal dengan spesifikasi berikut:
 - Bidang/Topik: ${field || 'Software Engineering'}
 ${subtopic ? `- Subtopik Fokus: ${subtopic}` : ''}
 - Tingkat Kesulitan: ${getDifficultyDescription(cleanDiff)}
@@ -471,7 +461,7 @@ Kembalikan HANYA JSON valid dengan struktur tepat berikut:
 {
   "title": "Judul paket latihan yang spesifik dan jelas",
   "field": "${field || 'Software Engineering'}",
-  "intro": "Pengantar singkat konteks latihan atau narasi studi kasus utama (boleh kosong untuk latihan soal biasa)",
+  "intro": "Pengantar singkat konteks latihan (boleh kosong jika tidak diperlukan)",
   "questions": [
     {
       "difficulty": ${cleanDiff},
@@ -569,16 +559,9 @@ Pastikan setiap soal memiliki minimal 1 item di "answers", tidak membocorkan kun
   }
 
   const resolvedField = String(parsed.field || field || 'Software Engineering').trim()
-  const title = String(
-    parsed.title ||
-      `${cleanMode === 'study_cases' ? 'Studi Kasus' : 'Latihan Soal'} ${subtopic || resolvedField}`
-  ).trim()
+  const title = String(parsed.title || `Latihan Soal ${subtopic || resolvedField}`).trim()
 
-  const targetDir = join(
-    workspacePath,
-    'practice',
-    cleanMode === 'study_cases' ? 'study_cases' : 'questions'
-  )
+  const targetDir = join(workspacePath, 'practice', 'questions')
   const filePath = await resolveUniqueMdPath(targetDir, title)
 
   const markdown = serializeQuestionPracticeDocument({
@@ -785,7 +768,7 @@ Pastikan minimal ada 4 testCases (2 visible dengan isHidden: false, dan 2 hidden
 export async function importPracticeFromFiles({
   workspacePath,
   filePaths = [],
-  targetCategory = 'questions', // 'questions' | 'study_cases' | 'coding'
+  targetCategory = 'questions', // 'questions' | 'coding'
   field = '',
   language = 'Python',
   difficulty = 3,
@@ -834,7 +817,7 @@ export async function importPracticeFromFiles({
   if (directQuestionMarkdown) {
     const parsed = parseQuestionPracticeDocument(directQuestionMarkdown, firstFileTitle)
     if (parsed.questions.length > 0) {
-      const cleanCat = targetCategory === 'study_cases' ? 'study_cases' : 'questions'
+      const cleanCat = 'questions'
       const targetDir = join(workspacePath, 'practice', cleanCat)
       const destPath = await resolveUniqueMdPath(targetDir, parsed.meta.title || firstFileTitle)
       const serialized = serializeQuestionPracticeDocument({
@@ -879,10 +862,10 @@ export async function importPracticeFromFiles({
 
   return await generateQuestionPractice({
     workspacePath,
-    mode: targetCategory === 'study_cases' ? 'study_cases' : 'questions',
+    mode: 'questions',
     field: field || 'Software Engineering',
     difficulty,
-    questionCount: targetCategory === 'study_cases' ? 2 : 5,
+    questionCount: 5,
     answerFormat: 'mixed',
     goal: `Ekstrak, konversi, dan susun latihan soal akurat dari file impor "${firstFileTitle}".`,
     extraInstructions: `${extraContext ? `${extraContext}\n\n` : ''}Gunakan isi file berikut untuk membuat/mengimpor soal:\n\n${combinedSource}`,
@@ -893,7 +876,7 @@ export async function importPracticeFromFiles({
 }
 
 // =============================================================================
-// 5. AI EVALUATION: CEK JAWABAN LATIHAN SOAL & STUDI KASUS (EVALUATION AGENT)
+// 5. AI EVALUATION: CEK JAWABAN LATIHAN SOAL (EVALUATION AGENT)
 // =============================================================================
 
 export async function evaluateQuestionAnswer({

@@ -1,5 +1,5 @@
 /**
- * Parser & Serializer untuk file Latihan (Latihan Soal, Studi Kasus, dan Latihan Coding)
+ * Parser & Serializer untuk file Latihan (Latihan Soal dan Latihan Coding)
  * Mendukung YAML frontmatter, blok soal `~~~question` / ```` ```question ````, serta blok spesifikasi coding `~~~coding-spec`.
  */
 
@@ -53,7 +53,7 @@ export function parsePracticeFrontmatter(rawMarkdown = '', fallbackTitle = 'Lati
   const normalized = String(rawMarkdown || '').replace(/\r\n/g, '\n')
   const meta = {
     title: fallbackTitle,
-    type: 'questions', // 'questions' | 'study_cases' | 'coding'
+    type: 'questions', // 'questions' | 'coding'
     field: '',
     subtopic: '',
     language: '',
@@ -534,7 +534,7 @@ export function serializeQuestionYamlBlock(question = {}) {
 }
 
 /**
- * Mengekstrak seluruh blok `~~~question` dan ```` ```question ```` dari dokumen Markdown latihan soal / studi kasus
+ * Mengekstrak seluruh blok `~~~question` dan ```` ```question ```` dari dokumen Markdown latihan soal
  */
 export function parseQuestionPracticeDocument(rawMarkdown = '', fallbackTitle = 'Latihan Soal') {
   const { meta, body } = parsePracticeFrontmatter(rawMarkdown, fallbackTitle)
@@ -602,7 +602,7 @@ export function parseQuestionPracticeDocument(rawMarkdown = '', fallbackTitle = 
 }
 
 /**
- * Menserialisasi dokumen Latihan Soal / Studi Kasus lengkap (frontmatter + intro + blok ~~~question)
+ * Menserialisasi dokumen Latihan Soal lengkap (frontmatter + intro + blok ~~~question)
  */
 export function serializeQuestionPracticeDocument({ meta = {}, introMarkdown = '', questions = [] }) {
   // Hitung ulang status & skor dari blok soal

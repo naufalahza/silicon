@@ -2367,7 +2367,7 @@
                   <div>
                     <div class="flex items-center justify-between text-[11px] font-mono text-[var(--text-secondary)] mb-1.5">
                       <span class="inline-flex items-center gap-1.5">
-                        <ArrowDownLeft class="w-3 h-3 text-[var(--accent-blue)]" />
+                        <ArrowLeft class="w-3 h-3 text-[var(--accent-blue)]" />
                         <span>Prasyarat (Initial Node)</span>
                       </span>
                       <span class="text-[10px] text-[var(--text-muted)]">

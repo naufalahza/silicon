@@ -254,7 +254,7 @@
         >
           <div class="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[var(--accent-blue)]">
             <Sparkles class="w-3.5 h-3.5" />
-            <span>{item.category === 'study_cases' ? 'Konteks Studi Kasus' : 'Pengantar Latihan'}</span>
+            <span>Pengantar Latihan</span>
           </div>
           <div class="note-wysiwyg-prose text-[14px] leading-relaxed text-[var(--text-primary)]">
             {@html renderPracticeMarkdown(item.introMarkdown)}

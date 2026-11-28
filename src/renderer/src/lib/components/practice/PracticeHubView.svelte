@@ -12,7 +12,6 @@
     X,
     Code2,
     ClipboardCheck,
-    Briefcase,
     Layers,
     Loader2,
     RotateCcw,
@@ -51,7 +50,7 @@
   let isLoadingItem = $state(false)
 
   // Filter & Sort state
-  let activeCategory = $state('all') // 'all' | 'questions' | 'coding' | 'study_cases'
+  let activeCategory = $state('all') // 'all' | 'questions' | 'coding'
   let searchQuery = $state('')
   let sortBy = $state('default') // 'default' | 'difficulty' | 'status' | 'title' | 'lastSubmitted'
   let sortDir = $state('desc') // 'asc' | 'desc'
@@ -140,7 +139,7 @@
     activeItem = null
     showCreateModal = false
     showImportModal = false
-    activeCategory = ['all', 'questions', 'coding', 'study_cases'].includes(category) ? category : 'all'
+    activeCategory = ['all', 'questions', 'coding'].includes(category) ? category : 'all'
     searchQuery = search || ''
     if (field) {
       filterMatchMode = 'all'
@@ -170,10 +169,9 @@
   })
 
   const categoryCounts = $derived.by(() => {
-    const counts = { all: items.length, questions: 0, coding: 0, study_cases: 0 }
+    const counts = { all: items.length, questions: 0, coding: 0 }
     for (const it of items) {
       if (it.category === 'coding') counts.coding += 1
-      else if (it.category === 'study_cases') counts.study_cases += 1
       else counts.questions += 1
     }
     return counts
@@ -317,8 +315,7 @@
       normal: 'Normal (1–5)',
       masokis: 'Masokis (6–10)',
       questions: 'Latihan Soal',
-      coding: 'Latihan Coding',
-      study_cases: 'Studi Kasus'
+      coding: 'Latihan Coding'
     }
     const op = rule.operator === 'is_not' ? '≠' : '='
     return `${fieldLabels[rule.field] || rule.field} ${op} ${valLabels[rule.value] || rule.value}`
@@ -435,7 +432,7 @@
                 Latihan
               </h1>
               <p class="text-xs text-[var(--text-secondary)]">
-                Uji pemahaman konsep, analisis studi kasus, dan selesaikan tantangan coding berbasis catatan belajarmu.
+                Uji pemahaman konsep dan selesaikan tantangan coding berbasis catatan belajarmu.
               </p>
             </div>
 
@@ -473,8 +470,7 @@
               {#each [
                 { id: 'all', label: 'Semua', icon: Layers, count: categoryCounts.all },
                 { id: 'questions', label: 'Latihan Soal', icon: ClipboardCheck, count: categoryCounts.questions },
-                { id: 'coding', label: 'Latihan Coding', icon: Code2, count: categoryCounts.coding },
-                { id: 'study_cases', label: 'Studi Kasus', icon: Briefcase, count: categoryCounts.study_cases }
+                { id: 'coding', label: 'Latihan Coding', icon: Code2, count: categoryCounts.coding }
               ] as tab (tab.id)}
                 {@const TabIcon = tab.icon}
                 {@const isActive = activeCategory === tab.id}
@@ -711,7 +707,6 @@
                           {:else if rule.field === 'category'}
                             <option value="questions">Latihan Soal</option>
                             <option value="coding">Latihan Coding</option>
-                            <option value="study_cases">Studi Kasus</option>
                           {:else if rule.field === 'language'}
                             {#each CODING_LANGUAGES as lang (lang)}
                               <option value={lang}>{lang}</option>
@@ -806,7 +801,7 @@
                   Belum Ada Latihan di Workspace Ini
                 </h2>
                 <p class="text-xs text-[var(--text-secondary)] leading-relaxed">
-                  Buat latihan soal, studi kasus, atau tantangan coding secara otomatis dari catatan belajarmu, atau impor berkas soal yang sudah kamu miliki.
+                  Buat latihan soal atau tantangan coding secara otomatis dari catatan belajarmu, atau impor berkas soal yang sudah kamu miliki.
                 </p>
               </div>
               <div class="flex items-center justify-center gap-2.5 pt-1">

@@ -3,7 +3,6 @@
     X,
     ClipboardCheck,
     Code2,
-    Briefcase,
     ChevronRight,
     ChevronLeft,
     Sparkles,
@@ -38,7 +37,7 @@
   } = $props()
 
   let step = $state(1)
-  let mode = $state('questions') // 'questions' | 'coding' | 'study_cases'
+  let mode = $state('questions') // 'questions' | 'coding'
   let selectedField = $state('')
   let subtopic = $state('')
   let selectedNotePaths = $state([])
@@ -71,13 +70,6 @@
       desc: 'Selesaikan tantangan pemrograman nyata dengan eksekusi test case lokal dan tinjauan kompleksitas AI.',
       icon: Code2,
       accent: 'var(--accent-cyan)'
-    },
-    {
-      id: 'study_cases',
-      title: 'Studi Kasus',
-      desc: 'Analisis skenario arsitektur dan rekayasa perangkat lunak melalui rangkaian pertanyaan bertahap.',
-      icon: Briefcase,
-      accent: 'var(--accent-purple)'
     }
   ]
 
@@ -106,13 +98,13 @@
   $effect(() => {
     if (open) {
       step = 1
-      mode = ['questions', 'coding', 'study_cases'].includes(initialMode) ? initialMode : 'questions'
+      mode = ['questions', 'coding'].includes(initialMode) ? initialMode : 'questions'
       selectedField = initialField || fields[0]?.name || ''
       subtopic = initialSubtopic || ''
       selectedNotePaths = []
       noteSearch = ''
       showAllNotes = false
-      questionCount = mode === 'study_cases' ? 2 : 5
+      questionCount = 5
       answerFormat = 'mixed'
       selectedGoalId = 'concept'
       customGoal = ''
@@ -120,15 +112,6 @@
       difficulty = 2
       isGenerating = false
       errorInfo = null
-    }
-  })
-
-  // Sesuaikan default jumlah soal saat mode berubah
-  $effect(() => {
-    if (mode === 'study_cases' && questionCount > 4) {
-      questionCount = 2
-    } else if (mode === 'questions' && questionCount < 1) {
-      questionCount = 5
     }
   })
 
@@ -397,13 +380,13 @@
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div class="space-y-1.5">
                   <div class="text-xs font-medium text-[var(--text-secondary)]">
-                    Jumlah Soal ({mode === 'study_cases' ? '1–4' : '1–10'})
+                    Jumlah Soal (1–10)
                   </div>
                   <div class="flex items-center gap-2">
                     <input
                       type="range"
                       min="1"
-                      max={mode === 'study_cases' ? 4 : 10}
+                      max={10}
                       bind:value={questionCount}
                       class="flex-1 accent-[var(--accent-blue)]"
                     />

@@ -26,7 +26,7 @@
   } = $props()
 
   let selectedFiles = $state([]) // [{ path, name }]
-  let targetCategory = $state('questions') // 'questions' | 'study_cases' | 'coding'
+  let targetCategory = $state('questions') // 'questions' | 'coding'
   let field = $state('')
   let language = $state('Python')
   let difficulty = $state(3)
@@ -246,11 +246,10 @@
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div class="space-y-1.5">
             <div class="text-xs font-medium text-[var(--text-secondary)]">Kategori Tujuan</div>
-            <div class="grid grid-cols-3 gap-1">
+            <div class="grid grid-cols-2 gap-1.5">
               {#each [
-                { id: 'questions', label: 'Soal' },
-                { id: 'study_cases', label: 'Kasus' },
-                { id: 'coding', label: 'Coding' }
+                { id: 'questions', label: 'Latihan Soal' },
+                { id: 'coding', label: 'Latihan Coding' }
               ] as cat (cat.id)}
                 <button
                   type="button"

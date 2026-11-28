@@ -1689,7 +1689,7 @@ app.whenReady().then(() => {
   })
 
   // =========================================================================
-  // Practice (Latihan Soal, Studi Kasus, & Latihan Coding) IPC
+  // Practice (Latihan Soal & Latihan Coding) IPC
   // =========================================================================
   const serializePracticeError = (err) => ({
     message: err?.message || 'Terjadi kesalahan saat memproses latihan.',

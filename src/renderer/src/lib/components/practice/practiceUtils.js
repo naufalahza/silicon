@@ -142,9 +142,6 @@ export function getCategoryMeta(category) {
   if (category === 'coding') {
     return { key: 'coding', label: 'Latihan Coding', shortLabel: 'Coding' }
   }
-  if (category === 'study_cases') {
-    return { key: 'study_cases', label: 'Studi Kasus', shortLabel: 'Studi Kasus' }
-  }
   return { key: 'questions', label: 'Latihan Soal', shortLabel: 'Soal' }
 }
 
