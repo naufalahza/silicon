@@ -74,7 +74,245 @@
   let isExternalAgentDropdownOpen = $state(false)
   let activeExternalAgent = $derived(acpAgents.find((a) => a.id === selectedExternalAgentId) || null)
 
+  let externalModelsByAgent = $state({})
+  let selectedExternalModelByAgent = $state({})
+  let selectedExternalThinkingByAgent = $state({})
+  let lastBackendPreferredModelByAgent = {}
+  let lastBackendPreferredThinkingByAgent = {}
+
+  let activeExternalModelState = $derived(
+    selectedExternalAgentId ? externalModelsByAgent[selectedExternalAgentId] || null : null
+  )
+  let activeExternalModelList = $derived(
+    Array.isArray(activeExternalModelState?.models) ? activeExternalModelState.models : []
+  )
+  let activeExternalModelValue = $derived.by(() => {
+    if (!selectedExternalAgentId) return ''
+    const chosen = selectedExternalModelByAgent[selectedExternalAgentId]
+    if (chosen) return chosen
+    if (activeExternalAgent?.preferredModel) return activeExternalAgent.preferredModel
+    if (activeExternalModelState?.currentModelId) return activeExternalModelState.currentModelId
+    return activeExternalModelList[0]?.id || ''
+  })
+  let activeExternalModelObj = $derived.by(() => {
+    if (!activeExternalModelValue || activeExternalModelList.length === 0) return null
+    const lower = activeExternalModelValue.toLowerCase()
+    return (
+      activeExternalModelList.find(
+        (m) => m.id.toLowerCase() === lower || m.name.toLowerCase() === lower
+      ) || null
+    )
+  })
+  let activeExternalModelLabel = $derived.by(() => {
+    if (!selectedExternalAgentId) return ''
+    if (activeExternalModelObj?.name) return activeExternalModelObj.name
+    if (activeExternalModelValue) return activeExternalModelValue
+    if (activeExternalModelState?.loading) return 'Memuat model...'
+    if (activeExternalModelState?.requiresAuth) return 'Perlu Login'
+    if (activeExternalModelState?.supportsModelSelection === false) return 'Model default agen'
+    return 'Pilih Model'
+  })
+  let effectiveThinkingOptions = $derived.by(() => {
+    if (!selectedExternalAgentId) return THINKING_LEVELS
+    if (activeExternalModelObj?.thinkingLevels?.length > 0) {
+      return activeExternalModelObj.thinkingLevels
+    }
+    if (activeExternalModelState?.thinkingLevels?.length > 0) {
+      return activeExternalModelState.thinkingLevels
+    }
+    if (activeExternalModelState && activeExternalModelState.supportsThinkingSelection === false) {
+      return []
+    }
+    return THINKING_LEVELS
+  })
+  let activeExternalThinkingValue = $derived.by(() => {
+    if (!selectedExternalAgentId) return selectedThinking
+    const opts = effectiveThinkingOptions
+    const saved =
+      selectedExternalThinkingByAgent[selectedExternalAgentId] ||
+      activeExternalAgent?.preferredThinkingLevel ||
+      activeExternalModelState?.currentThinkingLevel ||
+      selectedThinking
+    if (opts.length > 0 && !opts.some((o) => o.toLowerCase() === String(saved).toLowerCase())) {
+      return opts.includes('Medium') ? 'Medium' : opts[0]
+    }
+    return saved
+  })
+
+  function seedExternalModelsFromAgents(agentsList) {
+    if (!Array.isArray(agentsList)) return
+    const nextModels = { ...externalModelsByAgent }
+    const nextSelModels = { ...selectedExternalModelByAgent }
+    const nextSelThinking = { ...selectedExternalThinkingByAgent }
+    let changedModels = false
+    let changedSelM = false
+    let changedSelT = false
+
+    for (const a of agentsList) {
+      if (!a?.id) continue
+      if (a.modelsCatalog && Array.isArray(a.modelsCatalog.models) && a.authenticated !== false) {
+        if (!nextModels[a.id]?.loading) {
+          nextModels[a.id] = {
+            loading: false,
+            ok: true,
+            requiresAuth: false,
+            authMethods: [],
+            error: '',
+            models: a.modelsCatalog.models || [],
+            thinkingLevels: a.modelsCatalog.thinkingLevels || [],
+            supportsModelSelection: a.modelsCatalog.supportsModelSelection !== false,
+            supportsThinkingSelection: a.modelsCatalog.supportsThinkingSelection !== false,
+            tier: a.modelsCatalog.tier || null,
+            currentModelId: a.modelsCatalog.currentModelId || '',
+            currentThinkingLevel: a.modelsCatalog.currentThinkingLevel || ''
+          }
+          changedModels = true
+        }
+      } else if (nextModels[a.id] && !nextModels[a.id]?.loading) {
+        delete nextModels[a.id]
+        changedModels = true
+      }
+
+      const backendPrefM = String(a.preferredModel || '').trim()
+      if (backendPrefM && (!nextSelModels[a.id] || backendPrefM !== lastBackendPreferredModelByAgent[a.id])) {
+        nextSelModels[a.id] = backendPrefM
+        lastBackendPreferredModelByAgent[a.id] = backendPrefM
+        changedSelM = true
+      }
+      const backendPrefT = String(a.preferredThinkingLevel || '').trim()
+      if (backendPrefT && (!nextSelThinking[a.id] || backendPrefT !== lastBackendPreferredThinkingByAgent[a.id])) {
+        nextSelThinking[a.id] = backendPrefT
+        lastBackendPreferredThinkingByAgent[a.id] = backendPrefT
+        changedSelT = true
+      }
+    }
+
+    if (changedModels) externalModelsByAgent = nextModels
+    if (changedSelM) selectedExternalModelByAgent = nextSelModels
+    if (changedSelT) selectedExternalThinkingByAgent = nextSelThinking
+  }
+
+  async function fetchExternalAgentModels(agentId, { forceRefresh = false } = {}) {
+    if (!agentId) return
+    const prev = externalModelsByAgent[agentId] || {}
+    if (prev.loading && !forceRefresh) return
+
+    externalModelsByAgent = {
+      ...externalModelsByAgent,
+      [agentId]: {
+        ...prev,
+        loading: true,
+        error: ''
+      }
+    }
+
+    try {
+      const res = await window.api?.acp?.listModels?.({
+        agentId,
+        workspacePath: workspace?.path || null,
+        forceRefresh
+      })
+      if (Array.isArray(res?.installed)) {
+        acpAgents = res.installed
+          .filter((a) => a.enabled !== false)
+          .map((a) => ({
+            ...a,
+            authenticated: Boolean(a.auth?.authenticated)
+          }))
+      }
+      if (!res) return
+
+      externalModelsByAgent = {
+        ...externalModelsByAgent,
+        [agentId]: {
+          loading: false,
+          ok: Boolean(res.ok),
+          requiresAuth: Boolean(res.requiresAuth),
+          authMethods: Array.isArray(res.authMethods) ? res.authMethods : [],
+          error: res.ok ? '' : res.message || 'Gagal memuat daftar model agen eksternal.',
+          models: Array.isArray(res.models) ? res.models : [],
+          thinkingLevels: Array.isArray(res.thinkingLevels) ? res.thinkingLevels : [],
+          supportsModelSelection: res.supportsModelSelection !== false,
+          supportsThinkingSelection: res.supportsThinkingSelection !== false,
+          tier: res.tier || null,
+          currentModelId: res.currentModelId || '',
+          currentThinkingLevel: res.currentThinkingLevel || ''
+        }
+      }
+
+      if (res.ok && Array.isArray(res.models) && res.models.length > 0) {
+        const curSel = selectedExternalModelByAgent[agentId]
+        const validCur =
+          curSel &&
+          res.models.some(
+            (m) =>
+              m.id.toLowerCase() === curSel.toLowerCase() ||
+              m.name.toLowerCase() === curSel.toLowerCase()
+          )
+        if (!validCur) {
+          selectedExternalModelByAgent = {
+            ...selectedExternalModelByAgent,
+            [agentId]: res.preferredModel || res.currentModelId || res.models[0].id
+          }
+        }
+      }
+      if (res.ok && Array.isArray(res.thinkingLevels) && res.thinkingLevels.length > 0) {
+        const curThink = selectedExternalThinkingByAgent[agentId]
+        const validThink =
+          curThink &&
+          res.thinkingLevels.some((t) => t.toLowerCase() === curThink.toLowerCase())
+        if (!validThink && (res.preferredThinkingLevel || res.currentThinkingLevel)) {
+          selectedExternalThinkingByAgent = {
+            ...selectedExternalThinkingByAgent,
+            [agentId]: res.preferredThinkingLevel || res.currentThinkingLevel
+          }
+        }
+      }
+    } catch (err) {
+      externalModelsByAgent = {
+        ...externalModelsByAgent,
+        [agentId]: {
+          ...prev,
+          loading: false,
+          ok: false,
+          requiresAuth: false,
+          error: err?.message || 'Gagal mengambil daftar model agen eksternal.',
+          models: prev.models || []
+        }
+      }
+    }
+  }
+
+  async function selectExternalAgentModel(agentId, modelId) {
+    if (!agentId || !modelId) return
+    lastBackendPreferredModelByAgent[agentId] = modelId
+    selectedExternalModelByAgent = {
+      ...selectedExternalModelByAgent,
+      [agentId]: modelId
+    }
+    try {
+      await window.api?.acp?.setPreferredModel?.({ agentId, model: modelId })
+    } catch {
+      // Abaikan bila gagal menyimpan preferensi
+    }
+  }
+
+  async function selectExternalAgentThinking(agentId, level) {
+    if (!agentId || !level) return
+    lastBackendPreferredThinkingByAgent[agentId] = level
+    selectedExternalThinkingByAgent = {
+      ...selectedExternalThinkingByAgent,
+      [agentId]: level
+    }
+    try {
+      await window.api?.acp?.setPreferredModel?.({ agentId, thinkingLevel: level })
+    } catch {
+      // Abaikan bila gagal menyimpan preferensi
+    }
+  }
+
   function getModelTriggerLabel(val) {
+    if (selectedExternalAgentId) return activeExternalModelLabel
     return val
   }
 
@@ -86,6 +324,9 @@
       await window.api?.acp?.setActiveAgent?.(nextId)
     } catch {
       // Abaikan bila di luar Electron
+    }
+    if (nextId) {
+      fetchExternalAgentModels(nextId, { forceRefresh: false })
     }
   }
 
@@ -528,6 +769,7 @@
       }
       if (Array.isArray(res?.acpAgents)) {
         acpAgents = res.acpAgents
+        seedExternalModelsFromAgents(res.acpAgents)
       }
       if (res && 'activeExternalAgentId' in res) {
         const nextId = res.activeExternalAgentId || null
@@ -538,6 +780,9 @@
         } else if (selectedExternalAgentId && !acpAgents.some((a) => a.id === selectedExternalAgentId)) {
           selectedExternalAgentId = null
         }
+      }
+      if (selectedExternalAgentId && !externalModelsByAgent[selectedExternalAgentId]?.models?.length) {
+        fetchExternalAgentModels(selectedExternalAgentId, { forceRefresh: false })
       }
     } catch {
       // Pertahankan daftar default bila di luar Electron
@@ -847,12 +1092,13 @@
     isCreatingNote = true
     try {
       await noteEditorRef?.flushSave?.()
+      const plainTags = Array.isArray(tags) ? tags.map((t) => String(t)) : []
       const res = await window.api?.workspace?.createNote({
-        workspacePath: workspace.path,
-        title,
-        field,
-        tags,
-        body
+        workspacePath: String(workspace.path),
+        title: String(title || ''),
+        field: field ? String(field) : null,
+        tags: plainTags,
+        body: String(body || '')
       })
       if (res) {
         syncWorkspaceDataSnapshot(res)
@@ -2954,83 +3200,188 @@
                   isModelDropdownOpen = nextOpen
                   isThinkingDropdownOpen = false
                   isExternalAgentDropdownOpen = false
-                  if (nextOpen) refreshAvailableModels()
+                  if (nextOpen) {
+                    if (activeExternalAgent) {
+                      fetchExternalAgentModels(activeExternalAgent.id, {
+                        forceRefresh: activeExternalModelList.length === 0
+                      })
+                    } else {
+                      refreshAvailableModels()
+                    }
+                  }
                 }}
-                class="inline-flex items-center gap-1 hover:text-[var(--text-primary)] transition-colors focus:outline-none"
+                class="inline-flex items-center gap-1.5 hover:text-[var(--text-primary)] transition-colors focus:outline-none"
               >
+                {#if activeExternalAgent && activeExternalModelState?.loading}
+                  <Loader2 class="w-3 h-3 animate-spin text-[var(--accent-blue)] shrink-0" />
+                {/if}
                 <span>{getModelTriggerLabel(selectedModel)}</span>
               </button>
 
               {#if isModelDropdownOpen}
                 <div
-                  class="absolute right-0 bottom-full mb-2 w-56 max-h-64 overflow-y-auto rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] py-1.5 shadow-2xl z-50"
+                  class="absolute right-0 bottom-full mb-2 w-64 max-h-72 overflow-y-auto rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] py-1.5 shadow-2xl z-50"
                 >
-                  <div class="px-3 py-1 text-[10px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                    Pilih Model AI
-                  </div>
-                  {#each availableModels as modelName (modelName)}
-                    <button
-                      type="button"
-                      onclick={() => {
-                        selectedModel = modelName
-                        isModelDropdownOpen = false
-                      }}
-                      class="w-full px-3 py-1.5 text-left text-xs font-mono flex items-center justify-between hover:bg-[var(--bg-hover)] transition-colors {selectedModel ===
-                      modelName
-                        ? 'text-[var(--accent-blue)] font-medium'
-                        : 'text-[var(--text-primary)]'}"
-                    >
-                      <span class="truncate pr-2" title={modelName}>{modelName}</span>
-                      {#if selectedModel === modelName}
-                        <Check class="w-3.5 h-3.5 text-[var(--accent-blue)] shrink-0" />
-                      {/if}
-                    </button>
-                  {/each}
+                  {#if activeExternalAgent}
+                    <div class="px-3 py-1 flex items-center justify-between gap-2">
+                      <div class="min-w-0 flex items-center gap-1.5">
+                        <span class="text-[10px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)] truncate">
+                          Model {activeExternalAgent.name}
+                        </span>
+                        {#if activeExternalModelState?.tier?.name}
+                          <span class="text-[9px] font-mono px-1 py-0.5 rounded bg-[var(--accent-blue)]/12 text-[var(--accent-blue)] shrink-0">
+                            {activeExternalModelState.tier.name}
+                          </span>
+                        {/if}
+                      </div>
+                      <button
+                        type="button"
+                        disabled={activeExternalModelState?.loading}
+                        onclick={() => fetchExternalAgentModels(activeExternalAgent.id, { forceRefresh: true })}
+                        title="Muat ulang daftar model dari akun"
+                        class="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-40 transition-colors shrink-0"
+                      >
+                        <RefreshCw class="w-3 h-3 {activeExternalModelState?.loading ? 'animate-spin text-[var(--accent-blue)]' : ''}" />
+                      </button>
+                    </div>
+
+                    {#if activeExternalModelState?.loading && activeExternalModelList.length === 0}
+                      <div class="px-3 py-3 flex items-center gap-2 text-xs font-sans text-[var(--text-secondary)]">
+                        <Loader2 class="w-3.5 h-3.5 animate-spin text-[var(--accent-blue)] shrink-0" />
+                        <span>Mengambil model dari akun...</span>
+                      </div>
+                    {:else if activeExternalModelState?.requiresAuth}
+                      <div class="px-3 py-2.5 space-y-2">
+                        <p class="text-[11px] font-sans text-[var(--accent-yellow)] leading-relaxed">
+                          Login akun diperlukan untuk memuat model yang tersedia.
+                        </p>
+                        <button
+                          type="button"
+                          onclick={() => {
+                            isModelDropdownOpen = false
+                            onOpenSettings('external-agents')
+                          }}
+                          class="w-full px-2.5 py-1.5 rounded-lg text-[11px] font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 transition-opacity"
+                        >
+                          Buka Setelan Login
+                        </button>
+                      </div>
+                    {:else if activeExternalModelState?.error && activeExternalModelList.length === 0}
+                      <div class="px-3 py-2.5 space-y-2">
+                        <p class="text-[11px] font-sans text-[var(--accent-red)] leading-relaxed">
+                          {activeExternalModelState.error}
+                        </p>
+                        <button
+                          type="button"
+                          onclick={() => fetchExternalAgentModels(activeExternalAgent.id, { forceRefresh: true })}
+                          class="w-full px-2.5 py-1 rounded-lg text-[11px] font-sans font-medium border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+                        >
+                          Coba Lagi
+                        </button>
+                      </div>
+                    {:else if activeExternalModelList.length === 0}
+                      <div class="px-3 py-2 text-[11px] font-sans text-[var(--text-muted)]">
+                        Agen ini menggunakan model bawaannya sendiri.
+                      </div>
+                    {:else}
+                      {#each activeExternalModelList as extModel (extModel.id)}
+                        {@const isSel =
+                          activeExternalModelValue.toLowerCase() === extModel.id.toLowerCase() ||
+                          activeExternalModelValue.toLowerCase() === extModel.name.toLowerCase()}
+                        <button
+                          type="button"
+                          onclick={() => {
+                            selectExternalAgentModel(activeExternalAgent.id, extModel.id)
+                            isModelDropdownOpen = false
+                          }}
+                          class="w-full px-3 py-1.5 text-left text-xs font-mono flex items-center justify-between gap-2 hover:bg-[var(--bg-hover)] transition-colors {isSel
+                            ? 'text-[var(--accent-blue)] font-medium'
+                            : 'text-[var(--text-primary)]'}"
+                        >
+                          <span class="truncate pr-2" title={`${extModel.name} (${extModel.id})`}>
+                            {extModel.name}
+                          </span>
+                          {#if isSel}
+                            <Check class="w-3.5 h-3.5 text-[var(--accent-blue)] shrink-0" />
+                          {/if}
+                        </button>
+                      {/each}
+                    {/if}
+                  {:else}
+                    <div class="px-3 py-1 text-[10px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                      Pilih Model AI
+                    </div>
+                    {#each availableModels as modelName (modelName)}
+                      <button
+                        type="button"
+                        onclick={() => {
+                          selectedModel = modelName
+                          isModelDropdownOpen = false
+                        }}
+                        class="w-full px-3 py-1.5 text-left text-xs font-mono flex items-center justify-between hover:bg-[var(--bg-hover)] transition-colors {selectedModel ===
+                        modelName
+                          ? 'text-[var(--accent-blue)] font-medium'
+                          : 'text-[var(--text-primary)]'}"
+                      >
+                        <span class="truncate pr-2" title={modelName}>{modelName}</span>
+                        {#if selectedModel === modelName}
+                          <Check class="w-3.5 h-3.5 text-[var(--accent-blue)] shrink-0" />
+                        {/if}
+                      </button>
+                    {/each}
+                  {/if}
                 </div>
               {/if}
             </div>
 
-            <div class="relative">
-              <button
-                type="button"
-                onclick={() => {
-                  isThinkingDropdownOpen = !isThinkingDropdownOpen
-                  isModelDropdownOpen = false
-                  isExternalAgentDropdownOpen = false
-                }}
-                class="inline-flex items-center gap-1 hover:text-[var(--text-primary)] transition-colors focus:outline-none"
-              >
-                <span>{selectedThinking}</span>
-              </button>
-
-              {#if isThinkingDropdownOpen}
-                <div
-                  class="absolute right-0 bottom-full mb-2 w-36 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] py-1.5 shadow-2xl z-50"
+            {#if !activeExternalAgent || effectiveThinkingOptions.length > 0}
+              <div class="relative">
+                <button
+                  type="button"
+                  onclick={() => {
+                    isThinkingDropdownOpen = !isThinkingDropdownOpen
+                    isModelDropdownOpen = false
+                    isExternalAgentDropdownOpen = false
+                  }}
+                  class="inline-flex items-center gap-1 hover:text-[var(--text-primary)] transition-colors focus:outline-none"
                 >
-                  <div class="px-3 py-1 text-[10px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                    Thinking Level
+                  <span>{activeExternalAgent ? activeExternalThinkingValue : selectedThinking}</span>
+                </button>
+
+                {#if isThinkingDropdownOpen}
+                  <div
+                    class="absolute right-0 bottom-full mb-2 w-36 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] py-1.5 shadow-2xl z-50"
+                  >
+                    <div class="px-3 py-1 text-[10px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                      Thinking Level
+                    </div>
+                    {#each effectiveThinkingOptions as lvl (lvl)}
+                      {@const curThink = activeExternalAgent ? activeExternalThinkingValue : selectedThinking}
+                      <button
+                        type="button"
+                        onclick={() => {
+                          if (activeExternalAgent) {
+                            selectExternalAgentThinking(activeExternalAgent.id, lvl)
+                          } else {
+                            selectedThinking = lvl
+                          }
+                          isThinkingDropdownOpen = false
+                        }}
+                        class="w-full px-3 py-1.5 text-left text-xs font-mono flex items-center justify-between hover:bg-[var(--bg-hover)] transition-colors {curThink ===
+                        lvl
+                          ? 'text-[var(--accent-blue)] font-medium'
+                          : 'text-[var(--text-primary)]'}"
+                      >
+                        <span>{lvl}</span>
+                        {#if curThink === lvl}
+                          <Check class="w-3.5 h-3.5 text-[var(--accent-blue)]" />
+                        {/if}
+                      </button>
+                    {/each}
                   </div>
-                  {#each THINKING_LEVELS as lvl (lvl)}
-                    <button
-                      type="button"
-                      onclick={() => {
-                        selectedThinking = lvl
-                        isThinkingDropdownOpen = false
-                      }}
-                      class="w-full px-3 py-1.5 text-left text-xs font-mono flex items-center justify-between hover:bg-[var(--bg-hover)] transition-colors {selectedThinking ===
-                      lvl
-                        ? 'text-[var(--accent-blue)] font-medium'
-                        : 'text-[var(--text-primary)]'}"
-                    >
-                      <span>{lvl}</span>
-                      {#if selectedThinking === lvl}
-                        <Check class="w-3.5 h-3.5 text-[var(--accent-blue)]" />
-                      {/if}
-                    </button>
-                  {/each}
-                </div>
-              {/if}
-            </div>
+                {/if}
+              </div>
+            {/if}
           </div>
         </div>
       </form>
@@ -3072,6 +3423,13 @@
           aiModels={availableModels}
           {acpAgents}
           thinkingLevels={THINKING_LEVELS}
+          externalAgentModelsState={activeExternalModelState}
+          selectedExternalModel={activeExternalModelValue}
+          selectedExternalThinking={activeExternalThinkingValue}
+          onFetchExternalAgentModels={(agentId, force = false) =>
+            fetchExternalAgentModels(agentId, { forceRefresh: force })}
+          onSelectExternalModel={(agentId, modelId) => selectExternalAgentModel(agentId, modelId)}
+          onSelectExternalThinking={(agentId, lvl) => selectExternalAgentThinking(agentId, lvl)}
           onRefreshModels={refreshAvailableModels}
           onToggleExpand={() => (isAiChatExpanded = !isAiChatExpanded)}
           onClose={() => {

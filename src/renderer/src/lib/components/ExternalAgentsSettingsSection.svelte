@@ -16,7 +16,8 @@
     LogOut,
     ShieldCheck,
     X,
-    Store
+    Store,
+    Sparkles
   } from 'lucide-svelte'
   import AcpAgentIcon from './AcpAgentIcon.svelte'
 
@@ -39,6 +40,9 @@
   let settingActiveAgentId = $state(null)
   let testingAgentId = $state(null)
   let testResults = $state({}) // { [agentId]: { ok, message, authMethods } }
+  let fetchingModelsAgentId = $state(null)
+  let modelFetchErrors = $state({}) // { [agentId]: { message, requiresAuth } }
+  let selectingModelAgentId = $state(null)
   let authenticatingAgentId = $state(null)
   let loggingOutAgentId = $state(null)
   let authProgressByAgent = $state({}) // { [agentId]: { status, message, authUrl, methodId } }
@@ -224,6 +228,72 @@
       }
     } finally {
       testingAgentId = null
+    }
+  }
+
+  async function handleFetchAgentModels(agent, forceRefresh = true) {
+    if (!agent?.id || fetchingModelsAgentId) return
+    fetchingModelsAgentId = agent.id
+    const nextErrs = { ...modelFetchErrors }
+    delete nextErrs[agent.id]
+    modelFetchErrors = nextErrs
+
+    try {
+      const res = await window.api?.acp?.listModels({
+        agentId: agent.id,
+        workspacePath: workspacePath || null,
+        forceRefresh
+      })
+      if (Array.isArray(res?.installed)) {
+        installedAgents = res.installed
+        onInstalledChange(res.installed)
+      }
+      if (!res?.ok) {
+        modelFetchErrors = {
+          ...modelFetchErrors,
+          [agent.id]: {
+            message: res?.message || `Gagal memuat model dari "${agent.name}".`,
+            requiresAuth: Boolean(res?.requiresAuth)
+          }
+        }
+        onFeedback('error', res?.message || `Gagal memuat daftar model ${agent.name}.`)
+      } else {
+        const count = Array.isArray(res.models) ? res.models.length : 0
+        onFeedback(
+          'success',
+          count > 0
+            ? `${count} model tersedia untuk "${agent.name}" berhasil dimuat dari kredensial akun.`
+            : `"${agent.name}" menggunakan konfigurasi model bawaannya sendiri.`
+        )
+      }
+    } catch (err) {
+      const errMsg = err?.message || `Gagal mengambil model untuk "${agent.name}".`
+      modelFetchErrors = {
+        ...modelFetchErrors,
+        [agent.id]: { message: errMsg, requiresAuth: false }
+      }
+      onFeedback('error', errMsg)
+    } finally {
+      fetchingModelsAgentId = null
+    }
+  }
+
+  async function handleSelectPreferredModel(agent, modelId) {
+    if (!agent?.id || !modelId || selectingModelAgentId) return
+    selectingModelAgentId = agent.id
+    try {
+      const res = await window.api?.acp?.setPreferredModel({
+        agentId: agent.id,
+        model: modelId
+      })
+      if (Array.isArray(res?.installed)) {
+        installedAgents = res.installed
+        onInstalledChange(res.installed)
+      }
+    } catch (err) {
+      onFeedback('error', err?.message || 'Gagal mengatur model agen eksternal.')
+    } finally {
+      selectingModelAgentId = null
     }
   }
 
@@ -710,6 +780,21 @@
 
               <button
                 type="button"
+                disabled={fetchingModelsAgentId === agent.id || isAuthenticating}
+                onclick={() => handleFetchAgentModels(agent, true)}
+                class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50 transition-colors"
+              >
+                {#if fetchingModelsAgentId === agent.id}
+                  <Loader2 class="w-3 h-3 animate-spin text-[var(--accent-blue)]" />
+                  <span>Memuat Model...</span>
+                {:else}
+                  <Sparkles class="w-3 h-3 text-[var(--accent-blue)]" />
+                  <span>Muat Model Akun</span>
+                {/if}
+              </button>
+
+              <button
+                type="button"
                 onclick={() => openEnvEditor(agent)}
                 class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors {editingEnvAgentId === agent.id
                   ? 'border-[var(--accent-blue)] bg-[var(--accent-blue)]/10 text-[var(--accent-blue)]'
@@ -809,6 +894,59 @@
                 </div>
               {/if}
             </div>
+          {/if}
+
+          <!-- Discovered Models Based on Account Credentials -->
+          {#if agent.modelsCatalog?.models?.length > 0 || modelFetchErrors[agent.id]}
+            {@const catalog = agent.modelsCatalog}
+            {@const fetchErr = modelFetchErrors[agent.id]}
+            {@const activePrefModel = agent.preferredModel || catalog?.currentModelId || ''}
+            {#if fetchErr}
+              <div
+                class="rounded-lg px-3 py-2 text-[11px] flex items-start gap-2 border {fetchErr.requiresAuth
+                  ? 'bg-[var(--accent-yellow)]/10 border-[var(--accent-yellow)]/30 text-[var(--accent-yellow)]'
+                  : 'bg-[var(--accent-red)]/10 border-[var(--accent-red)]/30 text-[var(--accent-red)]'}"
+              >
+                <AlertCircle class="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                <span class="leading-relaxed">{fetchErr.message}</span>
+              </div>
+            {/if}
+            {#if catalog?.models?.length > 0}
+              <div class="rounded-lg border border-[var(--border-color)]/80 bg-[var(--bg-primary)]/70 p-2.5 space-y-2">
+                <div class="flex items-center justify-between gap-2 flex-wrap">
+                  <div class="flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-primary)]">
+                    <Sparkles class="w-3 h-3 text-[var(--accent-blue)]" />
+                    <span>Model Akun ({catalog.models.length})</span>
+                    {#if catalog.tier?.name}
+                      <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--accent-blue)]/12 text-[var(--accent-blue)]">
+                        {catalog.tier.name}
+                      </span>
+                    {/if}
+                  </div>
+                  {#if catalog.thinkingLevels?.length > 0}
+                    <span class="text-[10px] font-mono text-[var(--text-muted)]">
+                      Thinking: {catalog.thinkingLevels.join(', ')}
+                    </span>
+                  {/if}
+                </div>
+                <div class="flex flex-wrap gap-1.5">
+                  {#each catalog.models as m (m.id)}
+                    {@const isChosen = activePrefModel.toLowerCase() === m.id.toLowerCase() || activePrefModel.toLowerCase() === m.name.toLowerCase()}
+                    <button
+                      type="button"
+                      disabled={selectingModelAgentId === agent.id}
+                      onclick={() => handleSelectPreferredModel(agent, m.id)}
+                      title={`${m.name} (${m.id})`}
+                      class="px-2 py-0.5 rounded-md text-[11px] font-mono border transition-colors {isChosen
+                        ? 'border-[var(--accent-blue)] bg-[var(--accent-blue)]/15 text-[var(--accent-blue)] font-medium'
+                        : 'border-[var(--border-color)] bg-[var(--bg-secondary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--accent-blue)]/50'}"
+                    >
+                      {m.name}
+                    </button>
+                  {/each}
+                </div>
+              </div>
+            {/if}
           {/if}
 
           <!-- Live Handshake Test Result -->

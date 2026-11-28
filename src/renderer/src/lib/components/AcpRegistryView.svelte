@@ -253,7 +253,7 @@
 </script>
 
 <div class="flex-1 h-full overflow-y-auto bg-[var(--bg-primary)] text-[var(--text-primary)] select-text">
-  <div class="max-w-4xl mx-auto px-6 py-6 space-y-5">
+  <div class="max-w-7xl mx-auto px-6 py-6 space-y-5">
     <!-- Top Header -->
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div class="min-w-0">
@@ -444,68 +444,182 @@
         {/if}
       </div>
     {:else}
-      <div class="space-y-2.5 pb-6">
+      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5 pb-6">
         {#each displayItems as agent (agent.id)}
           {@const isInstalling = installingAgentId === agent.id}
           {@const installProgress = installProgressByAgent[agent.id] || null}
           {@const isUninstalling = uninstallingAgentId === agent.id}
+          {@const distLabel = String(agent.preferredDistribution || agent.distributionType || 'acp').toUpperCase()}
 
           <div
-            class="rounded-xl border bg-[var(--bg-surface)] px-4 py-3.5 space-y-2.5 transition-colors {agent.installed
-              ? 'border-[var(--accent-green)]/35'
-              : 'border-[var(--border-color)] hover:border-[var(--border-color)]/90'}"
+            class="rounded-xl border bg-[var(--bg-surface)] p-4 flex flex-col justify-between gap-3 transition-colors {agent.installed
+              ? 'border-[var(--accent-green)]/40'
+              : 'border-[var(--border-color)] hover:border-[var(--accent-blue)]/40'}"
           >
-            <!-- Top Row: Icon + Name + Version + Action -->
-            <div class="flex items-center justify-between gap-3">
-              <div class="flex items-center gap-2.5 min-w-0 flex-1">
-                <div
-                  class="w-7 h-7 rounded-lg bg-[var(--bg-primary)] border border-[var(--border-color)]/80 flex items-center justify-center shrink-0 overflow-hidden"
-                >
-                  <AcpAgentIcon
-                    {agent}
-                    sizeClass="w-4 h-4"
-                    fallbackClass="text-[var(--accent-blue)]"
-                  />
+            <div class="space-y-2.5 min-w-0">
+              <!-- Card Header: Icon + Name + Version -->
+              <div class="flex items-start justify-between gap-2.5">
+                <div class="flex items-center gap-2.5 min-w-0 flex-1">
+                  <div
+                    class="w-8 h-8 rounded-lg bg-[var(--bg-primary)] border border-[var(--border-color)]/80 flex items-center justify-center shrink-0 overflow-hidden"
+                  >
+                    <AcpAgentIcon
+                      {agent}
+                      sizeClass="w-4 h-4"
+                      fallbackClass="text-[var(--accent-blue)]"
+                    />
+                  </div>
+
+                  <div class="min-w-0 flex-1">
+                    <div class="flex items-center gap-1.5 min-w-0">
+                      <span
+                        class="text-sm font-semibold text-[var(--text-primary)] truncate"
+                        title={agent.name}
+                      >
+                        {agent.name}
+                      </span>
+                    </div>
+                    <div class="flex items-center gap-1.5 mt-0.5 flex-wrap">
+                      {#if agent.installed}
+                        <span
+                          class="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded font-medium bg-[var(--accent-green)]/12 text-[var(--accent-green)]"
+                        >
+                          <CheckCircle2 class="w-2.5 h-2.5" />
+                          <span>Terpasang</span>
+                        </span>
+                      {:else if !agent.supported}
+                        <span
+                          class="text-[10px] px-1.5 py-0.5 rounded font-medium bg-[var(--accent-yellow)]/12 text-[var(--accent-yellow)]"
+                        >
+                          Tidak didukung
+                        </span>
+                      {:else}
+                        <span class="text-[10px] font-mono text-[var(--text-muted)] truncate">
+                          {agent.id}
+                        </span>
+                      {/if}
+                    </div>
+                  </div>
                 </div>
 
-                <div class="flex items-baseline gap-2 min-w-0 flex-wrap">
-                  <span class="text-sm font-semibold text-[var(--text-primary)] truncate">
-                    {agent.name}
-                  </span>
-                  <span class="text-xs font-mono text-[var(--text-muted)] shrink-0">
-                    v{agent.installed ? agent.installedVersion || agent.version : agent.version}
-                  </span>
-                  {#if agent.installed}
-                    <span
-                      class="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded font-medium bg-[var(--accent-green)]/12 text-[var(--accent-green)]"
-                    >
-                      <CheckCircle2 class="w-2.5 h-2.5" />
-                      <span>Terpasang</span>
-                    </span>
-                  {:else if !agent.supported}
-                    <span
-                      class="text-[10px] px-1.5 py-0.5 rounded font-medium bg-[var(--accent-yellow)]/12 text-[var(--accent-yellow)]"
-                    >
-                      Platform tidak didukung
-                    </span>
+                <span
+                  class="text-[11px] font-mono text-[var(--text-muted)] shrink-0 pt-0.5"
+                  title={agent.installed && agent.hasUpdate ? `Terpasang v${agent.installedVersion} → Tersedia v${agent.version}` : `Versi ${agent.installed ? agent.installedVersion || agent.version : agent.version}`}
+                >
+                  {agent.installed ? agent.installedVersion || agent.version : agent.version}
+                </span>
+              </div>
+
+              <!-- Card Description -->
+              <p
+                class="text-xs text-[var(--text-secondary)] leading-relaxed line-clamp-2 min-h-[2.25rem]"
+                title={agent.description || ''}
+              >
+                {agent.description || 'Agen eksternal standar Agent Client Protocol.'}
+              </p>
+
+              <!-- Live Install / Download Progress Banner -->
+              {#if isInstalling && installProgress}
+                <div
+                  class="rounded-lg px-2.5 py-2 text-[11px] flex flex-col gap-1.5 border border-[var(--accent-blue)]/35 bg-[var(--accent-blue)]/8 text-[var(--text-primary)]"
+                >
+                  <div class="flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-1.5 min-w-0 font-mono text-[10px]">
+                      <Loader2 class="w-3 h-3 text-[var(--accent-blue)] animate-spin shrink-0" />
+                      {#if installProgress.stage === 'connecting'}
+                        <span class="truncate">Menghubungkan...</span>
+                      {:else if installProgress.stage === 'verifying'}
+                        <span class="truncate">Memverifikasi SHA-256...</span>
+                      {:else if installProgress.stage === 'extracting'}
+                        <span class="truncate">Mengekstrak...</span>
+                      {:else if installProgress.totalBytes > 0}
+                        <span class="truncate">
+                          {formatBytesMb(installProgress.downloadedBytes)} / {formatBytesMb(installProgress.totalBytes)} ({installProgress.percent ?? 0}%)
+                        </span>
+                      {:else}
+                        <span class="truncate">Mengunduh {formatBytesMb(installProgress.downloadedBytes)}...</span>
+                      {/if}
+                    </div>
+                    {#if installProgress.stage === 'connecting' || installProgress.stage === 'downloading'}
+                      <button
+                        type="button"
+                        onclick={() => handleCancelInstall(agent.id)}
+                        class="px-1.5 py-0.5 rounded text-[10px] font-medium border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--accent-red)] hover:bg-[var(--accent-red)]/10 shrink-0"
+                      >
+                        Batal
+                      </button>
+                    {/if}
+                  </div>
+                  {#if installProgress.stage === 'downloading' && installProgress.totalBytes > 0}
+                    <div class="w-full h-1.5 rounded-full bg-[var(--bg-primary)] overflow-hidden">
+                      <div
+                        class="h-full bg-[var(--accent-blue)] transition-all duration-150"
+                        style="width: {installProgress.percent ?? 0}%"
+                      ></div>
+                    </div>
                   {/if}
                 </div>
+              {/if}
+            </div>
+
+            <!-- Card Footer: Distribution Badge + Metadata Links + Actions -->
+            <div class="pt-2.5 border-t border-[var(--border-color)]/50 flex items-center justify-between gap-2">
+              <div class="flex items-center gap-1.5 min-w-0">
+                <span
+                  class="text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded bg-[var(--accent-blue)]/10 text-[var(--accent-blue)] shrink-0"
+                >
+                  {distLabel}
+                </span>
+
+                {#if agent.repository}
+                  <button
+                    type="button"
+                    onclick={() => openExternalUrl(agent.repository)}
+                    title={`Repositori: ${agent.repository}`}
+                    aria-label={`Repositori ${agent.name}`}
+                    class="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors shrink-0"
+                  >
+                    <GitBranch class="w-3 h-3" />
+                  </button>
+                {/if}
+
+                {#if agent.website}
+                  <button
+                    type="button"
+                    onclick={() => openExternalUrl(agent.website)}
+                    title={`Situs: ${agent.website}`}
+                    aria-label={`Situs ${agent.name}`}
+                    class="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors shrink-0"
+                  >
+                    <Link class="w-3 h-3" />
+                  </button>
+                {/if}
+
+                {#if agent.license}
+                  <span
+                    title={`Lisensi: ${agent.license}`}
+                    class="inline-flex items-center gap-1 text-[10px] font-mono text-[var(--text-muted)] truncate max-w-[72px]"
+                  >
+                    <FileText class="w-2.5 h-2.5 shrink-0" />
+                    <span class="truncate">{agent.license}</span>
+                  </span>
+                {/if}
               </div>
 
               <!-- Right Action Buttons -->
-              <div class="flex items-center gap-1.5 shrink-0">
+              <div class="flex items-center gap-1 shrink-0">
                 {#if !agent.installed}
                   <button
                     type="button"
                     disabled={!agent.supported || Boolean(installingAgentId)}
                     onclick={() => handleInstallAgent(agent)}
-                    class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-color)] bg-[var(--bg-secondary)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] hover:border-[var(--accent-blue)]/50 disabled:opacity-40 transition-colors"
+                    class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium border border-[var(--border-color)] bg-[var(--bg-secondary)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] hover:border-[var(--accent-blue)]/50 disabled:opacity-40 transition-colors"
                   >
                     {#if isInstalling}
-                      <Loader2 class="w-3.5 h-3.5 animate-spin text-[var(--accent-blue)]" />
-                      <span>Memasang...</span>
+                      <Loader2 class="w-3 h-3 animate-spin text-[var(--accent-blue)]" />
+                      <span>Memasang</span>
                     {:else}
-                      <Download class="w-3.5 h-3.5 text-[var(--accent-blue)]" />
+                      <Download class="w-3 h-3 text-[var(--accent-blue)]" />
                       <span>Pasang</span>
                     {/if}
                   </button>
@@ -515,14 +629,14 @@
                       type="button"
                       disabled={Boolean(installingAgentId)}
                       onclick={() => handleInstallAgent(agent)}
-                      class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--accent-blue)]/40 bg-[var(--accent-blue)]/12 text-[var(--accent-blue)] hover:bg-[var(--accent-blue)]/20 disabled:opacity-50 transition-colors"
+                      title={`Perbarui ke v${agent.version}`}
+                      class="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium border border-[var(--accent-blue)]/40 bg-[var(--accent-blue)]/12 text-[var(--accent-blue)] hover:bg-[var(--accent-blue)]/20 disabled:opacity-50 transition-colors"
                     >
                       {#if isInstalling}
-                        <Loader2 class="w-3.5 h-3.5 animate-spin" />
-                        <span>Memperbarui...</span>
+                        <Loader2 class="w-3 h-3 animate-spin" />
                       {:else}
-                        <ArrowUpCircle class="w-3.5 h-3.5" />
-                        <span>Perbarui ke v{agent.version}</span>
+                        <ArrowUpCircle class="w-3 h-3" />
+                        <span>Perbarui</span>
                       {/if}
                     </button>
                   {/if}
@@ -531,9 +645,9 @@
                     type="button"
                     onclick={() => onOpenSettings('external-agents')}
                     title="Atur autentikasi, status aktif, & environment"
-                    class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-color)] bg-[var(--bg-secondary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+                    class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium border border-[var(--border-color)] bg-[var(--bg-secondary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
                   >
-                    <SlidersHorizontal class="w-3.5 h-3.5" />
+                    <SlidersHorizontal class="w-3 h-3" />
                     <span>Atur</span>
                   </button>
 
@@ -546,105 +660,14 @@
                     class="p-1.5 rounded-lg border border-[var(--border-color)] bg-[var(--bg-secondary)] text-[var(--text-muted)] hover:text-[var(--accent-red)] hover:bg-[var(--accent-red)]/10 disabled:opacity-50 transition-colors"
                   >
                     {#if isUninstalling}
-                      <Loader2 class="w-3.5 h-3.5 animate-spin" />
+                      <Loader2 class="w-3 h-3 animate-spin" />
                     {:else}
-                      <Trash2 class="w-3.5 h-3.5" />
+                      <Trash2 class="w-3 h-3" />
                     {/if}
                   </button>
                 {/if}
               </div>
             </div>
-
-            <!-- Bottom Row: Description + ID & External Metadata Links -->
-            <div class="flex items-center justify-between gap-4">
-              <p
-                class="text-xs text-[var(--text-secondary)] truncate min-w-0 flex-1"
-                title={agent.description || ''}
-              >
-                {agent.description || 'Agen eksternal standar Agent Client Protocol.'}
-              </p>
-
-              <div class="flex items-center gap-2 shrink-0 text-[11px] font-mono text-[var(--text-muted)]">
-                <span>ID: {agent.id}</span>
-
-                {#if agent.repository}
-                  <button
-                    type="button"
-                    onclick={() => openExternalUrl(agent.repository)}
-                    title={`Repositori: ${agent.repository}`}
-                    aria-label={`Repositori ${agent.name}`}
-                    class="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
-                  >
-                    <GitBranch class="w-3.5 h-3.5" />
-                  </button>
-                {/if}
-
-                {#if agent.website}
-                  <button
-                    type="button"
-                    onclick={() => openExternalUrl(agent.website)}
-                    title={`Situs: ${agent.website}`}
-                    aria-label={`Situs ${agent.name}`}
-                    class="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
-                  >
-                    <Link class="w-3.5 h-3.5" />
-                  </button>
-                {/if}
-
-                {#if agent.license}
-                  <span
-                    title={`Lisensi: ${agent.license}`}
-                    class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[var(--bg-primary)]/70 border border-[var(--border-color)]/60 text-[10px]"
-                  >
-                    <FileText class="w-3 h-3" />
-                    <span>{agent.license}</span>
-                  </span>
-                {/if}
-              </div>
-            </div>
-
-            <!-- Live Install / Download Progress Banner -->
-            {#if isInstalling && installProgress}
-              <div
-                class="rounded-lg px-3 py-2 text-[11px] flex flex-col gap-1.5 border border-[var(--accent-blue)]/35 bg-[var(--accent-blue)]/8 text-[var(--text-primary)]"
-              >
-                <div class="flex items-center justify-between gap-2">
-                  <div class="flex items-center gap-2 min-w-0 font-mono text-[10px]">
-                    <Loader2 class="w-3 h-3 text-[var(--accent-blue)] animate-spin shrink-0" />
-                    {#if installProgress.stage === 'connecting'}
-                      <span>Menghubungkan ke server unduhan...</span>
-                    {:else if installProgress.stage === 'verifying'}
-                      <span>Memverifikasi integritas SHA-256...</span>
-                    {:else if installProgress.stage === 'extracting'}
-                      <span>Mengekstrak paket agen...</span>
-                    {:else if installProgress.totalBytes > 0}
-                      <span>
-                        Mengunduh {formatBytesMb(installProgress.downloadedBytes)} / {formatBytesMb(installProgress.totalBytes)} ({installProgress.percent ?? 0}%)
-                      </span>
-                    {:else}
-                      <span>Mengunduh {formatBytesMb(installProgress.downloadedBytes)}...</span>
-                    {/if}
-                  </div>
-                  {#if installProgress.stage === 'connecting' || installProgress.stage === 'downloading'}
-                    <button
-                      type="button"
-                      onclick={() => handleCancelInstall(agent.id)}
-                      class="px-2 py-0.5 rounded text-[10px] font-medium border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--accent-red)] hover:bg-[var(--accent-red)]/10 shrink-0"
-                    >
-                      Batalkan
-                    </button>
-                  {/if}
-                </div>
-                {#if installProgress.stage === 'downloading' && installProgress.totalBytes > 0}
-                  <div class="w-full h-1.5 rounded-full bg-[var(--bg-primary)] overflow-hidden">
-                    <div
-                      class="h-full bg-[var(--accent-blue)] transition-all duration-150"
-                      style="width: {installProgress.percent ?? 0}%"
-                    ></div>
-                  </div>
-                {/if}
-              </div>
-            {/if}
           </div>
         {/each}
       </div>

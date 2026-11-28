@@ -117,6 +117,8 @@ const api = {
     setActiveAgent: (agentId = null) => ipcRenderer.invoke('acp:set-active-agent', agentId),
     saveEnv: (payload) => ipcRenderer.invoke('acp:save-env', payload),
     testAgent: (payload) => ipcRenderer.invoke('acp:test-agent', payload),
+    listModels: (payload) => ipcRenderer.invoke('acp:list-models', payload),
+    setPreferredModel: (payload) => ipcRenderer.invoke('acp:set-preferred-model', payload),
     authenticate: (payload) => ipcRenderer.invoke('acp:authenticate', payload),
     cancelAuth: (agentId) => ipcRenderer.invoke('acp:cancel-auth', agentId),
     logout: (payload) => ipcRenderer.invoke('acp:logout', payload),

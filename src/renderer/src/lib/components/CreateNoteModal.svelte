@@ -76,7 +76,7 @@
       await onCreate({
         title: cleanTitle,
         field: selectedField || null,
-        tags: customTags,
+        tags: customTags.map((t) => String(t)),
         body: ''
       })
     } catch (err) {

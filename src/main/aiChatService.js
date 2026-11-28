@@ -1465,6 +1465,10 @@ export async function detectAvailableModels(options = {}) {
     version: a.version,
     icon: a.icon || `https://cdn.agentclientprotocol.com/registry/v1/latest/${encodeURIComponent(a.id)}.svg`,
     distributionType: a.distributionType,
+    authenticated: Boolean(a.auth?.authenticated),
+    preferredModel: a.preferredModel || '',
+    preferredThinkingLevel: a.preferredThinkingLevel || '',
+    modelsCatalog: a.modelsCatalog || null,
     selectionValue: `acp:${a.id}`,
     displayName: a.name
   }))
@@ -2497,8 +2501,17 @@ async function runAgentLoop({
   if (model && !String(model).toLowerCase().startsWith('acp:')) {
     thread.model = model
   }
-  thread.model = thread.model || 'Gemini 3.8 Flash'
-  thread.thinkingLevel = thinkingLevel || thread.thinkingLevel || 'Medium'
+  thread.model =
+    thread.model ||
+    acpAgent?.preferredModel ||
+    acpAgent?.modelsCatalog?.currentModelId ||
+    'Gemini 3.8 Flash'
+  thread.thinkingLevel =
+    thinkingLevel ||
+    thread.thinkingLevel ||
+    acpAgent?.preferredThinkingLevel ||
+    acpAgent?.modelsCatalog?.currentThinkingLevel ||
+    'Medium'
 
   let systemPrompt = await buildSystemPrompt(workspacePath, thread)
   const turnSteps = []
@@ -3399,6 +3412,13 @@ export async function runStructuredAiCompletion({
   })
 
   if (acpAgent && workspacePath) {
+    const acpEffectiveModel =
+      acpAgent?.preferredModel ||
+      (typeof model === 'string' && !model.toLowerCase().startsWith('acp:') && model.trim()) ||
+      acpAgent?.modelsCatalog?.currentModelId ||
+      resolvedModel
+    const acpEffectiveThinking =
+      acpAgent?.preferredThinkingLevel || resolvedThinking
     try {
       const acpRes = await runAcpPromptTurn({
         agentEntry: acpAgent,
@@ -3409,8 +3429,8 @@ export async function runStructuredAiCompletion({
         systemPreamble:
           String(systemPrompt || '') +
           '\n\nINSTRUKSI LINGKUNGAN: Jawab langsung sesuai format yang diminta dalam respons teks tanpa menjalankan perintah shell atau memodifikasi file workspace.',
-        model: resolvedModel,
-        thinkingLevel: resolvedThinking,
+        model: acpEffectiveModel,
+        thinkingLevel: acpEffectiveThinking,
         mcpTools: [],
         allowNoteCreation: false
       })

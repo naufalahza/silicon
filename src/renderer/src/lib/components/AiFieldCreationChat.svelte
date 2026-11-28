@@ -28,7 +28,8 @@
     Plus,
     Maximize2,
     Minimize2,
-    Store
+    Store,
+    RefreshCw
   } from 'lucide-svelte'
   import AcpAgentIcon from './AcpAgentIcon.svelte'
 
@@ -186,6 +187,12 @@
     aiModels = [],
     acpAgents = [],
     thinkingLevels = ['Low', 'Medium', 'High'],
+    externalAgentModelsState = null,
+    selectedExternalModel = '',
+    selectedExternalThinking = '',
+    onFetchExternalAgentModels = () => {},
+    onSelectExternalModel = () => {},
+    onSelectExternalThinking = () => {},
     onRefreshModels = () => {},
     onToggleExpand = () => {},
     onClose = () => {},
@@ -302,15 +309,77 @@
   }
   let isLinkedFromCreation = $state(false)
 
-  function getModelTriggerLabel(val) {
-    return val
-  }
-
   let activeExternalAgent = $derived(
     acpAgents.find((a) => a.id === selectedExternalAgentId) || null
   )
 
   let activeAcpAgentId = $derived(selectedExternalAgentId || null)
+
+  let externalModelList = $derived(
+    Array.isArray(externalAgentModelsState?.models) ? externalAgentModelsState.models : []
+  )
+  let effectiveExternalModelValue = $derived(
+    selectedExternalModel ||
+      activeExternalAgent?.preferredModel ||
+      externalAgentModelsState?.currentModelId ||
+      externalModelList[0]?.id ||
+      ''
+  )
+  let effectiveExternalModelObj = $derived.by(() => {
+    if (!effectiveExternalModelValue || externalModelList.length === 0) return null
+    const lower = effectiveExternalModelValue.toLowerCase()
+    return (
+      externalModelList.find(
+        (m) => m.id.toLowerCase() === lower || m.name.toLowerCase() === lower
+      ) || null
+    )
+  })
+  let effectiveExternalModelLabel = $derived.by(() => {
+    if (!activeExternalAgent) return ''
+    if (effectiveExternalModelObj?.name) return effectiveExternalModelObj.name
+    if (effectiveExternalModelValue) return effectiveExternalModelValue
+    if (externalAgentModelsState?.loading) return 'Memuat model...'
+    if (externalAgentModelsState?.requiresAuth) return 'Perlu Login'
+    if (externalAgentModelsState?.supportsModelSelection === false) return 'Model default agen'
+    return 'Pilih Model'
+  })
+  let effectiveThinkingOptions = $derived.by(() => {
+    if (!activeExternalAgent) return thinkingLevels
+    if (effectiveExternalModelObj?.thinkingLevels?.length > 0) {
+      return effectiveExternalModelObj.thinkingLevels
+    }
+    if (externalAgentModelsState?.thinkingLevels?.length > 0) {
+      return externalAgentModelsState.thinkingLevels
+    }
+    if (externalAgentModelsState && externalAgentModelsState.supportsThinkingSelection === false) {
+      return []
+    }
+    return thinkingLevels
+  })
+  let effectiveExternalThinkingValue = $derived.by(() => {
+    if (!activeExternalAgent) return selectedThinking
+    const opts = effectiveThinkingOptions
+    const saved =
+      selectedExternalThinking ||
+      activeExternalAgent?.preferredThinkingLevel ||
+      externalAgentModelsState?.currentThinkingLevel ||
+      selectedThinking
+    if (opts.length > 0 && !opts.some((o) => o.toLowerCase() === String(saved).toLowerCase())) {
+      return opts.includes('Medium') ? 'Medium' : opts[0]
+    }
+    return saved
+  })
+  let effectiveModelForRequest = $derived(
+    activeExternalAgent ? effectiveExternalModelValue || selectedModel : selectedModel
+  )
+  let effectiveThinkingForRequest = $derived(
+    activeExternalAgent ? effectiveExternalThinkingValue || selectedThinking : selectedThinking
+  )
+
+  function getModelTriggerLabel(val) {
+    if (activeExternalAgent) return effectiveExternalModelLabel
+    return val
+  }
 
   async function selectExternalAgent(agentId) {
     const nextId = agentId || null
@@ -320,6 +389,9 @@
       await window.api?.acp?.setActiveAgent?.(nextId)
     } catch {
       // Abaikan bila di luar Electron
+    }
+    if (nextId) {
+      onFetchExternalAgentModels(nextId, false)
     }
   }
 
@@ -443,8 +515,8 @@
     try {
       const created = await window.api?.ai?.createThread({
         workspacePath,
-        model: selectedModel,
-        thinkingLevel: selectedThinking,
+        model: effectiveModelForRequest,
+        thinkingLevel: effectiveThinkingForRequest,
         externalAgentId: selectedExternalAgentId || null,
         initialTitle: cleanPrompt.slice(0, 64),
         mode
@@ -495,8 +567,8 @@
       const res = await window.api?.ai?.getTopicThread({
         workspacePath,
         topicName: cleanName,
-        model: selectedModel,
-        thinkingLevel: selectedThinking,
+        model: effectiveModelForRequest,
+        thinkingLevel: effectiveThinkingForRequest,
         externalAgentId: selectedExternalAgentId || null,
         fieldNodes
       })
@@ -584,8 +656,8 @@
         threadId: activeThread?.id || null,
         topicName: activeThread?.topicName || null,
         messageText: cleanText,
-        model: selectedModel,
-        thinkingLevel: selectedThinking,
+        model: effectiveModelForRequest,
+        thinkingLevel: effectiveThinkingForRequest,
         externalAgentId: selectedExternalAgentId || null
       })
       applyAiResponse(res, 'Tidak dapat memproses pesan ke layanan AI.')
@@ -640,8 +712,8 @@
         toolCallId: targetToolCallId,
         answerText,
         answerKey,
-        model: selectedModel,
-        thinkingLevel: selectedThinking,
+        model: effectiveModelForRequest,
+        thinkingLevel: effectiveThinkingForRequest,
         externalAgentId: selectedExternalAgentId || null
       })
       applyAiResponse(res, 'Tidak dapat memproses jawaban ke layanan AI.')
@@ -712,8 +784,8 @@
         workspacePath,
         threadId: activeThread.id,
         fieldNameOverride,
-        model: selectedModel,
-        thinkingLevel: selectedThinking
+        model: effectiveModelForRequest,
+        thinkingLevel: effectiveThinkingForRequest
       })
       if (res?.thread) {
         activeThread = res.thread
@@ -793,6 +865,8 @@
       if (res?.ok) {
         acpAuthProgress = null
         isAuthenticatingAcp = false
+        onRefreshModels()
+        onFetchExternalAgentModels(targetAgentId, true)
         if (savedRetryPayload) {
           activeError = null
           if (savedRetryPayload.type === 'answer') {
@@ -1957,89 +2031,198 @@
               isModelDropdownOpen = nextOpen
               isThinkingDropdownOpen = false
               isExternalAgentDropdownOpen = false
-              if (nextOpen) onRefreshModels()
+              if (nextOpen) {
+                if (activeExternalAgent) {
+                  onFetchExternalAgentModels(activeExternalAgent.id, externalModelList.length === 0)
+                } else {
+                  onRefreshModels()
+                }
+              }
             }}
-            class="inline-flex items-center gap-1 {isSidebarMode ? 'max-w-[150px]' : 'max-w-[240px]'} hover:text-[var(--text-primary)] transition-colors focus:outline-none"
-            title={selectedModel}
+            class="inline-flex items-center gap-1.5 {isSidebarMode ? 'max-w-[150px]' : 'max-w-[240px]'} hover:text-[var(--text-primary)] transition-colors focus:outline-none"
+            title={getModelTriggerLabel(selectedModel)}
           >
+            {#if activeExternalAgent && externalAgentModelsState?.loading}
+              <Loader2 class="w-3 h-3 animate-spin text-[var(--accent-blue)] shrink-0" />
+            {/if}
             <span class="truncate">{getModelTriggerLabel(selectedModel)}</span>
           </button>
 
           {#if isModelDropdownOpen}
             <div
-              class="absolute right-0 bottom-full mb-2 w-56 max-h-64 overflow-y-auto rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] py-1.5 shadow-2xl z-50"
+              class="absolute right-0 bottom-full mb-2 w-64 max-h-72 overflow-y-auto rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] py-1.5 shadow-2xl z-50"
             >
-              <div class="px-3 py-1 text-[10px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                Pilih Model AI
-              </div>
-              {#each aiModels as modelName (modelName)}
-                <button
-                  type="button"
-                  onclick={() => {
-                    selectedModel = modelName
-                    isModelDropdownOpen = false
-                  }}
-                  class="w-full px-3 py-1.5 text-left text-xs font-mono flex items-center justify-between hover:bg-[var(--bg-hover)] transition-colors {selectedModel ===
-                  modelName
-                    ? 'text-[var(--accent-blue)] font-medium'
-                    : 'text-[var(--text-primary)]'}"
-                >
-                  <span class="truncate pr-2" title={modelName}>{modelName}</span>
-                  {#if selectedModel === modelName}
-                    <Check class="w-3.5 h-3.5 text-[var(--accent-blue)] shrink-0" />
-                  {/if}
-                </button>
-              {/each}
+              {#if activeExternalAgent}
+                <div class="px-3 py-1 flex items-center justify-between gap-2">
+                  <div class="min-w-0 flex items-center gap-1.5">
+                    <span class="text-[10px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)] truncate">
+                      Model {activeExternalAgent.name}
+                    </span>
+                    {#if externalAgentModelsState?.tier?.name}
+                      <span class="text-[9px] font-mono px-1 py-0.5 rounded bg-[var(--accent-blue)]/12 text-[var(--accent-blue)] shrink-0">
+                        {externalAgentModelsState.tier.name}
+                      </span>
+                    {/if}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={externalAgentModelsState?.loading}
+                    onclick={() => onFetchExternalAgentModels(activeExternalAgent.id, true)}
+                    title="Muat ulang daftar model dari akun"
+                    class="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-40 transition-colors shrink-0"
+                  >
+                    <RefreshCw class="w-3 h-3 {externalAgentModelsState?.loading ? 'animate-spin text-[var(--accent-blue)]' : ''}" />
+                  </button>
+                </div>
+
+                {#if externalAgentModelsState?.loading && externalModelList.length === 0}
+                  <div class="px-3 py-3 flex items-center gap-2 text-xs font-sans text-[var(--text-secondary)]">
+                    <Loader2 class="w-3.5 h-3.5 animate-spin text-[var(--accent-blue)] shrink-0" />
+                    <span>Mengambil model dari akun...</span>
+                  </div>
+                {:else if externalAgentModelsState?.requiresAuth}
+                  <div class="px-3 py-2.5 space-y-2">
+                    <p class="text-[11px] font-sans text-[var(--accent-yellow)] leading-relaxed">
+                      Login akun diperlukan untuk memuat model yang tersedia.
+                    </p>
+                    <button
+                      type="button"
+                      onclick={() => {
+                        isModelDropdownOpen = false
+                        if (activeExternalAgent.id === 'antigravity-acp' || activeExternalAgent.id === 'gemini') {
+                          handleAuthenticateAcpFromChat(activeExternalAgent.id, 'oauth-personal')
+                        } else {
+                          onOpenAiSettings('external-agents')
+                        }
+                      }}
+                      class="w-full px-2.5 py-1.5 rounded-lg text-[11px] font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 transition-opacity"
+                    >
+                      {activeExternalAgent.id === 'antigravity-acp' || activeExternalAgent.id === 'gemini'
+                        ? 'Login Google'
+                        : 'Buka Setelan Login'}
+                    </button>
+                  </div>
+                {:else if externalAgentModelsState?.error && externalModelList.length === 0}
+                  <div class="px-3 py-2.5 space-y-2">
+                    <p class="text-[11px] font-sans text-[var(--accent-red)] leading-relaxed">
+                      {externalAgentModelsState.error}
+                    </p>
+                    <button
+                      type="button"
+                      onclick={() => onFetchExternalAgentModels(activeExternalAgent.id, true)}
+                      class="w-full px-2.5 py-1 rounded-lg text-[11px] font-sans font-medium border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+                    >
+                      Coba Lagi
+                    </button>
+                  </div>
+                {:else if externalModelList.length === 0}
+                  <div class="px-3 py-2 text-[11px] font-sans text-[var(--text-muted)]">
+                    Agen ini menggunakan model bawaannya sendiri.
+                  </div>
+                {:else}
+                  {#each externalModelList as extModel (extModel.id)}
+                    {@const isSel =
+                      effectiveExternalModelValue.toLowerCase() === extModel.id.toLowerCase() ||
+                      effectiveExternalModelValue.toLowerCase() === extModel.name.toLowerCase()}
+                    <button
+                      type="button"
+                      onclick={() => {
+                        onSelectExternalModel(activeExternalAgent.id, extModel.id)
+                        isModelDropdownOpen = false
+                      }}
+                      class="w-full px-3 py-1.5 text-left text-xs font-mono flex items-center justify-between gap-2 hover:bg-[var(--bg-hover)] transition-colors {isSel
+                        ? 'text-[var(--accent-blue)] font-medium'
+                        : 'text-[var(--text-primary)]'}"
+                    >
+                      <span class="truncate pr-2" title={`${extModel.name} (${extModel.id})`}>
+                        {extModel.name}
+                      </span>
+                      {#if isSel}
+                        <Check class="w-3.5 h-3.5 text-[var(--accent-blue)] shrink-0" />
+                      {/if}
+                    </button>
+                  {/each}
+                {/if}
+              {:else}
+                <div class="px-3 py-1 text-[10px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                  Pilih Model AI
+                </div>
+                {#each aiModels as modelName (modelName)}
+                  <button
+                    type="button"
+                    onclick={() => {
+                      selectedModel = modelName
+                      isModelDropdownOpen = false
+                    }}
+                    class="w-full px-3 py-1.5 text-left text-xs font-mono flex items-center justify-between hover:bg-[var(--bg-hover)] transition-colors {selectedModel ===
+                    modelName
+                      ? 'text-[var(--accent-blue)] font-medium'
+                      : 'text-[var(--text-primary)]'}"
+                  >
+                    <span class="truncate pr-2" title={modelName}>{modelName}</span>
+                    {#if selectedModel === modelName}
+                      <Check class="w-3.5 h-3.5 text-[var(--accent-blue)] shrink-0" />
+                    {/if}
+                  </button>
+                {/each}
+              {/if}
             </div>
           {/if}
         </div>
 
         <!-- Selector Level Thinking -->
         <!-- svelte-ignore a11y_no_static_element_interactions -->
-        <div
-          class="relative"
-          onclick={(e) => e.stopPropagation()}
-        >
-          <button
-            type="button"
-            onclick={() => {
-              isThinkingDropdownOpen = !isThinkingDropdownOpen
-              isModelDropdownOpen = false
-              isExternalAgentDropdownOpen = false
-            }}
-            class="inline-flex items-center gap-1 hover:text-[var(--text-primary)] transition-colors focus:outline-none"
+        {#if !activeExternalAgent || effectiveThinkingOptions.length > 0}
+          <div
+            class="relative"
+            onclick={(e) => e.stopPropagation()}
           >
-            <span>{selectedThinking}</span>
-          </button>
-
-          {#if isThinkingDropdownOpen}
-            <div
-              class="absolute right-0 bottom-full mb-2 w-36 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] py-1.5 shadow-2xl z-50"
+            <button
+              type="button"
+              onclick={() => {
+                isThinkingDropdownOpen = !isThinkingDropdownOpen
+                isModelDropdownOpen = false
+                isExternalAgentDropdownOpen = false
+              }}
+              class="inline-flex items-center gap-1 hover:text-[var(--text-primary)] transition-colors focus:outline-none"
             >
-              <div class="px-3 py-1 text-[10px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                Thinking Level
+              <span>{activeExternalAgent ? effectiveExternalThinkingValue : selectedThinking}</span>
+            </button>
+
+            {#if isThinkingDropdownOpen}
+              <div
+                class="absolute right-0 bottom-full mb-2 w-36 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] py-1.5 shadow-2xl z-50"
+              >
+                <div class="px-3 py-1 text-[10px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                  Thinking Level
+                </div>
+                {#each effectiveThinkingOptions as lvl (lvl)}
+                  {@const curThink = activeExternalAgent ? effectiveExternalThinkingValue : selectedThinking}
+                  <button
+                    type="button"
+                    onclick={() => {
+                      if (activeExternalAgent) {
+                        onSelectExternalThinking(activeExternalAgent.id, lvl)
+                      } else {
+                        selectedThinking = lvl
+                      }
+                      isThinkingDropdownOpen = false
+                    }}
+                    class="w-full px-3 py-1.5 text-left text-xs font-mono flex items-center justify-between hover:bg-[var(--bg-hover)] transition-colors {curThink ===
+                    lvl
+                      ? 'text-[var(--accent-blue)] font-medium'
+                      : 'text-[var(--text-primary)]'}"
+                  >
+                    <span>{lvl}</span>
+                    {#if curThink === lvl}
+                      <Check class="w-3.5 h-3.5 text-[var(--accent-blue)]" />
+                    {/if}
+                  </button>
+                {/each}
               </div>
-              {#each thinkingLevels as lvl (lvl)}
-                <button
-                  type="button"
-                  onclick={() => {
-                    selectedThinking = lvl
-                    isThinkingDropdownOpen = false
-                  }}
-                  class="w-full px-3 py-1.5 text-left text-xs font-mono flex items-center justify-between hover:bg-[var(--bg-hover)] transition-colors {selectedThinking ===
-                  lvl
-                    ? 'text-[var(--accent-blue)] font-medium'
-                    : 'text-[var(--text-primary)]'}"
-                >
-                  <span>{lvl}</span>
-                  {#if selectedThinking === lvl}
-                    <Check class="w-3.5 h-3.5 text-[var(--accent-blue)]" />
-                  {/if}
-                </button>
-              {/each}
-            </div>
-          {/if}
-        </div>
+            {/if}
+          </div>
+        {/if}
       </div>
     </div>
   </div>

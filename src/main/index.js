@@ -36,6 +36,8 @@ import {
   setAcpAgentEnabled,
   saveAcpAgentEnv,
   testAcpAgentConnection,
+  fetchAcpAgentModels,
+  setAcpAgentPreferredModel,
   authenticateAcpAgent,
   cancelAcpAuthentication,
   logoutAcpAgent,
@@ -1307,6 +1309,10 @@ app.whenReady().then(() => {
   }
 
   ipcMain.handle('acp:open-registry-tab', () => {
+    shouldShowSettingsWhenReady = false
+    if (settingsWindow && !settingsWindow.isDestroyed()) {
+      settingsWindow.hide()
+    }
     if (mainWindow && !mainWindow.isDestroyed()) {
       if (mainWindow.isMinimized()) mainWindow.restore()
       if (!mainWindow.isVisible()) mainWindow.show()
@@ -1413,6 +1419,28 @@ app.whenReady().then(() => {
   ipcMain.handle('acp:test-agent', async (_event, payload) => {
     const { agentId, workspacePath = null } = payload || {}
     const res = await testAcpAgentConnection(agentId, workspacePath || activeWorkspaceContext.path)
+    if (res?.installed) {
+      broadcastAcpAgentsUpdated(res.installed)
+    }
+    return res
+  })
+
+  ipcMain.handle('acp:list-models', async (_event, payload) => {
+    const { agentId, workspacePath = null, forceRefresh = false } = payload || {}
+    const res = await fetchAcpAgentModels({
+      agentId,
+      workspacePath: workspacePath || activeWorkspaceContext.path,
+      forceRefresh: Boolean(forceRefresh)
+    })
+    if (res?.installed) {
+      broadcastAcpAgentsUpdated(res.installed)
+    }
+    return res
+  })
+
+  ipcMain.handle('acp:set-preferred-model', async (_event, payload) => {
+    const { agentId, model, thinkingLevel } = payload || {}
+    const res = await setAcpAgentPreferredModel(agentId, { model, thinkingLevel })
     if (res?.installed) {
       broadcastAcpAgentsUpdated(res.installed)
     }

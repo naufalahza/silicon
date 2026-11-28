@@ -33,6 +33,7 @@ const ACTIVE_CLIENTS = new Map() // key: `${agentId}::${workspacePath}` -> AcpCl
 const PENDING_PERMISSIONS = new Map() // key: permissionRequestId -> { resolve, reject, sessionId, threadId }
 const ACTIVE_AUTH_SESSIONS = new Map() // key: agentId -> { cancel: () => void, methodId: string }
 const ACTIVE_INSTALL_ABORT = new Map() // key: agentId -> AbortController
+const INFLIGHT_MODEL_FETCHES = new Map() // key: agentId -> Promise
 
 function getHttpFetch() {
   if (app?.isReady?.() && typeof net?.fetch === 'function') {
@@ -843,6 +844,7 @@ export async function saveAcpAgentEnv(agentId, customEnv = {}) {
     }
   }
   store[agentId].customEnv = cleanEnv
+  delete store[agentId].modelsCatalog
   await writeInstalledStore(store)
   // Restart proses aktif agar env baru segera berlaku
   await terminateClientsForAgent(agentId)
@@ -958,6 +960,275 @@ function isPathInsideWorkspace(workspacePath, requestedPath) {
   return { allowed: true, resolved: targetAbs, relativePath: rel.split(sep).join('/') }
 }
 
+function flattenAcpConfigOptions(opts) {
+  const out = []
+  if (!Array.isArray(opts)) return out
+  for (const item of opts) {
+    if (!item) continue
+    if (Array.isArray(item.options)) {
+      out.push(...flattenAcpConfigOptions(item.options))
+    } else if (item.value !== undefined) {
+      out.push(item)
+    }
+  }
+  return out
+}
+
+function formatAcpThinkingLabel(raw) {
+  const s = String(raw || '').trim()
+  if (!s) return ''
+  const lower = s.toLowerCase()
+  if (lower === 'xhigh') return 'XHigh'
+  if (lower === 'low') return 'Low'
+  if (lower === 'medium') return 'Medium'
+  if (lower === 'high') return 'High'
+  if (lower === 'minimal') return 'Minimal'
+  if (lower === 'none' || lower === 'off') return 'Off'
+  return s.charAt(0).toUpperCase() + s.slice(1)
+}
+
+function extractAcpSessionCatalog(sessionRes) {
+  if (!sessionRes || typeof sessionRes !== 'object') return null
+
+  const configOptions = Array.isArray(sessionRes.configOptions) ? sessionRes.configOptions : []
+  const modelConfig =
+    configOptions.find((c) => String(c?.category || '').toLowerCase() === 'model') ||
+    configOptions.find((c) => ['model', 'model_id'].includes(String(c?.id || '').toLowerCase())) ||
+    null
+
+  const thinkingConfig =
+    configOptions.find((c) => String(c?.category || '').toLowerCase() === 'thought_level') ||
+    configOptions.find((c) =>
+      ['thinking_level', 'thinkinglevel', 'thinking', 'reasoning_effort'].includes(
+        String(c?.id || '').toLowerCase()
+      )
+    ) ||
+    null
+
+  const rawModelsObj = sessionRes.models && typeof sessionRes.models === 'object' ? sessionRes.models : null
+  const rawAvailableModels = Array.isArray(rawModelsObj?.availableModels)
+    ? rawModelsObj.availableModels
+        .map((m) => ({
+          modelId: String(m?.modelId || m?.id || '').trim(),
+          name: String(m?.name || m?.label || m?.modelId || m?.id || '').trim(),
+          description: String(m?.description || '').trim()
+        }))
+        .filter((m) => m.modelId)
+    : []
+
+  const baseThinkingOptions = thinkingConfig ? flattenAcpConfigOptions(thinkingConfig.options) : []
+  const baseThinkingLevels = baseThinkingOptions
+    .map((o) => formatAcpThinkingLabel(o.name || o.value))
+    .filter(Boolean)
+
+  const modelEntries = []
+  const seenModelIds = new Set()
+
+  if (modelConfig) {
+    const flatModels = flattenAcpConfigOptions(modelConfig.options)
+    for (const opt of flatModels) {
+      const id = String(opt.value || '').trim()
+      if (!id || seenModelIds.has(id.toLowerCase())) continue
+      seenModelIds.add(id.toLowerCase())
+
+      const idLower = id.toLowerCase()
+      const variantIds = {}
+      const perModelThinkingSet = new Set(baseThinkingLevels)
+
+      for (const rawM of rawAvailableModels) {
+        const rawLower = rawM.modelId.toLowerCase()
+        if (rawLower.startsWith(idLower + '-')) {
+          const suffix = rawLower.slice(idLower.length + 1)
+          if (['low', 'medium', 'high', 'xhigh', 'minimal'].includes(suffix)) {
+            variantIds[suffix] = rawM.modelId
+            perModelThinkingSet.add(formatAcpThinkingLabel(suffix))
+          }
+        }
+      }
+
+      modelEntries.push({
+        id,
+        name: String(opt.name || id).trim(),
+        description: String(opt.description || '').trim(),
+        thinkingLevels: Array.from(perModelThinkingSet),
+        variantIds,
+        source: 'configOptions'
+      })
+    }
+
+    // Jika availableModels memiliki model tambahan di luar grup varian configOptions
+    for (const rawM of rawAvailableModels) {
+      const rawLower = rawM.modelId.toLowerCase()
+      const belongsToExisting = modelEntries.some(
+        (m) =>
+          m.id.toLowerCase() === rawLower ||
+          Object.values(m.variantIds || {}).some((v) => String(v).toLowerCase() === rawLower)
+      )
+      if (!belongsToExisting && !seenModelIds.has(rawLower)) {
+        seenModelIds.add(rawLower)
+        modelEntries.push({
+          id: rawM.modelId,
+          name: rawM.name || rawM.modelId,
+          description: rawM.description || '',
+          thinkingLevels: [...baseThinkingLevels],
+          variantIds: {},
+          source: 'availableModels'
+        })
+      }
+    }
+  } else if (rawAvailableModels.length > 0) {
+    for (const rawM of rawAvailableModels) {
+      const lowerId = rawM.modelId.toLowerCase()
+      if (seenModelIds.has(lowerId)) continue
+      seenModelIds.add(lowerId)
+      modelEntries.push({
+        id: rawM.modelId,
+        name: rawM.name || rawM.modelId,
+        description: rawM.description || '',
+        thinkingLevels: [...baseThinkingLevels],
+        variantIds: {},
+        source: 'availableModels'
+      })
+    }
+  }
+
+  let currentModelId = ''
+  let currentModelName = ''
+  if (modelConfig?.currentValue) {
+    const valLower = String(modelConfig.currentValue).trim().toLowerCase()
+    const match = modelEntries.find((m) => m.id.toLowerCase() === valLower)
+    currentModelId = match ? match.id : String(modelConfig.currentValue).trim()
+    currentModelName = match ? match.name : currentModelId
+  } else if (rawModelsObj?.currentModelId) {
+    const curLower = String(rawModelsObj.currentModelId).trim().toLowerCase()
+    const match = modelEntries.find(
+      (m) =>
+        m.id.toLowerCase() === curLower ||
+        Object.values(m.variantIds || {}).some((v) => String(v).toLowerCase() === curLower)
+    )
+    currentModelId = match ? match.id : String(rawModelsObj.currentModelId).trim()
+    currentModelName = match ? match.name : currentModelId
+  } else if (modelEntries.length > 0) {
+    currentModelId = modelEntries[0].id
+    currentModelName = modelEntries[0].name
+  }
+
+  const allThinkingSet = new Set(baseThinkingLevels)
+  for (const m of modelEntries) {
+    for (const lvl of m.thinkingLevels || []) {
+      allThinkingSet.add(lvl)
+    }
+  }
+  const thinkingOrder = { Off: 0, Minimal: 1, Low: 2, Medium: 3, High: 4, XHigh: 5 }
+  const thinkingLevels = Array.from(allThinkingSet).sort(
+    (a, b) => (thinkingOrder[a] ?? 99) - (thinkingOrder[b] ?? 99)
+  )
+
+  let currentThinkingLevel = thinkingConfig?.currentValue
+    ? formatAcpThinkingLabel(thinkingConfig.currentValue)
+    : thinkingLevels[0] || ''
+
+  const agyTier = sessionRes?._meta?.antigravity?.tier || null
+  const tier =
+    agyTier && (agyTier.name || agyTier.id)
+      ? {
+          id: String(agyTier.id || ''),
+          name: String(agyTier.name || agyTier.id || ''),
+          upgradeUri: String(agyTier.upgradeUri || '')
+        }
+      : null
+
+  return {
+    models: modelEntries,
+    rawAvailableModels,
+    currentModelId,
+    currentModelName,
+    thinkingLevels,
+    currentThinkingLevel,
+    supportsModelSelection: modelEntries.length > 0,
+    supportsThinkingSelection: thinkingLevels.length > 0,
+    tier,
+    fetchedAt: new Date().toISOString()
+  }
+}
+
+async function persistAgentModelsCatalog(agentId, catalog, { markAuthenticated = false } = {}) {
+  if (!agentId || !catalog) return null
+  const store = await readInstalledStore()
+  if (!store[agentId]) return null
+
+  const entry = store[agentId]
+  entry.modelsCatalog = catalog
+
+  if (markAuthenticated) {
+    entry.auth = {
+      ...(entry.auth || {}),
+      authenticated: true
+    }
+  }
+
+  // Pastikan preferredModel tetap valid bila daftar model berubah
+  if (Array.isArray(catalog.models) && catalog.models.length > 0) {
+    const curPref = String(entry.preferredModel || '').trim().toLowerCase()
+    const stillExists =
+      curPref &&
+      catalog.models.some(
+        (m) =>
+          m.id.toLowerCase() === curPref ||
+          m.name.toLowerCase() === curPref ||
+          Object.values(m.variantIds || {}).some((v) => String(v).toLowerCase() === curPref)
+      )
+    if (!stillExists) {
+      entry.preferredModel = catalog.currentModelId || catalog.models[0].id
+    }
+  }
+  if (Array.isArray(catalog.thinkingLevels) && catalog.thinkingLevels.length > 0) {
+    const curThink = String(entry.preferredThinkingLevel || '').trim().toLowerCase()
+    if (!curThink || !catalog.thinkingLevels.some((t) => t.toLowerCase() === curThink)) {
+      entry.preferredThinkingLevel = catalog.currentThinkingLevel || catalog.thinkingLevels[0]
+    }
+  }
+
+  await writeInstalledStore(store)
+  return {
+    agent: entry,
+    installed: Object.values(store)
+  }
+}
+
+async function clearAgentModelsCatalog(agentId) {
+  if (!agentId) return null
+  const store = await readInstalledStore()
+  if (!store[agentId]) return null
+  if (store[agentId].modelsCatalog) {
+    delete store[agentId].modelsCatalog
+    await writeInstalledStore(store)
+  }
+  return {
+    agent: store[agentId],
+    installed: Object.values(store)
+  }
+}
+
+export async function setAcpAgentPreferredModel(agentId, { model = undefined, thinkingLevel = undefined } = {}) {
+  if (!agentId) throw new Error('ID agen ACP tidak valid.')
+  const store = await readInstalledStore()
+  if (!store[agentId]) throw new Error('Agen ACP belum terpasang.')
+
+  if (typeof model === 'string' && model.trim()) {
+    store[agentId].preferredModel = model.trim()
+  }
+  if (typeof thinkingLevel === 'string' && thinkingLevel.trim()) {
+    store[agentId].preferredThinkingLevel = thinkingLevel.trim()
+  }
+  await writeInstalledStore(store)
+  return {
+    ok: true,
+    agent: store[agentId],
+    installed: Object.values(store)
+  }
+}
+
 class AcpClientProcess {
   constructor(agentEntry, workspacePath) {
     this.agent = agentEntry
@@ -972,6 +1243,9 @@ class AcpClientProcess {
     this.authenticatedMethodId = null
     this.sessions = new Map() // threadId -> sessionId
     this.sessionConfigs = new Map() // sessionId -> configOptions[]
+    this.sessionModels = new Map() // sessionId -> { currentModelId, availableModels }
+    this.sessionMeta = new Map() // sessionId -> _meta
+    this.lastSessionCatalog = null
     this.activeTurnContext = null // { threadId, sessionId, onUpdate, onPermissionRequest, onWorkspaceWrite }
     this.activeAuthContext = null // { methodId, authUrl, onAuthProgress }
   }
@@ -1388,8 +1662,18 @@ class AcpClientProcess {
         if (Array.isArray(loadRes?.configOptions)) {
           this.sessionConfigs.set(existingSessionId, loadRes.configOptions)
         }
+        if (loadRes?.models && typeof loadRes.models === 'object') {
+          this.sessionModels.set(existingSessionId, loadRes.models)
+        }
+        if (loadRes?._meta && typeof loadRes._meta === 'object') {
+          this.sessionMeta.set(existingSessionId, loadRes._meta)
+        }
+        const catalog = extractAcpSessionCatalog(loadRes)
+        if (catalog) {
+          this.lastSessionCatalog = catalog
+        }
         this.sessions.set(threadId, existingSessionId)
-        return { sessionId: existingSessionId, isNew: false, supportsSystemPromptAppend }
+        return { sessionId: existingSessionId, isNew: false, supportsSystemPromptAppend, catalog }
       } catch {
         // Jika session lama sudah tidak ada di server agen, buat sesi baru
       }
@@ -1422,33 +1706,30 @@ class AcpClientProcess {
     if (Array.isArray(res?.configOptions)) {
       this.sessionConfigs.set(sessionId, res.configOptions)
     }
+    if (res?.models && typeof res.models === 'object') {
+      this.sessionModels.set(sessionId, res.models)
+    }
+    if (res?._meta && typeof res._meta === 'object') {
+      this.sessionMeta.set(sessionId, res._meta)
+    }
+    const catalog = extractAcpSessionCatalog(res)
+    if (catalog) {
+      this.lastSessionCatalog = catalog
+    }
     this.sessions.set(threadId, sessionId)
-    return { sessionId, isNew: true, supportsSystemPromptAppend }
+    return { sessionId, isNew: true, supportsSystemPromptAppend, catalog }
   }
 
   async applySessionConfig(sessionId, { model = '', thinkingLevel = '' } = {}) {
-    const configOptions = this.sessionConfigs.get(sessionId)
-    if (!Array.isArray(configOptions) || configOptions.length === 0) return
-
-    const flattenOptions = (opts) => {
-      const out = []
-      if (!Array.isArray(opts)) return out
-      for (const item of opts) {
-        if (!item) continue
-        if (Array.isArray(item.options)) {
-          out.push(...flattenOptions(item.options))
-        } else if (item.value !== undefined) {
-          out.push(item)
-        }
-      }
-      return out
-    }
+    const configOptions = this.sessionConfigs.get(sessionId) || []
+    const sessionModels = this.sessionModels.get(sessionId) || null
+    const catalog = this.lastSessionCatalog
 
     const findMatch = (cfg, desired) => {
       if (!cfg || !desired) return null
       const target = String(desired).trim().toLowerCase()
       const targetSlug = target.replace(/[^a-z0-9]+/g, '')
-      const flat = flattenOptions(cfg.options)
+      const flat = flattenAcpConfigOptions(cfg.options)
       return (
         flat.find((o) => String(o.value || '').toLowerCase() === target) ||
         flat.find((o) => String(o.name || '').toLowerCase() === target) ||
@@ -1462,12 +1743,81 @@ class AcpClientProcess {
       )
     }
 
-    const applyOne = async (configIdCandidates, desiredValue) => {
-      if (!desiredValue) return
-      const cfg = configOptions.find((c) =>
-        configIdCandidates.includes(String(c?.id || '').toLowerCase())
+    const modelCfg =
+      configOptions.find((c) => String(c?.category || '').toLowerCase() === 'model') ||
+      configOptions.find((c) => ['model', 'model_id'].includes(String(c?.id || '').toLowerCase())) ||
+      null
+
+    const thinkingCfg =
+      configOptions.find((c) => String(c?.category || '').toLowerCase() === 'thought_level') ||
+      configOptions.find((c) =>
+        ['thinking_level', 'thinkinglevel', 'thinking', 'reasoning_effort'].includes(
+          String(c?.id || '').toLowerCase()
+        )
+      ) ||
+      null
+
+    // Cek apakah kombinasi model + thinkingLevel mengarah ke varian eksplisit pada session/set_model (mis. XHigh)
+    const desiredModelStr = String(model || '').trim()
+    const desiredThinkingStr = String(thinkingLevel || '').trim()
+    const thinkingLower = desiredThinkingStr.toLowerCase()
+    const thinkingMissingInConfig =
+      Boolean(thinkingLower) && (!thinkingCfg || !findMatch(thinkingCfg, desiredThinkingStr))
+
+    let handledViaSetModel = false
+    const availableModelsList = Array.isArray(sessionModels?.availableModels)
+      ? sessionModels.availableModels
+      : []
+
+    if (availableModelsList.length > 0 && desiredModelStr) {
+      const catalogEntry = catalog?.models?.find(
+        (m) =>
+          m.id.toLowerCase() === desiredModelStr.toLowerCase() ||
+          m.name.toLowerCase() === desiredModelStr.toLowerCase()
       )
-      if (!cfg) return
+      const baseId = catalogEntry?.id || desiredModelStr
+      const variantCandidateId =
+        thinkingLower && catalogEntry?.variantIds?.[thinkingLower]
+          ? catalogEntry.variantIds[thinkingLower]
+          : ''
+
+      const exactModelMatch = availableModelsList.find((m) => {
+        const mid = String(m?.modelId || m?.id || '').toLowerCase()
+        const mname = String(m?.name || '').toLowerCase()
+        return mid === desiredModelStr.toLowerCase() || mname === desiredModelStr.toLowerCase()
+      })
+
+      const targetModelId =
+        (thinkingMissingInConfig && variantCandidateId) ||
+        (!modelCfg && (variantCandidateId || exactModelMatch?.modelId || exactModelMatch?.id)) ||
+        (exactModelMatch && !modelCfg ? exactModelMatch.modelId || exactModelMatch.id : '')
+
+      if (targetModelId && targetModelId !== sessionModels?.currentModelId) {
+        try {
+          await this.sendRequest(
+            'session/set_model',
+            {
+              sessionId,
+              modelId: targetModelId
+            },
+            10000
+          )
+          if (sessionModels) {
+            sessionModels.currentModelId = targetModelId
+          }
+          handledViaSetModel = true
+        } catch {
+          // Lanjut ke configOptions standar jika set_model tidak didukung
+        }
+      }
+    }
+
+    if (handledViaSetModel || !Array.isArray(configOptions) || configOptions.length === 0) {
+      return
+    }
+
+    const applyConfig = async (cfg, desiredValue) => {
+      if (!cfg || !desiredValue) return
       const matched = findMatch(cfg, desiredValue)
       if (!matched || matched.value === cfg.currentValue) return
       try {
@@ -1490,8 +1840,8 @@ class AcpClientProcess {
       }
     }
 
-    await applyOne(['model'], model)
-    await applyOne(['thinking_level', 'thinkinglevel', 'thinking'], thinkingLevel)
+    await applyConfig(modelCfg, desiredModelStr)
+    await applyConfig(thinkingCfg, desiredThinkingStr)
   }
 
   async authenticate(methodId = 'oauth-personal', { forceRelogin = false, onAuthProgress = () => {}, timeoutMs = 300000 } = {}) {
@@ -1613,6 +1963,9 @@ class AcpClientProcess {
     this.activeAuthContext = null
     this.sessions.clear()
     this.sessionConfigs.clear()
+    this.sessionModels.clear()
+    this.sessionMeta.clear()
+    this.lastSessionCatalog = null
   }
 }
 
@@ -1730,6 +2083,198 @@ export async function testAcpAgentConnection(agentId, workspacePath = null) {
 /**
  * Menjalankan autentikasi ACP resmi (termasuk oauth-personal untuk Google Antigravity)
  */
+export async function fetchAcpAgentModels({
+  agentId,
+  workspacePath = null,
+  forceRefresh = false
+} = {}) {
+  if (!agentId) {
+    return {
+      ok: false,
+      code: 'INVALID_AGENT_ID',
+      models: [],
+      thinkingLevels: [],
+      message: 'ID agen eksternal tidak valid.'
+    }
+  }
+
+  if (!forceRefresh && INFLIGHT_MODEL_FETCHES.has(agentId)) {
+    return await INFLIGHT_MODEL_FETCHES.get(agentId)
+  }
+
+  const runFetch = async () => {
+    const store = await readInstalledStore()
+    const agentEntry = store[agentId]
+    if (!agentEntry) {
+      return {
+        ok: false,
+        code: 'AGENT_NOT_INSTALLED',
+        agentId,
+        models: [],
+        thinkingLevels: [],
+        message: 'Agen eksternal belum terpasang.'
+      }
+    }
+
+    const hasValidWorkspace = Boolean(workspacePath && existsSync(workspacePath))
+    const targetCwd = hasValidWorkspace ? resolve(workspacePath) : app.getPath('home')
+
+    // 1. Cek proses client aktif terlebih dahulu jika sudah punya katalog sesi
+    let liveClient = null
+    for (const [key, c] of ACTIVE_CLIENTS.entries()) {
+      if (key.startsWith(`${agentId}::`) && c?.isAlive?.()) {
+        liveClient = c
+        break
+      }
+    }
+
+    if (!forceRefresh && liveClient?.lastSessionCatalog) {
+      const persisted = await persistAgentModelsCatalog(agentId, liveClient.lastSessionCatalog)
+      const catalog = liveClient.lastSessionCatalog
+      return {
+        ok: true,
+        fromCache: true,
+        agentId,
+        agentName: agentEntry.name,
+        ...catalog,
+        preferredModel: persisted?.agent?.preferredModel || catalog.currentModelId || '',
+        preferredThinkingLevel:
+          persisted?.agent?.preferredThinkingLevel || catalog.currentThinkingLevel || '',
+        installed: persisted?.installed || (await listInstalledAcpAgents())
+      }
+    }
+
+    // 2. Gunakan cache tersimpan bila belum meminta refresh paksa & status auth valid
+    if (
+      !forceRefresh &&
+      agentEntry.modelsCatalog &&
+      Array.isArray(agentEntry.modelsCatalog.models) &&
+      agentEntry.auth?.authenticated !== false
+    ) {
+      const catalog = agentEntry.modelsCatalog
+      return {
+        ok: true,
+        fromCache: true,
+        agentId,
+        agentName: agentEntry.name,
+        ...catalog,
+        preferredModel: agentEntry.preferredModel || catalog.currentModelId || '',
+        preferredThinkingLevel: agentEntry.preferredThinkingLevel || catalog.currentThinkingLevel || '',
+        installed: await listInstalledAcpAgents()
+      }
+    }
+
+    // 3. Lakukan probe langsung menggunakan kredensial akun aktif via ACP initialize + session/new
+    let client = liveClient
+    let shouldKillOnExit = false
+
+    try {
+      if (!client) {
+        if (hasValidWorkspace) {
+          client = await getOrCreateClientProcess(agentEntry, targetCwd)
+        } else {
+          client = new AcpClientProcess(agentEntry, targetCwd)
+          shouldKillOnExit = true
+        }
+      }
+      await client.ensureInitialized()
+      const discoveredMethods = client.getAuthMethods()
+      const supportsLogout = client.supportsLogout()
+      if (discoveredMethods.length > 0) {
+        await updateInstalledAgentAuthMetadata(agentId, {
+          authMethods: discoveredMethods,
+          supportsLogout
+        }).catch(() => {})
+      }
+
+      const probeSession = await client.ensureSession(`__model_probe_${Date.now()}__`, null, {
+        mcpUrl: null
+      })
+      const catalog = probeSession?.catalog || client.lastSessionCatalog
+
+      if (!catalog) {
+        return {
+          ok: true,
+          fromCache: false,
+          agentId,
+          agentName: agentEntry.name,
+          models: [],
+          thinkingLevels: [],
+          supportsModelSelection: false,
+          supportsThinkingSelection: false,
+          tier: null,
+          fetchedAt: new Date().toISOString(),
+          installed: await listInstalledAcpAgents()
+        }
+      }
+
+      const persisted = await persistAgentModelsCatalog(agentId, catalog, {
+        markAuthenticated: true
+      })
+
+      return {
+        ok: true,
+        fromCache: false,
+        agentId,
+        agentName: agentEntry.name,
+        ...catalog,
+        preferredModel: persisted?.agent?.preferredModel || catalog.currentModelId || '',
+        preferredThinkingLevel:
+          persisted?.agent?.preferredThinkingLevel || catalog.currentThinkingLevel || '',
+        installed: persisted?.installed || (await listInstalledAcpAgents())
+      }
+    } catch (err) {
+      const isAuthRequired = err instanceof AcpError && err.code === 'ACP_AUTH_REQUIRED'
+      const cleared = await clearAgentModelsCatalog(agentId).catch(() => null)
+      if (isAuthRequired) {
+        if (hasValidWorkspace) {
+          await terminateClientsForAgent(agentId)
+        }
+        const updated = await updateInstalledAgentAuthMetadata(agentId, {
+          authenticated: false,
+          ...(err.authMethods?.length ? { authMethods: err.authMethods } : {})
+        }).catch(() => null)
+        return {
+          ok: false,
+          requiresAuth: true,
+          code: 'ACP_AUTH_REQUIRED',
+          agentId,
+          agentName: agentEntry.name,
+          authMethods:
+            err.authMethods?.length > 0 ? err.authMethods : agentEntry.auth?.authMethods || [],
+          models: [],
+          thinkingLevels: [],
+          message: err.message,
+          installed: updated?.installed || cleared?.installed || (await listInstalledAcpAgents())
+        }
+      }
+      return {
+        ok: false,
+        requiresAuth: false,
+        code: err?.code || 'ACP_MODEL_FETCH_ERROR',
+        agentId,
+        agentName: agentEntry.name,
+        models: [],
+        thinkingLevels: [],
+        message: err?.message || `Gagal mengambil daftar model dari agen "${agentEntry.name}".`,
+        installed: cleared?.installed || (await listInstalledAcpAgents())
+      }
+    } finally {
+      if (shouldKillOnExit && client) {
+        client.kill()
+      }
+    }
+  }
+
+  const promise = runFetch().finally(() => {
+    if (INFLIGHT_MODEL_FETCHES.get(agentId) === promise) {
+      INFLIGHT_MODEL_FETCHES.delete(agentId)
+    }
+  })
+  INFLIGHT_MODEL_FETCHES.set(agentId, promise)
+  return await promise
+}
+
 export async function authenticateAcpAgent({
   agentId,
   methodId = 'oauth-personal',
@@ -1790,13 +2335,29 @@ export async function authenticateAcpAgent({
       forceRelogin,
       onAuthProgress
     })
-    const updatedMeta = await updateInstalledAgentAuthMetadata(agentId, {
+    await clearAgentModelsCatalog(agentId).catch(() => {})
+    let updatedMeta = await updateInstalledAgentAuthMetadata(agentId, {
       authenticated: true,
       methodId,
       authenticatedAt: new Date().toISOString(),
       authMethods: authRes.authMethods,
       supportsLogout: authRes.supportsLogout
     })
+    // Ambil daftar model akun segera setelah autentikasi berhasil menggunakan client yang sudah aktif
+    try {
+      const probeSession = await client.ensureSession(`__auth_models_${Date.now()}__`, null, {
+        mcpUrl: null
+      })
+      const catalog = probeSession?.catalog || client.lastSessionCatalog
+      if (catalog) {
+        const persisted = await persistAgentModelsCatalog(agentId, catalog, {
+          markAuthenticated: true
+        })
+        if (persisted) updatedMeta = persisted
+      }
+    } catch {
+      // Tetap lanjutkan status autentikasi sukses; UI dapat memuat ulang model nanti
+    }
     return {
       ok: true,
       methodId,
@@ -1857,6 +2418,7 @@ export async function logoutAcpAgent({ agentId, workspacePath = null } = {}) {
   }
 
   await terminateClientsForAgent(agentId)
+  await clearAgentModelsCatalog(agentId).catch(() => {})
   const updatedMeta = await updateInstalledAgentAuthMetadata(agentId, {
     authenticated: false,
     methodId: null,
@@ -2113,7 +2675,10 @@ export async function runAcpPromptTurn({
   }
 
   removeStep(connectStep)
-  const { sessionId, isNew, supportsSystemPromptAppend } = sessionResult
+  const { sessionId, isNew, supportsSystemPromptAppend, catalog } = sessionResult
+  if (catalog) {
+    persistAgentModelsCatalog(agentEntry.id, catalog, { markAuthenticated: true }).catch(() => {})
+  }
   await client.applySessionConfig(sessionId, { model, thinkingLevel })
 
   if (typeof onMcpToolCall === 'function') {
