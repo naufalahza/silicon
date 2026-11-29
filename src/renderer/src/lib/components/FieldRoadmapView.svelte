@@ -2789,7 +2789,7 @@
                       field: activeField || '',
                       subtopic: selectedNode?.title || ''
                     })}
-                  title="Buat latihan soal di halaman Latihan"
+                  title="Buat latihan soal via Chat AI (/create-soal)"
                   aria-label="Buat latihan soal"
                   class="p-1 rounded text-[var(--text-secondary)] hover:text-[var(--accent-blue)] hover:bg-[var(--bg-hover)] transition-colors"
                 >
@@ -2900,7 +2900,7 @@
                       field: activeField || '',
                       subtopic: selectedNode?.title || ''
                     })}
-                  title="Buat latihan coding di halaman Latihan"
+                  title="Buat latihan coding via Chat AI (/create-soal)"
                   aria-label="Buat latihan coding"
                   class="p-1 rounded text-[var(--text-secondary)] hover:text-[var(--accent-blue)] hover:bg-[var(--bg-hover)] transition-colors"
                 >

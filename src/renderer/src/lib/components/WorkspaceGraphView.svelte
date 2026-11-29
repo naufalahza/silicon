@@ -1161,18 +1161,36 @@
   } = {}) {
     await noteEditorRef?.flushSave?.()
     isAiChatExpanded = false
-    activeMainPane = 'practice'
-    await tick()
     if (filePath) {
+      activeMainPane = 'practice'
+      await tick()
       practiceHubRef?.openPracticeFile?.(filePath)
     } else if (action === 'browse') {
+      activeMainPane = 'practice'
+      await tick()
       practiceHubRef?.openBrowseWithFilter?.({
         field,
         category: category || mode || 'all',
         search: subtopic || ''
       })
     } else {
-      practiceHubRef?.openCreateWithPreset?.({ mode, field, subtopic })
+      const cleanSubtopic = String(subtopic || '').trim()
+      const cleanField = String(field || '').trim()
+      const topicPart = cleanSubtopic
+        ? cleanField
+          ? `${cleanSubtopic} (bidang ${cleanField})`
+          : cleanSubtopic
+        : cleanField
+      const typePrefix = mode === 'coding' ? 'latihan coding ' : ''
+      const promptText = topicPart
+        ? `/create-soal ${typePrefix}${topicPart}`
+        : mode === 'coding'
+          ? '/create-soal latihan coding'
+          : '/create-soal'
+      closeConflictingPanelsOnSide(chatButtonPosition, 'chat')
+      isChatPanelOpen = true
+      await tick()
+      aiChatRef?.startNewPracticeThread?.(promptText)
     }
   }
 
@@ -2068,7 +2086,7 @@
     isPanning = false
   }
 
-  // Membuka sidebar Chat AI pembuatan bidang saat user mengirim prompt dari Floating Bar
+  // Membuka sidebar Chat AI pembuatan bidang (/create-field default) saat user mengirim prompt dari Floating Bar
   async function handleCreateFieldSubmit(e) {
     e?.preventDefault()
     const clean = fieldPromptText.trim()
@@ -2082,7 +2100,13 @@
     closeConflictingPanelsOnSide(chatButtonPosition, 'chat')
     isChatPanelOpen = true
     await tick()
-    aiChatRef?.startNewFieldThread?.(clean)
+
+    if (/^\/create-soal(?:\s|$)/i.test(clean)) {
+      aiChatRef?.startNewPracticeThread?.(clean)
+    } else {
+      const formatted = clean.startsWith('/') ? clean : `/create-field ${clean}`
+      aiChatRef?.startNewFieldThread?.(formatted)
+    }
   }
 
   // Membuat bidang kosong secara manual tanpa AI dari halaman Menu Bidang
@@ -3297,7 +3321,7 @@
             type="text"
             bind:value={fieldPromptText}
             disabled={isCreatingField}
-            placeholder="Buat Bidang yang ingin dipelajari"
+            placeholder="Buat bidang yang ingin dipelajari (/create-field)"
             class="flex-1 min-w-0 h-full bg-transparent pl-4 {fieldPromptText.trim() ? 'pr-2' : 'pr-4'} text-sm font-sans text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none"
           />
           {#if fieldPromptText.trim()}
@@ -3306,7 +3330,7 @@
               disabled={isCreatingField}
               class="inline-flex items-center gap-1 px-2.5 h-7 rounded-md text-xs font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 disabled:opacity-50 transition-opacity shrink-0"
             >
-              <span>{isCreatingField ? 'Membuat...' : 'Buat Bidang'}</span>
+              <span>{fieldPromptText.trim().toLowerCase().startsWith('/create-soal') ? 'Buat Latihan' : isCreatingField ? 'Membuat...' : 'Buat Bidang'}</span>
               <ArrowUpRight class="w-3.5 h-3.5" />
             </button>
           {/if}
@@ -3646,6 +3670,11 @@
     onOpenAcpRegistry={() => openAcpRegistryTab()}
     onWorkspaceDataUpdated={handleAiWorkspaceDataUpdated}
     onOpenRoadmap={(topicName) => openFieldRoadmapPage(topicName)}
+    onOpenPracticeFile={(filePath) => openPracticeFileFromTree(filePath)}
+    onPracticeCreated={() => {
+      refreshWorkspaceRoadmapsAndTree()
+      practiceHubRef?.refreshList?.()
+    }}
     onThreadsUpdated={loadWorkspaceThreads}
     onActiveThreadChanged={(id) => (activeAiThreadId = id)}
   />
@@ -3808,6 +3837,10 @@
                 {:else if thread.mode === 'create-field'}
                   <span class="text-[10px] font-mono px-1.5 py-0.5 rounded border border-[color-mix(in_srgb,var(--accent-blue)_35%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-blue)_10%,transparent)] text-[var(--accent-blue)]">
                     Pembuatan Bidang
+                  </span>
+                {:else if thread.mode === 'create-soal'}
+                  <span class="text-[10px] font-mono px-1.5 py-0.5 rounded border border-[color-mix(in_srgb,var(--accent-purple)_38%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-purple)_12%,transparent)] text-[var(--accent-purple)]">
+                    Buat Latihan
                   </span>
                 {:else}
                   <span class="text-[10px] font-mono px-1.5 py-0.5 rounded border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-secondary)]">

@@ -173,7 +173,7 @@
               class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium border"
               style={difficultyMeta.badgeStyle}
             >
-              Kesulitan {difficultyMeta.level}/10 · {difficultyMeta.shortLabel}
+              Kesulitan {difficultyMeta.level}/{difficultyMeta.level > 5 ? 10 : 5} · {difficultyMeta.shortLabel}
             </span>
             <span
               class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium border {statusMeta.badgeClass}"

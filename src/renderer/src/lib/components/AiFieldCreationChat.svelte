@@ -29,7 +29,8 @@
     Maximize2,
     Minimize2,
     Store,
-    RefreshCw
+    RefreshCw,
+    ClipboardCheck
   } from 'lucide-svelte'
   import AcpAgentIcon from './AcpAgentIcon.svelte'
 
@@ -200,6 +201,8 @@
     onOpenAcpRegistry = () => {},
     onWorkspaceDataUpdated = () => {},
     onOpenRoadmap = () => {},
+    onOpenPracticeFile = () => {},
+    onPracticeCreated = () => {},
     initialThreadId = null,
     onAiDefaultsChanged = () => {},
     onThreadsUpdated = () => {},
@@ -208,7 +211,60 @@
 
   let chatScrollContainer = $state(null)
   let followUpInput = $state('')
+  let followUpInputEl = $state(null)
   let customAnswerInput = $state('')
+  let activeSlashIndex = $state(0)
+
+  const SLASH_COMMANDS = [
+    {
+      cmd: '/create-field',
+      label: '/create-field',
+      usage: '/create-field <nama bidang>',
+      description: 'Buat bidang belajar baru lengkap dengan probing acak & roadmap kurikulum'
+    },
+    {
+      cmd: '/create-soal',
+      label: '/create-soal',
+      usage: '/create-soal <topik materi>',
+      description: 'Buat latihan soal (kesulitan 1–5) atau coding dengan klarifikasi interaktif'
+    }
+  ]
+
+  let slashSuggestions = $derived.by(() => {
+    const raw = String(followUpInput || '')
+    if (!raw.startsWith('/') || /s/.test(raw)) return []
+    const q = raw.toLowerCase()
+    return SLASH_COMMANDS.filter((c) => c.cmd.startsWith(q))
+  })
+
+  function applySlashCommand(cmd) {
+    followUpInput = `${cmd} `
+    activeSlashIndex = 0
+    tick().then(() => followUpInputEl?.focus?.())
+  }
+
+  function handleFollowUpKeydown(e) {
+    if (slashSuggestions.length === 0) return
+    if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      activeSlashIndex = (activeSlashIndex + 1) % slashSuggestions.length
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault()
+      activeSlashIndex = (activeSlashIndex - 1 + slashSuggestions.length) % slashSuggestions.length
+    } else if (e.key === 'Tab') {
+      e.preventDefault()
+      const picked = slashSuggestions[activeSlashIndex] || slashSuggestions[0]
+      if (picked) applySlashCommand(picked.cmd)
+    } else if (e.key === 'Enter' && !e.shiftKey) {
+      const trimmed = followUpInput.trim().toLowerCase()
+      const exactMatch = slashSuggestions.find((c) => c.cmd === trimmed)
+      if (!exactMatch && slashSuggestions.length > 0) {
+        e.preventDefault()
+        const picked = slashSuggestions[activeSlashIndex] || slashSuggestions[0]
+        if (picked) applySlashCommand(picked.cmd)
+      }
+    }
+  }
   let isModelDropdownOpen = $state(false)
   let isThinkingDropdownOpen = $state(false)
   let isExternalAgentDropdownOpen = $state(false)
@@ -267,12 +323,14 @@
   }
   let optimisticUserMsg = $state(null)
   let optimisticProbingResult = $state(null)
+  let optimisticPermissionResults = $state([])
   let activeError = $state(null)
 
-  function buildOptimisticProbingResult(q, answerText, answerKey) {
-    if (!q || q.kind !== 'probing') return null
+  function buildOptimisticQuestionResult(q, answerText, answerKey) {
+    if (!q) return null
+    const isProbing = q.kind === 'probing'
     const options = Array.isArray(q.options) ? q.options : []
-    const correctKey = q.correctKey ? String(q.correctKey).trim().toUpperCase() : null
+    const correctKey = isProbing && q.correctKey ? String(q.correctKey).trim().toUpperCase() : null
     const rawKey = String(answerKey || 'custom').trim()
     const isIDontKnow = rawKey.toLowerCase() === 'idontknow'
     let selectedKey = isIDontKnow
@@ -280,13 +338,16 @@
       : rawKey.toLowerCase() === 'custom'
         ? 'custom'
         : rawKey.toUpperCase()
+    if (selectedKey !== 'custom' && selectedKey !== 'idontknow' && !options.some((o) => o.key === selectedKey)) {
+      selectedKey = 'custom'
+    }
     let outcome = 'answered'
 
     if (isIDontKnow) {
       outcome = 'idontknow'
-    } else if (selectedKey !== 'custom' && options.some((o) => o.key === selectedKey)) {
+    } else if (isProbing && selectedKey !== 'custom' && options.some((o) => o.key === selectedKey)) {
       outcome = correctKey ? (selectedKey === correctKey ? 'correct' : 'incorrect') : 'answered'
-    } else if (correctKey) {
+    } else if (isProbing && correctKey) {
       const cleanUpper = String(answerText || '').trim().toUpperCase()
       const correctOpt = options.find((o) => o.key === correctKey)
       const matches =
@@ -298,15 +359,23 @@
     }
 
     return {
-      badge: q.badge || 'Pertanyaan Probing',
+      kind: q.kind || 'preference',
+      badge:
+        q.badge ||
+        (isProbing
+          ? 'Pertanyaan Probing'
+          : q.kind === 'clarification'
+            ? 'Spesifikasi Latihan'
+            : 'Klarifikasi Preferensi'),
       prompt: q.prompt || '',
       options,
+      allowCustom: Boolean(q.allowCustom),
       showIDontKnow: Boolean(q.showIDontKnow),
       selectedKey,
       selectedText: answerText,
       correctKey,
       outcome,
-      explanation: q.explanation || ''
+      explanation: isProbing ? q.explanation || '' : ''
     }
   }
   let isLinkedFromCreation = $state(false)
@@ -427,6 +496,7 @@
   function applyAiResponse(res, fallbackErrorText) {
     optimisticUserMsg = null
     optimisticProbingResult = null
+    optimisticPermissionResults = []
     inFlightSteps = []
     streamingThinking = ''
     streamingText = ''
@@ -449,16 +519,25 @@
       activeError = null
     }
 
+    if (res?.practiceUpdated && res?.createdPractice) {
+      onPracticeCreated(res.createdPractice)
+    }
+
     if (res?.workspaceUpdated && res?.workspaceData) {
+      const createdPracticeTitle = res?.createdPractice?.title || ''
       onWorkspaceDataUpdated({
         workspaceData: res.workspaceData,
         linkedTopic: res.linkedTopic || res.thread?.topicName || null,
-        notifyTitle: res.linkedTopic
-          ? `Bidang "${res.linkedTopic}" diperbarui`
-          : 'Workspace diperbarui oleh AI',
-        notifySubtitle: res.linkedTopic
-          ? 'Graf pengetahuan dan roadmap telah disinkronkan.'
-          : 'Perubahan catatan telah disimpan ke workspace.'
+        notifyTitle: createdPracticeTitle
+          ? `Latihan "${createdPracticeTitle}" dibuat`
+          : res.linkedTopic
+            ? `Bidang "${res.linkedTopic}" diperbarui`
+            : 'Workspace diperbarui oleh AI',
+        notifySubtitle: createdPracticeTitle
+          ? 'Paket latihan siap dikerjakan di halaman Latihan.'
+          : res.linkedTopic
+            ? 'Graf pengetahuan dan roadmap telah disinkronkan.'
+            : 'Perubahan catatan telah disimpan ke workspace.'
       })
     }
 
@@ -480,6 +559,7 @@
     isCancelingTurn = false
     optimisticUserMsg = null
     optimisticProbingResult = null
+    optimisticPermissionResults = []
     customAnswerInput = ''
     followUpInput = ''
     isLinkedFromCreation = false
@@ -501,6 +581,24 @@
     const cleanPrompt = String(promptText || '').trim()
     if (!cleanPrompt || !workspacePath) return
 
+    const lowerPrompt = cleanPrompt.toLowerCase()
+    const inferredMode = lowerPrompt.startsWith('/create-soal')
+      ? 'create-soal'
+      : lowerPrompt.startsWith('/create-field')
+        ? 'create-field'
+        : mode
+    const cleanedTitleSource = cleanPrompt
+      .replace(/^\/(?:create-field|create-soal)\s*/i, '')
+      .trim()
+    const initialTitle =
+      inferredMode === 'create-soal'
+        ? cleanedTitleSource
+          ? `Latihan: ${cleanedTitleSource.slice(0, 52)}`
+          : 'Buat Latihan Soal'
+        : cleanedTitleSource
+          ? cleanedTitleSource.slice(0, 64)
+          : cleanPrompt.slice(0, 64)
+
     activeError = null
     inFlightSteps = []
     streamingThinking = ''
@@ -509,6 +607,7 @@
     isCancelingTurn = false
     optimisticUserMsg = null
     optimisticProbingResult = null
+    optimisticPermissionResults = []
     customAnswerInput = ''
     followUpInput = ''
     isLinkedFromCreation = false
@@ -520,8 +619,8 @@
         model: effectiveModelForRequest,
         thinkingLevel: effectiveThinkingForRequest,
         externalAgentId: selectedExternalAgentId || null,
-        initialTitle: cleanPrompt.slice(0, 64),
-        mode
+        initialTitle,
+        mode: inferredMode
       })
       activeThread = created
       onThreadsUpdated()
@@ -546,7 +645,17 @@
   }
 
   export async function startNewFieldThread(promptText) {
-    await createAndDispatchThread(promptText, 'create-field')
+    const clean = String(promptText || '').trim()
+    if (!clean) return
+    const formatted = clean.startsWith('/') ? clean : `/create-field ${clean}`
+    await createAndDispatchThread(formatted, 'create-field')
+  }
+
+  export async function startNewPracticeThread(promptText) {
+    const clean = String(promptText || '').trim()
+    if (!clean) return
+    const formatted = clean.startsWith('/') ? clean : `/create-soal ${clean}`
+    await createAndDispatchThread(formatted, 'create-soal')
   }
 
   export async function openLinkedTopicThread(topicName, fieldNodes = []) {
@@ -561,6 +670,7 @@
     isCancelingTurn = false
     optimisticUserMsg = null
     optimisticProbingResult = null
+    optimisticPermissionResults = []
     customAnswerInput = ''
     followUpInput = ''
     isLoadingThread = true
@@ -604,6 +714,7 @@
     isCancelingTurn = false
     optimisticUserMsg = null
     optimisticProbingResult = null
+    optimisticPermissionResults = []
     customAnswerInput = ''
     followUpInput = ''
     isLoadingThread = true
@@ -693,15 +804,15 @@
     streamingThinking = ''
     streamingText = ''
     isThinking = true
-    if (currentQ?.kind === 'probing') {
+    if (currentQ) {
       optimisticUserMsg = null
-      optimisticProbingResult = buildOptimisticProbingResult(currentQ, answerText, answerKey)
+      optimisticProbingResult = buildOptimisticQuestionResult(currentQ, answerText, answerKey)
     } else {
       optimisticProbingResult = null
       optimisticUserMsg = {
         id: `optimistic-ans-${Date.now()}`,
         role: 'user',
-        badge: currentQ?.badge || 'Jawaban',
+        badge: 'Jawaban',
         text: answerText
       }
     }
@@ -817,12 +928,38 @@
   async function handleRespondPermission(outcome, optionId = null) {
     if (!pendingPermission?.requestId || isRespondingPermission) return
     isRespondingPermission = true
-    const reqId = pendingPermission.requestId
+    const snapshot = pendingPermission
+    const reqId = snapshot.requestId
+    const chosenOpt = (snapshot.options || []).find((o) => o.optionId === optionId)
+    const selectedLabel =
+      outcome === 'cancelled'
+        ? 'Dibatalkan'
+        : chosenOpt?.name || optionId || 'Dipilih'
+
+    optimisticPermissionResults = [
+      ...optimisticPermissionResults,
+      {
+        id: `perm-${Date.now()}`,
+        badge: 'Konfirmasi Izin',
+        title: snapshot.title || 'Konfirmasi Izin Agen',
+        options: Array.isArray(snapshot.options) ? snapshot.options : [],
+        selectedOptionId: optionId || '',
+        selectedLabel,
+        outcome: outcome === 'cancelled' ? 'cancelled' : 'selected'
+      }
+    ]
+    await scrollToBottom()
+
     try {
       await window.api?.acp?.respondPermission({
         requestId: reqId,
         outcome,
-        optionId
+        optionId,
+        workspacePath,
+        threadId: activeThread?.id || null,
+        permissionTitle: snapshot.title || 'Konfirmasi Izin Agen',
+        permissionOptions: Array.isArray(snapshot.options) ? snapshot.options : [],
+        selectedLabel
       })
     } finally {
       if (pendingPermission?.requestId === reqId) {
@@ -1075,8 +1212,20 @@
             Asisten Belajar AI
           </h3>
           <p class="mt-2 text-sm font-sans text-[var(--text-secondary)] max-w-[400px] leading-relaxed">
-            Tanyakan konsep Software Engineering, bedah kode, atau diskusikan materi yang sedang kamu pelajari.
+            Tanyakan konsep Software Engineering, bedah kode, buat bidang belajar, atau rancang latihan soal interaktif.
           </p>
+          <div class="mt-4 flex flex-wrap items-center justify-center gap-2">
+            {#each SLASH_COMMANDS as sc (sc.cmd)}
+              <button
+                type="button"
+                onclick={() => applySlashCommand(sc.cmd)}
+                class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] hover:border-[var(--accent-blue)] hover:bg-[var(--bg-hover)] text-xs font-mono text-[var(--accent-blue)] transition-colors"
+                title={sc.description}
+              >
+                <span>{sc.label}</span>
+              </button>
+            {/each}
+          </div>
         </div>
       {:else}
         {#snippet probingResultCard(res)}
@@ -1149,6 +1298,11 @@
                         >
                           {@html renderInlineMarkdown(opt.title)}
                         </div>
+                        {#if res.kind !== 'probing' && opt.description}
+                          <div class="ai-markdown-inline text-xs font-sans text-[var(--text-muted)] mt-0.5 leading-snug break-words">
+                            {@html renderInlineMarkdown(opt.description)}
+                          </div>
+                        {/if}
                       </div>
                     </div>
 
@@ -1163,29 +1317,13 @@
                         <span>Pilihan Anda</span>
                       </span>
                     {:else if isNeutralSelected}
-                      <span class="text-[10px] font-mono font-medium text-[var(--accent-blue)] shrink-0">
-                        Dipilih
+                      <span class="inline-flex items-center gap-1 text-[10px] font-mono font-medium text-[var(--accent-blue)] shrink-0">
+                        <CheckCircle2 class="w-3.5 h-3.5" />
+                        <span>Dipilih</span>
                       </span>
                     {/if}
                   </div>
                 {/each}
-
-                {#if res.selectedKey === 'custom' && res.selectedText}
-                  <div
-                    class="w-full rounded-lg border px-3.5 py-2.5 flex items-center justify-between gap-2 text-sm font-sans {outcome === 'correct'
-                      ? 'border-[color-mix(in_srgb,var(--accent-green)_50%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-green)_12%,transparent)] text-[var(--text-primary)]'
-                      : outcome === 'incorrect'
-                        ? 'border-[color-mix(in_srgb,var(--accent-red)_50%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-red)_12%,transparent)] text-[var(--text-primary)]'
-                        : 'border-[color-mix(in_srgb,var(--accent-blue)_45%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-blue)_10%,transparent)] text-[var(--text-primary)]'}"
-                  >
-                    <span class="ai-markdown-inline min-w-0 break-words">Jawaban Anda: {@html renderInlineMarkdown(res.selectedText)}</span>
-                    {#if outcome === 'correct'}
-                      <CheckCircle2 class="w-3.5 h-3.5 text-[var(--accent-green)] shrink-0" />
-                    {:else if outcome === 'incorrect'}
-                      <XCircle class="w-3.5 h-3.5 text-[var(--accent-red)] shrink-0" />
-                    {/if}
-                  </div>
-                {/if}
 
                 {#if res.showIDontKnow || res.selectedKey === 'idontknow'}
                   {@const isIdkSelected = res.selectedKey === 'idontknow'}
@@ -1208,6 +1346,28 @@
               </div>
             {/if}
 
+            {#if res.selectedKey === 'custom' && res.selectedText}
+              <div
+                class="w-full rounded-lg border px-3.5 py-2.5 flex items-center justify-between gap-2 text-sm font-sans {outcome === 'correct'
+                  ? 'border-[color-mix(in_srgb,var(--accent-green)_50%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-green)_12%,transparent)] text-[var(--text-primary)]'
+                  : outcome === 'incorrect'
+                    ? 'border-[color-mix(in_srgb,var(--accent-red)_50%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-red)_12%,transparent)] text-[var(--text-primary)]'
+                    : 'border-[color-mix(in_srgb,var(--accent-blue)_45%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-blue)_10%,transparent)] text-[var(--text-primary)]'}"
+              >
+                <span class="ai-markdown-inline min-w-0 break-words">Jawaban Anda: {@html renderInlineMarkdown(res.selectedText)}</span>
+                {#if outcome === 'correct'}
+                  <CheckCircle2 class="w-3.5 h-3.5 text-[var(--accent-green)] shrink-0" />
+                {:else if outcome === 'incorrect'}
+                  <XCircle class="w-3.5 h-3.5 text-[var(--accent-red)] shrink-0" />
+                {:else}
+                  <span class="inline-flex items-center gap-1 text-[10px] font-mono font-medium text-[var(--accent-blue)] shrink-0">
+                    <CheckCircle2 class="w-3.5 h-3.5" />
+                    <span>Dijawab</span>
+                  </span>
+                {/if}
+              </div>
+            {/if}
+
             {#if res.explanation}
               <div class="ai-markdown ai-markdown-compact pt-2.5 border-t border-[var(--border-color)] text-[13px] font-sans text-[var(--text-secondary)] leading-relaxed break-words">
                 {@html renderMarkdown(res.explanation)}
@@ -1216,9 +1376,57 @@
           </div>
         {/snippet}
 
+        {#snippet permissionResultCard(perm)}
+          {@const isCancelled = perm.outcome === 'cancelled'}
+          <div class="w-full rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-3.5 shadow-sm flex flex-col gap-2.5">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <span class="inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-wider text-[var(--text-muted)]">
+                <ShieldAlert class="w-3.5 h-3.5 text-[var(--accent-yellow)]" />
+                <span>{perm.badge || 'Konfirmasi Izin'}</span>
+              </span>
+              <span
+                class="inline-flex items-center gap-1 text-[10px] font-mono font-medium px-2 py-0.5 rounded border {isCancelled
+                  ? 'border-[color-mix(in_srgb,var(--accent-red)_35%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-red)_10%,transparent)] text-[var(--accent-red)]'
+                  : 'border-[color-mix(in_srgb,var(--accent-blue)_35%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-blue)_10%,transparent)] text-[var(--accent-blue)]'}"
+              >
+                {#if isCancelled}
+                  <XCircle class="w-3 h-3" />
+                {:else}
+                  <CheckCircle2 class="w-3 h-3" />
+                {/if}
+                <span>{perm.selectedLabel || (isCancelled ? 'Dibatalkan' : 'Dipilih')}</span>
+              </span>
+            </div>
+            <p class="text-sm font-sans font-medium text-[var(--text-primary)] leading-snug break-words">
+              {perm.title}
+            </p>
+            {#if Array.isArray(perm.options) && perm.options.length > 0}
+              <div class="flex flex-wrap gap-1.5">
+                {#each perm.options as opt (opt.optionId)}
+                  {@const isChosen = !isCancelled && opt.optionId === perm.selectedOptionId}
+                  <span
+                    class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border text-xs font-sans {isChosen
+                      ? 'border-[color-mix(in_srgb,var(--accent-blue)_50%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-blue)_12%,transparent)] text-[var(--accent-blue)] font-medium'
+                      : 'border-[var(--border-color)] bg-[var(--bg-secondary)] text-[var(--text-muted)] opacity-70'}"
+                  >
+                    {#if isChosen}
+                      <Check class="w-3 h-3" />
+                    {/if}
+                    <span>{opt.name}</span>
+                  </span>
+                {/each}
+              </div>
+            {/if}
+          </div>
+        {/snippet}
+
         {#each messages as msg (msg.id)}
           {#if msg.role === 'probing_result' && msg.probingResult}
             {@render probingResultCard(msg.probingResult)}
+          {:else if msg.role === 'question_result' && msg.questionResult}
+            {@render probingResultCard(msg.questionResult)}
+          {:else if msg.role === 'permission_result' && msg.permissionResult}
+            {@render permissionResultCard(msg.permissionResult)}
           {:else if msg.role === 'user'}
             <!-- User Prompt Bubble -->
             <div class="flex flex-col items-end">
@@ -1467,14 +1675,54 @@
                   </button>
                 </div>
               {/if}
+
+              <!-- Banner Konfirmasi saat Latihan Soal/Coding Berhasil Dibuat -->
+              {#if msg.createdPractice}
+                <div
+                  class="w-full rounded-xl border border-[color-mix(in_srgb,var(--accent-blue)_40%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-blue)_10%,transparent)] px-3.5 py-3 flex items-center justify-between gap-3"
+                >
+                  <div class="flex items-center gap-2.5 min-w-0">
+                    <div class="w-8 h-8 rounded-lg border border-[color-mix(in_srgb,var(--accent-blue)_35%,var(--border-color))] bg-[var(--bg-surface)] flex items-center justify-center text-[var(--accent-blue)] shrink-0">
+                      <ClipboardCheck class="w-4 h-4" />
+                    </div>
+                    <div class="min-w-0">
+                      <div class="text-xs font-sans font-semibold text-[var(--text-primary)] truncate">
+                        {msg.createdPractice.title}
+                      </div>
+                      <div class="mt-0.5 flex items-center gap-1.5 flex-wrap text-[10px] font-mono text-[var(--text-secondary)]">
+                        <span>{msg.createdPractice.category === 'coding' ? `Coding (${msg.createdPractice.language || 'Python'})` : `${msg.createdPractice.questionCount || 0} Soal`}</span>
+                        <span>·</span>
+                        <span>Level {Math.min(5, Math.max(1, Number(msg.createdPractice.difficulty) || 3))}/5</span>
+                        {#if msg.createdPractice.field}
+                          <span>·</span>
+                          <span class="truncate max-w-[140px]">{msg.createdPractice.field}</span>
+                        {/if}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onclick={() => onOpenPracticeFile(msg.createdPractice.path)}
+                    class="inline-flex items-center gap-1 px-3 py-1.5 rounded-md text-[11px] font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 transition-opacity shrink-0"
+                  >
+                    <span>Buka Latihan</span>
+                    <ArrowUpRight class="w-3 h-3" />
+                  </button>
+                </div>
+              {/if}
             </div>
           {/if}
         {/each}
 
-        <!-- Optimistic Probing Result Card -->
+        <!-- Optimistic Question / Probing Result Card -->
         {#if optimisticProbingResult}
           {@render probingResultCard(optimisticProbingResult)}
         {/if}
+
+        <!-- Optimistic Permission Decision Cards -->
+        {#each optimisticPermissionResults as perm (perm.id)}
+          {@render permissionResultCard(perm)}
+        {/each}
 
         <!-- Optimistic User Message -->
         {#if optimisticUserMsg}
@@ -1888,20 +2136,55 @@
         {/if}
       </div>
     {:else}
-      <!-- Bottom Input Bar -->
+      <!-- Bottom Input Bar with Slash Command Suggestions -->
+      <div class="relative">
+        {#if slashSuggestions.length > 0}
+          <div
+            role="listbox"
+            aria-label="Perintah Skill AI"
+            class="absolute left-0 right-0 bottom-full mb-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] py-1.5 shadow-2xl z-40 overflow-hidden"
+          >
+            <div class="px-3 py-1 text-[10px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+              Perintah Skill AI
+            </div>
+            {#each slashSuggestions as item, idx (item.cmd)}
+              <button
+                type="button"
+                role="option"
+                aria-selected={idx === activeSlashIndex}
+                onclick={() => applySlashCommand(item.cmd)}
+                onmouseenter={() => (activeSlashIndex = idx)}
+                class="w-full px-3 py-2 text-left flex flex-col gap-0.5 transition-colors {idx === activeSlashIndex
+                  ? 'bg-[var(--bg-hover)]'
+                  : 'hover:bg-[var(--bg-hover)]/70'}"
+              >
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-xs font-mono font-semibold text-[var(--accent-blue)]">{item.label}</span>
+                  <span class="text-[10px] font-mono text-[var(--text-muted)]">{item.usage}</span>
+                </div>
+                <span class="text-[11px] font-sans text-[var(--text-secondary)] leading-snug">
+                  {item.description}
+                </span>
+              </button>
+            {/each}
+          </div>
+        {/if}
+
       <form onsubmit={handleFollowUpSubmit}>
         <div
           class="h-12 flex items-center rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)] backdrop-blur-md shadow-lg focus-within:border-[var(--accent-blue)] transition-colors {followUpInput.trim() ? 'pr-2' : ''}"
         >
           <input
+            bind:this={followUpInputEl}
             type="text"
             bind:value={followUpInput}
+            onkeydown={handleFollowUpKeydown}
             disabled={isBusy}
             placeholder={linkedTopicName
-              ? `Tanya tentang ${linkedTopicName}...`
+              ? `Tanya tentang ${linkedTopicName} atau ketik /create-soal...`
               : activeThread?.proposedPlan
                 ? 'Tulis revisi rencana belajar atau konfirmasi...'
-                : 'Tanya AI...'}
+                : 'Tanya AI, atau ketik /create-field / /create-soal...'}
             class="flex-1 min-w-0 h-full bg-transparent pl-4 {followUpInput.trim() ? 'pr-2' : 'pr-4'} text-sm font-sans text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none"
           />
           {#if followUpInput.trim()}
@@ -1916,6 +2199,7 @@
           {/if}
         </div>
       </form>
+      </div>
     {/if}
 
     <!-- Baris Bawah: Kiri = Agen Eksekutor, Kanan = Model AI & Thinking Level -->

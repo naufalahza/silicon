@@ -114,7 +114,7 @@
         targetCategory,
         field: field.trim() || 'Software Engineering',
         language,
-        difficulty,
+        difficulty: Math.min(5, Math.max(1, Math.round(Number(difficulty) || 3))),
         extraContext: extraContext.trim(),
         model: selectedModel,
         thinkingLevel: selectedThinking,
@@ -307,13 +307,13 @@
             <div class="flex items-center justify-between text-xs">
               <span class="font-medium text-[var(--text-secondary)]">Target Tingkat Kesulitan</span>
               <span class="font-mono text-[11px] px-2 py-0.5 rounded-full border" style={diffMeta.badgeStyle}>
-                {diffMeta.level}/10 · {diffMeta.shortLabel}
+                {diffMeta.level}/5 · {diffMeta.shortLabel}
               </span>
             </div>
             <input
               type="range"
               min="1"
-              max="10"
+              max="5"
               bind:value={difficulty}
               class="w-full accent-[var(--accent-blue)]"
             />

@@ -400,7 +400,11 @@ function parseSkillMarkdown(skillId, rawContent) {
     agents,
     tools,
     instructions: body,
-    isBuiltIn: skillId === 'pseudocode' || skillId === 'interactive-design'
+    isBuiltIn:
+      skillId === 'pseudocode' ||
+      skillId === 'interactive-design' ||
+      skillId === 'create-field' ||
+      skillId === 'create-soal'
   }
 }
 

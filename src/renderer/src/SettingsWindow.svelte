@@ -329,7 +329,7 @@
         match('ai', 'acp', 'registry', 'agent', 'agen', 'eksternal', 'protocol', 'client', 'oauth', 'env', 'koneksi') ||
         acpInstalledAgents.some((a) => match(a.name, a.id, a.description)),
       aiSkills:
-        match('ai', 'skill', 'skills', 'pseudocode', 'interactive-design') ||
+        match('ai', 'skill', 'skills', 'pseudocode', 'interactive-design', 'create-field', 'create-soal') ||
         skills.some((s) => match(s.name, s.description))
     }
   })

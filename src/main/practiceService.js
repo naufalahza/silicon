@@ -191,19 +191,22 @@ async function loadActiveSkillsText(workspacePath) {
   }
 }
 
+export const MAX_AI_PRACTICE_DIFFICULTY = 5
+
+export function clampAiPracticeDifficulty(difficulty, fallback = 3) {
+  const parsed = Number(difficulty)
+  if (!Number.isFinite(parsed)) return Math.min(MAX_AI_PRACTICE_DIFFICULTY, Math.max(1, fallback))
+  return Math.min(MAX_AI_PRACTICE_DIFFICULTY, Math.max(1, Math.round(parsed)))
+}
+
 function getDifficultyDescription(difficulty) {
-  const d = Math.min(10, Math.max(1, Math.round(Number(difficulty) || 2)))
+  const d = clampAiPracticeDifficulty(difficulty, 2)
   const map = {
-    1: 'Level 1 (Normal - Pengenalan Dasar): Definisi fundamental, konsep inti, dan identifikasi langsung.',
-    2: 'Level 2 (Normal - Pemahaman Konsep): Penerapan dasar, perbandingan sederhana, dan penalaran langsung.',
-    3: 'Level 3 (Normal - Aplikasi Standar): Studi skenario teknik standar, analisis algoritma/desain menengah.',
-    4: 'Level 4 (Normal - Analisis Mendalam): Trade-off arsitektur, edge case, dan debugging non-trivial.',
-    5: 'Level 5 (Normal - Kompleksitas Tinggi): Kombinasi beberapa konsep teknik dan perhitungan presisi.',
-    6: 'Level 6 (Masokis - Tantangan Lanjutan): Masalah sistem produksi kompleks, concurrency/memori, optimasi ketat.',
-    7: 'Level 7 (Masokis - Optimasi Ekstrem): Batasan waktu/ruang ketat dan corner case tersembunyi.',
-    8: 'Level 8 (Masokis - Arsitektur Kritis): Skenario kegagalan terdistribusi dan analisis mendalam.',
-    9: 'Level 9 (Masokis - Tingkat Kompetitif): Setara problem solving kompetitif tingkat lanjut / ujian pascasarjana.',
-    10: 'Level 10 (Masokis - Riset / Ekstrem): Tantangan tersulit yang menuntut penguasaan teoretis & praktis penuh.'
+    1: 'Level 1/5 (Pengenalan Dasar): Definisi fundamental, konsep inti, dan identifikasi langsung.',
+    2: 'Level 2/5 (Pemahaman Konsep): Penerapan dasar, perbandingan sederhana, dan penalaran langsung.',
+    3: 'Level 3/5 (Aplikasi Standar): Studi skenario teknik standar, analisis algoritma/desain menengah.',
+    4: 'Level 4/5 (Analisis Mendalam): Trade-off arsitektur, edge case, dan debugging non-trivial.',
+    5: 'Level 5/5 (Kompleksitas Tinggi): Kombinasi beberapa konsep teknik, analisis kritis, dan perhitungan presisi.'
   }
   return map[d] || map[2]
 }
@@ -418,7 +421,7 @@ export async function generateQuestionPractice({
   }
 
   const cleanMode = 'questions'
-  const cleanDiff = Math.min(10, Math.max(1, Math.round(Number(difficulty) || 2)))
+  const cleanDiff = clampAiPracticeDifficulty(difficulty, 2)
   const cleanCount = Math.min(10, Math.max(1, Number(questionCount) || 5))
 
   const { resolvedPaths, contextText } = await loadSelectedNotesContext(
@@ -543,7 +546,7 @@ Pastikan setiap soal memiliki minimal 1 item di "answers", tidak membocorkan kun
 
       if (answers.length === 0) return null
       return {
-        difficulty: Number.isFinite(qDiff) ? Math.min(10, Math.max(1, Math.round(qDiff))) : cleanDiff,
+        difficulty: Number.isFinite(qDiff) ? clampAiPracticeDifficulty(qDiff, cleanDiff) : cleanDiff,
         field: String(q.field || parsed.field || field || 'Software Engineering').trim(),
         prompt: String(q.prompt).trim(),
         answers
@@ -611,7 +614,7 @@ export async function generateCodingPractice({
   }
 
   const langMeta = getLangMeta(language)
-  const cleanDiff = Math.min(10, Math.max(1, Math.round(Number(difficulty) || 3)))
+  const cleanDiff = clampAiPracticeDifficulty(difficulty, 3)
   const { resolvedPaths, contextText } = await loadSelectedNotesContext(
     workspacePath,
     selectedNotePaths
@@ -762,6 +765,179 @@ Pastikan minimal ada 4 testCases (2 visible dengan isHidden: false, dan 2 hidden
 }
 
 // =============================================================================
+// 3B. PENYIMPANAN LATIHAN LANGSUNG DARI SKILL CHAT AI (/create-soal)
+// =============================================================================
+
+export async function createPracticeFromStructuredData({
+  workspacePath,
+  category = 'questions',
+  title = '',
+  field = '',
+  subtopic = '',
+  difficulty = 3,
+  goal = '',
+  sourceNotes = [],
+  intro = '',
+  questions = [],
+  language = 'Python',
+  descriptionMarkdown = '',
+  starterCode = '',
+  hints = [],
+  testCases = []
+}) {
+  if (!workspacePath) {
+    throw new Error('Workspace aktif belum dipilih.')
+  }
+
+  const cleanCat = String(category || 'questions').trim().toLowerCase() === 'coding' ? 'coding' : 'questions'
+  const cleanDiff = clampAiPracticeDifficulty(difficulty, 3)
+  const resolvedField = String(field || 'Software Engineering').trim() || 'Software Engineering'
+  const cleanSubtopic = String(subtopic || '').trim()
+  const cleanGoal = String(goal || '').trim()
+  const resolvedSourceNotes = Array.isArray(sourceNotes)
+    ? sourceNotes.map((p) => String(p || '').trim()).filter(Boolean)
+    : []
+
+  if (cleanCat === 'coding') {
+    const cleanDesc = String(descriptionMarkdown || '').trim()
+    const rawTests = Array.isArray(testCases) ? testCases : []
+    if (!cleanDesc || rawTests.length === 0) {
+      throw new Error('Latihan coding wajib menyertakan deskripsi masalah dan minimal satu test case.')
+    }
+    const langMeta = getLangMeta(language)
+    const resolvedTitle = String(title || `Latihan Coding ${cleanSubtopic || resolvedField}`).trim()
+    const codingDir = join(workspacePath, 'practice', 'coding')
+    const filePath = await resolveUniqueMdPath(codingDir, resolvedTitle)
+    const slug = sanitizeFolderSlug(basename(filePath, '.md'))
+
+    const solutionDir = join(codingDir, '_solutions', slug)
+    await fs.mkdir(solutionDir, { recursive: true })
+    const solutionFilePath = join(solutionDir, langMeta.fileName)
+    const cleanStarter = String(starterCode || '').trim()
+    await fs.writeFile(solutionFilePath, cleanStarter ? `${cleanStarter}\n` : '', 'utf-8')
+    const solutionRelPath = relative(workspacePath, solutionFilePath).replace(/\\/g, '/')
+
+    const normalizedTests = rawTests.map((tc, idx) => ({
+      id: `tc_${idx + 1}`,
+      description: String(tc?.description || `Kasus Uji ${idx + 1}`).trim(),
+      input: String(tc?.input ?? ''),
+      expectedOutput: String(tc?.expectedOutput ?? tc?.expected_output ?? ''),
+      isHidden: Boolean(tc?.isHidden ?? tc?.is_hidden)
+    }))
+    const normalizedHints = Array.isArray(hints)
+      ? hints.map((h) => String(h || '').trim()).filter(Boolean)
+      : []
+
+    const markdown = serializeCodingPracticeDocument({
+      meta: {
+        title: resolvedTitle,
+        type: 'coding',
+        field: resolvedField,
+        subtopic: cleanSubtopic,
+        language: langMeta.label,
+        difficulty: cleanDiff,
+        status: 'unanswered',
+        goal: cleanGoal,
+        solution_file: solutionRelPath,
+        source_notes: resolvedSourceNotes,
+        created_at: new Date().toISOString(),
+        last_submitted_at: ''
+      },
+      descriptionMarkdown: cleanDesc,
+      spec: {
+        language: langMeta.label,
+        starterCode: cleanStarter,
+        testCases: normalizedTests,
+        hints: normalizedHints,
+        lastRun: null,
+        lastReview: null
+      }
+    })
+
+    await fs.writeFile(filePath, markdown, 'utf-8')
+    const item = await readPracticeItem(workspacePath, filePath)
+    const list = await listPracticeItems(workspacePath)
+    return { item, list }
+  }
+
+  const rawQuestions = Array.isArray(questions) ? questions : []
+  const normalizedQuestions = rawQuestions
+    .filter((q) => q && String(q.prompt || '').trim())
+    .map((q) => {
+      const qDiff = clampAiPracticeDifficulty(q.difficulty, cleanDiff)
+      const rawAnswers = Array.isArray(q.answers) && q.answers.length > 0 ? q.answers : []
+      const answers = rawAnswers
+        .map((ans) => {
+          if (ans?.type === 'numeric') {
+            return {
+              type: 'numeric',
+              status: 'unanswered',
+              hint: String(ans.hint || 'Masukkan jawaban angka'),
+              value: null,
+              explanation: ''
+            }
+          }
+          const rawOpts = ans?.options && typeof ans.options === 'object' ? ans.options : {}
+          const options = {}
+          for (const key of ['A', 'B', 'C', 'D']) {
+            if (rawOpts[key] !== undefined && String(rawOpts[key]).trim()) {
+              options[key] = String(rawOpts[key]).trim()
+            }
+          }
+          if (Object.keys(options).length < 2) return null
+          return {
+            type: 'multiple_choice',
+            status: 'unanswered',
+            selected: null,
+            options,
+            explanation: ''
+          }
+        })
+        .filter(Boolean)
+
+      if (answers.length === 0) return null
+      return {
+        difficulty: qDiff,
+        field: String(q.field || resolvedField).trim(),
+        prompt: String(q.prompt).trim(),
+        answers
+      }
+    })
+    .filter(Boolean)
+
+  if (normalizedQuestions.length === 0) {
+    throw new Error('Minimal satu butir soal valid (pilihan ganda atau numerik) diperlukan untuk menyimpan latihan.')
+  }
+
+  const resolvedTitle = String(title || `Latihan Soal ${cleanSubtopic || resolvedField}`).trim()
+  const targetDir = join(workspacePath, 'practice', 'questions')
+  const filePath = await resolveUniqueMdPath(targetDir, resolvedTitle)
+
+  const markdown = serializeQuestionPracticeDocument({
+    meta: {
+      title: resolvedTitle,
+      type: 'questions',
+      field: resolvedField,
+      subtopic: cleanSubtopic,
+      language: '',
+      difficulty: cleanDiff,
+      status: 'unanswered',
+      goal: cleanGoal,
+      source_notes: resolvedSourceNotes,
+      created_at: new Date().toISOString(),
+      last_submitted_at: ''
+    },
+    introMarkdown: String(intro || '').trim(),
+    questions: normalizedQuestions
+  })
+
+  await fs.writeFile(filePath, markdown, 'utf-8')
+  const item = await readPracticeItem(workspacePath, filePath)
+  const list = await listPracticeItems(workspacePath)
+  return { item, list }
+}
+
+// =============================================================================
 // 4. IMPOR SOAL DARI FILE EKSTERNAL
 // =============================================================================
 
@@ -845,13 +1021,14 @@ export async function importPracticeFromFiles({
 
   const combinedSource = readParts.join('\n\n---\n\n').slice(0, 14000)
 
-  // Jalur 2: Konversi materi/file soal menggunakan AI sesuai kategori tujuan
+  // Jalur 2: Konversi materi/file soal menggunakan AI sesuai kategori tujuan (kesulitan AI dibatasi 1-5)
+  const safeAiDifficulty = clampAiPracticeDifficulty(difficulty, 3)
   if (targetCategory === 'coding') {
     return await generateCodingPractice({
       workspacePath,
       field: field || 'Software Engineering',
       language,
-      difficulty,
+      difficulty: safeAiDifficulty,
       goal: `Konversi dan adaptasi soal latihan coding dari file impor "${firstFileTitle}".`,
       extraInstructions: `${extraContext ? `${extraContext}\n\n` : ''}Gunakan konten file impor berikut sebagai sumber utama soal:\n\n${combinedSource}`,
       model,
@@ -864,7 +1041,7 @@ export async function importPracticeFromFiles({
     workspacePath,
     mode: 'questions',
     field: field || 'Software Engineering',
-    difficulty,
+    difficulty: safeAiDifficulty,
     questionCount: 5,
     answerFormat: 'mixed',
     goal: `Ekstrak, konversi, dan susun latihan soal akurat dari file impor "${firstFileTitle}".`,
@@ -940,7 +1117,7 @@ Tugasmu:
   const userPrompt = `Evaluasi jawaban pelajar untuk soal berikut:
 
 Bidang: ${targetQuestion.field || doc.meta.field || 'Software Engineering'}
-Tingkat Kesulitan: ${targetQuestion.difficulty || doc.meta.difficulty || 2}/10
+Tingkat Kesulitan: ${targetQuestion.difficulty || doc.meta.difficulty || 2}/5
 ${doc.introMarkdown ? `\nKonteks Utama:\n${doc.introMarkdown}\n` : ''}
 Pertanyaan:
 ${targetQuestion.prompt}

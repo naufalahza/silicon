@@ -1,6 +1,7 @@
 import { join, resolve, relative, sep } from 'path'
 import fs from 'fs/promises'
 import { existsSync } from 'fs'
+import crypto from 'crypto'
 import {
   readAppSettings,
   readWorkspaceSettingsCached,
@@ -94,7 +95,7 @@ export async function writeThread(workspacePath, thread) {
     thread.mode ||
     (thread.topicName
       ? 'topic-linked'
-      : thread.proposedPlan || thread.pendingQuestion
+      : thread.proposedPlan
         ? 'create-field'
         : 'general')
   const summary = {
@@ -103,7 +104,11 @@ export async function writeThread(workspacePath, thread) {
     title:
       thread.topicName ||
       thread.title ||
-      (resolvedMode === 'create-field' ? 'Sesi Pembuatan Bidang' : 'Obrolan AI'),
+      (resolvedMode === 'create-field'
+        ? 'Sesi Pembuatan Bidang'
+        : resolvedMode === 'create-soal'
+          ? 'Buat Latihan Soal'
+          : 'Obrolan AI'),
     mode: resolvedMode,
     createdAt: thread.createdAt,
     updatedAt: thread.updatedAt
@@ -128,6 +133,17 @@ function extractThreadPreview(thread) {
     if (m.role === 'probing_result' && m.probingResult?.prompt) {
       const raw = String(m.probingResult.prompt).replace(/\s+/g, ' ').trim()
       return raw.length > 90 ? `${raw.slice(0, 87)}...` : raw
+    }
+    if (m.role === 'question_result' && m.questionResult?.prompt) {
+      const raw = String(m.questionResult.selectedText || m.questionResult.prompt).replace(/\s+/g, ' ').trim()
+      return raw.length > 90 ? `${raw.slice(0, 87)}...` : raw
+    }
+    if (m.role === 'permission_result' && m.permissionResult?.title) {
+      const raw = `Izin: ${m.permissionResult.title}`.replace(/\s+/g, ' ').trim()
+      return raw.length > 90 ? `${raw.slice(0, 87)}...` : raw
+    }
+    if (m.createdPractice?.title) {
+      return `Latihan dibuat: ${m.createdPractice.title}`
     }
     if (m.text && String(m.text).trim()) {
       const raw = String(m.text).replace(/\s+/g, ' ').trim()
@@ -171,7 +187,7 @@ export async function listWorkspaceThreads(workspacePath) {
         thread.mode ||
         (thread.topicName
           ? 'topic-linked'
-          : thread.proposedPlan || thread.pendingQuestion
+          : thread.proposedPlan
             ? 'create-field'
             : 'general')
       return {
@@ -180,7 +196,11 @@ export async function listWorkspaceThreads(workspacePath) {
           thread.topicName ||
           thread.proposedPlan?.fieldName ||
           thread.title ||
-          (resolvedMode === 'create-field' ? 'Sesi Pembuatan Bidang' : 'Obrolan AI'),
+          (resolvedMode === 'create-field'
+            ? 'Sesi Pembuatan Bidang'
+            : resolvedMode === 'create-soal'
+              ? 'Buat Latihan Soal'
+              : 'Obrolan AI'),
         topicName: thread.topicName || null,
         mode: resolvedMode,
         model: thread.model || null,
@@ -264,9 +284,100 @@ function cleanExtractedFieldHint(raw = '') {
   return hint.length > 64 ? hint.slice(0, 64).trim() : hint
 }
 
+const PROBING_COGNITIVE_ANGLES = [
+  'Analisis Kasus Tepi (Edge Case) & Batasan Konsep: uji apakah pelajar memahami kapan suatu aturan/teorema gagal atau memerlukan syarat khusus.',
+  'Debugging & Identifikasi Kekeliruan Umum (Misconception): sajikan pernyataan/langkah/potongan kode yang memiliki satu kesalahan halus dan minta identifikasi dampaknya.',
+  'Penerapan Langsung pada Software Engineering Nyata: kaitkan konsep dasar ke skenario konkret sistem backend, grafis, ML, jaringan, compiler, atau performa sistem.',
+  'Perbandingan Trade-off & Pemilihan Pendekatan: bandingkan dua mekanisme/metode/struktur berbeda dalam skenario tertentu.',
+  'Perhitungan atau Pelacakan Langkah dengan Angka Acak Non-Standar: gunakan koefisien, konstanta, atau ukuran input acak yang tidak klise (hindari angka buku teks generik).',
+  'Intuisi Geometris / Visual / Struktural: uji pemahaman makna di balik rumus atau struktur data tanpa sekadar hafalan definisi.',
+  'Prediksi Dampak Perubahan Parameter: tanyakan apa yang berubah jika satu variabel, asumsi, atau batasan digandakan/dibalik.',
+  'Koneksi Antar-Prasyarat: hubungkan dua konsep dasar yang saling menopang di dalam bidang tersebut.',
+  'Pemodelan Masalah Dunia Nyata: minta pelajar memilih representasi matematis/algoritmik yang paling tepat untuk sebuah masalah rekayasa.',
+  'Verifikasi Sifat & Invarian: uji pemahaman properti mendasar yang selalu dipertahankan oleh suatu operasi/algoritma/transformasi.'
+]
+
+function shuffleArrayCrypto(items) {
+  const arr = [...items]
+  for (let i = arr.length - 1; i > 0; i -= 1) {
+    const j = crypto.randomInt(0, i + 1)
+    const tmp = arr[i]
+    arr[i] = arr[j]
+    arr[j] = tmp
+  }
+  return arr
+}
+
+export function buildProbingRandomizationDirective(thread) {
+  const seedHex = crypto.randomBytes(4).toString('hex')
+  const randNum = crypto.randomInt(1000, 9999)
+  const shuffledAngles = shuffleArrayCrypto(PROBING_COGNITIVE_ANGLES).slice(0, 5)
+  const pastProbing = (Array.isArray(thread?.uiMessages) ? thread.uiMessages : [])
+    .filter((m) => m?.role === 'probing_result' && m?.probingResult?.prompt)
+    .map((m) => ({
+      prompt: String(m.probingResult.prompt || '').replace(/\s+/g, ' ').trim().slice(0, 140),
+      correctKey: String(m.probingResult.correctKey || '').trim().toUpperCase()
+    }))
+
+  const lastKey = pastProbing.length > 0 ? pastProbing[pastProbing.length - 1].correctKey : ''
+  const keyPool = ['A', 'B', 'C', 'D'].filter((k) => k !== lastKey)
+  const suggestedKey = keyPool[crypto.randomInt(0, keyPool.length)]
+  const currentAngle = shuffledAngles[pastProbing.length % shuffledAngles.length]
+
+  const pastBlock =
+    pastProbing.length > 0
+      ? `\n- Daftar soal probing yang SUDAH ditanyakan di sesi ini (WAJIB pilih subkonsep, angka, dan sudut pandang yang BERBEDA total):\n${pastProbing
+          .map((p, i) => `  ${i + 1}. "${p.prompt}" (kunci sebelumnya: ${p.correctKey || '-'})`)
+          .join('\n')}`
+      : ''
+
+  return `\n\nDIREKTIF PENGACAKAN SOAL PROBING (Sesi Seed #${seedHex}-${randNum}):
+- Soal probing HARUS benar-benar baru, acak, dan variatif di setiap sesi — DILARANG mengulang contoh buku teks klise yang selalu muncul (mis. integral $\\int_0^2 3x^2\\,dx$, turunan $x^2$, FizzBuzz standar, atau definisi hafalan generik).
+- Variasikan secara kreatif: konteks skenario Software Engineering, angka/koefisien acak non-standar, sub-konsep prasyarat yang diuji, dan distraktor yang realistis.
+- Sudut pandang kognitif yang WAJIB digunakan untuk soal probing berikutnya: ${currentAngle}
+- Variasikan posisi kunci jawaban secara merata; untuk soal probing berikutnya, letakkan jawaban yang benar pada opsi **${suggestedKey}** (pastikan opsi ${suggestedKey} memang benar secara matematis/teknis dan 3 opsi lainnya adalah distraktor yang masuk akal namun jelas salah).${pastBlock}`
+}
+
+export function resolveEffectiveTemperature(thread) {
+  const isTopicLinked = Boolean(thread?.topicName)
+  const isCreateSoal = thread?.mode === 'create-soal' || thread?.activeSkill === 'create-soal'
+  const isCreateFieldProbing =
+    !isTopicLinked &&
+    !isCreateSoal &&
+    (thread?.mode === 'create-field' || thread?.activeSkill === 'create-field') &&
+    !thread?.proposedPlan
+
+  if (isCreateFieldProbing) return 0.95
+  if (isCreateSoal) return 0.72
+  return 0.45
+}
+
+export function parseSlashCommand(text = '') {
+  const clean = String(text || '').trim()
+  if (!clean.startsWith('/')) {
+    return { command: null, argsText: clean, rawText: clean }
+  }
+  const match = clean.match(/^\/(create-field|create-soal)(?:\s+([\s\S]*))?$/i)
+  if (!match) {
+    return { command: null, argsText: clean, rawText: clean }
+  }
+  return {
+    command: match[1].toLowerCase(),
+    argsText: String(match[2] || '').trim(),
+    rawText: clean
+  }
+}
+
 export function detectFieldCreationTrigger(text = '') {
   const clean = String(text || '').replace(/\s+/g, ' ').trim()
   if (!clean) {
+    return { triggered: false, fieldHint: '' }
+  }
+  const slash = parseSlashCommand(clean)
+  if (slash.command === 'create-field') {
+    return { triggered: true, fieldHint: cleanExtractedFieldHint(slash.argsText || '') }
+  }
+  if (slash.command === 'create-soal') {
     return { triggered: false, fieldHint: '' }
   }
 
@@ -331,10 +442,11 @@ export function detectFieldCreationTrigger(text = '') {
 
 export async function createTopicCreationThread(
   workspacePath,
-  { model, thinkingLevel, initialTitle = '', externalAgentId = null, mode = 'general' } = {}
+  { model, thinkingLevel, initialTitle = '', externalAgentId = null, mode = 'general', activeSkill = null } = {}
 ) {
   const now = new Date().toISOString()
-  const resolvedMode = mode === 'create-field' ? 'create-field' : 'general'
+  const resolvedMode =
+    mode === 'create-field' ? 'create-field' : mode === 'create-soal' ? 'create-soal' : 'general'
   const cleanModel =
     typeof model === 'string' && !model.toLowerCase().startsWith('acp:') && model.trim()
       ? model.trim()
@@ -343,8 +455,20 @@ export async function createTopicCreationThread(
     id: generateId('thread'),
     topicName: null,
     title:
-      initialTitle || (resolvedMode === 'create-field' ? 'Pembuatan Bidang Baru' : 'Obrolan Baru'),
+      initialTitle ||
+      (resolvedMode === 'create-field'
+        ? 'Pembuatan Bidang Baru'
+        : resolvedMode === 'create-soal'
+          ? 'Buat Latihan Soal'
+          : 'Obrolan Baru'),
     mode: resolvedMode,
+    activeSkill:
+      activeSkill ||
+      (resolvedMode === 'create-field'
+        ? 'create-field'
+        : resolvedMode === 'create-soal'
+          ? 'create-soal'
+          : null),
     model: cleanModel,
     thinkingLevel: thinkingLevel || 'Medium',
     acpAgentId: externalAgentId || null,
@@ -467,8 +591,8 @@ const AI_TOOLS = [
         },
         kind: {
           type: 'string',
-          enum: ['preference', 'probing'],
-          description: 'Jenis pertanyaan: "preference" untuk preferensi belajar, atau "probing" untuk soal uji pemahaman awal.'
+          enum: ['preference', 'probing', 'clarification'],
+          description: 'Jenis pertanyaan: "preference" untuk preferensi belajar, "probing" untuk soal uji pemahaman awal, atau "clarification" untuk menanyakan spesifikasi latihan.'
         },
         badge: {
           type: 'string',
@@ -766,37 +890,159 @@ const AI_TOOLS = [
       },
       required: ['field_name']
     }
+  },
+  {
+    name: 'create_practice_soal',
+    description:
+      'Menyimpan paket latihan soal (pilihan ganda, isian numerik, campuran) atau latihan coding ke halaman Latihan workspace setelah seluruh informasi relevan (bentuk soal, tingkat kesulitan 1-5, jumlah/fokus) diklarifikasi dari pelajar. Tingkat kesulitan WAJIB berada di rentang 1 hingga 5 (AI DILARANG membuat kesulitan di atas 5).',
+    parameters: {
+      type: 'object',
+      properties: {
+        category: {
+          type: 'string',
+          enum: ['questions', 'coding'],
+          description: 'Kategori latihan: "questions" untuk pilihan ganda/numerik/campuran, atau "coding" untuk soal pemrograman.'
+        },
+        title: {
+          type: 'string',
+          description: 'Judul paket latihan yang ringkas, spesifik, dan jelas.'
+        },
+        field: {
+          type: 'string',
+          description: 'Nama bidang ilmu terkait (mis. Kalkulus, Algoritma & Struktur Data, Backend Engineering).'
+        },
+        subtopic: {
+          type: 'string',
+          description: 'Subtopik spesifik yang diujikan (mis. Turunan Parsial, Graf Berarah).'
+        },
+        difficulty: {
+          type: 'integer',
+          description: 'Tingkat kesulitan STRICT antara 1 sampai 5 saja (1=Pengenalan Dasar, 2=Pemahaman Konsep, 3=Aplikasi Standar, 4=Analisis Mendalam, 5=Kompleksitas Tinggi). DILARANG melebihi 5.'
+        },
+        goal: {
+          type: 'string',
+          description: 'Tujuan pemahaman singkat dari latihan ini.'
+        },
+        source_notes: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Opsional: path relatif catatan workspace yang dijadikan acuan.'
+        },
+        intro: {
+          type: 'string',
+          description: 'Opsional untuk category="questions": pengantar singkat konteks latihan.'
+        },
+        questions: {
+          type: 'array',
+          description: 'Wajib untuk category="questions": daftar butir soal (tidak membocorkan kunci jawaban di prompt/options).',
+          items: {
+            type: 'object',
+            properties: {
+              difficulty: {
+                type: 'integer',
+                description: 'Kesulitan butir soal STRICT 1 sampai 5.'
+              },
+              field: { type: 'string' },
+              prompt: {
+                type: 'string',
+                description: 'Pertanyaan lengkap (mendukung Markdown dan rumus LaTeX $...$ langsung tanpa backtick).'
+              },
+              answers: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    type: {
+                      type: 'string',
+                      enum: ['multiple_choice', 'numeric']
+                    },
+                    options: {
+                      type: 'object',
+                      description: 'Wajib untuk multiple_choice: objek dengan kunci A, B, C, D.',
+                      properties: {
+                        A: { type: 'string' },
+                        B: { type: 'string' },
+                        C: { type: 'string' },
+                        D: { type: 'string' }
+                      }
+                    },
+                    hint: {
+                      type: 'string',
+                      description: 'Wajib untuk numeric: petunjuk satuan/format jawaban angka.'
+                    }
+                  },
+                  required: ['type']
+                }
+              }
+            },
+            required: ['prompt', 'answers']
+          }
+        },
+        language: {
+          type: 'string',
+          description: 'Wajib untuk category="coding": bahasa pemrograman (Python, JavaScript, TypeScript, C++, C, Go, Java, Rust).'
+        },
+        description_markdown: {
+          type: 'string',
+          description: 'Wajib untuk category="coding": deskripsi masalah lengkap dalam Markdown (Latar Belakang, Format Input, Format Output, Batasan, dan 2 Contoh I/O).'
+        },
+        starter_code: {
+          type: 'string',
+          description: 'Wajib untuk category="coding": kerangka kode awal tanpa membocorkan solusi.'
+        },
+        hints: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Opsional untuk category="coding": 1-3 petunjuk pendekatan.'
+        },
+        test_cases: {
+          type: 'array',
+          description: 'Wajib untuk category="coding": minimal 4 test case (2 visible is_hidden=false, 2 hidden is_hidden=true).',
+          items: {
+            type: 'object',
+            properties: {
+              description: { type: 'string' },
+              input: { type: 'string' },
+              expected_output: { type: 'string' },
+              is_hidden: { type: 'boolean' }
+            },
+            required: ['input', 'expected_output']
+          }
+        }
+      },
+      required: ['category', 'title', 'field', 'difficulty']
+    }
   }
 ]
 
 export function getActiveToolsForThread(thread) {
+  const isCreateSoal = thread?.mode === 'create-soal' || thread?.activeSkill === 'create-soal'
+
   if (thread?.topicName) {
+    const allowed = ['web_search', 'read_workspace_files', 'ask_user_question', 'write_topic_note']
+    if (isCreateSoal) allowed.push('create_practice_soal')
+    return AI_TOOLS.filter((t) => allowed.includes(t.name))
+  }
+
+  if (isCreateSoal) {
     return AI_TOOLS.filter((t) =>
-      ['web_search', 'read_workspace_files', 'ask_user_question', 'write_topic_note'].includes(
-        t.name
-      )
+      ['web_search', 'read_workspace_files', 'ask_user_question', 'create_practice_soal'].includes(t.name)
     )
   }
+
   const isCreateField =
     thread?.mode === 'create-field' ||
-    Boolean(thread?.proposedPlan) ||
-    Boolean(thread?.pendingQuestion)
+    thread?.activeSkill === 'create-field' ||
+    Boolean(thread?.proposedPlan)
   if (isCreateField) {
-    // Saat pembentukan bidang baru, AI dilarang membuat file catatan apa pun
     return AI_TOOLS.filter((t) =>
-      [
-        'web_search',
-        'read_workspace_files',
-        'ask_user_question',
-        'propose_topic_plan',
-        'create_topic_field'
-      ].includes(t.name)
+      ['web_search', 'read_workspace_files', 'ask_user_question', 'propose_topic_plan', 'create_topic_field'].includes(t.name)
     )
   }
-  // Mode obrolan umum khusus pelajar: chatbot belajar + tool pemicu pembuatan bidang
-  return AI_TOOLS.filter((t) =>
-    ['web_search', 'read_workspace_files', 'start_field_creation'].includes(t.name)
-  )
+
+  const generalTools = ['web_search', 'read_workspace_files', 'start_field_creation']
+  if (thread?.pendingQuestion) generalTools.push('ask_user_question')
+  return AI_TOOLS.filter((t) => generalTools.includes(t.name))
 }
 
 // =============================================================================
@@ -991,9 +1237,20 @@ function formatToolInputSummary(toolName, args = {}) {
     case 'read_workspace_files':
       return `path: "${sanitizeStepText(args?.relative_path || 'notes', 90) || 'notes'}"`
     case 'ask_user_question': {
-      const kindLabel = args?.kind === 'probing' ? 'Probing' : 'Preferensi'
+      const kindLabel =
+        args?.kind === 'probing'
+          ? 'Probing'
+          : args?.kind === 'clarification'
+            ? 'Klarifikasi'
+            : 'Preferensi'
       const q = sanitizeStepText(args?.question || '', 90)
       return q ? `[${kindLabel}] ${q}` : kindLabel
+    }
+    case 'create_practice_soal': {
+      const title = sanitizeStepText(args?.title || '', 60)
+      const cat = args?.category === 'coding' ? 'Coding' : 'Soal'
+      const diff = Math.min(5, Math.max(1, Math.round(Number(args?.difficulty) || 3)))
+      return [title ? `"${title}"` : cat, `Level ${diff}/5`].filter(Boolean).join(' · ')
     }
     case 'propose_topic_plan': {
       const field = sanitizeStepText(args?.field_name || '', 60)
@@ -1065,6 +1322,8 @@ function formatToolOutputSummary(toolName, toolResult = {}, args = {}) {
       return `Catatan "${sanitizeStepText(toolResult.title || args?.title || '', 60)}" tersimpan`
     case 'start_field_creation':
       return `Mode pembuatan bidang "${sanitizeStepText(toolResult.field_name || args?.field_name || '', 60)}" aktif`
+    case 'create_practice_soal':
+      return `Latihan "${sanitizeStepText(toolResult.title || args?.title || '', 60)}" tersimpan (Level ${toolResult.difficulty || 3}/5)`
     default:
       return sanitizeStepText(toolResult.message || 'Selesai', 140)
   }
@@ -1081,7 +1340,13 @@ function getFriendlyStepLabel(toolName, args = {}) {
     case 'ask_user_question':
       return args?.kind === 'probing'
         ? 'Menyiapkan pertanyaan pemetaan pemahaman awal...'
-        : 'Menyiapkan pertanyaan klarifikasi preferensi...'
+        : args?.kind === 'clarification'
+          ? 'Menyiapkan pertanyaan spesifikasi latihan...'
+          : 'Menyiapkan pertanyaan klarifikasi preferensi...'
+    case 'create_practice_soal':
+      return args?.title
+        ? `Menyimpan latihan "${args.title}" ke halaman Latihan...`
+        : 'Menyusun dan menyimpan paket latihan...'
     case 'propose_topic_plan':
       return args?.field_name
         ? `Menyusun rencana pembelajaran untuk ${args.field_name}...`
@@ -1143,7 +1408,12 @@ function normalizeProposedPlan(args = {}) {
 }
 
 export function normalizeQuestionPayload(toolCallId, args = {}) {
-  const kind = args.kind === 'probing' ? 'probing' : 'preference'
+  const kind =
+    args.kind === 'probing'
+      ? 'probing'
+      : args.kind === 'clarification'
+        ? 'clarification'
+        : 'preference'
   const rawOptions = Array.isArray(args.options) ? args.options : []
   const keys = ['A', 'B', 'C', 'D', 'E']
   let inferredCorrectKey = ''
@@ -1184,7 +1454,14 @@ export function normalizeQuestionPayload(toolCallId, args = {}) {
   return {
     toolCallId,
     kind,
-    badge: String(args.badge || (kind === 'probing' ? 'Pertanyaan Probing' : 'Klarifikasi Preferensi')).trim(),
+    badge: String(
+      args.badge ||
+        (kind === 'probing'
+          ? 'Pertanyaan Probing'
+          : kind === 'clarification'
+            ? 'Spesifikasi Latihan'
+            : 'Klarifikasi Preferensi')
+    ).trim(),
     prompt: String(args.question || 'Pilih jawaban yang paling sesuai:').trim(),
     options,
     allowCustom: args.allow_custom !== false,
@@ -1248,6 +1525,17 @@ export function evaluateProbingAnswer(pendingQ, answerKey = 'custom', answerText
 
 async function buildSystemPrompt(workspacePath, thread) {
   let skillsSection = ''
+  let activeSkillInstructions = ''
+  const isTopicLinked = Boolean(thread?.topicName)
+  const isCreateSoalMode =
+    thread?.mode === 'create-soal' || thread?.activeSkill === 'create-soal'
+  const isCreateFieldMode =
+    !isTopicLinked &&
+    !isCreateSoalMode &&
+    (thread?.mode === 'create-field' ||
+      thread?.activeSkill === 'create-field' ||
+      Boolean(thread?.proposedPlan))
+
   try {
     const skills = await listWorkspaceSkills(workspacePath)
     const activeSkills = skills.filter((s) => s.enabled !== false)
@@ -1256,25 +1544,52 @@ async function buildSystemPrompt(workspacePath, thread) {
         .map((s) => `- ${s.name}: ${s.description}`)
         .join('\n')}`
     }
+    const targetSkillId = isCreateSoalMode
+      ? 'create-soal'
+      : isCreateFieldMode
+        ? 'create-field'
+        : null
+    if (targetSkillId) {
+      const matched = activeSkills.find((s) => s.id === targetSkillId)
+      if (matched?.instructions) {
+        activeSkillInstructions = `\n\nPanduan Skill Aktif (/${targetSkillId}):\n${matched.instructions}`
+      }
+    }
   } catch {
     skillsSection = ''
   }
 
-  const isTopicLinked = Boolean(thread?.topicName)
-  const isCreateFieldMode =
-    !isTopicLinked &&
-    (thread?.mode === 'create-field' ||
-      Boolean(thread?.proposedPlan) ||
-      Boolean(thread?.pendingQuestion))
+  const probingDirective =
+    isCreateFieldMode && !thread?.proposedPlan ? buildProbingRandomizationDirective(thread) : ''
 
-  const topicContext = isTopicLinked
-    ? `Thread percakapan ini SUDAH TERSAMBUNG dengan topik/bidang "${thread.topicName}" di workspace pelajar.
+  const createSoalContext = `Skill **/create-soal** sedang AKTIF. Tugasmu adalah merancang dan menyimpan paket latihan soal atau latihan coding berkualitas setara perguruan tinggi untuk pelajar${isTopicLinked ? ` (terkait bidang "${thread.topicName}")` : ''}.
+Ikuti alur interaktif berikut secara ketat:
+1. Identifikasi topik/materi yang diminta pelajar dari prompt \`/create-soal\`. Jika pelajar merujuk catatan tertentu, kamu boleh memeriksanya dengan \`read_workspace_files\`.
+2. **WAJIB KUMPULKAN INFORMASI RELEVAN SEBELUM MEMBUAT SOAL**: Periksa detail penting apa saja yang BELUM disebutkan pelajar:
+   - **Bentuk / Format Latihan**: Pilihan Ganda (\`multiple_choice\`), Isian Numerik (\`numeric\`), Campuran Pilihan Ganda & Numerik (\`mixed\`), atau Latihan Coding (\`coding\` — jika coding, tanyakan juga bahasa pemrograman bila belum disebutkan).
+   - **Tingkat Kesulitan (STRICT LEVEL 1 HINGGA 5 SAJA)**:
+     * Level 1 — Pengenalan Dasar
+     * Level 2 — Pemahaman Konsep
+     * Level 3 — Aplikasi Standar
+     * Level 4 — Analisis Mendalam
+     * Level 5 — Kompleksitas Tinggi
+     **ATURAN MUTLAK: AI HANYA DIPERBOLEHKAN MEMBUAT KESULITAN 1 HINGGA 5. DILARANG KERAS menawarkan atau membuat level 6 ke atas!** Jika pelajar meminta kesulitan di atas 5, jelaskan sopan bahwa pembuatan soal oleh AI dibatasi maksimal level 5 dan tawarkan level 5.
+   - **Jumlah Soal & Fokus Tambahan** (untuk latihan soal: mis. 3, 5, atau 8 soal, atau fokus subtopik/catatan tertentu; untuk coding: fokus algoritma/kendala bila relevan).
+   Ajukan SATU pertanyaan per giliran menggunakan function call \`ask_user_question\` dengan \`kind: "clarification"\`, \`allow_custom: true\`, \`show_idontknow: false\`, dan opsi yang rapi beserta deskripsi singkat. Jangan ulangi menanyakan informasi yang sudah disebutkan pelajar!
+3. Setelah informasi relevan terkumpul, susun butir soal atau tantangan coding yang segar, non-klise, akurat, mendukung Markdown & LaTeX ($...$ langsung tanpa dibungkus backtick), dan TIDAK membocorkan kunci jawaban di dalam teks soal/opsi.
+4. Panggil \`create_practice_soal\` dengan \`difficulty\` bilangan bulat **1 sampai 5** untuk menyimpan paket latihan langsung ke halaman Latihan workspace.
+5. Setelah \`create_practice_soal\` berhasil, sampaikan ringkasan singkat paket latihan (judul, format, jumlah soal/test case, tingkat kesulitan X/5) dan arahkan pelajar untuk langsung mengerjakannya lewat tombol kartu latihan yang muncul atau halaman Latihan.`
+
+  const topicContext = isCreateSoalMode
+    ? createSoalContext
+    : isTopicLinked
+      ? `Thread percakapan ini SUDAH TERSAMBUNG dengan topik/bidang "${thread.topicName}" di workspace pelajar.
 Fokus tugasmu sekarang:
 - Berperan sebagai chatbot asisten belajar khusus pelajar untuk topik "${thread.topicName}": jawab langsung pertanyaan konsep pelajar secara jelas, terstruktur, lengkap dengan contoh kode, analogi intuitif, dan notasi LaTeX bila relevan.
 - Bantu pelajar membedah soal, meninjau kode, membandingkan pendekatan, serta merekomendasikan sumber belajar eksternal yang kredibel (gunakan \`web_search\` bila perlu).
 - Kamu dapat memeriksa catatan yang sudah ada di workspace dengan \`read_workspace_files\`, mengajukan kuis singkat opsional dengan \`ask_user_question\`, atau menyusun kerangka node catatan menggunakan \`write_topic_note\` hanya jika pelajar memintanya secara eksplisit.`
-    : isCreateFieldMode
-      ? `Thread percakapan ini sedang dalam tahap PEMBENTUKAN BIDANG/TOPIK BARU untuk workspace pelajar.
+      : isCreateFieldMode
+        ? `Skill **/create-field** sedang AKTIF. Thread percakapan ini sedang dalam tahap PEMBENTUKAN BIDANG/TOPIK BARU untuk workspace pelajar.
 Ikuti alur pedagogis berikut secara alami dan terstruktur:
 1. Analisis bidang ilmu yang diminta pelajar dan kaitkan secara eksplisit dengan Software Engineering. Bila diperlukan, gunakan \`web_search\` untuk mencari silabus perguruan tinggi terpercaya atau \`read_workspace_files\` untuk melihat topik yang sudah ada di workspace.
 2. Sebelum menyusun rencana final, gunakan function call \`ask_user_question\` untuk menanyakan:
@@ -1298,7 +1613,10 @@ Fokus tugasmu:
 - **Jangan memaksa alur pembuatan bidang atau kuesioner probing** pada pertanyaan konsep atau diskusi biasa.
 - Pembuatan Bidang adalah fitur/tool terpisah: HANYA panggil \`start_field_creation\` apabila pelajar secara eksplisit meminta untuk dibuatkan bidang/topik belajar baru atau roadmap kurikulum di workspace (misalnya "Buat Bidang X", "Buatkan roadmap belajar X", atau "Saya ingin mempelajari mengenai X" untuk memulai bidang belajar terstruktur).`
 
-  const pedagogicalRule = isCreateFieldMode
+  const pedagogicalRule = isCreateSoalMode
+    ? `- Batas Kesulitan AI (1–5): AI HANYA diperbolehkan menyusun latihan pada tingkat kesulitan 1 sampai 5. Jangan pernah menghasilkan nilai kesulitan di luar 1–5.
+- Klarifikasi Interaktif: Selalu gunakan \`ask_user_question\` (satu pertanyaan per giliran) untuk menanyakan informasi yang belum lengkap sebelum memanggil \`create_practice_soal\`. Jangan membocorkan kunci jawaban pada teks soal maupun opsi.`
+    : isCreateFieldMode
     ? `- Pendekatan Discovery-Based Learning: Saat membentuk bidang, fokuslah memetakan pemahaman awal dan menyusun roadmap referensi terpercaya tanpa menuliskan buku teks atau file catatan otomatis.
 - Larangan Membuat Folder & Catatan Saat Membentuk Bidang: Saat membuat atau menginisiasi bidang baru, AI DILARANG KERAS membuat folder (di notes/, sources/, dll.) maupun file catatan (.md) secara otomatis. AI hanya boleh mendaftarkan bidang dan roadmap-nya; folder baru dibuat otomatis saat pelajar menulis catatan.`
     : `- Gaya Penjelasan untuk Pelajar: Jawab langsung secara jelas, terstruktur, dan mendidik (tidak kaku menolak menjelaskan konsep). Jika relevan, sertakan referensi bacaan atau latihan pemahaman singkat.`
@@ -1313,7 +1631,7 @@ ${pedagogicalRule}
 - Batasan Topik: Tolak secara sopan permintaan yang sama sekali tidak berkaitan dengan pembelajaran ilmu komputer, matematika/sains pendukung, atau Software Engineering.
 - Privasi Internal: Jangan pernah menyebut kode spesifikasi internal, nama file konfigurasi sistem, atau struktur direktori tersembunyi kepada pengguna.
 - Notasi Matematika (LaTeX): Jika menuliskan ekspresi, simbol variabel, rumus, persamaan, atau notasi kompleksitas matematika (baik pada chat biasa, pertanyaan probing, opsi jawaban, maupun penjelasan jawaban), WAJIB gunakan sintaks LaTeX ($...$ untuk inline dan $$...$$ untuk blok), misalnya $V - 1$, $V(V - 1)/2$, $dy/dx$, atau $O(n \\log n)$. Untuk pecahan singkat di dalam teks inline atau opsi pilihan ganda, prioritaskan notasi garis miring (mis. $dy/dx$ atau $a/b$) agar tetap besar & mudah dibaca, dan gunakan blok $$...$$ untuk persamaan bertingkat kompleks. DILARANG KERAS membungkus rumus/ekspresi LaTeX ($...$ atau $$...$$) di dalam inline code backtick maupun blok kode karena akan tampil sebagai kode mentah; gunakan backtick HANYA untuk identifier/sintaks program (mis. \`list\`, \`dict\`, \`async/await\`).
-- Saat memanggil \`ask_user_question\`, cukup panggil SATU kali per giliran dan jangan mengulang daftar opsi A/B/C dalam teks balasan biasa karena UI akan merender kartu interaktif secara otomatis. Untuk soal probing, hasil benar/salah sudah langsung ditampilkan pada kartu hasil di UI setelah pelajar menjawab.${skillsSection}`
+- Saat memanggil \`ask_user_question\`, cukup panggil SATU kali per giliran dan jangan mengulang daftar opsi A/B/C dalam teks balasan biasa karena UI akan merender kartu interaktif secara otomatis. Untuk soal probing, hasil benar/salah sudah langsung ditampilkan pada kartu hasil di UI setelah pelajar menjawab.${probingDirective}${activeSkillInstructions}${skillsSection}`
 }
 
 // =============================================================================
@@ -1657,6 +1975,7 @@ async function callGoogleGemini({
   supportsThinkingLevel = true,
   omitTemperature = false,
   thinkingLevel,
+  temperature = 0.45,
   systemPrompt,
   llmHistory,
   tools = AI_TOOLS
@@ -1721,8 +2040,8 @@ async function callGoogleGemini({
   }
 
   const generationConfig = {}
-  if (!omitTemperature) {
-    generationConfig.temperature = 0.4
+  if (!omitTemperature && Number.isFinite(Number(temperature))) {
+    generationConfig.temperature = Math.min(1.5, Math.max(0, Number(temperature)))
   }
   if (supportsThinkingLevel) {
     generationConfig.thinkingConfig = {
@@ -1813,7 +2132,7 @@ async function callGoogleGemini({
   }
 }
 
-async function callAnthropic({ apiKey, apiModel, supportsAdaptiveEffort = true, thinkingLevel, systemPrompt, llmHistory, tools = AI_TOOLS }) {
+async function callAnthropic({ apiKey, apiModel, supportsAdaptiveEffort = true, thinkingLevel, temperature = 0.45, systemPrompt, llmHistory, tools = AI_TOOLS }) {
   const messages = []
   let i = 0
   while (i < llmHistory.length) {
@@ -1865,6 +2184,9 @@ async function callAnthropic({ apiKey, apiModel, supportsAdaptiveEffort = true, 
   const body = {
     model: apiModel,
     max_tokens: 16384,
+    ...(Number.isFinite(Number(temperature))
+      ? { temperature: Math.min(1, Math.max(0, Number(temperature))) }
+      : {}),
     system: systemPrompt,
     ...(Array.isArray(tools) && tools.length > 0
       ? {
@@ -1928,7 +2250,7 @@ async function callAnthropic({ apiKey, apiModel, supportsAdaptiveEffort = true, 
   }
 }
 
-async function callOpenAICompatible({ endpoint, apiKey = '', apiModel, providerLabel, systemPrompt, llmHistory, tools = AI_TOOLS }) {
+async function callOpenAICompatible({ endpoint, apiKey = '', apiModel, providerLabel, temperature = 0.45, systemPrompt, llmHistory, tools = AI_TOOLS }) {
   const messages = [{ role: 'system', content: systemPrompt }]
 
   for (const msg of llmHistory) {
@@ -1964,9 +2286,13 @@ async function callOpenAICompatible({ endpoint, apiKey = '', apiModel, providerL
     headers.Authorization = `Bearer ${apiKey}`
   }
 
+  const isReasoningOnlyModel = /^(?:o1|o3|o4|gpt-5)(?:$|[-_])/i.test(String(apiModel || '').trim())
   const body = {
     model: apiModel,
     messages,
+    ...(!isReasoningOnlyModel && Number.isFinite(Number(temperature))
+      ? { temperature: Math.min(1.4, Math.max(0, Number(temperature))) }
+      : {}),
     ...(Array.isArray(tools) && tools.length > 0
       ? {
           tools: tools.map((t) => ({
@@ -2029,7 +2355,7 @@ async function callOpenAICompatible({ endpoint, apiKey = '', apiModel, providerL
   }
 }
 
-async function callOllama({ baseUrl, apiModel, systemPrompt, llmHistory, tools = AI_TOOLS }) {
+async function callOllama({ baseUrl, apiModel, temperature = 0.45, systemPrompt, llmHistory, tools = AI_TOOLS }) {
   const messages = [{ role: 'system', content: systemPrompt }]
 
   for (const msg of llmHistory) {
@@ -2063,6 +2389,9 @@ async function callOllama({ baseUrl, apiModel, systemPrompt, llmHistory, tools =
     body: JSON.stringify({
       model: apiModel,
       stream: false,
+      ...(Number.isFinite(Number(temperature))
+        ? { options: { temperature: Math.min(1.4, Math.max(0, Number(temperature))) } }
+        : {}),
       messages,
       ...(Array.isArray(tools) && tools.length > 0
         ? {
@@ -2121,7 +2450,7 @@ async function callOllama({ baseUrl, apiModel, systemPrompt, llmHistory, tools =
   }
 }
 
-async function invokeProviderModel({ modelDisplayName, thinkingLevel, systemPrompt, llmHistory, tools = AI_TOOLS }) {
+async function invokeProviderModel({ modelDisplayName, thinkingLevel, temperature = 0.45, systemPrompt, llmHistory, tools = AI_TOOLS }) {
   const appSettings = await readAppSettings()
   const resolved = await resolveProviderConfig(modelDisplayName, appSettings)
 
@@ -2146,6 +2475,7 @@ async function invokeProviderModel({ modelDisplayName, thinkingLevel, systemProm
           supportsThinkingLevel: resolved.supportsThinkingLevel !== false,
           omitTemperature: Boolean(resolved.omitTemperature),
           thinkingLevel,
+          temperature,
           systemPrompt,
           llmHistory,
           tools
@@ -2157,6 +2487,7 @@ async function invokeProviderModel({ modelDisplayName, thinkingLevel, systemProm
           apiModel: resolved.apiModel,
           supportsAdaptiveEffort: resolved.supportsAdaptiveEffort !== false,
           thinkingLevel,
+          temperature,
           systemPrompt,
           llmHistory,
           tools
@@ -2167,6 +2498,7 @@ async function invokeProviderModel({ modelDisplayName, thinkingLevel, systemProm
         apiKey,
         apiModel: resolved.apiModel,
         providerLabel: resolved.providerLabel,
+        temperature,
         systemPrompt,
         llmHistory,
         tools
@@ -2186,6 +2518,7 @@ async function invokeProviderModel({ modelDisplayName, thinkingLevel, systemProm
       return await callOllama({
         baseUrl: resolved.baseUrl,
         apiModel: resolved.apiModel,
+        temperature,
         systemPrompt,
         llmHistory,
         tools
@@ -2196,6 +2529,7 @@ async function invokeProviderModel({ modelDisplayName, thinkingLevel, systemProm
       apiKey: '',
       apiModel: resolved.apiModel,
       providerLabel: resolved.providerLabel,
+      temperature,
       systemPrompt,
       llmHistory,
       tools
@@ -2445,6 +2779,72 @@ async function executeInteractiveToolCall({
       updateStep(step, 'done', `Catatan "${title}" tersimpan`, {
         outputSummary: formatToolOutputSummary(toolName, toolResult, args)
       })
+    } else if (toolName === 'create_practice_soal') {
+      if (!workspaceCallbacks?.createPracticeFromAi) {
+        throw new Error('Layanan penyimpanan latihan tidak tersedia di sesi ini.')
+      }
+      const rawDifficulty = Number(args?.difficulty)
+      const clampedDifficulty = Number.isFinite(rawDifficulty)
+        ? Math.min(5, Math.max(1, Math.round(rawDifficulty)))
+        : 3
+      const practiceRes = await workspaceCallbacks.createPracticeFromAi({
+        workspacePath,
+        category: args?.category === 'coding' ? 'coding' : 'questions',
+        title: args?.title || '',
+        field: args?.field || thread?.topicName || 'Software Engineering',
+        subtopic: args?.subtopic || '',
+        difficulty: clampedDifficulty,
+        goal: args?.goal || '',
+        sourceNotes: Array.isArray(args?.source_notes) ? args.source_notes : [],
+        intro: args?.intro || '',
+        questions: Array.isArray(args?.questions) ? args.questions : [],
+        language: args?.language || 'Python',
+        descriptionMarkdown: args?.description_markdown || args?.descriptionMarkdown || '',
+        starterCode: args?.starter_code || args?.starterCode || '',
+        hints: Array.isArray(args?.hints) ? args.hints : [],
+        testCases: Array.isArray(args?.test_cases || args?.testCases)
+          ? args?.test_cases || args?.testCases
+          : []
+      })
+      const createdItem = practiceRes?.item || null
+      turnState.createdPractice = createdItem
+        ? {
+            path: createdItem.path,
+            relativePath: createdItem.relativePath || '',
+            title: createdItem.meta?.title || args?.title || 'Latihan Baru',
+            category: createdItem.category || (args?.category === 'coding' ? 'coding' : 'questions'),
+            field: createdItem.meta?.field || args?.field || '',
+            subtopic: createdItem.meta?.subtopic || args?.subtopic || '',
+            difficulty: clampedDifficulty,
+            language: createdItem.meta?.language || args?.language || '',
+            questionCount:
+              createdItem.category === 'coding'
+                ? createdItem.spec?.testCases?.length || 0
+                : createdItem.questions?.length || 0
+          }
+        : null
+      turnState.workspaceUpdated = true
+      turnState.latestWorkspaceData = practiceRes
+      if (thread?.topicName && thread?.activeSkill === 'create-soal') {
+        thread.activeSkill = null
+      }
+      toolResult = {
+        ok: true,
+        saved: true,
+        path: turnState.createdPractice?.relativePath || '',
+        title: turnState.createdPractice?.title || args?.title || '',
+        category: turnState.createdPractice?.category || 'questions',
+        difficulty: clampedDifficulty,
+        question_count: turnState.createdPractice?.questionCount || 0,
+        message:
+          'Paket latihan berhasil dibuat dan disimpan ke halaman Latihan. Sampaikan ringkasan singkat dan arahkan pelajar membukanya melalui tombol kartu latihan di bawah atau halaman Latihan.'
+      }
+      updateStep(
+        step,
+        'done',
+        `Latihan "${toolResult.title}" tersimpan (Level ${clampedDifficulty}/5)`,
+        { outputSummary: formatToolOutputSummary(toolName, toolResult, args) }
+      )
     } else if (toolName === 'start_field_creation') {
       if (thread?.topicName) {
         const errorMsg = `Thread ini sudah terhubung dengan topik "${thread.topicName}". Buka obrolan baru atau gunakan bilah Buat Bidang untuk membuat bidang lain.`
@@ -2502,17 +2902,8 @@ async function runAgentLoop({
   if (model && !String(model).toLowerCase().startsWith('acp:')) {
     thread.model = model
   }
-  thread.model =
-    thread.model ||
-    acpAgent?.preferredModel ||
-    acpAgent?.modelsCatalog?.currentModelId ||
-    'Gemini 3.8 Flash'
-  thread.thinkingLevel =
-    thinkingLevel ||
-    thread.thinkingLevel ||
-    acpAgent?.preferredThinkingLevel ||
-    acpAgent?.modelsCatalog?.currentThinkingLevel ||
-    'Medium'
+  thread.model = thread.model || 'Gemini 3.8 Flash'
+  thread.thinkingLevel = thinkingLevel || thread.thinkingLevel || 'Medium'
 
   let systemPrompt = await buildSystemPrompt(workspacePath, thread)
   const turnSteps = []
@@ -2522,6 +2913,7 @@ async function runAgentLoop({
     workspaceUpdated: false,
     latestWorkspaceData: null,
     createdTopicName: null,
+    createdPractice: null,
     turnSyllabus: null,
     pendingQuestion: null,
     questionStepId: null,
@@ -2584,6 +2976,7 @@ async function runAgentLoop({
     const response = await invokeProviderModel({
       modelDisplayName: thread.model,
       thinkingLevel: thread.thinkingLevel,
+      temperature: resolveEffectiveTemperature(thread),
       systemPrompt,
       llmHistory: thread.llmHistory,
       tools: getActiveToolsForThread(thread)
@@ -2678,7 +3071,8 @@ async function runAgentLoop({
           text: finalAssistantText || '',
           ...(combinedThinking ? { thinking: combinedThinking } : {}),
           ...(turnState.turnSyllabus ? { syllabus: turnState.turnSyllabus } : {}),
-          ...(turnState.createdTopicName ? { createdTopicName: turnState.createdTopicName } : {})
+          ...(turnState.createdTopicName ? { createdTopicName: turnState.createdTopicName } : {}),
+          ...(turnState.createdPractice ? { createdPractice: turnState.createdPractice } : {})
         })
       }
 
@@ -2688,7 +3082,9 @@ async function runAgentLoop({
         thread,
         workspaceUpdated: turnState.workspaceUpdated,
         workspaceData: turnState.latestWorkspaceData,
-        linkedTopic: turnState.createdTopicName || thread.topicName || null
+        linkedTopic: turnState.createdTopicName || thread.topicName || null,
+        practiceUpdated: Boolean(turnState.createdPractice),
+        createdPractice: turnState.createdPractice || null
       }
     }
   }
@@ -2697,17 +3093,28 @@ async function runAgentLoop({
   const persistedSteps = turnSteps.filter(
     (s) => (s.type !== 'status' && s.type !== 'thinking-status') || s.status === 'error'
   )
-  if (finalAssistantText || persistedSteps.length > 0 || turnState.turnSyllabus || combinedThinking) {
+  if (
+    finalAssistantText ||
+    persistedSteps.length > 0 ||
+    turnState.turnSyllabus ||
+    turnState.createdPractice ||
+    combinedThinking
+  ) {
     thread.uiMessages.push({
       id: generateId('msg'),
       role: 'assistant',
       steps: persistedSteps,
       text:
         finalAssistantText ||
-        (turnState.turnSyllabus ? 'Berikut rancangan rencana pembelajaran yang telah disusun:' : ''),
+        (turnState.turnSyllabus
+          ? 'Berikut rancangan rencana pembelajaran yang telah disusun:'
+          : turnState.createdPractice
+            ? `Latihan "${turnState.createdPractice.title}" berhasil dibuat.`
+            : ''),
       ...(combinedThinking ? { thinking: combinedThinking } : {}),
       ...(turnState.turnSyllabus ? { syllabus: turnState.turnSyllabus } : {}),
-      ...(turnState.createdTopicName ? { createdTopicName: turnState.createdTopicName } : {})
+      ...(turnState.createdTopicName ? { createdTopicName: turnState.createdTopicName } : {}),
+      ...(turnState.createdPractice ? { createdPractice: turnState.createdPractice } : {})
     })
   }
 
@@ -2717,7 +3124,9 @@ async function runAgentLoop({
     thread,
     workspaceUpdated: turnState.workspaceUpdated,
     workspaceData: turnState.latestWorkspaceData,
-    linkedTopic: turnState.createdTopicName || thread.topicName || null
+    linkedTopic: turnState.createdTopicName || thread.topicName || null,
+    practiceUpdated: Boolean(turnState.createdPractice),
+    createdPractice: turnState.createdPractice || null
   }
 }
 
@@ -2728,19 +3137,31 @@ async function runAgentLoop({
 async function buildAcpSystemPrompt(workspacePath, thread) {
   const basePrompt = await buildSystemPrompt(workspacePath, thread)
   const isTopicLinked = Boolean(thread?.topicName)
+  const isCreateSoalMode =
+    thread?.mode === 'create-soal' || thread?.activeSkill === 'create-soal'
   const isCreateFieldMode =
     !isTopicLinked &&
+    !isCreateSoalMode &&
     (thread?.mode === 'create-field' ||
-      Boolean(thread?.proposedPlan) ||
-      Boolean(thread?.pendingQuestion))
+      thread?.activeSkill === 'create-field' ||
+      Boolean(thread?.proposedPlan))
 
-  const allowedMcpList = isTopicLinked
-    ? '`read_workspace_files`, `web_search`, `ask_user_question`, dan `write_topic_note`'
+  const allowedMcpList = isCreateSoalMode
+    ? isTopicLinked
+      ? '`read_workspace_files`, `web_search`, `ask_user_question`, `write_topic_note`, dan `create_practice_soal`'
+      : '`read_workspace_files`, `web_search`, `ask_user_question`, dan `create_practice_soal`'
+    : isTopicLinked
+      ? '`read_workspace_files`, `web_search`, `ask_user_question`, dan `write_topic_note`'
+      : isCreateFieldMode
+        ? '`read_workspace_files`, `web_search`, `ask_user_question`, `propose_topic_plan`, dan `create_topic_field`'
+        : '`read_workspace_files`, `web_search`, dan `start_field_creation`'
+
+  const modeSpecificBlock = isCreateSoalMode
+    ? `
+- Mode Skill /create-soal aktif: WAJIB klarifikasi detail yang belum lengkap (bentuk soal: Pilihan Ganda / Numerik / Campuran / Coding, tingkat kesulitan 1-5 SAJA, jumlah soal/fokus) menggunakan \`ask_user_question\` (\`kind: "clarification"\`, satu pertanyaan per giliran) sebelum memanggil \`create_practice_soal\`.
+- AI DILARANG KERAS membuat latihan dengan tingkat kesulitan di atas 5 (STRICT 1 sampai 5 saja).
+- Setelah memanggil \`ask_user_question\`, tulis maksimal satu kalimat pengantar singkat dan akhiri giliranmu agar kartu interaktif di UI tampil.`
     : isCreateFieldMode
-      ? '`read_workspace_files`, `web_search`, `ask_user_question`, `propose_topic_plan`, dan `create_topic_field`'
-      : '`read_workspace_files`, `web_search`, dan `start_field_creation`'
-
-  const modeSpecificBlock = isCreateFieldMode
     ? `
 - LARANGAN FOLDER & CATATAN OTOMATIS: Saat membentuk bidang baru, DILARANG keras membuat folder (notes/, sources/, dll.) maupun file catatan (.md) apa pun (baik melalui alat, mkdir, maupun fs/write_text_file). Hanya daftarkan bidang & roadmap melalui \`create_topic_field\`.
 - Alur Pembuatan Bidang yang sedang aktif:
@@ -2821,6 +3242,7 @@ async function executeExternalAcpTurn({
     workspaceUpdated: false,
     latestWorkspaceData: null,
     createdTopicName: null,
+    createdPractice: null,
     turnSyllabus: null,
     pendingQuestion: null,
     questionStepId: null,
@@ -2901,7 +3323,8 @@ async function executeExternalAcpTurn({
     uiSteps.length > 0 ||
     acpRes.thinking ||
     turnState.turnSyllabus ||
-    turnState.createdTopicName
+    turnState.createdTopicName ||
+    turnState.createdPractice
   ) {
     thread.llmHistory.push({
       role: 'assistant',
@@ -2914,7 +3337,8 @@ async function executeExternalAcpTurn({
       text: assistantText,
       ...(acpRes.thinking ? { thinking: acpRes.thinking } : {}),
       ...(turnState.turnSyllabus ? { syllabus: turnState.turnSyllabus } : {}),
-      ...(turnState.createdTopicName ? { createdTopicName: turnState.createdTopicName } : {})
+      ...(turnState.createdTopicName ? { createdTopicName: turnState.createdTopicName } : {}),
+      ...(turnState.createdPractice ? { createdPractice: turnState.createdPractice } : {})
     })
   }
 
@@ -2924,7 +3348,9 @@ async function executeExternalAcpTurn({
     thread,
     workspaceUpdated: turnState.workspaceUpdated,
     workspaceData: turnState.latestWorkspaceData,
-    linkedTopic: turnState.createdTopicName || thread.topicName || null
+    linkedTopic: turnState.createdTopicName || thread.topicName || null,
+    practiceUpdated: Boolean(turnState.createdPractice),
+    createdPractice: turnState.createdPractice || null
   }
 }
 
@@ -2946,6 +3372,7 @@ export async function sendChatMessage({
     throw new Error('Workspace dan pesan wajib diisi.')
   }
 
+  const slashCmd = parseSlashCommand(cleanText)
   let thread = threadId ? await readThread(workspacePath, threadId) : null
   if (!thread) {
     if (topicName) {
@@ -2955,6 +3382,28 @@ export async function sendChatMessage({
         externalAgentId: externalAgentId || null
       })
       thread = loaded.thread
+    } else if (slashCmd.command === 'create-soal') {
+      const soalTitle = slashCmd.argsText
+        ? `Latihan: ${slashCmd.argsText.slice(0, 52)}`
+        : 'Buat Latihan Soal'
+      thread = await createTopicCreationThread(workspacePath, {
+        model,
+        thinkingLevel,
+        initialTitle: soalTitle,
+        externalAgentId: externalAgentId || null,
+        mode: 'create-soal',
+        activeSkill: 'create-soal'
+      })
+    } else if (slashCmd.command === 'create-field') {
+      const fieldTitle = cleanExtractedFieldHint(slashCmd.argsText || '') || 'Pembuatan Bidang Baru'
+      thread = await createTopicCreationThread(workspacePath, {
+        model,
+        thinkingLevel,
+        initialTitle: fieldTitle,
+        externalAgentId: externalAgentId || null,
+        mode: 'create-field',
+        activeSkill: 'create-field'
+      })
     } else {
       const trigger = detectFieldCreationTrigger(cleanText)
       thread = await createTopicCreationThread(workspacePath, {
@@ -2965,13 +3414,63 @@ export async function sendChatMessage({
             ? trigger.fieldHint
             : cleanText.slice(0, 64),
         externalAgentId: externalAgentId || null,
-        mode: trigger.triggered ? 'create-field' : 'general'
+        mode: trigger.triggered ? 'create-field' : 'general',
+        activeSkill: trigger.triggered ? 'create-field' : null
       })
     }
-  } else if (!thread.topicName && thread.mode !== 'create-field' && !thread.pendingQuestion) {
+  }
+
+  if (slashCmd.command === 'create-soal' && !thread.pendingQuestion) {
+    const prevMode = thread.mode
+    const prevSkill = thread.activeSkill
+    if (!thread.topicName) {
+      thread.mode = 'create-soal'
+      if (
+        slashCmd.argsText &&
+        (!thread.title ||
+          thread.title === 'Obrolan Baru' ||
+          thread.title === 'Obrolan AI' ||
+          thread.title === 'Buat Latihan Soal' ||
+          thread.uiMessages?.length === 0)
+      ) {
+        thread.title = `Latihan: ${slashCmd.argsText.slice(0, 52)}`
+      }
+    }
+    thread.activeSkill = 'create-soal'
+    if ((prevMode !== thread.mode || prevSkill !== 'create-soal') && thread.acpSessionId) {
+      thread.acpSessionId = null
+    }
+  } else if (slashCmd.command === 'create-field' && !thread.pendingQuestion) {
+    const prevMode = thread.mode
+    const prevSkill = thread.activeSkill
+    const fieldHint = cleanExtractedFieldHint(slashCmd.argsText || '')
+    if (!thread.topicName) {
+      thread.mode = 'create-field'
+      if (
+        fieldHint &&
+        (!thread.title ||
+          thread.title === 'Obrolan Baru' ||
+          thread.title === 'Obrolan AI' ||
+          thread.title === 'Pembuatan Bidang Baru' ||
+          thread.uiMessages?.length === 0)
+      ) {
+        thread.title = fieldHint
+      }
+    }
+    thread.activeSkill = 'create-field'
+    if ((prevMode !== thread.mode || prevSkill !== 'create-field') && thread.acpSessionId) {
+      thread.acpSessionId = null
+    }
+  } else if (
+    !thread.topicName &&
+    thread.mode !== 'create-field' &&
+    thread.mode !== 'create-soal' &&
+    !thread.pendingQuestion
+  ) {
     const trigger = detectFieldCreationTrigger(cleanText)
     if (trigger.triggered) {
       thread.mode = 'create-field'
+      thread.activeSkill = 'create-field'
       if (
         trigger.fieldHint &&
         (!thread.title ||
@@ -2981,7 +3480,6 @@ export async function sendChatMessage({
       ) {
         thread.title = trigger.fieldHint
       }
-      // Reset sesi ACP sebelumnya agar memuat system prompt & alat pembuatan bidang
       if (thread.acpSessionId) {
         thread.acpSessionId = null
       }
@@ -3151,9 +3649,11 @@ export async function answerPendingQuestion({
       role: 'probing_result',
       probingResult: {
         toolCallId: resolvedToolCallId || '',
+        kind: 'probing',
         badge: pendingQ.badge || 'Pertanyaan Probing',
         prompt: pendingQ.prompt || '',
         options: Array.isArray(pendingQ.options) ? pendingQ.options : [],
+        allowCustom: Boolean(pendingQ.allowCustom),
         showIDontKnow: Boolean(pendingQ.showIDontKnow),
         selectedKey: probingEval.selectedKey,
         selectedText: cleanAnswer,
@@ -3162,11 +3662,42 @@ export async function answerPendingQuestion({
         explanation: pendingQ.explanation || ''
       }
     })
+  } else if (pendingQ) {
+    const rawKey = String(answerKey || 'custom').trim()
+    const isIdk = rawKey.toLowerCase() === 'idontknow'
+    const normalizedKey = isIdk
+      ? 'idontknow'
+      : rawKey.toLowerCase() === 'custom'
+        ? 'custom'
+        : rawKey.toUpperCase()
+    const matchedOpt = (Array.isArray(pendingQ.options) ? pendingQ.options : []).find(
+      (o) => String(o.key || '').toUpperCase() === normalizedKey
+    )
+    thread.uiMessages.push({
+      id: generateId('msg'),
+      role: 'question_result',
+      questionResult: {
+        toolCallId: resolvedToolCallId || '',
+        kind: pendingQ.kind || 'preference',
+        badge:
+          pendingQ.badge ||
+          (pendingQ.kind === 'clarification' ? 'Spesifikasi Latihan' : 'Klarifikasi Preferensi'),
+        prompt: pendingQ.prompt || '',
+        options: Array.isArray(pendingQ.options) ? pendingQ.options : [],
+        allowCustom: Boolean(pendingQ.allowCustom),
+        showIDontKnow: Boolean(pendingQ.showIDontKnow),
+        selectedKey: matchedOpt ? matchedOpt.key : isIdk ? 'idontknow' : 'custom',
+        selectedText: cleanAnswer,
+        correctKey: null,
+        outcome: isIdk ? 'idontknow' : 'answered',
+        explanation: ''
+      }
+    })
   } else {
     thread.uiMessages.push({
       id: generateId('msg'),
       role: 'user',
-      badge: pendingQ?.badge || 'Jawaban',
+      badge: 'Jawaban',
       text: cleanAnswer
     })
   }
@@ -3301,6 +3832,43 @@ export async function answerPendingQuestion({
       }
     }
   }
+}
+
+export async function recordPermissionDecision({
+  workspacePath,
+  threadId,
+  title = 'Konfirmasi Izin Agen',
+  options = [],
+  selectedOptionId = '',
+  selectedLabel = '',
+  outcome = 'selected'
+} = {}) {
+  if (!workspacePath || !threadId) return null
+  const thread = await readThread(workspacePath, threadId)
+  if (!thread) return null
+  thread.uiMessages = Array.isArray(thread.uiMessages) ? thread.uiMessages : []
+  thread.uiMessages.push({
+    id: generateId('msg'),
+    role: 'permission_result',
+    permissionResult: {
+      badge: 'Konfirmasi Izin',
+      title: String(title || 'Konfirmasi Izin Agen').trim(),
+      options: Array.isArray(options)
+        ? options.map((o) => ({
+            optionId: String(o?.optionId || ''),
+            name: String(o?.name || o?.optionId || ''),
+            kind: String(o?.kind || '')
+          }))
+        : [],
+      selectedOptionId: String(selectedOptionId || ''),
+      selectedLabel: String(
+        selectedLabel || (outcome === 'cancelled' ? 'Dibatalkan' : 'Dipilih')
+      ).trim(),
+      outcome: outcome === 'cancelled' ? 'cancelled' : 'selected'
+    }
+  })
+  await writeThread(workspacePath, thread)
+  return thread
 }
 
 export async function confirmAndLinkTopicFromThread({

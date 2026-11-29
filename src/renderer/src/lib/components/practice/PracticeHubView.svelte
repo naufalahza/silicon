@@ -21,7 +21,6 @@
   } from 'lucide-svelte'
   import QuestionPracticeSolver from './QuestionPracticeSolver.svelte'
   import CodingPracticeWorkspace from './CodingPracticeWorkspace.svelte'
-  import CreatePracticeModal from './CreatePracticeModal.svelte'
   import ImportPracticeModal from './ImportPracticeModal.svelte'
   import {
     CODING_LANGUAGES,
@@ -62,8 +61,6 @@
   let filterRules = $state([]) // [{ id, field, operator, value }]
 
   // Modals
-  let showCreateModal = $state(false)
-  let createPreset = $state({ mode: 'questions', field: '', subtopic: '' })
   let showImportModal = $state(false)
   let pendingDeleteItem = $state(null)
   let isDeleting = $state(false)
@@ -94,7 +91,6 @@
 
   export async function openPracticeFile(filePath) {
     if (!workspacePath || !filePath || !window.api?.practice?.read) return
-    showCreateModal = false
     showImportModal = false
     isLoadingItem = true
     try {
@@ -109,16 +105,6 @@
     } finally {
       isLoadingItem = false
     }
-  }
-
-  export function openCreateWithPreset(preset = {}) {
-    activeItem = null
-    createPreset = {
-      mode: preset.mode || 'questions',
-      field: preset.field || '',
-      subtopic: preset.subtopic || ''
-    }
-    showCreateModal = true
   }
 
   export function applyFieldFilter(fieldName) {
@@ -137,7 +123,6 @@
 
   export function openBrowseWithFilter({ field = '', category = 'all', search = '' } = {}) {
     activeItem = null
-    showCreateModal = false
     showImportModal = false
     activeCategory = ['all', 'questions', 'coding'].includes(category) ? category : 'all'
     searchQuery = search || ''
@@ -190,9 +175,7 @@
       match = String(item.language || '').toLowerCase() === String(rule.value).toLowerCase()
     } else if (rule.field === 'difficulty') {
       const d = Number(item.difficulty || 2)
-      if (rule.value === 'normal') match = d >= 1 && d <= 5
-      else if (rule.value === 'masokis') match = d >= 6 && d <= 10
-      else match = d === Number(rule.value)
+      match = d === Number(rule.value)
     }
     return rule.operator === 'is_not' ? !match : match
   }
@@ -273,7 +256,7 @@
       const next = { ...r, ...patch }
       if (patch.field && patch.field !== r.field) {
         if (patch.field === 'status') next.value = 'unanswered'
-        else if (patch.field === 'difficulty') next.value = 'normal'
+        else if (patch.field === 'difficulty') next.value = '3'
         else if (patch.field === 'category') next.value = 'questions'
         else if (patch.field === 'language') next.value = CODING_LANGUAGES[0]
         else if (patch.field === 'field') next.value = availableFieldNames[0] || ''
@@ -312,21 +295,16 @@
       solved: 'Selesai',
       attempted: 'Dicoba',
       unanswered: 'Belum Dijawab',
-      normal: 'Normal (1–5)',
-      masokis: 'Masokis (6–10)',
+      '1': 'Level 1 (Dasar)',
+      '2': 'Level 2 (Mudah)',
+      '3': 'Level 3 (Sedang)',
+      '4': 'Level 4 (Menantang)',
+      '5': 'Level 5 (Sulit)',
       questions: 'Latihan Soal',
       coding: 'Latihan Coding'
     }
     const op = rule.operator === 'is_not' ? '≠' : '='
     return `${fieldLabels[rule.field] || rule.field} ${op} ${valLabels[rule.value] || rule.value}`
-  }
-
-  function handlePracticeCreated(item, list, fileTree) {
-    if (Array.isArray(list)) items = list
-    if (fileTree) onFileTreeUpdated(fileTree)
-    if (item) activeItem = item
-    onPracticeUpdated()
-    onNotify({ type: 'success', message: `Latihan "${item?.meta?.title || 'Baru'}" berhasil dibuat.` })
   }
 
   function handlePracticeImported(item, list, fileTree, importedDirectly) {
@@ -444,22 +422,6 @@
               >
                 <Upload class="w-3.5 h-3.5" />
                 <span>Impor Soal</span>
-              </button>
-
-              <button
-                type="button"
-                onclick={() => {
-                  createPreset = {
-                    mode: activeCategory === 'all' ? 'questions' : activeCategory,
-                    field: '',
-                    subtopic: ''
-                  }
-                  showCreateModal = true
-                }}
-                class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-[var(--accent-blue)] text-[#1E222A] hover:brightness-110 transition-all"
-              >
-                <Plus class="w-3.5 h-3.5" />
-                <span>Buat Latihan</span>
               </button>
             </div>
           </div>
@@ -699,10 +661,14 @@
                             <option value="attempted">Dicoba</option>
                             <option value="solved">Selesai</option>
                           {:else if rule.field === 'difficulty'}
-                            <option value="normal">Normal (1–5)</option>
-                            <option value="masokis">Masokis (6–10)</option>
-                            {#each [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as lv (lv)}
-                              <option value={String(lv)}>Level {lv}</option>
+                            {#each [
+                              { lv: 1, label: 'Level 1 — Dasar' },
+                              { lv: 2, label: 'Level 2 — Mudah' },
+                              { lv: 3, label: 'Level 3 — Sedang' },
+                              { lv: 4, label: 'Level 4 — Menantang' },
+                              { lv: 5, label: 'Level 5 — Sulit' }
+                            ] as opt (opt.lv)}
+                              <option value={String(opt.lv)}>{opt.label}</option>
                             {/each}
                           {:else if rule.field === 'category'}
                             <option value="questions">Latihan Soal</option>
@@ -801,7 +767,7 @@
                   Belum Ada Latihan di Workspace Ini
                 </h2>
                 <p class="text-xs text-[var(--text-secondary)] leading-relaxed">
-                  Buat latihan soal atau tantangan coding secara otomatis dari catatan belajarmu, atau impor berkas soal yang sudah kamu miliki.
+                  Gunakan perintah <code class="px-1.5 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-color)] font-mono text-[11px] text-[var(--accent-blue)]">/create-soal</code> di Chat AI untuk menyusun latihan baru, atau impor berkas soal yang sudah kamu miliki.
                 </p>
               </div>
               <div class="flex items-center justify-center gap-2.5 pt-1">
@@ -812,17 +778,6 @@
                 >
                   <Upload class="w-3.5 h-3.5" />
                   <span>Impor Soal</span>
-                </button>
-                <button
-                  type="button"
-                  onclick={() => {
-                    createPreset = { mode: 'questions', field: '', subtopic: '' }
-                    showCreateModal = true
-                  }}
-                  class="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-[var(--accent-blue)] text-[#1E222A] hover:brightness-110"
-                >
-                  <Plus class="w-3.5 h-3.5" />
-                  <span>Buat Latihan Pertama</span>
                 </button>
               </div>
             </div>
@@ -990,23 +945,6 @@
       </div>
     </div>
   {/if}
-
-  <!-- Modal Buat Latihan (Wizard 3 Langkah) -->
-  <CreatePracticeModal
-    open={showCreateModal}
-    {workspacePath}
-    {fields}
-    {allNotes}
-    initialMode={createPreset.mode}
-    initialField={createPreset.field}
-    initialSubtopic={createPreset.subtopic}
-    {selectedModel}
-    {selectedThinking}
-    {selectedExternalAgentId}
-    onClose={() => (showCreateModal = false)}
-    onCreated={handlePracticeCreated}
-    {onOpenSettings}
-  />
 
   <!-- Modal Impor Soal -->
   <ImportPracticeModal

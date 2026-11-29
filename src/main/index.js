@@ -26,6 +26,7 @@ import {
   sendChatMessage,
   answerPendingQuestion,
   confirmAndLinkTopicFromThread,
+  recordPermissionDecision,
   detectAvailableModels
 } from './aiChatService.js'
 import {
@@ -74,6 +75,7 @@ import {
   deletePracticeItem,
   generateQuestionPractice,
   generateCodingPractice,
+  createPracticeFromStructuredData,
   importPracticeFromFiles,
   evaluateQuestionAnswer,
   resetQuestionAnswer,
@@ -200,6 +202,8 @@ async function scaffoldWorkspaceStructure(workspacePath, options = {}) {
     join(workspacePath, '.app'),
     join(workspacePath, '.app', 'ai', 'skills', 'pseudocode'),
     join(workspacePath, '.app', 'ai', 'skills', 'interactive-design'),
+    join(workspacePath, '.app', 'ai', 'skills', 'create-field'),
+    join(workspacePath, '.app', 'ai', 'skills', 'create-soal'),
     join(workspacePath, '.app', 'ai', 'agents')
   ]
 
@@ -264,6 +268,38 @@ async function scaffoldWorkspaceStructure(workspacePath, options = {}) {
     await fs.writeFile(
       interactiveDesignSkillPath,
       `---\nname: interactive-design\ndescription: Merancang simulasi interaktif, grafik Plotly, dan visualisasi konsep teknik.\n---\n\n# Interactive Design Skill\nBantu pelajar memahami konsep abstrak melalui visualisasi data dan persamaan.\n`,
+      'utf-8'
+    )
+  }
+
+  const createFieldSkillPath = join(
+    workspacePath,
+    '.app',
+    'ai',
+    'skills',
+    'create-field',
+    'SKILL.md'
+  )
+  if (!existsSync(createFieldSkillPath)) {
+    await fs.writeFile(
+      createFieldSkillPath,
+      `---\nname: create-field\ndescription: Memandu pembuatan Bidang & Roadmap pembelajaran Software Engineering terstruktur lengkap dengan pemetaan pemahaman awal (probing) yang variatif dan acak.\nenabled: true\nagents:\n  - TEACHING_AGENT\n  - RESEARCH_AGENT\ntools:\n  - web_search\n  - read_file\n---\n\n# Skill /create-field\n1. Aktifkan penuh alur pembuatan bidang baru dan kaitkan topik yang diminta secara eksplisit dengan Software Engineering.\n2. Lakukan klarifikasi preferensi belajar (1 pertanyaan interaktif) lalu lanjutkan 3-5 soal probing pemahaman awal (SATU soal per giliran).\n3. WAJIB buat setiap soal probing benar-benar acak, segar, dan variatif di setiap sesi (hindari contoh buku teks klise yang berulang, acak skenario/angka/dimensi kognitif, serta acak posisi kunci jawaban A/B/C/D) sambil tetap 100% relevan dengan bidang yang diminta.\n4. Susun rancangan roadmap perguruan tinggi yang lengkap (minimal 50 node materi spesifik yang terkelompok dalam struktur DAG bercabang) dan tampilkan untuk ditinjau/dikonfirmasi pelajar sebelum membuat bidang.\n5. Jangan membuat folder atau file catatan Markdown secara otomatis saat membentuk bidang.\n`,
+      'utf-8'
+    )
+  }
+
+  const createSoalSkillPath = join(
+    workspacePath,
+    '.app',
+    'ai',
+    'skills',
+    'create-soal',
+    'SKILL.md'
+  )
+  if (!existsSync(createSoalSkillPath)) {
+    await fs.writeFile(
+      createSoalSkillPath,
+      `---\nname: create-soal\ndescription: Merancang dan menyimpan latihan soal (pilihan ganda, numerik, campuran, atau coding) secara interaktif dengan menanyakan preferensi relevan dan membatasi tingkat kesulitan AI antara level 1 hingga 5.\nenabled: true\nagents:\n  - EVALUATION_AGENT\n  - CODING_AGENT\ntools:\n  - read_file\n  - write_file\n  - web_search\n---\n\n# Skill /create-soal\n1. Identifikasi topik/materi yang diminta pelajar dari prompt /create-soal.\n2. Sebelum membuat file latihan, WAJIB tanyakan informasi relevan yang belum disebutkan pelajar menggunakan kartu pertanyaan interaktif (satu pertanyaan per giliran), mencakup:\n   - Bentuk/format soal (Pilihan Ganda, Isian Numerik, Campuran Pilihan Ganda & Numerik, atau Latihan Coding + bahasa pemrograman bila coding).\n   - Tingkat kesulitan (WAJIB hanya level 1 sampai 5 — AI DILARANG membuat kesulitan di atas level 5).\n   - Jumlah soal atau fokus subtopik/catatan acuan bila belum disebutkan.\n3. Jika pelajar sudah menyebutkan sebagian detail pada prompt awalnya, cukup tanyakan detail penting yang masih kurang.\n4. Setelah informasi lengkap, susun soal berkualitas setara perguruan tinggi (mendukung Markdown & LaTeX) dengan kesulitan STRICT 1 hingga 5 lalu simpan ke halaman Latihan menggunakan alat pembuatan latihan.\n`,
       'utf-8'
     )
   }
@@ -1088,6 +1124,22 @@ app.whenReady().then(() => {
   const aiWorkspaceCallbacks = {
     createFieldWithNotes: createFieldWithNotesInWorkspace,
     createNote: createNoteInWorkspace,
+    createPracticeFromAi: async (payload = {}) => {
+      const wsPath = payload.workspacePath || activeWorkspaceContext.path
+      const res = await createPracticeFromStructuredData({
+        ...payload,
+        workspacePath: wsPath
+      })
+      const [fileTree, graphData] = await Promise.all([
+        readWorkspaceFileTree(wsPath),
+        buildWorkspaceGraphData(wsPath)
+      ])
+      return {
+        ...res,
+        fileTree,
+        ...graphData
+      }
+    },
     reloadWorkspaceData: async (workspacePath) => {
       const [fileTree, graphData] = await Promise.all([
         readWorkspaceFileTree(workspacePath),
@@ -1498,9 +1550,34 @@ app.whenReady().then(() => {
     return { ok: true }
   })
 
-  ipcMain.handle('acp:respond-permission', (_event, payload) => {
-    const { requestId, outcome, optionId } = payload || {}
-    return resolveAcpPermission(requestId, { outcome, optionId })
+  ipcMain.handle('acp:respond-permission', async (_event, payload) => {
+    const {
+      requestId,
+      outcome,
+      optionId,
+      workspacePath,
+      threadId,
+      permissionTitle,
+      permissionOptions,
+      selectedLabel
+    } = payload || {}
+    const res = resolveAcpPermission(requestId, { outcome, optionId })
+    if (workspacePath && threadId) {
+      try {
+        await recordPermissionDecision({
+          workspacePath,
+          threadId,
+          title: permissionTitle || 'Konfirmasi Izin Agen',
+          options: Array.isArray(permissionOptions) ? permissionOptions : [],
+          selectedOptionId: optionId || '',
+          selectedLabel: selectedLabel || (outcome === 'cancelled' ? 'Dibatalkan' : ''),
+          outcome: outcome || 'selected'
+        })
+      } catch {
+        // Jangan gagalkan respons izin bila penyimpanan riwayat gagal
+      }
+    }
+    return res
   })
 
   ipcMain.handle('acp:cancel-turn', async (_event, payload) => {

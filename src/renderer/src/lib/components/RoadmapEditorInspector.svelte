@@ -1589,7 +1589,7 @@
                         })}
                       class="text-[10px] font-mono text-[var(--accent-blue)] hover:underline"
                     >
-                      + Buat Soal di Latihan
+                      + Buat Soal via AI
                     </button>
                     <button
                       type="button"
@@ -1721,7 +1721,7 @@
                         })}
                       class="text-[10px] font-mono text-[var(--accent-blue)] hover:underline"
                     >
-                      + Buat Coding di Latihan
+                      + Buat Coding via AI
                     </button>
                     <button
                       type="button"
