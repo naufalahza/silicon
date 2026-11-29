@@ -1,4 +1,4 @@
-import { join, resolve, relative, sep } from 'path'
+import { join, resolve, relative, sep, extname } from 'path'
 import fs from 'fs/promises'
 import { existsSync } from 'fs'
 import crypto from 'crypto'
@@ -15,6 +15,7 @@ import {
   runAcpPromptTurn,
   AcpError
 } from './acpService.js'
+import { loadAllWorkspaceRoadmaps } from './roadmapService.js'
 
 const MAX_TOOL_ITERATIONS = 8
 
@@ -357,7 +358,7 @@ export function parseSlashCommand(text = '') {
   if (!clean.startsWith('/')) {
     return { command: null, argsText: clean, rawText: clean }
   }
-  const match = clean.match(/^\/(create-field|create-soal)(?:\s+([\s\S]*))?$/i)
+  const match = clean.match(/^\/([a-z0-9][a-z0-9_-]*)(?:\s+([\s\S]*))?$/i)
   if (!match) {
     return { command: null, argsText: clean, rawText: clean }
   }
@@ -377,7 +378,7 @@ export function detectFieldCreationTrigger(text = '') {
   if (slash.command === 'create-field') {
     return { triggered: true, fieldHint: cleanExtractedFieldHint(slash.argsText || '') }
   }
-  if (slash.command === 'create-soal') {
+  if (slash.command) {
     return { triggered: false, fieldHint: '' }
   }
 
@@ -1015,34 +1016,49 @@ const AI_TOOLS = [
   }
 ]
 
-export function getActiveToolsForThread(thread) {
+export function getActiveToolsForThread(thread, activeSkillMeta = null) {
   const isCreateSoal = thread?.mode === 'create-soal' || thread?.activeSkill === 'create-soal'
+  const skillTools = Array.isArray(activeSkillMeta?.tools) ? activeSkillMeta.tools : []
+  const allowedSet = new Set()
 
   if (thread?.topicName) {
-    const allowed = ['web_search', 'read_workspace_files', 'ask_user_question', 'write_topic_note']
-    if (isCreateSoal) allowed.push('create_practice_soal')
-    return AI_TOOLS.filter((t) => allowed.includes(t.name))
-  }
-
-  if (isCreateSoal) {
-    return AI_TOOLS.filter((t) =>
-      ['web_search', 'read_workspace_files', 'ask_user_question', 'create_practice_soal'].includes(t.name)
-    )
-  }
-
-  const isCreateField =
+    allowedSet.add('web_search')
+    allowedSet.add('read_workspace_files')
+    allowedSet.add('ask_user_question')
+    allowedSet.add('write_topic_note')
+    if (isCreateSoal) allowedSet.add('create_practice_soal')
+  } else if (isCreateSoal) {
+    allowedSet.add('web_search')
+    allowedSet.add('read_workspace_files')
+    allowedSet.add('ask_user_question')
+    allowedSet.add('create_practice_soal')
+  } else if (
     thread?.mode === 'create-field' ||
     thread?.activeSkill === 'create-field' ||
     Boolean(thread?.proposedPlan)
-  if (isCreateField) {
-    return AI_TOOLS.filter((t) =>
-      ['web_search', 'read_workspace_files', 'ask_user_question', 'propose_topic_plan', 'create_topic_field'].includes(t.name)
-    )
+  ) {
+    allowedSet.add('web_search')
+    allowedSet.add('read_workspace_files')
+    allowedSet.add('ask_user_question')
+    allowedSet.add('propose_topic_plan')
+    allowedSet.add('create_topic_field')
+  } else {
+    allowedSet.add('web_search')
+    allowedSet.add('read_workspace_files')
+    allowedSet.add('start_field_creation')
+    if (thread?.pendingQuestion) allowedSet.add('ask_user_question')
   }
 
-  const generalTools = ['web_search', 'read_workspace_files', 'start_field_creation']
-  if (thread?.pendingQuestion) generalTools.push('ask_user_question')
-  return AI_TOOLS.filter((t) => generalTools.includes(t.name))
+  if (activeSkillMeta && activeSkillMeta.enabled !== false) {
+    if (skillTools.includes('web_search')) allowedSet.add('web_search')
+    if (skillTools.includes('read_file')) allowedSet.add('read_workspace_files')
+    if (skillTools.includes('write_file') && thread?.topicName) allowedSet.add('write_topic_note')
+    if (/ask_user_question|klarifikasi|pertanyaan interaktif/i.test(activeSkillMeta.instructions || '')) {
+      allowedSet.add('ask_user_question')
+    }
+  }
+
+  return AI_TOOLS.filter((t) => allowedSet.has(t.name))
 }
 
 // =============================================================================
@@ -1077,90 +1093,243 @@ function unwrapDuckDuckGoUrl(rawHref = '') {
   }
 }
 
-async function executeWebSearch(query, maxResults = 4) {
+let cachedElectronNet = null
+async function resolveHttpFetch(customFetch = null) {
+  if (typeof customFetch === 'function') return customFetch
+  if (process.versions?.electron) {
+    try {
+      if (!cachedElectronNet) {
+        const electronMod = await import('electron')
+        cachedElectronNet = electronMod?.net || electronMod?.default?.net || null
+      }
+      if (typeof cachedElectronNet?.fetch === 'function') {
+        return (...args) => cachedElectronNet.fetch(...args)
+      }
+    } catch {
+      // fallback to globalThis.fetch
+    }
+  }
+  return globalThis.fetch.bind(globalThis)
+}
+
+async function performTimedFetch(url, options = {}, timeoutMs = 6000, customFetch = null) {
+  const httpFetch = await resolveHttpFetch(customFetch)
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    return await httpFetch(url, {
+      ...options,
+      signal: controller.signal
+    })
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export function simplifySearchQuery(rawQuery = '') {
+  return String(rawQuery || '')
+    .replace(/["'`]+/g, ' ')
+    .replace(/\bsite:\S+/gi, ' ')
+    .replace(/\s+(?:OR|AND|NOT)\s+/g, ' ')
+    .replace(/[()]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+export function parseDuckDuckGoHtmlResults(html = '', limit = 4) {
+  const raw = String(html || '')
+  if (!raw.trim()) return { blocked: false, results: [] }
+  if (/anomaly-modal|challenge-form|please complete the following challenge|verify you are human/i.test(raw)) {
+    return { blocked: true, results: [] }
+  }
+  const results = []
+  const seenUrls = new Set()
+  const addResult = (title, url, snippet = '') => {
+    const cleanUrl = unwrapDuckDuckGoUrl(url)
+    const cleanTitle = decodeHtmlEntities(title)
+    if (!cleanUrl || !cleanTitle || seenUrls.has(cleanUrl)) return
+    if (!/^https?:\/\//i.test(cleanUrl)) return
+    seenUrls.add(cleanUrl)
+    results.push({ title: cleanTitle, url: cleanUrl, snippet: decodeHtmlEntities(snippet) })
+  }
+
+  // DDG HTML format
+  const linkRegex = /<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi
+  const snippetRegex = /<(?:a|div)[^>]*class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/(?:a|div)>/gi
+  const links = []
+  const snippets = []
+  let m
+  while ((m = linkRegex.exec(raw)) !== null && links.length < limit * 2) {
+    links.push({ url: m[1], title: m[2] })
+  }
+  while ((m = snippetRegex.exec(raw)) !== null && snippets.length < limit * 2) {
+    snippets.push(m[1])
+  }
+  for (let i = 0; i < links.length && results.length < limit; i++) {
+    addResult(links[i].title, links[i].url, snippets[i] || '')
+  }
+
+  // DDG Lite format fallback
+  if (results.length === 0) {
+    const liteLinks = []
+    const liteSnippets = []
+    const liteLinkRe = /<a[^>]*href="([^"]+)"[^>]*class=['"][^'"]*result-link[^'"]*['"][^>]*>([\s\S]*?)<\/a>|<a[^>]*class=['"][^'"]*result-link[^'"]*['"][^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi
+    const liteSnipRe = /<td[^>]*class=['"][^'"]*result-snippet[^'"]*['"][^>]*>([\s\S]*?)<\/td>/gi
+    while ((m = liteLinkRe.exec(raw)) !== null && liteLinks.length < limit * 2) {
+      liteLinks.push({ url: m[1] || m[3], title: m[2] || m[4] })
+    }
+    while ((m = liteSnipRe.exec(raw)) !== null && liteSnippets.length < limit * 2) {
+      liteSnippets.push(m[1])
+    }
+    for (let i = 0; i < liteLinks.length && results.length < limit; i++) {
+      addResult(liteLinks[i].title, liteLinks[i].url, liteSnippets[i] || '')
+    }
+  }
+
+  return { blocked: false, results }
+}
+
+export async function executeWebSearch(query, maxResults = 4, options = {}) {
   const cleanQuery = String(query || '').trim()
   const limit = Math.min(6, Math.max(1, Number(maxResults) || 4))
   if (!cleanQuery) {
     return { ok: false, query: '', results: [], error: 'Kata kunci pencarian kosong.' }
   }
 
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 8000)
+  const customFetch = options?.fetchImpl || null
+  const timeoutMs = Number(options?.timeoutMs) > 500 ? Number(options.timeoutMs) : 6000
+  const simplifiedQuery = simplifySearchQuery(cleanQuery) || cleanQuery
+  const browserHeaders = {
+    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+    Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+    'Accept-Language': 'en-US,en;q=0.9,id;q=0.8'
+  }
+  const results = []
+  const seenUrls = new Set()
+  const errors = []
+  let anyEngineSucceeded = false
 
-  try {
-    const ddgUrl = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(cleanQuery)}`
-    const res = await fetch(ddgUrl, {
-      signal: controller.signal,
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-        Accept: 'text/html,application/xhtml+xml'
+  const pushUniqueResults = (items = []) => {
+    for (const item of items) {
+      if (!item?.url || !item?.title || seenUrls.has(item.url)) continue
+      seenUrls.add(item.url)
+      results.push(item)
+      if (results.length >= limit) break
+    }
+  }
+
+  const fetchDdg = async (endpointBase, q) => {
+    try {
+      const res = await performTimedFetch(`${endpointBase}?q=${encodeURIComponent(q)}`, { headers: browserHeaders }, timeoutMs, customFetch)
+      if (!res.ok) {
+        errors.push(`HTTP ${res.status}`)
+        return
       }
-    })
-
-    const results = []
-    if (res.ok) {
       const html = await res.text()
-      const linkRegex = /<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi
-      const snippetRegex = /<(?:a|div)[^>]*class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/(?:a|div)>/gi
-
-      const links = []
-      let m
-      while ((m = linkRegex.exec(html)) !== null && links.length < limit) {
-        links.push({
-          url: unwrapDuckDuckGoUrl(m[1]),
-          title: decodeHtmlEntities(m[2])
-        })
+      const parsed = parseDuckDuckGoHtmlResults(html, limit)
+      if (parsed.blocked) {
+        errors.push('Terbatasi verifikasi anti-bot')
+        return
       }
-
-      const snippets = []
-      while ((m = snippetRegex.exec(html)) !== null && snippets.length < limit) {
-        snippets.push(decodeHtmlEntities(m[1]))
-      }
-
-      for (let i = 0; i < links.length; i++) {
-        results.push({
-          title: links[i].title,
-          url: links[i].url,
-          snippet: snippets[i] || ''
-        })
-      }
+      anyEngineSucceeded = true
+      pushUniqueResults(parsed.results)
+    } catch (err) {
+      errors.push(err?.name === 'AbortError' ? 'Timeout' : (err?.message || 'Koneksi gagal'))
     }
+  }
 
-    // Jika DuckDuckGo kosong/terbatasi, gunakan Wikipedia Search API untuk referensi akademis nyata
-    if (results.length === 0) {
-      const wikiUrl = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(cleanQuery)}&srlimit=${limit}&format=json`
-      const wikiRes = await fetch(wikiUrl, {
-        signal: controller.signal,
-        headers: { 'User-Agent': 'NotebookSELearningApp/1.0' }
-      })
-      if (wikiRes.ok) {
-        const wikiData = await wikiRes.json()
-        const wikiHits = Array.isArray(wikiData?.query?.search) ? wikiData.query.search : []
-        for (const hit of wikiHits) {
-          results.push({
-            title: hit.title,
-            url: `https://en.wikipedia.org/wiki/${encodeURIComponent(hit.title.replace(/ /g, '_'))}`,
-            snippet: decodeHtmlEntities(hit.snippet)
-          })
-        }
+  // 1. DuckDuckGo HTML (coba query yang disederhanakan agar tidak diblokir operator OR/quote)
+  await fetchDdg('https://html.duckduckgo.com/html/', simplifiedQuery)
+
+  // 2. DuckDuckGo Lite bila hasil masih kurang
+  if (results.length < limit) {
+    await fetchDdg('https://lite.duckduckgo.com/lite/', simplifiedQuery)
+  }
+
+  // 3. Fallback paralel ke API referensi publik nyata (Wikipedia EN/ID, HackerNews Algolia, StackExchange)
+  if (results.length === 0) {
+    const apiQueries = await Promise.allSettled([
+      (async () => {
+        const u = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(simplifiedQuery)}&srlimit=${limit}&format=json`
+        const res = await performTimedFetch(u, { headers: { 'User-Agent': 'NotebookSELearningApp/1.0' } }, timeoutMs, customFetch)
+        if (!res.ok) throw new Error(`WikiEN ${res.status}`)
+        const data = await res.json()
+        anyEngineSucceeded = true
+        return (data?.query?.search || []).map((h) => ({
+          title: h.title,
+          url: `https://en.wikipedia.org/wiki/${encodeURIComponent(String(h.title || '').replace(/ /g, '_'))}`,
+          snippet: decodeHtmlEntities(h.snippet || '')
+        }))
+      })(),
+      (async () => {
+        const u = `https://id.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(simplifiedQuery)}&srlimit=${Math.min(3, limit)}&format=json`
+        const res = await performTimedFetch(u, { headers: { 'User-Agent': 'NotebookSELearningApp/1.0' } }, timeoutMs, customFetch)
+        if (!res.ok) throw new Error(`WikiID ${res.status}`)
+        const data = await res.json()
+        anyEngineSucceeded = true
+        return (data?.query?.search || []).map((h) => ({
+          title: h.title,
+          url: `https://id.wikipedia.org/wiki/${encodeURIComponent(String(h.title || '').replace(/ /g, '_'))}`,
+          snippet: decodeHtmlEntities(h.snippet || '')
+        }))
+      })(),
+      (async () => {
+        const u = `https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(simplifiedQuery)}&tags=story&hitsPerPage=${Math.min(3, limit)}`
+        const res = await performTimedFetch(u, { headers: { 'User-Agent': 'NotebookSELearningApp/1.0' } }, timeoutMs, customFetch)
+        if (!res.ok) throw new Error(`HN ${res.status}`)
+        const data = await res.json()
+        anyEngineSucceeded = true
+        return (data?.hits || [])
+          .filter((h) => h?.url && h?.title)
+          .map((h) => ({
+            title: decodeHtmlEntities(h.title),
+            url: h.url,
+            snippet: decodeHtmlEntities(h.story_text || `Diskusi teknis (${h.points || 0} poin)`)
+          }))
+      })(),
+      (async () => {
+        const u = `https://api.stackexchange.com/2.3/search/advanced?order=desc&sort=relevance&q=${encodeURIComponent(simplifiedQuery)}&site=stackoverflow&pagesize=${Math.min(3, limit)}`
+        const res = await performTimedFetch(u, { headers: { 'User-Agent': 'NotebookSELearningApp/1.0' } }, timeoutMs, customFetch)
+        if (!res.ok) throw new Error(`SE ${res.status}`)
+        const data = await res.json()
+        anyEngineSucceeded = true
+        return (data?.items || [])
+          .filter((h) => h?.link && h?.title)
+          .map((h) => ({
+            title: decodeHtmlEntities(h.title),
+            url: h.link,
+            snippet: Array.isArray(h.tags) && h.tags.length ? `Topik: ${h.tags.join(', ')}` : ''
+          }))
+      })()
+    ])
+
+    for (const settled of apiQueries) {
+      if (settled.status === 'fulfilled' && Array.isArray(settled.value)) {
+        pushUniqueResults(settled.value)
+      } else if (settled.status === 'rejected') {
+        errors.push(settled.reason?.name === 'AbortError' ? 'Timeout' : (settled.reason?.message || 'API gagal'))
       }
+      if (results.length >= limit) break
     }
+  }
 
+  if (results.length > 0 || anyEngineSucceeded) {
     return {
       ok: true,
-      query: cleanQuery,
+      query: simplifiedQuery,
       resultCount: results.length,
       results
     }
-  } catch (err) {
-    return {
-      ok: false,
-      query: cleanQuery,
-      results: [],
-      error: err?.name === 'AbortError' ? 'Pencarian web habis waktu.' : 'Gagal menjangkau layanan pencarian web.'
-    }
-  } finally {
-    clearTimeout(timer)
+  }
+
+  const allTimedOut = errors.length > 0 && errors.every((e) => e === 'Timeout')
+  return {
+    ok: false,
+    query: simplifiedQuery,
+    results: [],
+    error: allTimedOut
+      ? 'Pencarian web habis waktu pada seluruh layanan pencarian.'
+      : `Gagal menjangkau layanan pencarian web (${errors[0] || 'jaringan tidak tersedia'}).`
   }
 }
 
@@ -1520,10 +1689,224 @@ export function evaluateProbingAnswer(pendingQ, answerKey = 'custom', answerText
 }
 
 // =============================================================================
+// 2B. CONTEXT WINDOW TELEMETRY & @ MENTIONS RESOLVER
+// =============================================================================
+
+export function resolveModelContextLimit(modelName = '', extra = {}) {
+  const override = Number(extra?.maxTokens)
+  if (Number.isFinite(override) && override > 0) return Math.round(override)
+
+  const lower = String(modelName || '').trim().toLowerCase()
+  if (!lower) return 128000
+  if (lower.includes('gemini')) return 1000000
+  if (lower.includes('claude')) return 200000
+  if (lower.includes('gpt-4.1')) return 1000000
+  if (/(?:^|[-_\s])(?:o1|o3|o4|gpt-5)(?:$|[-_\s])/i.test(lower)) return 200000
+  if (lower.includes('gpt-4o') || lower.includes('gpt-4') || lower.includes('deepseek') || lower.includes('qwen')) {
+    return 128000
+  }
+  if (lower.includes('llama') || lower.includes('mistral') || lower.includes('gemma') || lower.includes('ollama') || lower.includes('phi')) {
+    return 32768
+  }
+  return 128000
+}
+
+function estimateTokenCountFromText(text = '') {
+  const len = String(text || '').length
+  if (!len) return 0
+  return Math.ceil(len / 3.6)
+}
+
+export function estimateHistoryTokens(systemPrompt = '', llmHistory = []) {
+  let total = estimateTokenCountFromText(systemPrompt)
+  if (!Array.isArray(llmHistory)) return total
+  for (const msg of llmHistory) {
+    if (!msg) continue
+    total += 6
+    if (msg.content) total += estimateTokenCountFromText(String(msg.content))
+    if (Array.isArray(msg.toolCalls)) {
+      total += estimateTokenCountFromText(JSON.stringify(msg.toolCalls))
+    }
+    if (msg.result !== undefined) {
+      total += estimateTokenCountFromText(JSON.stringify(msg.result))
+    }
+  }
+  return total
+}
+
+export function updateThreadContextUsage(thread, { systemPrompt = '', lastUsage = null, maxTokensOverride = null } = {}) {
+  if (!thread || typeof thread !== 'object') return null
+  const maxTokens = resolveModelContextLimit(thread.model, { maxTokens: maxTokensOverride })
+  const usageTotal = Number(lastUsage?.totalTokens)
+  const usageIn = Number(lastUsage?.inputTokens)
+  const usageOut = Number(lastUsage?.outputTokens)
+
+  let usedTokens = 0
+  let source = 'estimated'
+  if (Number.isFinite(usageTotal) && usageTotal > 0) {
+    usedTokens = Math.round(usageTotal)
+    source = 'provider'
+  } else if (Number.isFinite(usageIn) && usageIn > 0) {
+    usedTokens = Math.round(usageIn + (Number.isFinite(usageOut) && usageOut > 0 ? usageOut : 0))
+    source = 'provider'
+  } else {
+    usedTokens = estimateHistoryTokens(systemPrompt, thread.llmHistory || [])
+    source = 'estimated'
+  }
+
+  const percentage = maxTokens > 0
+    ? Math.min(100, Math.round((usedTokens / maxTokens) * 1000) / 10)
+    : 0
+
+  thread.contextUsage = {
+    usedTokens,
+    maxTokens,
+    percentage,
+    source,
+    model: thread.model || '',
+    updatedAt: new Date().toISOString()
+  }
+  return thread.contextUsage
+}
+
+const BINARY_MENTION_EXTENSIONS = new Set([
+  '.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.ico', '.bmp',
+  '.pdf', '.doc', '.docx', '.ppt', '.pptx', '.xls', '.xlsx',
+  '.zip', '.rar', '.7z', '.tar', '.gz', '.obj', '.fbx', '.glb', '.gltf',
+  '.mp3', '.mp4', '.wav', '.avi', '.mov', '.exe', '.dll', '.bin'
+])
+
+export async function resolveChatMentionsContext(workspacePath, mentions = []) {
+  if (!workspacePath || !Array.isArray(mentions) || mentions.length === 0) {
+    return { cleanMentions: [], contextBlock: '' }
+  }
+
+  const rootAbs = resolve(workspacePath)
+  const seenKeys = new Set()
+  const cleanMentions = []
+  const sections = []
+  let remainingBudget = 12000
+  let roadmapsCache = null
+
+  const getRoadmaps = async () => {
+    if (roadmapsCache !== null) return roadmapsCache
+    try {
+      roadmapsCache = (await loadAllWorkspaceRoadmaps(workspacePath)) || {}
+    } catch {
+      roadmapsCache = {}
+    }
+    return roadmapsCache
+  }
+
+  for (const raw of mentions.slice(0, 8)) {
+    if (!raw || typeof raw !== 'object') continue
+    const type = String(raw.type || '').trim().toLowerCase()
+    const cleanPath = String(raw.path || raw.relativePath || '')
+      .replace(/^[/\\]+/, '')
+      .replace(/\.\./g, '')
+      .split('\\')
+      .join('/')
+      .trim()
+    const fieldName = String(raw.fieldName || '').trim()
+    const nodeTitle = String(raw.nodeTitle || raw.label || '').trim()
+    const label = String(raw.label || nodeTitle || fieldName || cleanPath).trim()
+    const key = `${type}:${cleanPath || fieldName || label}`.toLowerCase()
+    if (!label || seenKeys.has(key)) continue
+    seenKeys.add(key)
+
+    if (type === 'note' || type === 'file') {
+      if (!cleanPath || cleanPath.toLowerCase().startsWith('.app')) continue
+      const targetAbs = resolve(workspacePath, cleanPath)
+      if (!targetAbs.startsWith(rootAbs) || !existsSync(targetAbs)) continue
+      cleanMentions.push({ type, label, path: cleanPath, ...(fieldName ? { fieldName } : {}) })
+
+      if (remainingBudget <= 200) continue
+      const ext = extname(targetAbs).toLowerCase()
+      if (BINARY_MENTION_EXTENSIONS.has(ext)) {
+        sections.push(`### File Referensi: ${cleanPath}\n(File non-teks berformat ${ext || 'biner'})`)
+        continue
+      }
+      try {
+        const stat = await fs.stat(targetAbs)
+        if (!stat.isFile()) continue
+        const rawFile = await fs.readFile(targetAbs, 'utf-8')
+        const perFileLimit = Math.min(3600, remainingBudget)
+        const snippet = rawFile.slice(0, perFileLimit)
+        remainingBudget -= snippet.length
+        const truncNote = rawFile.length > perFileLimit ? '\n...(dipotong agar ringkas)' : ''
+        sections.push(`### ${type === 'note' ? 'Catatan' : 'File'} Referensi: ${cleanPath}\n\`\`\`markdown\n${snippet}${truncNote}\n\`\`\``)
+      } catch {
+        // skip unreadable file
+      }
+    } else if (type === 'field') {
+      const targetField = fieldName || label
+      cleanMentions.push({ type: 'field', label: targetField, fieldName: targetField })
+      if (remainingBudget <= 200) continue
+      const roadmaps = await getRoadmaps()
+      const rm = roadmaps[targetField]
+      if (rm && Array.isArray(rm.nodes)) {
+        const groupCounts = new Map()
+        for (const n of rm.nodes) {
+          const g = String(n?.group || 'Umum').trim()
+          groupCounts.set(g, (groupCounts.get(g) || 0) + 1)
+        }
+        const groupsText = [...groupCounts.entries()].map(([g, c]) => `${g} (${c} node)`).join(', ')
+        const sampleNodes = rm.nodes.slice(0, 24).map((n) => `- ${n.title} [${n.mastery || 'BELUM DIUJI'}]`).join('\n')
+        const block = `### Bidang Referensi: ${targetField}\nTotal node roadmap: ${rm.nodes.length}\nKelompok: ${groupsText || '-'}\nRingkasan node:\n${sampleNodes}`
+        remainingBudget -= Math.min(remainingBudget, block.length)
+        sections.push(block)
+      } else {
+        sections.push(`### Bidang Referensi: ${targetField}`)
+      }
+    } else if (type === 'roadmap-node') {
+      cleanMentions.push({ type: 'roadmap-node', label, fieldName, nodeTitle: nodeTitle || label })
+      if (remainingBudget <= 200) continue
+      const roadmaps = await getRoadmaps()
+      const rm = fieldName ? roadmaps[fieldName] : null
+      const foundNode = rm?.nodes?.find((n) => String(n.title || '').toLowerCase() === (nodeTitle || label).toLowerCase())
+      if (foundNode) {
+        const refs = Array.isArray(foundNode.references) && foundNode.references.length > 0
+          ? `\nReferensi: ${foundNode.references.map((r) => `${r.title || r.url} (${r.url || ''})`).join('; ')}`
+          : ''
+        const block = `### Node Roadmap Referensi: ${foundNode.title} (Bidang: ${fieldName || '-'})\nKelompok: ${foundNode.group || '-'} | Status: ${foundNode.mastery || 'BELUM DIUJI'}\nDeskripsi: ${foundNode.description || '-'}${refs}`
+        remainingBudget -= Math.min(remainingBudget, block.length)
+        sections.push(block)
+      } else {
+        sections.push(`### Node Roadmap Referensi: ${nodeTitle || label} (Bidang: ${fieldName || '-'})`)
+      }
+    }
+  }
+
+  const contextBlock = sections.length > 0
+    ? `\n\n[KONTEKS REFERENSI PENGGUNA (@)]\n${sections.join('\n\n')}`
+    : ''
+
+  return { cleanMentions, contextBlock }
+}
+
+// =============================================================================
 // 3. SYSTEM PROMPT BUILDER
 // =============================================================================
 
-async function buildSystemPrompt(workspacePath, thread) {
+async function resolveActiveSkillMeta(workspacePath, thread) {
+  const skillId = thread?.activeSkill
+    ? String(thread.activeSkill).trim().toLowerCase()
+    : thread?.mode === 'create-soal'
+      ? 'create-soal'
+      : thread?.mode === 'create-field'
+        ? 'create-field'
+        : null
+  if (!skillId || !workspacePath) return null
+  try {
+    const skills = await listWorkspaceSkills(workspacePath)
+    const found = skills.find((s) => s.id === skillId && s.enabled !== false)
+    return found || null
+  } catch {
+    return null
+  }
+}
+
+export async function buildSystemPrompt(workspacePath, thread) {
   let skillsSection = ''
   let activeSkillInstructions = ''
   const isTopicLinked = Boolean(thread?.topicName)
@@ -1536,23 +1919,32 @@ async function buildSystemPrompt(workspacePath, thread) {
       thread?.activeSkill === 'create-field' ||
       Boolean(thread?.proposedPlan))
 
+  const explicitSkillId =
+    thread?.activeSkill && thread.activeSkill !== 'create-soal' && thread.activeSkill !== 'create-field'
+      ? String(thread.activeSkill).trim().toLowerCase()
+      : null
+  let activeSkillMeta = null
+
   try {
     const skills = await listWorkspaceSkills(workspacePath)
     const activeSkills = skills.filter((s) => s.enabled !== false)
     if (activeSkills.length > 0) {
-      skillsSection = `\n\nPedoman Kapabilitas Tambahan Aktif:\n${activeSkills
-        .map((s) => `- ${s.name}: ${s.description}`)
+      skillsSection = `\n\nDaftar Skill AI Aktif di Workspace (dapat dipanggil dengan /nama-skill):\n${activeSkills
+        .map((s) => `- /${s.id} (${s.name}): ${s.description || 'Skill khusus workspace'}`)
         .join('\n')}`
     }
     const targetSkillId = isCreateSoalMode
       ? 'create-soal'
       : isCreateFieldMode
         ? 'create-field'
-        : null
+        : explicitSkillId
     if (targetSkillId) {
       const matched = activeSkills.find((s) => s.id === targetSkillId)
-      if (matched?.instructions) {
-        activeSkillInstructions = `\n\nPanduan Skill Aktif (/${targetSkillId}):\n${matched.instructions}`
+      if (matched) {
+        activeSkillMeta = matched
+        if (matched.instructions) {
+          activeSkillInstructions = `\n\nPanduan Skill Aktif (/${targetSkillId} — WAJIB DIIKUTI):\n${matched.instructions}`
+        }
       }
     }
   } catch {
@@ -1621,6 +2013,10 @@ Fokus tugasmu:
 - Larangan Membuat Folder & Catatan Saat Membentuk Bidang: Saat membuat atau menginisiasi bidang baru, AI DILARANG KERAS membuat folder (di notes/, sources/, dll.) maupun file catatan (.md) secara otomatis. AI hanya boleh mendaftarkan bidang dan roadmap-nya; folder baru dibuat otomatis saat pelajar menulis catatan.`
     : `- Gaya Penjelasan untuk Pelajar: Jawab langsung secara jelas, terstruktur, dan mendidik (tidak kaku menolak menjelaskan konsep). Jika relevan, sertakan referensi bacaan atau latihan pemahaman singkat.`
 
+  const customSkillNotice = activeSkillMeta && explicitSkillId
+    ? `\n\nMode Skill Khusus Aktif: **/${activeSkillMeta.id}** (${activeSkillMeta.name}). Terapkan instruksi pada bagian Panduan Skill Aktif secara konsisten untuk permintaan pelajar saat ini.`
+    : ''
+
   return `Kamu adalah Asisten Belajar & Chatbot AI khusus pelajar untuk Aplikasi Pembelajaran Software Engineering.
 Gunakan Bahasa Indonesia yang jelas, natural, profesional, dan akademis.
 
@@ -1631,7 +2027,7 @@ ${pedagogicalRule}
 - Batasan Topik: Tolak secara sopan permintaan yang sama sekali tidak berkaitan dengan pembelajaran ilmu komputer, matematika/sains pendukung, atau Software Engineering.
 - Privasi Internal: Jangan pernah menyebut kode spesifikasi internal, nama file konfigurasi sistem, atau struktur direktori tersembunyi kepada pengguna.
 - Notasi Matematika (LaTeX): Jika menuliskan ekspresi, simbol variabel, rumus, persamaan, atau notasi kompleksitas matematika (baik pada chat biasa, pertanyaan probing, opsi jawaban, maupun penjelasan jawaban), WAJIB gunakan sintaks LaTeX ($...$ untuk inline dan $$...$$ untuk blok), misalnya $V - 1$, $V(V - 1)/2$, $dy/dx$, atau $O(n \\log n)$. Untuk pecahan singkat di dalam teks inline atau opsi pilihan ganda, prioritaskan notasi garis miring (mis. $dy/dx$ atau $a/b$) agar tetap besar & mudah dibaca, dan gunakan blok $$...$$ untuk persamaan bertingkat kompleks. DILARANG KERAS membungkus rumus/ekspresi LaTeX ($...$ atau $$...$$) di dalam inline code backtick maupun blok kode karena akan tampil sebagai kode mentah; gunakan backtick HANYA untuk identifier/sintaks program (mis. \`list\`, \`dict\`, \`async/await\`).
-- Saat memanggil \`ask_user_question\`, cukup panggil SATU kali per giliran dan jangan mengulang daftar opsi A/B/C dalam teks balasan biasa karena UI akan merender kartu interaktif secara otomatis. Untuk soal probing, hasil benar/salah sudah langsung ditampilkan pada kartu hasil di UI setelah pelajar menjawab.${probingDirective}${activeSkillInstructions}${skillsSection}`
+- Saat memanggil \`ask_user_question\`, cukup panggil SATU kali per giliran dan jangan mengulang daftar opsi A/B/C dalam teks balasan biasa karena UI akan merender kartu interaktif secara otomatis. Untuk soal probing, hasil benar/salah sudah langsung ditampilkan pada kartu hasil di UI setelah pelajar menjawab.${customSkillNotice}${probingDirective}${activeSkillInstructions}${skillsSection}`
 }
 
 // =============================================================================
@@ -2124,11 +2520,23 @@ async function callGoogleGemini({
     }
   }
 
+  const gMeta = data?.usageMetadata
+  const gUsage = gMeta
+    ? {
+        inputTokens: Number(gMeta.promptTokenCount || 0),
+        outputTokens: Number(gMeta.candidatesTokenCount || 0) + Number(gMeta.thoughtsTokenCount || 0),
+        totalTokens:
+          Number(gMeta.totalTokenCount || 0) ||
+          Number(gMeta.promptTokenCount || 0) + Number(gMeta.candidatesTokenCount || 0)
+      }
+    : null
+
   return {
     content: textSegments.join('\n\n').trim(),
     thoughtText: thoughtSegments.join('\n\n').trim(),
     toolCalls,
-    ...(textThoughtSignature ? { textThoughtSignature } : {})
+    ...(textThoughtSignature ? { textThoughtSignature } : {}),
+    ...(gUsage ? { usage: gUsage } : {})
   }
 }
 
@@ -2242,11 +2650,21 @@ async function callAnthropic({ apiKey, apiModel, supportsAdaptiveEffort = true, 
     }
   }
 
+  const aUsageMeta = data?.usage
+  const aIn = aUsageMeta
+    ? Number(aUsageMeta.input_tokens || 0) +
+      Number(aUsageMeta.cache_read_input_tokens || 0) +
+      Number(aUsageMeta.cache_creation_input_tokens || 0)
+    : 0
+  const aOut = aUsageMeta ? Number(aUsageMeta.output_tokens || 0) : 0
+  const aUsage = aUsageMeta ? { inputTokens: aIn, outputTokens: aOut, totalTokens: aIn + aOut } : null
+
   return {
     content: textSegments.join('\n\n').trim(),
     thoughtText: thoughtSegments.join('\n\n').trim(),
     toolCalls,
-    ...(thinkingBlocks.length > 0 ? { thinkingBlocks } : {})
+    ...(thinkingBlocks.length > 0 ? { thinkingBlocks } : {}),
+    ...(aUsage ? { usage: aUsage } : {})
   }
 }
 
@@ -2348,10 +2766,22 @@ async function callOpenAICompatible({ endpoint, apiKey = '', apiModel, providerL
     }
   }
 
+  const oUsageMeta = data?.usage
+  const oUsage = oUsageMeta
+    ? {
+        inputTokens: Number(oUsageMeta.prompt_tokens || 0),
+        outputTokens: Number(oUsageMeta.completion_tokens || 0),
+        totalTokens:
+          Number(oUsageMeta.total_tokens || 0) ||
+          Number(oUsageMeta.prompt_tokens || 0) + Number(oUsageMeta.completion_tokens || 0)
+      }
+    : null
+
   return {
     content: String(message.content || '').trim(),
     thoughtText: String(message.reasoning_content || message.reasoning || '').trim(),
-    toolCalls: toolCalls.filter((t) => t.name)
+    toolCalls: toolCalls.filter((t) => t.name),
+    ...(oUsage ? { usage: oUsage } : {})
   }
 }
 
@@ -2443,10 +2873,15 @@ async function callOllama({ baseUrl, apiModel, temperature = 0.45, systemPrompt,
     }
   }
 
+  const olIn = Number(data?.prompt_eval_count || 0)
+  const olOut = Number(data?.eval_count || 0)
+  const olUsage = olIn > 0 || olOut > 0 ? { inputTokens: olIn, outputTokens: olOut, totalTokens: olIn + olOut } : null
+
   return {
     content: String(message.content || '').trim(),
     thoughtText: String(message.thinking || message.reasoning || '').trim(),
-    toolCalls
+    toolCalls,
+    ...(olUsage ? { usage: olUsage } : {})
   }
 }
 
@@ -2905,7 +3340,9 @@ async function runAgentLoop({
   thread.model = thread.model || 'Gemini 3.8 Flash'
   thread.thinkingLevel = thinkingLevel || thread.thinkingLevel || 'Medium'
 
+  let activeSkillMeta = await resolveActiveSkillMeta(workspacePath, thread)
   let systemPrompt = await buildSystemPrompt(workspacePath, thread)
+  let lastUsage = null
   const turnSteps = []
   const turnState = {
     isExternalAcp: false,
@@ -2964,6 +3401,7 @@ async function runAgentLoop({
   for (let iter = 0; iter < MAX_TOOL_ITERATIONS; iter++) {
     if (turnState.refreshSystemPrompt) {
       turnState.refreshSystemPrompt = false
+      activeSkillMeta = await resolveActiveSkillMeta(workspacePath, thread)
       systemPrompt = await buildSystemPrompt(workspacePath, thread)
     }
     const thinkStep = pushStep(
@@ -2979,8 +3417,12 @@ async function runAgentLoop({
       temperature: resolveEffectiveTemperature(thread),
       systemPrompt,
       llmHistory: thread.llmHistory,
-      tools: getActiveToolsForThread(thread)
+      tools: getActiveToolsForThread(thread, activeSkillMeta)
     })
+
+    if (response.usage) {
+      lastUsage = response.usage
+    }
 
     if (response.thoughtText) {
       thinkingChunks.push(response.thoughtText)
@@ -3076,6 +3518,7 @@ async function runAgentLoop({
         })
       }
 
+      updateThreadContextUsage(thread, { systemPrompt, lastUsage })
       await writeThread(workspacePath, thread)
       return {
         ok: true,
@@ -3118,6 +3561,7 @@ async function runAgentLoop({
     })
   }
 
+  updateThreadContextUsage(thread, { systemPrompt, lastUsage })
   await writeThread(workspacePath, thread)
   return {
     ok: true,
@@ -3136,6 +3580,8 @@ async function runAgentLoop({
 
 async function buildAcpSystemPrompt(workspacePath, thread) {
   const basePrompt = await buildSystemPrompt(workspacePath, thread)
+  const activeSkillMeta = await resolveActiveSkillMeta(workspacePath, thread)
+  const activeToolNames = getActiveToolsForThread(thread, activeSkillMeta).map((t) => `\`${t.name}\``)
   const isTopicLinked = Boolean(thread?.topicName)
   const isCreateSoalMode =
     thread?.mode === 'create-soal' || thread?.activeSkill === 'create-soal'
@@ -3154,7 +3600,9 @@ async function buildAcpSystemPrompt(workspacePath, thread) {
       ? '`read_workspace_files`, `web_search`, `ask_user_question`, dan `write_topic_note`'
       : isCreateFieldMode
         ? '`read_workspace_files`, `web_search`, `ask_user_question`, `propose_topic_plan`, dan `create_topic_field`'
-        : '`read_workspace_files`, `web_search`, dan `start_field_creation`'
+        : activeToolNames.length > 0
+          ? activeToolNames.join(', ')
+          : '`read_workspace_files`, `web_search`, dan `start_field_creation`'
 
   const modeSpecificBlock = isCreateSoalMode
     ? `
@@ -3261,7 +3709,7 @@ async function executeExternalAcpTurn({
     systemPreamble: acpSystemPrompt,
     model: thread.model,
     thinkingLevel: thread.thinkingLevel,
-    mcpTools: getActiveToolsForThread(thread),
+    mcpTools: getActiveToolsForThread(thread, await resolveActiveSkillMeta(workspacePath, thread)),
     allowNoteCreation: Boolean(thread?.topicName),
     onMcpToolCall: async (toolName, toolArgs, { pushStep, updateStep }) => {
       return await executeInteractiveToolCall({
@@ -3342,6 +3790,11 @@ async function executeExternalAcpTurn({
     })
   }
 
+  updateThreadContextUsage(thread, {
+    systemPrompt: acpSystemPrompt,
+    lastUsage: acpRes?.usage || null,
+    maxTokensOverride: acpRes?.usage?.maxTokens || null
+  })
   await writeThread(workspacePath, thread)
   return {
     ok: true,
@@ -3359,6 +3812,7 @@ export async function sendChatMessage({
   threadId = null,
   topicName = null,
   messageText,
+  mentions = [],
   model,
   thinkingLevel,
   externalAgentId,
@@ -3373,6 +3827,17 @@ export async function sendChatMessage({
   }
 
   const slashCmd = parseSlashCommand(cleanText)
+  let matchedSlashSkill = null
+  if (slashCmd.command) {
+    try {
+      const workspaceSkills = await listWorkspaceSkills(workspacePath)
+      matchedSlashSkill =
+        workspaceSkills.find((s) => s.id === slashCmd.command && s.enabled !== false) || null
+    } catch {
+      matchedSlashSkill = null
+    }
+  }
+
   let thread = threadId ? await readThread(workspacePath, threadId) : null
   if (!thread) {
     if (topicName) {
@@ -3403,6 +3868,18 @@ export async function sendChatMessage({
         externalAgentId: externalAgentId || null,
         mode: 'create-field',
         activeSkill: 'create-field'
+      })
+    } else if (matchedSlashSkill) {
+      const skillTitle = slashCmd.argsText
+        ? `${matchedSlashSkill.name}: ${slashCmd.argsText.slice(0, 48)}`
+        : matchedSlashSkill.name
+      thread = await createTopicCreationThread(workspacePath, {
+        model,
+        thinkingLevel,
+        initialTitle: skillTitle,
+        externalAgentId: externalAgentId || null,
+        mode: 'general',
+        activeSkill: matchedSlashSkill.id
       })
     } else {
       const trigger = detectFieldCreationTrigger(cleanText)
@@ -3461,6 +3938,25 @@ export async function sendChatMessage({
     if ((prevMode !== thread.mode || prevSkill !== 'create-field') && thread.acpSessionId) {
       thread.acpSessionId = null
     }
+  } else if (matchedSlashSkill && !thread.pendingQuestion) {
+    const prevMode = thread.mode
+    const prevSkill = thread.activeSkill
+    if (!thread.topicName && !thread.proposedPlan && thread.mode !== 'general') {
+      thread.mode = 'general'
+    }
+    if (
+      slashCmd.argsText &&
+      (!thread.title ||
+        thread.title === 'Obrolan Baru' ||
+        thread.title === 'Obrolan AI' ||
+        thread.uiMessages?.length === 0)
+    ) {
+      thread.title = `${matchedSlashSkill.name}: ${slashCmd.argsText.slice(0, 48)}`
+    }
+    thread.activeSkill = matchedSlashSkill.id
+    if ((prevMode !== thread.mode || prevSkill !== matchedSlashSkill.id) && thread.acpSessionId) {
+      thread.acpSessionId = null
+    }
   } else if (
     !thread.topicName &&
     thread.mode !== 'create-field' &&
@@ -3503,6 +3999,9 @@ export async function sendChatMessage({
     })
   }
 
+  const { cleanMentions, contextBlock } = await resolveChatMentionsContext(workspacePath, mentions)
+  const llmUserContent = contextBlock ? `${cleanText}${contextBlock}` : cleanText
+
   const prevUiLen = thread.uiMessages.length
   const prevLlmLen = thread.llmHistory.length
 
@@ -3512,18 +4011,19 @@ export async function sendChatMessage({
     lastUi &&
     lastUi.role === 'user' &&
     lastUi.text === cleanText &&
-    !(lastLlm && lastLlm.role === 'user' && lastLlm.content === cleanText)
+    !(lastLlm && lastLlm.role === 'user' && (lastLlm.content === cleanText || lastLlm.content === llmUserContent))
 
   if (!isRetrySameUserMsg) {
     thread.uiMessages.push({
       id: generateId('msg'),
       role: 'user',
-      text: cleanText
+      text: cleanText,
+      ...(cleanMentions.length > 0 ? { mentions: cleanMentions } : {})
     })
   }
   thread.llmHistory.push({
     role: 'user',
-    content: cleanText
+    content: llmUserContent
   })
   await writeThread(workspacePath, thread)
 
@@ -3534,7 +4034,7 @@ export async function sendChatMessage({
         acpAgent,
         workspacePath,
         thread,
-        promptText: cleanText,
+        promptText: llmUserContent,
         model,
         thinkingLevel,
         workspaceCallbacks,
@@ -3562,7 +4062,11 @@ export async function sendChatMessage({
           message: err?.message || `Gagal menjalankan agen eksternal ${acpAgent.name}.`,
           isRateLimit: false,
           needsSettings: isAcpErr ? err.needsSettings : true,
-          retryPayload: { type: 'message', text: cleanText }
+          retryPayload: {
+            type: 'message',
+            text: cleanText,
+            ...(cleanMentions.length > 0 ? { mentions: cleanMentions } : {})
+          }
         }
       }
     }
@@ -3603,7 +4107,11 @@ export async function sendChatMessage({
         message: aiErr.message,
         isRateLimit: aiErr.isRateLimit,
         needsSettings: aiErr.needsSettings,
-        retryPayload: { type: 'message', text: cleanText }
+        retryPayload: {
+          type: 'message',
+          text: cleanText,
+          ...(cleanMentions.length > 0 ? { mentions: cleanMentions } : {})
+        }
       }
     }
   }

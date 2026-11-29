@@ -1,5 +1,5 @@
 <script>
-  import { onMount } from 'svelte'
+  import { onMount, tick } from 'svelte'
   import 'katex/dist/katex.min.css'
   import {
     ChevronDown,
@@ -219,6 +219,7 @@
     let unsubMax = null
     let unsubSettings = null
     let unsubOpenRegistry = null
+    let unsubOpenSkillTab = null
 
     ;(async () => {
       try {
@@ -269,12 +270,38 @@
       } catch {
         // Abaikan bila bukan di Electron
       }
+
+      try {
+        unsubOpenSkillTab = window.api?.settings?.onOpenSkillTab?.(async (payload) => {
+          if (!payload?.skillId || !payload?.workspacePath) return
+          isAppMenuOpen = false
+          if (activeWorkspace?.path !== payload.workspacePath) {
+            try {
+              const res = await window.api?.workspace?.openPath(payload.workspacePath)
+              if (res?.workspace) {
+                recentWorkspaces = res.recent || recentWorkspaces
+                enterWorkspaceGraphView(res.workspace)
+                await tick()
+              }
+            } catch {
+              return
+            }
+          } else if (activeView !== 'workspace') {
+            activeView = 'workspace'
+            await tick()
+          }
+          workspaceGraphRef?.openSkillTab?.(payload)
+        })
+      } catch {
+        // Abaikan bila bukan di Electron
+      }
     })()
 
     return () => {
       unsubMax?.()
       unsubSettings?.()
       unsubOpenRegistry?.()
+      unsubOpenSkillTab?.()
     }
   })
 </script>

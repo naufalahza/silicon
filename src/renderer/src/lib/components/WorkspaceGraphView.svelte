@@ -449,6 +449,10 @@
   let openNoteTabs = $derived(workspaceTabs.filter((t) => t.kind === 'note'))
   let activeNotePath = $state(null)
   let activeNoteTab = $derived(openNoteTabs.find((t) => t.path === activeNotePath) || null)
+  let activeSkillId = $state(null)
+  let activeSkillTab = $derived(
+    workspaceTabs.find((t) => t.kind === 'skill' && t.skillId === activeSkillId) || null
+  )
   let latestRequestedNotePath = null
   const pendingNoteOpenPreview = new Map()
   const inFlightNoteReads = new Set()
@@ -1421,7 +1425,14 @@
 
   async function activateWorkspaceTab(tab) {
     if (!tab) return
-    if (activeMainPane === 'note' && (tab.kind !== 'note' || tab.path !== activeNotePath)) {
+    if (
+      (activeMainPane === 'note' || activeMainPane === 'skill') &&
+      !(
+        tab.kind === activeMainPane &&
+        ((tab.kind === 'note' && tab.path === activeNotePath) ||
+          (tab.kind === 'skill' && tab.skillId === activeSkillId))
+      )
+    ) {
       await noteEditorRef?.flushSave?.()
     }
     if (
@@ -1434,6 +1445,9 @@
     if (tab.kind === 'note') {
       activeNotePath = tab.path
       activeMainPane = 'note'
+    } else if (tab.kind === 'skill') {
+      activeSkillId = tab.skillId
+      activeMainPane = 'skill'
     } else if (tab.kind === 'roadmap') {
       activeRoadmapField = tab.fieldName
       activeMainPane = 'roadmap'
@@ -1449,6 +1463,9 @@
       if (fallback.kind === 'note') {
         activeNotePath = fallback.path
         activeMainPane = 'note'
+      } else if (fallback.kind === 'skill') {
+        activeSkillId = fallback.skillId
+        activeMainPane = 'skill'
       } else if (fallback.kind === 'roadmap') {
         activeRoadmapField = fallback.fieldName
         activeMainPane = 'roadmap'
@@ -1457,9 +1474,120 @@
       }
     } else {
       activeNotePath = null
+      activeSkillId = null
       activeRoadmapField = null
       activeMainPane = 'graph'
     }
+  }
+
+  export async function openSkillTab({ workspacePath: targetWsPath = '', skillId = '' } = {}) {
+    if (!workspace?.path || !skillId) return
+    if (targetWsPath && targetWsPath.toLowerCase() !== workspace.path.toLowerCase()) return
+    await noteEditorRef?.flushSave?.()
+    fieldRoadmapRef?.flushPendingPersist?.()
+    isAiChatExpanded = false
+    try {
+      const res = await window.api?.settings?.readSkillFile({
+        workspacePath: workspace.path,
+        skillId
+      })
+      if (!res?.skill) return
+      const s = res.skill
+      const nextTab = {
+        id: `skill:${s.id}`,
+        kind: 'skill',
+        path: `skill:${s.id}`,
+        skillId: s.id,
+        fileName: `/${s.id}`,
+        title: s.name || s.id,
+        skillData: s,
+        content: res.content || '',
+        isDirty: false
+      }
+      const existingIdx = workspaceTabs.findIndex(
+        (t) => t.kind === 'skill' && t.skillId === s.id
+      )
+      if (existingIdx !== -1) {
+        const nextTabs = [...workspaceTabs]
+        const prev = nextTabs[existingIdx]
+        nextTabs[existingIdx] = {
+          ...prev,
+          ...nextTab,
+          content: prev.isDirty ? prev.content : nextTab.content,
+          isDirty: prev.isDirty
+        }
+        workspaceTabs = nextTabs
+      } else {
+        workspaceTabs = [...workspaceTabs, nextTab]
+      }
+      activeSkillId = s.id
+      activeMainPane = 'skill'
+    } catch (err) {
+      onNotify('Gagal membuka skill', err?.message || 'Definisi skill tidak dapat dimuat.')
+    }
+  }
+
+  async function closeSkillTab(skillId, e) {
+    e?.stopPropagation()
+    const isCurrentSkill = activeMainPane === 'skill' && skillId === activeSkillId
+    if (isCurrentSkill) {
+      await noteEditorRef?.flushSave?.()
+    }
+    const idx = workspaceTabs.findIndex((t) => t.kind === 'skill' && t.skillId === skillId)
+    if (idx === -1) return
+    const nextTabs = workspaceTabs.filter((t) => !(t.kind === 'skill' && t.skillId === skillId))
+    workspaceTabs = nextTabs
+    if (activeSkillId === skillId) {
+      const nextSkill = nextTabs.find((t) => t.kind === 'skill')
+      activeSkillId = nextSkill ? nextSkill.skillId : null
+    }
+    if (isCurrentSkill) {
+      activateFallbackTabAfterClose(idx, nextTabs)
+    }
+  }
+
+  function handleSkillSaved({ previousPath, note }) {
+    if (!note) return
+    const nextSkillId = note.skillId || note.skillData?.id
+    workspaceTabs = workspaceTabs.map((t) =>
+      t.kind === 'skill' && (t.path === previousPath || t.path === note.path || t.skillId === nextSkillId)
+        ? {
+            ...t,
+            id: `skill:${nextSkillId}`,
+            path: `skill:${nextSkillId}`,
+            skillId: nextSkillId,
+            fileName: `/${nextSkillId}`,
+            title: note.title || nextSkillId,
+            skillData: note.skillData || t.skillData,
+            content: note.content ?? t.content,
+            isDirty: false
+          }
+        : t
+    )
+    if (`skill:${activeSkillId}` === previousPath || activeSkillId === nextSkillId) {
+      activeSkillId = nextSkillId
+    }
+  }
+
+  function handleSkillDirtyChange(tabPath, dirty) {
+    workspaceTabs = workspaceTabs.map((t) =>
+      t.kind === 'skill' && t.path === tabPath ? { ...t, isDirty: dirty } : t
+    )
+  }
+
+  function handleSkillDeleted({ deletedPath }) {
+    const idx = workspaceTabs.findIndex((t) => t.kind === 'skill' && t.path === deletedPath)
+    const nextTabs = workspaceTabs.filter((t) => !(t.kind === 'skill' && t.path === deletedPath))
+    workspaceTabs = nextTabs
+    const wasActive = activeMainPane === 'skill' && `skill:${activeSkillId}` === deletedPath
+    if (`skill:${activeSkillId}` === deletedPath) {
+      const nextSkill = nextTabs.find((t) => t.kind === 'skill')
+      activeSkillId = nextSkill ? nextSkill.skillId : null
+    }
+    if (wasActive) {
+      activateFallbackTabAfterClose(idx, nextTabs)
+    }
+    onNotify('Skill dihapus', 'Definisi skill telah dihapus dari workspace.')
   }
 
   export async function openAcpRegistryTab() {
@@ -2796,6 +2924,48 @@
                 <X class="w-3 h-3" />
               </button>
             </div>
+          {:else if tab.kind === 'skill'}
+            {@const isSkillActive = activeMainPane === 'skill' && activeSkillId === tab.skillId}
+            <div
+              role="tab"
+              tabindex="0"
+              aria-selected={isSkillActive}
+              onclick={() => activateWorkspaceTab(tab)}
+              onkeydown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault()
+                  activateWorkspaceTab(tab)
+                }
+              }}
+              onauxclick={(e) => {
+                if (e.button === 1) closeSkillTab(tab.skillId, e)
+              }}
+              class="group inline-flex items-center gap-2 pl-3 pr-2 border-r border-[var(--border-color)] text-xs font-mono cursor-pointer transition-colors shrink-0 max-w-[240px] {isSkillActive
+                ? 'bg-[var(--bg-primary)] text-[var(--text-primary)] font-medium border-t-2 border-t-[var(--accent-blue)]'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/60 border-t-2 border-t-transparent'}"
+            >
+              <Layers
+                class="w-3.5 h-3.5 shrink-0 {isSkillActive
+                  ? 'text-[var(--accent-blue)]'
+                  : 'text-[var(--text-muted)]'}"
+              />
+              <span class="truncate" title="Skill AI: {tab.title || tab.skillId}">/{tab.skillId}</span>
+              {#if tab.isDirty}
+                <span
+                  class="w-1.5 h-1.5 rounded-full bg-[var(--accent-blue)] shrink-0"
+                  title="Perubahan belum tersimpan"
+                ></span>
+              {/if}
+              <button
+                type="button"
+                onclick={(e) => closeSkillTab(tab.skillId, e)}
+                title="Tutup tab skill"
+                aria-label="Tutup tab skill {tab.skillId}"
+                class="p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors shrink-0"
+              >
+                <X class="w-3 h-3" />
+              </button>
+            </div>
           {:else if tab.kind === 'acp-registry'}
             {@const isRegistryActive = activeMainPane === 'acp-registry'}
             <div
@@ -2861,6 +3031,19 @@
           onOpenWikilink={(targetTitle, fieldHint) =>
             openOrCreateNoteByTitle({ title: targetTitle, field: fieldHint })}
           onDeleted={handleNoteDeleted}
+          {onNotify}
+        />
+      {:else if activeMainPane === 'skill' && activeSkillTab}
+        <NoteWysiwygEditor
+          bind:this={noteEditorRef}
+          docType="skill"
+          note={activeSkillTab}
+          workspacePath={workspace?.path || ''}
+          {fields}
+          allNotes={rawNodes}
+          onSaved={handleSkillSaved}
+          onDirtyChange={handleSkillDirtyChange}
+          onDeleted={handleSkillDeleted}
           {onNotify}
         />
       {:else if activeMainPane === 'field-menu' || activeMainPane === 'roadmap'}
@@ -3348,8 +3531,8 @@
                 isThinkingDropdownOpen = false
                 if (nextOpen) refreshAvailableModels()
               }}
-              class="inline-flex items-center gap-1.5 max-w-[260px] transition-colors focus:outline-none {activeExternalAgent
-                ? 'text-[var(--text-primary)] font-medium hover:opacity-80'
+              class="inline-flex items-center gap-1.5 max-w-[260px] px-2 py-1 rounded-md border-0 bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] transition-colors focus:outline-none {activeExternalAgent
+                ? 'text-[var(--text-primary)] font-medium'
                 : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
               title={activeExternalAgent
                 ? `Menggunakan agen eksternal: ${activeExternalAgent.name}`
@@ -3436,7 +3619,7 @@
           </div>
 
           <!-- Kanan: Pilihan Model AI & Level Thinking -->
-          <div class="flex items-center gap-2.5 shrink-0">
+          <div class="flex items-center gap-2 shrink-0">
             <div class="relative">
               <button
                 type="button"
@@ -3455,7 +3638,7 @@
                     }
                   }
                 }}
-                class="inline-flex items-center gap-1.5 hover:text-[var(--text-primary)] transition-colors focus:outline-none"
+                class="inline-flex items-center gap-1.5 px-2 py-1 rounded-md border-0 bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors focus:outline-none"
               >
                 {#if activeExternalAgent && activeExternalModelState?.loading}
                   <Loader2 class="w-3 h-3 animate-spin text-[var(--accent-blue)] shrink-0" />
@@ -3581,7 +3764,7 @@
             </div>
 
             {#if !activeExternalAgent || effectiveThinkingOptions.length > 0}
-              <div class="relative">
+              <div class="relative ml-1">
                 <button
                   type="button"
                   onclick={() => {
@@ -3589,7 +3772,7 @@
                     isModelDropdownOpen = false
                     isExternalAgentDropdownOpen = false
                   }}
-                  class="inline-flex items-center gap-1 hover:text-[var(--text-primary)] transition-colors focus:outline-none"
+                  class="inline-flex items-center gap-1 px-2 py-1 rounded-md border-0 bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors focus:outline-none"
                 >
                   <span>{activeExternalAgent ? activeExternalThinkingValue : selectedThinking}</span>
                 </button>
@@ -3643,6 +3826,10 @@
     bind:this={aiChatRef}
     workspacePath={workspace?.path || ''}
     initialThreadId={activeAiThreadId}
+    {fields}
+    allNotes={rawNodes}
+    {roadmaps}
+    {fileTree}
     isSidebarMode={!isAiChatExpanded}
     isExpanded={isAiChatExpanded}
     bind:selectedModel

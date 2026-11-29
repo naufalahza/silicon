@@ -114,14 +114,6 @@
     { id: 'EVALUATION_AGENT', label: 'Evaluator' }
   ]
 
-  const TOOL_ACCESS_OPTIONS = [
-    { id: 'read_file', label: 'Baca File' },
-    { id: 'write_file', label: 'Tulis File' },
-    { id: 'web_search', label: 'Pencarian Web' },
-    { id: 'execute_terminal_script', label: 'Eksekusi Terminal' },
-    { id: 'create_streamlit_app', label: 'Simulasi Streamlit' }
-  ]
-
   const initialParams =
     typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : new URLSearchParams()
   const requestedTab = initialParams.get('tab')
@@ -208,9 +200,6 @@
 
   // Skills state
   let skills = $state([])
-  let editingSkill = $state(null)
-  let skillError = $state('')
-  let isSavingSkill = $state(false)
 
   function buildSnapshotString() {
     return JSON.stringify({
@@ -666,66 +655,33 @@
     }
   }
 
-  function startCreateSkill() {
-    skillError = ''
-    editingSkill = {
-      isNew: true,
-      id: '',
-      name: '',
-      description: '',
-      enabled: true,
-      agents: ['TEACHING_AGENT'],
-      tools: ['read_file', 'write_file'],
-      instructions:
-        '# Pedoman Skill\n\nJelaskan aturan, gaya penjelasan, atau langkah kerja AI saat skill ini aktif.'
-    }
-  }
-
-  function startEditSkill(skill) {
-    skillError = ''
-    editingSkill = {
-      isNew: false,
-      id: skill.id,
-      name: skill.name,
-      description: skill.description || '',
-      enabled: skill.enabled !== false,
-      agents: [...(skill.agents || ['TEACHING_AGENT'])],
-      tools: [...(skill.tools || ['read_file'])],
-      instructions: skill.instructions || ''
-    }
-  }
-
-  function toggleArrayValue(arr, value) {
-    if (arr.includes(value)) {
-      return arr.length > 1 ? arr.filter((v) => v !== value) : arr
-    }
-    return [...arr, value]
-  }
-
-  async function handleSaveSkillForm(e) {
-    e?.preventDefault()
-    if (!workspacePath || !editingSkill) return
-    const cleanName = (editingSkill.name || '').trim()
-    if (!cleanName) {
-      skillError = 'Nama skill wajib diisi.'
-      return
-    }
-    isSavingSkill = true
-    skillError = ''
+  async function startCreateSkill() {
+    if (!workspacePath) return
     try {
-      const updatedSkills = await window.api?.settings?.saveSkill({
-        workspacePath,
-        skill: $state.snapshot(editingSkill)
-      })
-      if (Array.isArray(updatedSkills)) {
-        skills = updatedSkills
+      const res = await window.api?.settings?.createSkillTab?.({ workspacePath })
+      if (Array.isArray(res?.skills)) {
+        skills = res.skills
       }
-      editingSkill = null
-      showApplyFeedback('success', `Skill "${cleanName}" berhasil disimpan.`)
+      if (!res?.ok) {
+        showApplyFeedback('error', 'Jendela utama tidak tersedia untuk membuka editor skill.')
+      }
     } catch (err) {
-      skillError = err?.message || 'Gagal menyimpan skill.'
-    } finally {
-      isSavingSkill = false
+      showApplyFeedback('error', err?.message || 'Gagal membuat skill baru.')
+    }
+  }
+
+  async function startEditSkill(skill) {
+    if (!workspacePath || !skill?.id) return
+    try {
+      const res = await window.api?.settings?.openSkillTab?.({
+        workspacePath,
+        skillId: skill.id
+      })
+      if (!res?.ok) {
+        showApplyFeedback('error', 'Jendela utama tidak tersedia untuk membuka editor skill.')
+      }
+    } catch (err) {
+      showApplyFeedback('error', err?.message || 'Gagal membuka tab editor skill.')
     }
   }
 
@@ -791,12 +747,23 @@
     let unsubMax = null
     let unsubContext = null
     let unsubApplied = null
+    let unsubSkills = null
 
     ;(async () => {
       try {
         isMaximized = (await window.api?.window?.isMaximized()) || false
         unsubMax = window.api?.window?.onMaximizedChanged((val) => {
           isMaximized = val
+        })
+      } catch {
+        // Abaikan bila di luar Electron
+      }
+
+      try {
+        unsubSkills = window.api?.settings?.onSkillsUpdated?.((payload) => {
+          if (payload?.workspacePath && payload.workspacePath === workspacePath && Array.isArray(payload.skills)) {
+            skills = payload.skills
+          }
         })
       } catch {
         // Abaikan bila di luar Electron
@@ -830,7 +797,6 @@
             }
             workspacePath = nextPath
             workspaceDisplayName = nextName
-            editingSkill = null
             hasLoadedAiMetadata = false
           } else if (nextName && nextName !== workspaceDisplayName) {
             workspaceDisplayName = nextName
@@ -866,6 +832,7 @@
       unsubMax?.()
       unsubContext?.()
       unsubApplied?.()
+      unsubSkills?.()
     }
   })
 </script>
@@ -2004,10 +1971,10 @@
                       Skills
                     </h2>
                     <p class="text-xs text-[var(--text-muted)] mt-0.5">
-                      Atur skill dan pedoman modular yang membekali kemampuan asisten AI pada workspace ini.
+                      Atur skill dan pedoman modular yang membekali kemampuan asisten AI. Klik ubah atau Tambah Skill untuk mengedit di tab utama.
                     </p>
                   </div>
-                  {#if workspacePath && !editingSkill}
+                  {#if workspacePath}
                     <button
                       type="button"
                       onclick={startCreateSkill}
@@ -2025,138 +1992,6 @@
                   >
                     Buka sebuah workspace terlebih dahulu untuk melihat dan mengatur daftar skill.
                   </div>
-                {:else if editingSkill}
-                  <!-- Skill Editor Form -->
-                  <form
-                    onsubmit={handleSaveSkillForm}
-                    class="rounded-xl border border-[var(--accent-blue)]/50 bg-[var(--bg-surface)] p-4 space-y-4"
-                  >
-                    <div class="flex items-center justify-between">
-                      <span class="text-xs font-semibold text-[var(--text-primary)]">
-                        {editingSkill.isNew ? 'Buat Skill Baru' : `Ubah Skill: ${editingSkill.name}`}
-                      </span>
-                      <button
-                        type="button"
-                        onclick={() => (editingSkill = null)}
-                        class="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                      >
-                        <X class="w-4 h-4" />
-                      </button>
-                    </div>
-
-                    {#if skillError}
-                      <div
-                        class="p-2.5 rounded-lg bg-[var(--accent-red)]/15 border border-[var(--accent-red)]/35 text-xs text-[var(--accent-red)] flex items-center gap-2"
-                      >
-                        <AlertCircle class="w-3.5 h-3.5 shrink-0" />
-                        <span>{skillError}</span>
-                      </div>
-                    {/if}
-
-                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label for="skill-name" class="block text-[11px] font-medium text-[var(--text-primary)] mb-1">
-                          Nama Skill
-                        </label>
-                        <input
-                          id="skill-name"
-                          type="text"
-                          disabled={!editingSkill.isNew}
-                          bind:value={editingSkill.name}
-                          placeholder="mis. system-design-review"
-                          class="w-full px-3 py-1.5 text-xs font-mono rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] disabled:opacity-60 focus:outline-none focus:border-[var(--accent-blue)]"
-                        />
-                      </div>
-                      <div>
-                        <label for="skill-desc" class="block text-[11px] font-medium text-[var(--text-primary)] mb-1">
-                          Deskripsi Singkat
-                        </label>
-                        <input
-                          id="skill-desc"
-                          type="text"
-                          bind:value={editingSkill.description}
-                          placeholder="Kapan skill ini digunakan oleh asisten..."
-                          class="w-full px-3 py-1.5 text-xs rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)]"
-                        />
-                      </div>
-                    </div>
-
-                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <div>
-                        <div class="text-[11px] font-medium text-[var(--text-primary)] mb-1.5">
-                          Peran AI Terkait
-                        </div>
-                        <div class="flex flex-wrap gap-1.5">
-                          {#each AGENT_ROLE_OPTIONS as role (role.id)}
-                            {@const checked = editingSkill.agents.includes(role.id)}
-                            <button
-                              type="button"
-                              onclick={() =>
-                                (editingSkill.agents = toggleArrayValue(editingSkill.agents, role.id))}
-                              class="px-2.5 py-1 rounded-md text-[11px] border transition-colors {checked
-                                ? 'border-[var(--accent-purple)]/60 bg-[var(--accent-purple)]/15 text-[var(--accent-purple)] font-medium'
-                                : 'border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-secondary)]'}"
-                            >
-                              {role.label}
-                            </button>
-                          {/each}
-                        </div>
-                      </div>
-
-                      <div>
-                        <div class="text-[11px] font-medium text-[var(--text-primary)] mb-1.5">
-                          Kapabilitas Alat
-                        </div>
-                        <div class="flex flex-wrap gap-1.5">
-                          {#each TOOL_ACCESS_OPTIONS as tool (tool.id)}
-                            {@const checked = editingSkill.tools.includes(tool.id)}
-                            <button
-                              type="button"
-                              onclick={() =>
-                                (editingSkill.tools = toggleArrayValue(editingSkill.tools, tool.id))}
-                              class="px-2.5 py-1 rounded-md text-[11px] border transition-colors {checked
-                                ? 'border-[var(--accent-cyan)]/60 bg-[var(--accent-cyan)]/15 text-[var(--accent-cyan)] font-medium'
-                                : 'border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-secondary)]'}"
-                            >
-                              {tool.label}
-                            </button>
-                          {/each}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div>
-                      <label
-                        for="skill-instructions"
-                        class="block text-[11px] font-medium text-[var(--text-primary)] mb-1"
-                      >
-                        Instruksi & Pedoman Eksekusi
-                      </label>
-                      <textarea
-                        id="skill-instructions"
-                        rows="5"
-                        bind:value={editingSkill.instructions}
-                        class="w-full px-3 py-2 text-xs font-mono rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)] resize-y"
-                      ></textarea>
-                    </div>
-
-                    <div class="flex justify-end gap-2 pt-1">
-                      <button
-                        type="button"
-                        onclick={() => (editingSkill = null)}
-                        class="px-3 py-1.5 rounded-lg text-xs border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                      >
-                        Batal
-                      </button>
-                      <button
-                        type="submit"
-                        disabled={isSavingSkill}
-                        class="px-3.5 py-1.5 rounded-lg text-xs font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 disabled:opacity-50"
-                      >
-                        {isSavingSkill ? 'Menyimpan...' : 'Simpan Skill'}
-                      </button>
-                    </div>
-                  </form>
                 {:else if skills.length === 0}
                   <div
                     class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-5 text-center text-xs text-[var(--text-muted)]"

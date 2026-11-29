@@ -5,6 +5,7 @@ import { existsSync } from 'fs'
 import fontList from 'font-list'
 
 const VALID_ROADMAP_HOVER_EDGE_MODES = new Set(['both', 'initial', 'terminal'])
+const BUILT_IN_SKILL_IDS = new Set(['pseudocode', 'interactive-design', 'create-field', 'create-soal'])
 
 function sanitizeRoadmapHoverEdgeMode(mode) {
   const clean = String(mode || '').trim().toLowerCase()
@@ -346,7 +347,24 @@ function sanitizeSkillSlug(raw) {
     .replace(/^-+|-+$/g, '')
 }
 
-function parseSkillMarkdown(skillId, rawContent) {
+function unquoteSkillScalar(val) {
+  const s = String(val ?? '').trim()
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+    return s.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, '\\')
+  }
+  return s
+}
+
+function escapeSkillScalar(value) {
+  const str = String(value ?? '').replace(/\r?\n/g, ' ').trim()
+  if (!str) return ''
+  if (/[:#[\]{}&*!|>'"%@`,?]/.test(str) || /^\s|\s$/.test(str)) {
+    return `"${str.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
+  }
+  return str
+}
+
+export function parseSkillMarkdown(skillId, rawContent) {
   let name = skillId
   let description = ''
   let enabled = true
@@ -359,11 +377,11 @@ function parseSkillMarkdown(skillId, rawContent) {
     const fmBlock = fmMatch[1]
     body = rawContent.slice(fmMatch[0].length).trim()
 
-    const nameMatch = fmBlock.match(/^name:\s*["']?(.+?)["']?\s*$/m)
-    if (nameMatch?.[1]) name = nameMatch[1].trim()
+    const nameMatch = fmBlock.match(/^name:\s*(.+?)\s*$/m)
+    if (nameMatch?.[1]) name = unquoteSkillScalar(nameMatch[1]) || skillId
 
-    const descMatch = fmBlock.match(/^description:\s*["']?(.+?)["']?\s*$/m)
-    if (descMatch?.[1]) description = descMatch[1].trim()
+    const descMatch = fmBlock.match(/^description:\s*(.*?)\s*$/m)
+    if (descMatch && descMatch[1] !== undefined) description = unquoteSkillScalar(descMatch[1])
 
     const enabledMatch = fmBlock.match(/^enabled:\s*(true|false)\s*$/im)
     if (enabledMatch?.[1]) {
@@ -379,11 +397,13 @@ function parseSkillMarkdown(skillId, rawContent) {
         activeListKey = keyMatch[1].toLowerCase()
         continue
       }
-      const itemMatch = line.match(/^\s*-\s*["']?(.+?)["']?\s*$/)
+      const itemMatch = line.match(/^\s*-\s*(.+?)\s*$/)
       if (itemMatch && activeListKey) {
-        const val = itemMatch[1].trim()
-        if (activeListKey === 'agents') parsedAgents.push(val)
-        if (activeListKey === 'tools') parsedTools.push(val)
+        const val = unquoteSkillScalar(itemMatch[1])
+        if (val) {
+          if (activeListKey === 'agents') parsedAgents.push(val)
+          if (activeListKey === 'tools') parsedTools.push(val)
+        }
       } else if (!line.match(/^\s/)) {
         activeListKey = null
       }
@@ -400,15 +420,11 @@ function parseSkillMarkdown(skillId, rawContent) {
     agents,
     tools,
     instructions: body,
-    isBuiltIn:
-      skillId === 'pseudocode' ||
-      skillId === 'interactive-design' ||
-      skillId === 'create-field' ||
-      skillId === 'create-soal'
+    isBuiltIn: BUILT_IN_SKILL_IDS.has(skillId)
   }
 }
 
-function serializeSkillMarkdown(skill) {
+export function serializeSkillMarkdown(skill) {
   const agentsList =
     Array.isArray(skill.agents) && skill.agents.length > 0 ? skill.agents : ['TEACHING_AGENT']
   const toolsList =
@@ -416,10 +432,11 @@ function serializeSkillMarkdown(skill) {
 
   const agentsYaml = agentsList.map((a) => `  - ${a}`).join('\n')
   const toolsYaml = toolsList.map((t) => `  - ${t}`).join('\n')
-  const cleanDesc = (skill.description || '').replace(/\r?\n/g, ' ').trim()
+  const cleanName = escapeSkillScalar(skill.name || skill.id)
+  const cleanDesc = escapeSkillScalar(skill.description || '')
 
   return `---
-name: ${skill.name || skill.id}
+name: ${cleanName}
 description: ${cleanDesc}
 enabled: ${skill.enabled !== false}
 agents:
@@ -499,6 +516,130 @@ export async function listWorkspaceSkills(workspacePath, forceRefresh = false) {
   return sorted
 }
 
+export async function readWorkspaceSkillFile(workspacePath, skillId) {
+  if (!workspacePath || !skillId) {
+    throw new Error('Parameter skill tidak valid.')
+  }
+  const slug = sanitizeSkillSlug(skillId)
+  if (!slug) {
+    throw new Error('Identitas skill tidak valid.')
+  }
+  const skillFile = join(workspacePath, '.app', 'ai', 'skills', slug, 'SKILL.md')
+  if (!existsSync(skillFile)) {
+    throw new Error('Skill tidak ditemukan di workspace ini.')
+  }
+  const content = await fs.readFile(skillFile, 'utf-8')
+  const skill = parseSkillMarkdown(slug, content)
+  return { skill, content }
+}
+
+export async function createWorkspaceSkillFile(workspacePath) {
+  if (!workspacePath) {
+    throw new Error('Buka workspace terlebih dahulu untuk membuat skill baru.')
+  }
+  const skillsRoot = join(workspacePath, '.app', 'ai', 'skills')
+  await fs.mkdir(skillsRoot, { recursive: true })
+
+  let slug = 'skill-baru'
+  let counter = 2
+  while (existsSync(join(skillsRoot, slug)) && counter < 1000) {
+    slug = `skill-baru-${counter}`
+    counter += 1
+  }
+
+  const skillDir = join(skillsRoot, slug)
+  await fs.mkdir(skillDir, { recursive: true })
+
+  const starterSkill = {
+    id: slug,
+    name: slug,
+    description: '',
+    enabled: true,
+    agents: ['TEACHING_AGENT'],
+    tools: ['read_file', 'write_file'],
+    instructions:
+      '# Pedoman Skill\n\nJelaskan tujuan, gaya penjelasan, atau langkah kerja asisten AI saat skill ini diaktifkan.'
+  }
+
+  const content = serializeSkillMarkdown(starterSkill)
+  await fs.writeFile(join(skillDir, 'SKILL.md'), content, 'utf-8')
+  const skills = await listWorkspaceSkills(workspacePath, true)
+  const createdSkill = skills.find((s) => s.id === slug) || parseSkillMarkdown(slug, content)
+
+  return {
+    skill: createdSkill,
+    content,
+    skills
+  }
+}
+
+export async function saveWorkspaceSkillMarkdown(
+  workspacePath,
+  {
+    skillId,
+    name,
+    description = '',
+    enabled = true,
+    agents = ['TEACHING_AGENT'],
+    tools = ['read_file'],
+    instructions = '',
+    renameSlug = false
+  } = {}
+) {
+  if (!workspacePath) {
+    throw new Error('Buka workspace terlebih dahulu untuk menyimpan skill.')
+  }
+  const currentSlug = sanitizeSkillSlug(skillId || name)
+  if (!currentSlug) {
+    throw new Error('Identitas skill tidak valid.')
+  }
+
+  const skillsRoot = join(workspacePath, '.app', 'ai', 'skills')
+  await fs.mkdir(skillsRoot, { recursive: true })
+
+  const isBuiltIn = BUILT_IN_SKILL_IDS.has(currentSlug)
+  const cleanName = String(name || '').trim() || currentSlug
+  let finalSlug = currentSlug
+
+  if (!isBuiltIn && renameSlug) {
+    const desiredSlug = sanitizeSkillSlug(cleanName)
+    if (desiredSlug && desiredSlug !== currentSlug) {
+      const oldDir = join(skillsRoot, currentSlug)
+      const newDir = join(skillsRoot, desiredSlug)
+      if (!existsSync(newDir)) {
+        if (existsSync(oldDir)) {
+          await fs.rename(oldDir, newDir)
+        }
+        finalSlug = desiredSlug
+      }
+    }
+  }
+
+  const targetDir = join(skillsRoot, finalSlug)
+  await fs.mkdir(targetDir, { recursive: true })
+
+  const content = serializeSkillMarkdown({
+    id: finalSlug,
+    name: isBuiltIn ? finalSlug : cleanName,
+    description,
+    enabled: enabled !== false,
+    agents: Array.isArray(agents) && agents.length > 0 ? agents : ['TEACHING_AGENT'],
+    tools: Array.isArray(tools) && tools.length > 0 ? tools : ['read_file'],
+    instructions
+  })
+
+  await fs.writeFile(join(targetDir, 'SKILL.md'), content, 'utf-8')
+  const skills = await listWorkspaceSkills(workspacePath, true)
+  const savedSkill = skills.find((s) => s.id === finalSlug) || parseSkillMarkdown(finalSlug, content)
+
+  return {
+    previousSkillId: currentSlug,
+    skill: savedSkill,
+    content,
+    skills
+  }
+}
+
 export async function saveWorkspaceSkill(workspacePath, skillInput) {
   if (!workspacePath) {
     throw new Error('Buka workspace terlebih dahulu untuk menyimpan skill.')
@@ -513,7 +654,7 @@ export async function saveWorkspaceSkill(workspacePath, skillInput) {
 
   const content = serializeSkillMarkdown({
     id: slug,
-    name: slug,
+    name: skillInput?.name ? String(skillInput.name).trim() || slug : slug,
     description: skillInput?.description || '',
     enabled: skillInput?.enabled !== false,
     agents: Array.isArray(skillInput?.agents) ? skillInput.agents : ['TEACHING_AGENT'],
@@ -548,6 +689,9 @@ export async function deleteWorkspaceSkill(workspacePath, skillId) {
     throw new Error('Parameter skill tidak valid.')
   }
   const slug = sanitizeSkillSlug(skillId)
+  if (BUILT_IN_SKILL_IDS.has(slug)) {
+    throw new Error('Skill bawaan tidak dapat dihapus.')
+  }
   const skillDir = join(workspacePath, '.app', 'ai', 'skills', slug)
   if (existsSync(skillDir)) {
     await fs.rm(skillDir, { recursive: true, force: true })

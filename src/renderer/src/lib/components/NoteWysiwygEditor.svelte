@@ -39,7 +39,11 @@
     FolderSync,
     Tag,
     Sparkles,
-    Hash
+    Hash,
+    Terminal,
+    AlignLeft,
+    Cpu,
+    Wrench
   } from 'lucide-svelte'
   import {
     parseNoteDocument,
@@ -59,6 +63,7 @@
 
   let {
     note,
+    docType = 'note',
     workspacePath = '',
     fields = [],
     allNotes = [],
@@ -82,6 +87,15 @@
     extraLines: []
   })
   let markdownBody = $state('')
+  let skillMeta = $state({
+    id: '',
+    description: '',
+    enabled: true,
+    agents: ['TEACHING_AGENT'],
+    tools: ['read_file'],
+    isBuiltIn: false
+  })
+  let isSkillDoc = $derived(docType === 'skill')
   let isDirty = $state(false)
   let saveState = $state('saved') // 'saved' | 'saving' | 'dirty' | 'error'
   let lastSavedContent = $state('')
@@ -164,6 +178,21 @@
   let autoSaveTimer = null
 
   const MASTERY_CYCLE = ['BELUM DIUJI', 'PEMULA', 'MENENGAH', 'MAHIR']
+
+  const SKILL_AGENT_OPTIONS = [
+    { id: 'TEACHING_AGENT', label: 'Tutor AI' },
+    { id: 'RESEARCH_AGENT', label: 'Riset Referensi' },
+    { id: 'CODING_AGENT', label: 'Mentor Coding' },
+    { id: 'EVALUATION_AGENT', label: 'Evaluator' }
+  ]
+
+  const SKILL_TOOL_OPTIONS = [
+    { id: 'read_file', label: 'Baca File' },
+    { id: 'write_file', label: 'Tulis File' },
+    { id: 'web_search', label: 'Pencarian Web' },
+    { id: 'execute_terminal_script', label: 'Eksekusi Terminal' },
+    { id: 'create_streamlit_app', label: 'Simulasi Streamlit' }
+  ]
 
   const SLASH_COMMANDS = [
     { id: 'h1', label: 'Heading 1', desc: 'Judul bagian utama', keywords: 'h1 heading judul besar', icon: Heading1 },
@@ -263,7 +292,39 @@
     return 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-color)]'
   }
 
+  function toggleSkillArrayValue(key, val) {
+    if (skillMeta.isBuiltIn && editorMode === 'read') return
+    const current = Array.isArray(skillMeta[key]) ? skillMeta[key] : []
+    const next = current.includes(val)
+      ? current.length > 1
+        ? current.filter((item) => item !== val)
+        : current
+      : [...current, val]
+    skillMeta = { ...skillMeta, [key]: next }
+    markDirtyAndScheduleSave()
+  }
+
+  function buildSkillSnapshot() {
+    return JSON.stringify({
+      name: (frontmatter.title || skillMeta.id || '').trim(),
+      description: String(skillMeta.description || ''),
+      enabled: skillMeta.enabled !== false,
+      agents: [...(skillMeta.agents || ['TEACHING_AGENT'])],
+      tools: [...(skillMeta.tools || ['read_file'])],
+      instructions: String(markdownBody || '').trim()
+    })
+  }
+
   function buildFullMarkdown() {
+    if (isSkillDoc) {
+      const agentsYaml = (skillMeta.agents?.length ? skillMeta.agents : ['TEACHING_AGENT'])
+        .map((a) => `  - ${a}`)
+        .join('\n')
+      const toolsYaml = (skillMeta.tools?.length ? skillMeta.tools : ['read_file'])
+        .map((t) => `  - ${t}`)
+        .join('\n')
+      return `---\nname: ${(frontmatter.title || skillMeta.id || '').trim()}\ndescription: ${skillMeta.description || ''}\nenabled: ${skillMeta.enabled !== false}\nagents:\n${agentsYaml}\ntools:\n${toolsYaml}\n---\n\n${(markdownBody || '').trim()}\n`
+    }
     return serializeNoteDocument(frontmatter, markdownBody)
   }
 
@@ -280,6 +341,43 @@
     if (!targetNote?.path) return
     clearTimeout(autoSaveTimer)
     loadedNotePath = targetNote.path
+    if (isSkillDoc) {
+      const sData = targetNote.skillData || {}
+      const sId = sData.id || targetNote.skillId || ''
+      const parsed = parseNoteDocument(targetNote.content || '', sData.name || sId || 'Skill')
+      const resolvedInstructions =
+        typeof sData.instructions === 'string' ? sData.instructions : parsed.body || ''
+      skillMeta = {
+        id: sId,
+        description: sData.description || '',
+        enabled: sData.enabled !== false,
+        agents: Array.isArray(sData.agents) && sData.agents.length > 0 ? [...sData.agents] : ['TEACHING_AGENT'],
+        tools: Array.isArray(sData.tools) && sData.tools.length > 0 ? [...sData.tools] : ['read_file'],
+        isBuiltIn: Boolean(sData.isBuiltIn)
+      }
+      frontmatter = {
+        title: sData.name || sId || 'Skill',
+        tags: [],
+        mastery: '',
+        links: [],
+        extraLines: []
+      }
+      markdownBody = resolvedInstructions
+      lastSavedContent = buildSkillSnapshot()
+      isDirty = false
+      saveState = 'saved'
+      onDirtyChange(targetNote.path, false)
+      closeAllPopovers()
+      await hydrateVisualDom()
+      const isNewStarterSkill = !skillMeta.isBuiltIn && /^skill-baru(?:-\d+)?$/i.test(sId)
+      if (isNewStarterSkill && editorMode !== 'read') {
+        await tick()
+        titleInputEl?.focus()
+        titleInputEl?.select()
+      }
+      return
+    }
+
     const fallbackTitle = (targetNote.fileName || 'Tanpa Judul').replace(/\.md$/i, '')
     const parsed = parseNoteDocument(targetNote.content || '', fallbackTitle)
     frontmatter = parsed.frontmatter
@@ -369,6 +467,66 @@
       markdownBody = editorDomToMarkdown(editorEl)
     }
 
+    if (isSkillDoc) {
+      const nextSnap = buildSkillSnapshot()
+      if (!renameFile && nextSnap === lastSavedContent && !isDirty) {
+        saveState = 'saved'
+        return
+      }
+      saveState = 'saving'
+      try {
+        const res = await window.api?.settings?.saveSkillFile({
+          workspacePath,
+          skillId: skillMeta.id || note.skillId,
+          name: (frontmatter.title || skillMeta.id || '').trim() || skillMeta.id,
+          description: skillMeta.description || '',
+          enabled: skillMeta.enabled !== false,
+          agents: skillMeta.agents,
+          tools: skillMeta.tools,
+          instructions: markdownBody,
+          renameSlug: renameFile
+        })
+        if (res?.skill) {
+          const nextTabPath = `skill:${res.skill.id}`
+          skillMeta = {
+            id: res.skill.id,
+            description: res.skill.description || '',
+            enabled: res.skill.enabled !== false,
+            agents: [...(res.skill.agents || ['TEACHING_AGENT'])],
+            tools: [...(res.skill.tools || ['read_file'])],
+            isBuiltIn: Boolean(res.skill.isBuiltIn)
+          }
+          frontmatter = { ...frontmatter, title: res.skill.name || res.skill.id }
+          loadedNotePath = nextTabPath
+          lastSavedContent = buildSkillSnapshot()
+          isDirty = false
+          saveState = 'saved'
+          onDirtyChange(nextTabPath, false)
+          onSaved({
+            previousPath: note.path,
+            note: {
+              ...note,
+              id: nextTabPath,
+              path: nextTabPath,
+              skillId: res.skill.id,
+              fileName: `/${res.skill.id}`,
+              title: res.skill.name || res.skill.id,
+              skillData: res.skill,
+              content: res.content
+            },
+            skills: res.skills
+          })
+          if (renameFile && res.skill.id !== res.previousSkillId) {
+            onNotify('Perintah skill diperbarui', `/${res.skill.id}`)
+          }
+        }
+      } catch (err) {
+        saveState = 'error'
+        onNotify('Gagal menyimpan skill', err?.message || 'Tidak dapat menulis perubahan skill.')
+      }
+      return
+    }
+
     const fullContent = buildFullMarkdown()
     if (!renameFile && fullContent === lastSavedContent && !isDirty) {
       saveState = 'saved'
@@ -424,6 +582,9 @@
   // Metadata / Properti Handlers (Judul, Topik/Tags, Penguasaan)
   // =========================================================================
   function isDefaultUntitledFile() {
+    if (isSkillDoc) {
+      return !skillMeta.isBuiltIn && /^skill-baru(?:-\d+)?$/i.test(skillMeta.id || '')
+    }
     const baseName = (note?.fileName || '').replace(/\.md$/i, '')
     return /^Catatan Baru(\s+\d+)?$/i.test(baseName)
   }
@@ -437,7 +598,7 @@
     if (
       cleanTitle &&
       isDefaultUntitledFile() &&
-      !/^Catatan Baru(\s+\d+)?$/i.test(cleanTitle)
+      !(isSkillDoc ? /^skill-baru(?:-\d+)?$/i : /^Catatan Baru(\s+\d+)?$/i).test(cleanTitle)
     ) {
       persistNote(true)
     }
@@ -450,7 +611,7 @@
       if (
         cleanTitle &&
         isDefaultUntitledFile() &&
-        !/^Catatan Baru(\s+\d+)?$/i.test(cleanTitle)
+        !(isSkillDoc ? /^skill-baru(?:-\d+)?$/i : /^Catatan Baru(\s+\d+)?$/i).test(cleanTitle)
       ) {
         persistNote(true)
       }
@@ -2033,12 +2194,32 @@
       markdownBody = editorDomToMarkdown(editorEl)
     }
     await navigator.clipboard?.writeText(buildFullMarkdown())
-    onNotify('Markdown disalin', 'Seluruh isi catatan telah disalin ke papan klip.')
+    onNotify(
+      'Markdown disalin',
+      isSkillDoc
+        ? 'Seluruh definisi skill telah disalin ke papan klip.'
+        : 'Seluruh isi catatan telah disalin ke papan klip.'
+    )
   }
 
   async function handleDeleteNote() {
     if (!note?.path || !workspacePath) return
     clearTimeout(autoSaveTimer)
+    if (isSkillDoc) {
+      if (skillMeta.isBuiltIn) return
+      try {
+        const skills = await window.api?.settings?.deleteSkill({
+          workspacePath,
+          skillId: skillMeta.id
+        })
+        isMoreMenuOpen = false
+        isConfirmingDelete = false
+        onDeleted({ deletedPath: note.path, skills })
+      } catch (err) {
+        onNotify('Gagal menghapus skill', err?.message || 'Terjadi kesalahan saat menghapus skill.')
+      }
+      return
+    }
     try {
       const res = await window.api?.workspace?.deleteNote({
         workspacePath,
@@ -2126,7 +2307,7 @@
       <button
         type="button"
         onclick={() => persistNote(false)}
-        title="Simpan Catatan (Ctrl+S)"
+        title={isSkillDoc ? 'Simpan Skill (Ctrl+S)' : 'Simpan Catatan (Ctrl+S)'}
         class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-sans font-medium border transition-colors {isDirty
           ? 'border-[var(--accent-blue)]/50 bg-[var(--accent-blue)]/15 text-[var(--accent-blue)] hover:bg-[var(--accent-blue)]/25'
           : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
@@ -2151,8 +2332,8 @@
             isMoreMenuOpen = !isMoreMenuOpen
             isConfirmingDelete = false
           }}
-          aria-label="Opsi Catatan"
-          title="Opsi Catatan"
+          aria-label={isSkillDoc ? 'Opsi Skill' : 'Opsi Catatan'}
+          title={isSkillDoc ? 'Opsi Skill' : 'Opsi Catatan'}
           class="p-1.5 rounded-md text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
         >
           <MoreHorizontal class="w-4 h-4" />
@@ -2163,17 +2344,19 @@
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div onclick={() => (isMoreMenuOpen = false)} class="fixed inset-0 z-30"></div>
           <div class="absolute right-0 top-full mt-1.5 w-56 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] py-1.5 shadow-2xl z-40">
-            <button
-              type="button"
-              onclick={() => {
-                isMoreMenuOpen = false
-                persistNote(true)
-              }}
-              class="w-full px-3 py-1.5 text-left text-xs font-sans flex items-center gap-2 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
-            >
-              <FolderSync class="w-3.5 h-3.5 text-[var(--text-secondary)]" />
-              <span>Samakan Nama File & Judul</span>
-            </button>
+            {#if !isSkillDoc || !skillMeta.isBuiltIn}
+              <button
+                type="button"
+                onclick={() => {
+                  isMoreMenuOpen = false
+                  persistNote(true)
+                }}
+                class="w-full px-3 py-1.5 text-left text-xs font-sans flex items-center gap-2 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+              >
+                <FolderSync class="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+                <span>{isSkillDoc ? 'Samakan Slug & Nama Skill' : 'Samakan Nama File & Judul'}</span>
+              </button>
+            {/if}
             <button
               type="button"
               onclick={handleCopyFullMarkdown}
@@ -2183,39 +2366,41 @@
               <span>Salin sebagai Markdown</span>
             </button>
 
-            <div class="my-1 border-t border-[var(--border-color)]/70"></div>
+            {#if !isSkillDoc || !skillMeta.isBuiltIn}
+              <div class="my-1 border-t border-[var(--border-color)]/70"></div>
 
-            {#if !isConfirmingDelete}
-              <button
-                type="button"
-                onclick={() => (isConfirmingDelete = true)}
-                class="w-full px-3 py-1.5 text-left text-xs font-sans flex items-center gap-2 text-[var(--accent-red)] hover:bg-[var(--accent-red)]/10 transition-colors"
-              >
-                <Trash2 class="w-3.5 h-3.5" />
-                <span>Hapus Catatan</span>
-              </button>
-            {:else}
-              <div class="px-3 py-2 space-y-2">
-                <p class="text-[11px] font-sans text-[var(--text-secondary)]">
-                  Hapus permanen file catatan ini?
-                </p>
-                <div class="flex items-center justify-end gap-1.5">
-                  <button
-                    type="button"
-                    onclick={() => (isConfirmingDelete = false)}
-                    class="px-2 py-1 rounded text-[11px] font-sans text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
-                  >
-                    Batal
-                  </button>
-                  <button
-                    type="button"
-                    onclick={handleDeleteNote}
-                    class="px-2.5 py-1 rounded text-[11px] font-sans font-medium bg-[var(--accent-red)] text-white hover:opacity-90"
-                  >
-                    Ya, Hapus
-                  </button>
+              {#if !isConfirmingDelete}
+                <button
+                  type="button"
+                  onclick={() => (isConfirmingDelete = true)}
+                  class="w-full px-3 py-1.5 text-left text-xs font-sans flex items-center gap-2 text-[var(--accent-red)] hover:bg-[var(--accent-red)]/10 transition-colors"
+                >
+                  <Trash2 class="w-3.5 h-3.5" />
+                  <span>{isSkillDoc ? 'Hapus Skill' : 'Hapus Catatan'}</span>
+                </button>
+              {:else}
+                <div class="px-3 py-2 space-y-2">
+                  <p class="text-[11px] font-sans text-[var(--text-secondary)]">
+                    {isSkillDoc ? 'Hapus permanen skill ini?' : 'Hapus permanen file catatan ini?'}
+                  </p>
+                  <div class="flex items-center justify-end gap-1.5">
+                    <button
+                      type="button"
+                      onclick={() => (isConfirmingDelete = false)}
+                      class="px-2 py-1 rounded text-[11px] font-sans text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="button"
+                      onclick={handleDeleteNote}
+                      class="px-2.5 py-1 rounded text-[11px] font-sans font-medium bg-[var(--accent-red)] text-white hover:opacity-90"
+                    >
+                      Ya, Hapus
+                    </button>
+                  </div>
                 </div>
-              </div>
+              {/if}
             {/if}
           </div>
         {/if}
@@ -2245,14 +2430,137 @@
           oninput={handleTitleInput}
           onblur={handleTitleBlur}
           onkeydown={handleTitleKeydown}
-          placeholder="Judul Catatan..."
-          aria-label="Judul Catatan"
-          class="w-full bg-transparent text-3xl font-sans font-bold tracking-tight text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none leading-tight select-text"
+          disabled={isSkillDoc && skillMeta.isBuiltIn}
+          placeholder={isSkillDoc ? 'Nama Skill...' : 'Judul Catatan...'}
+          aria-label={isSkillDoc ? 'Nama Skill' : 'Judul Catatan'}
+          class="w-full bg-transparent text-3xl font-sans font-bold tracking-tight text-[var(--text-primary)] placeholder:text-[var(--text-muted)] disabled:opacity-90 focus:outline-none leading-tight select-text"
         />
       {/if}
 
       <!-- Obsidian-Style Properties Metadata Block (Bukan YAML mentah) -->
       <div class="mt-4 mb-6 py-3 border-y border-[var(--border-color)]/50 space-y-2 select-none">
+        {#if isSkillDoc}
+          <!-- Baris Perintah & Status Skill -->
+          <div class="flex items-center gap-4 text-xs">
+            <div class="w-28 shrink-0 flex items-center gap-1.5 text-[var(--text-muted)] font-sans">
+              <Terminal class="w-3.5 h-3.5" />
+              <span>Perintah</span>
+            </div>
+            <div class="flex-1 flex flex-wrap items-center gap-2 min-w-0">
+              <span class="px-2 py-0.5 rounded-md text-[11px] font-mono font-medium bg-[var(--accent-blue)]/15 text-[var(--accent-blue)] border border-[var(--accent-blue)]/25">
+                /{skillMeta.id}
+              </span>
+              {#if editorMode !== 'read'}
+                <button
+                  type="button"
+                  onclick={() => {
+                    skillMeta = { ...skillMeta, enabled: !skillMeta.enabled }
+                    markDirtyAndScheduleSave()
+                  }}
+                  title="Klik untuk mengaktifkan atau menonaktifkan skill"
+                  class="px-2 py-0.5 rounded-md text-[11px] font-sans font-medium border transition-colors {skillMeta.enabled
+                    ? 'bg-[var(--accent-green)]/15 text-[var(--accent-green)] border-[var(--accent-green)]/30'
+                    : 'bg-[var(--bg-surface)] text-[var(--text-muted)] border-[var(--border-color)]'}"
+                >
+                  {skillMeta.enabled ? 'Aktif' : 'Nonaktif'}
+                </button>
+              {:else}
+                <span class="px-2 py-0.5 rounded-md text-[11px] font-sans font-medium border {skillMeta.enabled
+                  ? 'bg-[var(--accent-green)]/15 text-[var(--accent-green)] border-[var(--accent-green)]/30'
+                  : 'bg-[var(--bg-surface)] text-[var(--text-muted)] border-[var(--border-color)]'}">
+                  {skillMeta.enabled ? 'Aktif' : 'Nonaktif'}
+                </span>
+              {/if}
+              {#if skillMeta.isBuiltIn}
+                <span class="px-1.5 py-0.5 rounded text-[10px] font-sans text-[var(--text-muted)] bg-[var(--bg-surface)]">
+                  Bawaan
+                </span>
+              {/if}
+            </div>
+          </div>
+
+          <!-- Baris Deskripsi Singkat -->
+          <div class="flex items-start gap-4 text-xs">
+            <div class="w-28 shrink-0 flex items-center gap-1.5 text-[var(--text-muted)] pt-1 font-sans">
+              <AlignLeft class="w-3.5 h-3.5" />
+              <span>Deskripsi</span>
+            </div>
+            <div class="flex-1 min-w-0">
+              {#if editorMode !== 'read'}
+                <input
+                  type="text"
+                  value={skillMeta.description}
+                  oninput={(e) => {
+                    skillMeta = { ...skillMeta, description: e.currentTarget.value }
+                    markDirtyAndScheduleSave()
+                  }}
+                  placeholder="Jelaskan kapan asisten AI perlu menggunakan skill ini..."
+                  class="w-full px-2 py-1 rounded-md bg-transparent hover:bg-[var(--bg-surface)]/70 focus:bg-[var(--bg-surface)] border border-transparent focus:border-[var(--border-color)] text-xs font-sans text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none select-text transition-colors"
+                />
+              {:else}
+                <span class="block pt-1 text-xs font-sans text-[var(--text-secondary)]">
+                  {skillMeta.description || 'Tanpa deskripsi'}
+                </span>
+              {/if}
+            </div>
+          </div>
+
+          <!-- Baris Peran AI Terkait -->
+          <div class="flex items-start gap-4 text-xs">
+            <div class="w-28 shrink-0 flex items-center gap-1.5 text-[var(--text-muted)] pt-1 font-sans">
+              <Cpu class="w-3.5 h-3.5" />
+              <span>Peran AI</span>
+            </div>
+            <div class="flex-1 flex flex-wrap items-center gap-1.5 min-w-0">
+              {#each SKILL_AGENT_OPTIONS as role (role.id)}
+                {@const active = skillMeta.agents.includes(role.id)}
+                {#if editorMode !== 'read'}
+                  <button
+                    type="button"
+                    onclick={() => toggleSkillArrayValue('agents', role.id)}
+                    class="px-2 py-0.5 rounded-md text-[11px] font-sans border transition-colors {active
+                      ? 'bg-[var(--accent-purple)]/15 text-[var(--accent-purple)] border-[var(--accent-purple)]/35 font-medium'
+                      : 'bg-[var(--bg-surface)]/50 text-[var(--text-muted)] border-[var(--border-color)]/60 hover:text-[var(--text-primary)]'}"
+                  >
+                    {role.label}
+                  </button>
+                {:else if active}
+                  <span class="px-2 py-0.5 rounded-md text-[11px] font-sans bg-[var(--accent-purple)]/15 text-[var(--accent-purple)] border border-[var(--accent-purple)]/30 font-medium">
+                    {role.label}
+                  </span>
+                {/if}
+              {/each}
+            </div>
+          </div>
+
+          <!-- Baris Kapabilitas Alat -->
+          <div class="flex items-start gap-4 text-xs">
+            <div class="w-28 shrink-0 flex items-center gap-1.5 text-[var(--text-muted)] pt-1 font-sans">
+              <Wrench class="w-3.5 h-3.5" />
+              <span>Alat</span>
+            </div>
+            <div class="flex-1 flex flex-wrap items-center gap-1.5 min-w-0">
+              {#each SKILL_TOOL_OPTIONS as tool (tool.id)}
+                {@const active = skillMeta.tools.includes(tool.id)}
+                {#if editorMode !== 'read'}
+                  <button
+                    type="button"
+                    onclick={() => toggleSkillArrayValue('tools', tool.id)}
+                    class="px-2 py-0.5 rounded-md text-[11px] font-sans border transition-colors {active
+                      ? 'bg-[var(--accent-cyan)]/15 text-[var(--accent-cyan)] border-[var(--accent-cyan)]/35 font-medium'
+                      : 'bg-[var(--bg-surface)]/50 text-[var(--text-muted)] border-[var(--border-color)]/60 hover:text-[var(--text-primary)]'}"
+                  >
+                    {tool.label}
+                  </button>
+                {:else if active}
+                  <span class="px-2 py-0.5 rounded-md text-[11px] font-sans bg-[var(--accent-cyan)]/15 text-[var(--accent-cyan)] border border-[var(--accent-cyan)]/30 font-medium">
+                    {tool.label}
+                  </span>
+                {/if}
+              {/each}
+            </div>
+          </div>
+        {:else}
         <!-- Baris Topik / Tags -->
         <div class="flex items-start gap-4 text-xs">
           <div class="w-28 shrink-0 flex items-center gap-1.5 text-[var(--text-muted)] pt-1 font-sans">
@@ -2366,6 +2674,7 @@
             {/if}
           </div>
         </div>
+        {/if}
       </div>
 
       <!-- 3. Editor Canvas: Visual WYSIWYG / Markdown Source / Read Preview -->
@@ -2378,7 +2687,7 @@
           role="textbox"
           tabindex="0"
           aria-multiline="true"
-          aria-label="Isi catatan"
+          aria-label={isSkillDoc ? 'Instruksi skill' : 'Isi catatan'}
           spellcheck="false"
           data-placeholder=""
           oninput={handleEditorInput}
@@ -2401,7 +2710,7 @@
           }}
           onkeydown={handleSourceKeydown}
           spellcheck="false"
-          placeholder="Tulis isi catatan dalam format Markdown..."
+          placeholder={isSkillDoc ? 'Tulis pedoman & instruksi skill dalam format Markdown...' : 'Tulis isi catatan dalam format Markdown...'}
           class="w-full min-h-[420px] bg-transparent border-0 rounded-none p-0 font-mono text-[13.5px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none resize-none overflow-hidden select-text"
         ></textarea>
       {:else}
@@ -2411,7 +2720,7 @@
           {#if readHtml}
             {@html readHtml}
           {:else}
-            <p class="text-[var(--text-muted)] italic">Catatan ini belum memiliki isi.</p>
+            <p class="text-[var(--text-muted)] italic">{isSkillDoc ? 'Skill ini belum memiliki instruksi.' : 'Catatan ini belum memiliki isi.'}</p>
           {/if}
         </div>
       {/if}

@@ -2475,6 +2475,25 @@ export async function runAcpPromptTurn({
   let thinkingChunks = []
   let textChunks = []
   let workspaceModified = false
+  let latestUsage = null
+
+  const mergeUsageObject = (u) => {
+    if (!u || typeof u !== 'object') return
+    const used = Number(u.used ?? u.totalTokens ?? u.total_tokens)
+    const size = Number(u.size ?? u.contextWindow ?? u.maxTokens)
+    const input = Number(u.inputTokens ?? u.input_tokens ?? u.promptTokens ?? u.prompt_tokens)
+    const output = Number(u.outputTokens ?? u.output_tokens ?? u.completionTokens ?? u.completion_tokens)
+    const cached = Number(u.cachedReadTokens ?? u.cached_read_tokens ?? 0)
+    const next = { ...(latestUsage || {}) }
+    if (Number.isFinite(input) && input >= 0) next.promptTokens = input + (Number.isFinite(cached) && cached > 0 ? cached : 0)
+    if (Number.isFinite(output) && output >= 0) next.completionTokens = output
+    if (Number.isFinite(used) && used >= 0) next.totalTokens = used
+    else if (Number.isFinite(next.promptTokens) || Number.isFinite(next.completionTokens)) {
+      next.totalTokens = (next.promptTokens || 0) + (next.completionTokens || 0)
+    }
+    if (Number.isFinite(size) && size > 0) next.maxTokens = size
+    if (Object.keys(next).length > 0) latestUsage = next
+  }
 
   const emitProgress = () => {
     onProgress({
@@ -2705,6 +2724,13 @@ export async function runAcpPromptTurn({
 
       const kind = update.sessionUpdate || update.type || ''
 
+      if (kind === 'usage_update' || kind === 'usage' || kind === 'token_usage' || update.usage) {
+        mergeUsageObject(update.usage || update)
+        if (kind === 'usage_update' || kind === 'usage' || kind === 'token_usage') {
+          return
+        }
+      }
+
       if (kind === 'agent_message_chunk' || kind === 'agent_message') {
         const piece = extractTextFromUpdateChunk(update)
         if (piece) {
@@ -2854,6 +2880,9 @@ export async function runAcpPromptTurn({
     const finalSteps = turnSteps.filter(
       (s) => (s.type !== 'status' && s.type !== 'thinking-status') || s.status === 'error'
     )
+    if (promptRes?.usage) {
+      mergeUsageObject(promptRes.usage)
+    }
     const finalText = textChunks.join('').trim()
     const finalThinking = thinkingChunks.join('').trim()
     return {
@@ -2862,7 +2891,8 @@ export async function runAcpPromptTurn({
       thinking: finalThinking,
       steps: finalSteps,
       stopReason: promptRes?.stopReason || 'end_turn',
-      workspaceModified
+      workspaceModified,
+      ...(latestUsage ? { usage: latestUsage } : {})
     }
   } finally {
     unregisterMcpTurnHandler(threadId)

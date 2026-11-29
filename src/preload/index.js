@@ -27,6 +27,20 @@ const api = {
     saveSkill: (payload) => ipcRenderer.invoke('settings:save-skill', payload),
     toggleSkill: (payload) => ipcRenderer.invoke('settings:toggle-skill', payload),
     deleteSkill: (payload) => ipcRenderer.invoke('settings:delete-skill', payload),
+    readSkillFile: (payload) => ipcRenderer.invoke('settings:read-skill-file', payload),
+    saveSkillFile: (payload) => ipcRenderer.invoke('settings:save-skill-file', payload),
+    openSkillTab: (payload) => ipcRenderer.invoke('settings:open-skill-tab', payload),
+    createSkillTab: (payload) => ipcRenderer.invoke('settings:create-skill-tab', payload),
+    onOpenSkillTab: (callback) => {
+      const listener = (_event, payload) => callback(payload)
+      ipcRenderer.on('settings:open-skill-tab', listener)
+      return () => ipcRenderer.removeListener('settings:open-skill-tab', listener)
+    },
+    onSkillsUpdated: (callback) => {
+      const listener = (_event, payload) => callback(payload)
+      ipcRenderer.on('settings:skills-updated', listener)
+      return () => ipcRenderer.removeListener('settings:skills-updated', listener)
+    },
     onApplied: (callback) => {
       const listener = (_event, payload) => callback(payload)
       ipcRenderer.on('settings:applied', listener)

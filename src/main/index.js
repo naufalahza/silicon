@@ -15,7 +15,10 @@ import {
   testLocalProviderConnection,
   saveWorkspaceSkill,
   toggleWorkspaceSkill,
-  deleteWorkspaceSkill
+  deleteWorkspaceSkill,
+  readWorkspaceSkillFile,
+  createWorkspaceSkillFile,
+  saveWorkspaceSkillMarkdown
 } from './settingsService.js'
 import {
   createTopicCreationThread,
@@ -899,19 +902,92 @@ app.whenReady().then(() => {
     return await testLocalProviderConnection(providerId, baseUrl)
   })
 
+  const broadcastSkillsUpdated = (workspacePath, skills) => {
+    if (!workspacePath || !Array.isArray(skills)) return
+    const payload = { workspacePath, skills }
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('settings:skills-updated', payload)
+    }
+    if (settingsWindow && !settingsWindow.isDestroyed()) {
+      settingsWindow.webContents.send('settings:skills-updated', payload)
+    }
+  }
+
+  const focusMainWindowForTab = () => {
+    shouldShowSettingsWhenReady = false
+    if (settingsWindow && !settingsWindow.isDestroyed()) {
+      settingsWindow.hide()
+    }
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore()
+      if (!mainWindow.isVisible()) mainWindow.show()
+      mainWindow.focus()
+      return true
+    }
+    return false
+  }
+
   ipcMain.handle('settings:save-skill', async (_event, payload) => {
     const { workspacePath, skill } = payload || {}
-    return await saveWorkspaceSkill(workspacePath, skill)
+    const skills = await saveWorkspaceSkill(workspacePath, skill)
+    broadcastSkillsUpdated(workspacePath, skills)
+    return skills
   })
 
   ipcMain.handle('settings:toggle-skill', async (_event, payload) => {
     const { workspacePath, skillId, enabled } = payload || {}
-    return await toggleWorkspaceSkill(workspacePath, skillId, enabled)
+    const skills = await toggleWorkspaceSkill(workspacePath, skillId, enabled)
+    broadcastSkillsUpdated(workspacePath, skills)
+    return skills
   })
 
   ipcMain.handle('settings:delete-skill', async (_event, payload) => {
     const { workspacePath, skillId } = payload || {}
-    return await deleteWorkspaceSkill(workspacePath, skillId)
+    const skills = await deleteWorkspaceSkill(workspacePath, skillId)
+    broadcastSkillsUpdated(workspacePath, skills)
+    return skills
+  })
+
+  ipcMain.handle('settings:read-skill-file', async (_event, payload) => {
+    const { workspacePath, skillId } = payload || {}
+    return await readWorkspaceSkillFile(workspacePath, skillId)
+  })
+
+  ipcMain.handle('settings:save-skill-file', async (_event, payload) => {
+    const res = await saveWorkspaceSkillMarkdown(payload?.workspacePath, payload || {})
+    if (payload?.workspacePath && Array.isArray(res?.skills)) {
+      broadcastSkillsUpdated(payload.workspacePath, res.skills)
+    }
+    return res
+  })
+
+  ipcMain.handle('settings:open-skill-tab', async (_event, payload) => {
+    const { workspacePath, skillId } = payload || {}
+    if (!workspacePath || !skillId) return { ok: false }
+    if (focusMainWindowForTab()) {
+      mainWindow.webContents.send('settings:open-skill-tab', {
+        workspacePath,
+        skillId,
+        isNew: false
+      })
+      return { ok: true }
+    }
+    return { ok: false }
+  })
+
+  ipcMain.handle('settings:create-skill-tab', async (_event, payload) => {
+    const { workspacePath } = payload || {}
+    const created = await createWorkspaceSkillFile(workspacePath)
+    broadcastSkillsUpdated(workspacePath, created.skills)
+    if (focusMainWindowForTab()) {
+      mainWindow.webContents.send('settings:open-skill-tab', {
+        workspacePath,
+        skillId: created.skill.id,
+        isNew: true
+      })
+      return { ok: true, skill: created.skill, skills: created.skills }
+    }
+    return { ok: false, skill: created.skill, skills: created.skills }
   })
 
   // Workspace Management IPC (FR-02-01, FR-02-02, FR-02-03, FR-02-04)
@@ -1267,6 +1343,7 @@ app.whenReady().then(() => {
       threadId,
       topicName,
       messageText,
+      mentions,
       model,
       thinkingLevel,
       externalAgentId
@@ -1276,6 +1353,7 @@ app.whenReady().then(() => {
       threadId,
       topicName,
       messageText,
+      mentions,
       model,
       thinkingLevel,
       externalAgentId,

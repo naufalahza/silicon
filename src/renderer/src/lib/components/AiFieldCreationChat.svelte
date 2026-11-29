@@ -34,7 +34,10 @@
     Minimize2,
     Store,
     RefreshCw,
-    ClipboardCheck
+    ClipboardCheck,
+    FileText,
+    MapPin,
+    AtSign
   } from 'lucide-svelte'
   import AcpAgentIcon from './AcpAgentIcon.svelte'
 
@@ -120,6 +123,10 @@
 
   let {
     workspacePath = '',
+    fields = [],
+    allNotes = [],
+    roadmaps = {},
+    fileTree = [],
     isSidebarMode = false,
     isExpanded = false,
     selectedModel = $bindable('Gemini 3.8 Flash'),
@@ -154,36 +161,303 @@
   let followUpInputEl = $state(null)
   let customAnswerInput = $state('')
   let activeSlashIndex = $state(0)
+  let activeMentionIndex = $state(0)
+  let inputCursorPos = $state(0)
+  let attachedMentions = $state([])
+  let mentionDismissedAt = $state(-1)
+  let workspaceSkills = $state([])
+  let hasLoadedWorkspaceSkills = $state(false)
 
-  const SLASH_COMMANDS = [
+  const CORE_FALLBACK_SKILLS = [
     {
-      cmd: '/create-field',
-      label: '/create-field',
-      usage: '/create-field <nama bidang>',
+      id: 'create-field',
+      name: 'create-field',
+      enabled: true,
       description: 'Buat bidang belajar baru lengkap dengan probing acak & roadmap kurikulum'
     },
     {
-      cmd: '/create-soal',
-      label: '/create-soal',
-      usage: '/create-soal <topik materi>',
+      id: 'create-soal',
+      name: 'create-soal',
+      enabled: true,
       description: 'Buat latihan soal (kesulitan 1–5) atau coding dengan klarifikasi interaktif'
     }
   ]
 
-  let slashSuggestions = $derived.by(() => {
-    const raw = String(followUpInput || '')
-    if (!raw.startsWith('/') || /s/.test(raw)) return []
-    const q = raw.toLowerCase()
-    return SLASH_COMMANDS.filter((c) => c.cmd.startsWith(q))
+  function formatSkillUsage(skillId) {
+    if (skillId === 'create-field') return '/create-field <nama bidang>'
+    if (skillId === 'create-soal') return '/create-soal <topik materi>'
+    return `/${skillId} [instruksi]`
+  }
+
+  let allSlashCommands = $derived.by(() => {
+    const source = hasLoadedWorkspaceSkills ? workspaceSkills : CORE_FALLBACK_SKILLS
+    return (Array.isArray(source) ? source : [])
+      .filter((s) => s && s.id && s.enabled !== false)
+      .map((s) => {
+        const id = String(s.id).trim().toLowerCase()
+        return {
+          id,
+          cmd: `/${id}`,
+          label: `/${id}`,
+          name: String(s.name || id).trim(),
+          usage: formatSkillUsage(id),
+          description: String(s.description || `Aktifkan skill ${s.name || id}`).trim()
+        }
+      })
   })
+
+  async function refreshWorkspaceSkills(targetWorkspacePath = workspacePath) {
+    if (!targetWorkspacePath) {
+      workspaceSkills = []
+      hasLoadedWorkspaceSkills = false
+      return
+    }
+    try {
+      const details = await window.api?.settings?.loadAiDetails?.(targetWorkspacePath)
+      if (Array.isArray(details?.skills)) {
+        workspaceSkills = details.skills
+        hasLoadedWorkspaceSkills = true
+      }
+    } catch {
+      // Biarkan fallback bawaan jika di luar Electron
+    }
+  }
+
+  $effect(() => {
+    const wp = workspacePath
+    if (wp) {
+      refreshWorkspaceSkills(wp)
+    } else {
+      workspaceSkills = []
+      hasLoadedWorkspaceSkills = false
+    }
+  })
+
+  function parseClientSlashCommand(text = '') {
+    const clean = String(text || '').trim()
+    if (!clean.startsWith('/')) return { command: null, argsText: clean }
+    const match = clean.match(/^\/([a-z0-9][a-z0-9_-]*)(?:\s+([\s\S]*))?$/i)
+    if (!match) return { command: null, argsText: clean }
+    return {
+      command: match[1].toLowerCase(),
+      argsText: String(match[2] || '').trim()
+    }
+  }
+
+  let allMentionCandidates = $derived.by(() => {
+    const items = []
+    const seenKeys = new Set()
+    const seenFilePaths = new Set()
+
+    const addItem = (entry) => {
+      if (!entry?.key || seenKeys.has(entry.key)) return
+      seenKeys.add(entry.key)
+      items.push(entry)
+    }
+
+    for (const f of Array.isArray(fields) ? fields : []) {
+      const name = String(f?.name || '').trim()
+      if (!name) continue
+      addItem({
+        key: `field:${name.toLowerCase()}`,
+        type: 'field',
+        typeLabel: 'Bidang',
+        label: name,
+        fieldName: name,
+        subtitle: `Bidang Belajar${f?.nodeCount ? ` · ${f.nodeCount} catatan` : ''}`,
+        searchText: name.toLowerCase()
+      })
+    }
+
+    for (const n of Array.isArray(allNotes) ? allNotes : []) {
+      const rel = String(n?.relativePath || '').replace(/\\/g, '/').trim()
+      const title = String(n?.title || n?.fileName || '').trim()
+      if (!title || !rel || rel.toLowerCase().startsWith('.app')) continue
+      seenFilePaths.add(rel.toLowerCase())
+      addItem({
+        key: `note:${rel.toLowerCase()}`,
+        type: 'note',
+        typeLabel: 'Catatan',
+        label: title,
+        path: rel,
+        fieldName: String(n?.field || '').trim(),
+        subtitle: rel,
+        searchText: `${title} ${rel} ${n?.field || ''}`.toLowerCase()
+      })
+    }
+
+    const walkTree = (nodes) => {
+      if (!Array.isArray(nodes)) return
+      for (const node of nodes) {
+        if (!node) continue
+        const rel = String(node.relativePath || node.name || '').replace(/\\/g, '/').trim()
+        const relLower = rel.toLowerCase()
+        if (relLower === '.app' || relLower.startsWith('.app/')) continue
+        if (node.type === 'file') {
+          if (!seenFilePaths.has(relLower) && rel) {
+            seenFilePaths.add(relLower)
+            addItem({
+              key: `file:${relLower}`,
+              type: 'file',
+              typeLabel: 'File',
+              label: String(node.name || rel).trim(),
+              path: rel,
+              subtitle: rel,
+              searchText: `${node.name || ''} ${rel}`.toLowerCase()
+            })
+          }
+        } else if (Array.isArray(node.children)) {
+          walkTree(node.children)
+        }
+      }
+    }
+    walkTree(fileTree)
+
+    for (const [rmFieldName, rm] of Object.entries(roadmaps || {})) {
+      const nodes = Array.isArray(rm?.nodes) ? rm.nodes : []
+      for (const rNode of nodes) {
+        const nodeTitle = String(rNode?.title || '').trim()
+        if (!nodeTitle) continue
+        addItem({
+          key: `roadmap-node:${rmFieldName.toLowerCase()}:${nodeTitle.toLowerCase()}`,
+          type: 'roadmap-node',
+          typeLabel: 'Node',
+          label: nodeTitle,
+          fieldName: rmFieldName,
+          nodeTitle,
+          subtitle: `Roadmap · ${rmFieldName}${rNode?.group ? ` / ${rNode.group}` : ''}`,
+          searchText: `${nodeTitle} ${rmFieldName} ${rNode?.group || ''}`.toLowerCase()
+        })
+      }
+    }
+
+    return items
+  })
+
+  let mentionQueryState = $derived.by(() => {
+    const text = String(followUpInput || '')
+    const pos = Math.min(text.length, Math.max(0, Number(inputCursorPos) || text.length))
+    const before = text.slice(0, pos)
+    const match = before.match(/(?:^|\s)@([^\r\n@]{0,48})$/)
+    if (!match) return null
+    const atIndex = before.lastIndexOf('@')
+    if (atIndex < 0 || atIndex === mentionDismissedAt) return null
+    return {
+      start: atIndex,
+      end: pos,
+      query: String(match[1] || '').trim().toLowerCase()
+    }
+  })
+
+  let mentionSuggestions = $derived.by(() => {
+    if (!mentionQueryState) return []
+    const q = mentionQueryState.query
+    const attachedKeys = new Set(attachedMentions.map((m) => m.key))
+    const pool = allMentionCandidates.filter((item) => !attachedKeys.has(item.key))
+    if (!q) return pool.slice(0, 16)
+    return pool
+      .filter((item) => item.searchText.includes(q))
+      .sort((a, b) => {
+        const aStarts = a.label.toLowerCase().startsWith(q) ? 0 : 1
+        const bStarts = b.label.toLowerCase().startsWith(q) ? 0 : 1
+        if (aStarts !== bStarts) return aStarts - bStarts
+        return a.label.localeCompare(b.label, 'id')
+      })
+      .slice(0, 18)
+  })
+
+  let slashSuggestions = $derived.by(() => {
+    if (mentionQueryState) return []
+    const raw = String(followUpInput || '')
+    if (!raw.startsWith('/') || /\s/.test(raw)) return []
+    const q = raw.toLowerCase()
+    const needle = q.slice(1)
+    return allSlashCommands
+      .filter((c) => c.cmd.toLowerCase().startsWith(q) || (needle && c.name.toLowerCase().includes(needle)))
+      .sort((a, b) => {
+        const aPrefix = a.cmd.toLowerCase().startsWith(q) ? 0 : 1
+        const bPrefix = b.cmd.toLowerCase().startsWith(q) ? 0 : 1
+        if (aPrefix !== bPrefix) return aPrefix - bPrefix
+        return a.cmd.localeCompare(b.cmd)
+      })
+  })
+
+  function syncInputCursorPos() {
+    if (typeof followUpInputEl?.selectionStart === 'number') {
+      inputCursorPos = followUpInputEl.selectionStart
+    } else {
+      inputCursorPos = String(followUpInput || '').length
+    }
+    if (mentionDismissedAt >= 0 && !String(followUpInput || '').slice(0, inputCursorPos).includes('@')) {
+      mentionDismissedAt = -1
+    }
+  }
 
   function applySlashCommand(cmd) {
     followUpInput = `${cmd} `
     activeSlashIndex = 0
-    tick().then(() => followUpInputEl?.focus?.())
+    inputCursorPos = followUpInput.length
+    tick().then(() => {
+      followUpInputEl?.focus?.()
+      followUpInputEl?.setSelectionRange?.(followUpInput.length, followUpInput.length)
+    })
+  }
+
+  function applyMentionSuggestion(item) {
+    if (!item || !mentionQueryState) return
+    if (!attachedMentions.some((m) => m.key === item.key)) {
+      attachedMentions = [...attachedMentions, item]
+    }
+    const text = String(followUpInput || '')
+    const beforeAt = text.slice(0, mentionQueryState.start)
+    const afterCursor = text.slice(mentionQueryState.end)
+    let nextText = beforeAt + afterCursor
+    let nextCursor = beforeAt.length
+    if (beforeAt.endsWith(' ') && afterCursor.startsWith(' ')) {
+      nextText = beforeAt + afterCursor.slice(1)
+    } else if (!beforeAt && afterCursor.startsWith(' ')) {
+      nextText = afterCursor.slice(1)
+      nextCursor = 0
+    }
+    followUpInput = nextText
+    inputCursorPos = nextCursor
+    activeMentionIndex = 0
+    mentionDismissedAt = -1
+    tick().then(() => {
+      followUpInputEl?.focus?.()
+      followUpInputEl?.setSelectionRange?.(nextCursor, nextCursor)
+    })
+  }
+
+  function removeAttachedMention(key) {
+    attachedMentions = attachedMentions.filter((m) => m.key !== key)
   }
 
   function handleFollowUpKeydown(e) {
+    if (mentionSuggestions.length > 0 && mentionQueryState) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault()
+        activeMentionIndex = (activeMentionIndex + 1) % mentionSuggestions.length
+        return
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault()
+        activeMentionIndex = (activeMentionIndex - 1 + mentionSuggestions.length) % mentionSuggestions.length
+        return
+      }
+      if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
+        e.preventDefault()
+        const picked = mentionSuggestions[activeMentionIndex] || mentionSuggestions[0]
+        if (picked) applyMentionSuggestion(picked)
+        return
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        mentionDismissedAt = mentionQueryState.start
+        return
+      }
+    }
+
     if (slashSuggestions.length === 0) return
     if (e.key === 'ArrowDown') {
       e.preventDefault()
@@ -392,6 +666,78 @@
     return val
   }
 
+  function resolveClientModelContextLimit(modelName = '') {
+    const lower = String(modelName || '').trim().toLowerCase()
+    if (!lower) return 128000
+    if (lower.includes('gemini')) return 1000000
+    if (lower.includes('claude')) return 200000
+    if (lower.includes('gpt-4.1')) return 1000000
+    if (/(?:^|[-_\s])(?:o1|o3|o4|gpt-5)(?:$|[-_\s])/i.test(lower)) return 200000
+    if (
+      lower.includes('gpt-4o') ||
+      lower.includes('gpt-4') ||
+      lower.includes('deepseek') ||
+      lower.includes('qwen')
+    ) {
+      return 128000
+    }
+    if (
+      lower.includes('llama') ||
+      lower.includes('mistral') ||
+      lower.includes('gemma') ||
+      lower.includes('ollama') ||
+      lower.includes('phi')
+    ) {
+      return 32768
+    }
+    return 128000
+  }
+
+  function formatTokenCompact(tokens = 0) {
+    const n = Math.max(0, Math.round(Number(tokens) || 0))
+    if (n === 0) return '0K'
+    if (n >= 1000000) {
+      const m = n / 1000000
+      return Number.isInteger(m) ? `${m}M` : `${m.toFixed(1).replace(/\.0$/, '')}M`
+    }
+    if (n >= 1000) {
+      return `${Math.round(n / 1000)}K`
+    }
+    return `${n}`
+  }
+
+  let contextWindowInfo = $derived.by(() => {
+    const activeModelName = String(effectiveModelForRequest || selectedModel || '').trim()
+    const fallbackMax = resolveClientModelContextLimit(activeModelName)
+    const saved = activeThread?.contextUsage
+    const maxTokens =
+      Number(saved?.maxTokens) > 0 && (!saved?.model || saved.model === activeModelName)
+        ? Number(saved.maxTokens)
+        : fallbackMax
+
+    let usedTokens = Number(saved?.usedTokens) || 0
+    if (usedTokens === 0 && Array.isArray(activeThread?.uiMessages) && activeThread.uiMessages.length > 0) {
+      let chars = 0
+      for (const m of activeThread.uiMessages) {
+        if (m?.text) chars += String(m.text).length
+        if (m?.thinking) chars += String(m.thinking).length
+        if (m?.probingResult?.prompt) chars += String(m.probingResult.prompt).length
+        if (m?.questionResult?.prompt) chars += String(m.questionResult.prompt).length
+      }
+      if (chars > 0) usedTokens = Math.ceil(chars / 3.6)
+    }
+
+    const pctRaw = maxTokens > 0 ? Math.min(100, (usedTokens / maxTokens) * 100) : 0
+    const pctText = pctRaw > 0 && pctRaw < 1 ? pctRaw.toFixed(1) : String(Math.round(pctRaw))
+    return {
+      usedTokens,
+      maxTokens,
+      pctRaw,
+      pctText,
+      summary: `${pctText}% • ${formatTokenCompact(usedTokens)} / ${formatTokenCompact(maxTokens)}`
+    }
+  })
+
   async function selectExternalAgent(agentId) {
     const nextId = agentId || null
     selectedExternalAgentId = nextId
@@ -502,6 +848,9 @@
     optimisticPermissionResults = []
     customAnswerInput = ''
     followUpInput = ''
+    attachedMentions = []
+    mentionDismissedAt = -1
+    inputCursorPos = 0
     isLinkedFromCreation = false
   }
 
@@ -517,27 +866,36 @@
     }
   }
 
-  async function createAndDispatchThread(promptText, mode = 'general') {
+  async function createAndDispatchThread(promptText, mode = 'general', mentions = []) {
     const cleanPrompt = String(promptText || '').trim()
     if (!cleanPrompt || !workspacePath) return
 
-    const lowerPrompt = cleanPrompt.toLowerCase()
-    const inferredMode = lowerPrompt.startsWith('/create-soal')
-      ? 'create-soal'
-      : lowerPrompt.startsWith('/create-field')
-        ? 'create-field'
-        : mode
-    const cleanedTitleSource = cleanPrompt
-      .replace(/^\/(?:create-field|create-soal)\s*/i, '')
-      .trim()
-    const initialTitle =
-      inferredMode === 'create-soal'
-        ? cleanedTitleSource
-          ? `Latihan: ${cleanedTitleSource.slice(0, 52)}`
-          : 'Buat Latihan Soal'
-        : cleanedTitleSource
-          ? cleanedTitleSource.slice(0, 64)
-          : cleanPrompt.slice(0, 64)
+    const parsedSlash = parseClientSlashCommand(cleanPrompt)
+    const matchedSkill = parsedSlash.command
+      ? allSlashCommands.find((s) => s.id === parsedSlash.command) || null
+      : null
+
+    const inferredMode =
+      parsedSlash.command === 'create-soal'
+        ? 'create-soal'
+        : parsedSlash.command === 'create-field'
+          ? 'create-field'
+          : mode
+    const activeSkill =
+      matchedSkill?.id ||
+      (inferredMode === 'create-soal' ? 'create-soal' : inferredMode === 'create-field' ? 'create-field' : null)
+
+    const cleanedTitleSource = parsedSlash.command ? parsedSlash.argsText : cleanPrompt
+    let initialTitle = ''
+    if (inferredMode === 'create-soal') {
+      initialTitle = cleanedTitleSource ? `Latihan: ${cleanedTitleSource.slice(0, 52)}` : 'Buat Latihan Soal'
+    } else if (matchedSkill && matchedSkill.id !== 'create-field') {
+      initialTitle = cleanedTitleSource
+        ? `${matchedSkill.name}: ${cleanedTitleSource.slice(0, 48)}`
+        : matchedSkill.name
+    } else {
+      initialTitle = (cleanedTitleSource || cleanPrompt).slice(0, 64)
+    }
 
     activeError = null
     inFlightSteps = []
@@ -550,6 +908,9 @@
     optimisticPermissionResults = []
     customAnswerInput = ''
     followUpInput = ''
+    attachedMentions = []
+    mentionDismissedAt = -1
+    inputCursorPos = 0
     isLinkedFromCreation = false
     isLoadingThread = true
 
@@ -560,7 +921,8 @@
         thinkingLevel: effectiveThinkingForRequest,
         externalAgentId: selectedExternalAgentId || null,
         initialTitle,
-        mode: inferredMode
+        mode: inferredMode,
+        activeSkill
       })
       activeThread = created
       onThreadsUpdated()
@@ -577,7 +939,7 @@
       isLoadingThread = false
     }
 
-    await dispatchUserMessage(cleanPrompt)
+    await dispatchUserMessage(cleanPrompt, mentions)
   }
 
   export async function startNewChatThread(promptText) {
@@ -613,6 +975,8 @@
     optimisticPermissionResults = []
     customAnswerInput = ''
     followUpInput = ''
+    attachedMentions = []
+    mentionDismissedAt = -1
     isLoadingThread = true
 
     try {
@@ -657,6 +1021,8 @@
     optimisticPermissionResults = []
     customAnswerInput = ''
     followUpInput = ''
+    attachedMentions = []
+    mentionDismissedAt = -1
     isLoadingThread = true
 
     try {
@@ -681,8 +1047,17 @@
     }
   }
 
-  async function dispatchUserMessage(cleanText) {
+  async function dispatchUserMessage(cleanText, mentions = []) {
     if (!cleanText || !workspacePath || isBusy) return
+    const cleanMentions = Array.isArray(mentions)
+      ? mentions.map((m) => ({
+          type: m.type,
+          label: m.label,
+          ...(m.path ? { path: m.path } : {}),
+          ...(m.fieldName ? { fieldName: m.fieldName } : {}),
+          ...(m.nodeTitle ? { nodeTitle: m.nodeTitle } : {})
+        }))
+      : []
 
     activeError = null
     inFlightSteps = []
@@ -698,7 +1073,8 @@
       optimisticUserMsg = {
         id: `optimistic-${Date.now()}`,
         role: 'user',
-        text: cleanText
+        text: cleanText,
+        ...(cleanMentions.length > 0 ? { mentions: cleanMentions } : {})
       }
     }
     await scrollToBottom()
@@ -709,6 +1085,7 @@
         threadId: activeThread?.id || null,
         topicName: activeThread?.topicName || null,
         messageText: cleanText,
+        mentions: cleanMentions,
         model: effectiveModelForRequest,
         thinkingLevel: effectiveThinkingForRequest,
         externalAgentId: selectedExternalAgentId || null
@@ -726,7 +1103,7 @@
         provider: selectedModel,
         message: err?.message || 'Terjadi kendala saat menghubungi layanan AI.',
         needsSettings: true,
-        retryPayload: { type: 'message', text: cleanText }
+        retryPayload: { type: 'message', text: cleanText, mentions: cleanMentions }
       }
     } finally {
       isThinking = false
@@ -816,15 +1193,27 @@
   async function handleFollowUpSubmit(e) {
     e?.preventDefault()
     const clean = followUpInput.trim()
-    if (!clean || isBusy) return
+    const mentionsSnapshot = attachedMentions.map((m) => ({
+      type: m.type,
+      label: m.label,
+      ...(m.path ? { path: m.path } : {}),
+      ...(m.fieldName ? { fieldName: m.fieldName } : {}),
+      ...(m.nodeTitle ? { nodeTitle: m.nodeTitle } : {})
+    }))
+    if ((!clean && mentionsSnapshot.length === 0) || isBusy) return
+    const effectiveText = clean || 'Jelaskan konteks dari referensi yang dilampirkan.'
+
     followUpInput = ''
+    attachedMentions = []
+    mentionDismissedAt = -1
+    inputCursorPos = 0
 
     if (!activeThread) {
-      await startNewChatThread(clean)
+      await createAndDispatchThread(effectiveText, 'general', mentionsSnapshot)
       return
     }
 
-    await dispatchUserMessage(clean)
+    await dispatchUserMessage(effectiveText, mentionsSnapshot)
   }
 
   async function handleConfirmTopicPlan(fieldNameOverride = '') {
@@ -955,7 +1344,7 @@
               savedRetryPayload.toolCallId
             )
           } else if (savedRetryPayload.type === 'message' && savedRetryPayload.text) {
-            await dispatchUserMessage(savedRetryPayload.text)
+            await dispatchUserMessage(savedRetryPayload.text, savedRetryPayload.mentions || [])
           }
         } else {
           activeError = null
@@ -1004,7 +1393,7 @@
     if (payload.type === 'answer') {
       await submitQuestionResponse(payload.answerText, payload.answerKey, payload.toolCallId)
     } else if (payload.type === 'message' && payload.text) {
-      await dispatchUserMessage(payload.text)
+      await dispatchUserMessage(payload.text, payload.mentions || [])
     }
   }
 
@@ -1045,10 +1434,22 @@
       }
     })
 
+    const unsubSkills = window.api?.settings?.onSkillsUpdated?.((payload) => {
+      if (!workspacePath) return
+      if (payload?.workspacePath && payload.workspacePath !== workspacePath) return
+      if (Array.isArray(payload?.skills)) {
+        workspaceSkills = payload.skills
+        hasLoadedWorkspaceSkills = true
+      } else {
+        refreshWorkspaceSkills(workspacePath)
+      }
+    })
+
     return () => {
       unsubProgress?.()
       unsubPermission?.()
       unsubAuthProgress?.()
+      unsubSkills?.()
     }
   })
 </script>
@@ -1154,18 +1555,6 @@
           <p class="mt-2 text-sm font-sans text-[var(--text-secondary)] max-w-[400px] leading-relaxed">
             Tanyakan konsep Software Engineering, bedah kode, buat bidang belajar, atau rancang latihan soal interaktif.
           </p>
-          <div class="mt-4 flex flex-wrap items-center justify-center gap-2">
-            {#each SLASH_COMMANDS as sc (sc.cmd)}
-              <button
-                type="button"
-                onclick={() => applySlashCommand(sc.cmd)}
-                class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] hover:border-[var(--accent-blue)] hover:bg-[var(--bg-hover)] text-xs font-mono text-[var(--accent-blue)] transition-colors"
-                title={sc.description}
-              >
-                <span>{sc.label}</span>
-              </button>
-            {/each}
-          </div>
         </div>
       {:else}
         {#snippet probingResultCard(res)}
@@ -1374,6 +1763,25 @@
                 <span class="text-[10px] font-mono text-[var(--text-muted)] mb-1 px-1">
                   {msg.badge}
                 </span>
+              {/if}
+              {#if Array.isArray(msg.mentions) && msg.mentions.length > 0}
+                <div class="{isSidebarMode ? 'max-w-[92%]' : 'max-w-[82%]'} flex flex-wrap justify-end gap-1.5 mb-1.5">
+                  {#each msg.mentions as m, mIdx (`${m.type}-${m.path || m.fieldName || m.label}-${mIdx}`)}
+                    <span
+                      class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-[color-mix(in_srgb,var(--accent-blue)_35%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-blue)_10%,var(--bg-surface))] text-[11px] font-mono text-[var(--accent-blue)] max-w-full"
+                      title={m.path || m.fieldName || m.label}
+                    >
+                      {#if m.type === 'field'}
+                        <Layers class="w-3 h-3 shrink-0" />
+                      {:else if m.type === 'roadmap-node'}
+                        <MapPin class="w-3 h-3 shrink-0" />
+                      {:else}
+                        <FileText class="w-3 h-3 shrink-0" />
+                      {/if}
+                      <span class="truncate">@{m.label}</span>
+                    </span>
+                  {/each}
+                </div>
               {/if}
               <div
                 class="{isSidebarMode ? 'max-w-[92%]' : 'max-w-[82%] min-w-[180px]'} rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] px-4 py-3 text-sm font-mono text-[var(--text-primary)] shadow-sm leading-relaxed whitespace-pre-wrap break-words"
@@ -1671,6 +2079,25 @@
               <span class="text-[10px] font-mono text-[var(--text-muted)] mb-1 px-1">
                 {optimisticUserMsg.badge}
               </span>
+            {/if}
+            {#if Array.isArray(optimisticUserMsg.mentions) && optimisticUserMsg.mentions.length > 0}
+              <div class="{isSidebarMode ? 'max-w-[92%]' : 'max-w-[82%]'} flex flex-wrap justify-end gap-1.5 mb-1.5">
+                {#each optimisticUserMsg.mentions as m, mIdx (`${m.type}-${m.path || m.fieldName || m.label}-${mIdx}`)}
+                  <span
+                    class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-[color-mix(in_srgb,var(--accent-blue)_35%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-blue)_10%,var(--bg-surface))] text-[11px] font-mono text-[var(--accent-blue)] max-w-full"
+                    title={m.path || m.fieldName || m.label}
+                  >
+                    {#if m.type === 'field'}
+                      <Layers class="w-3 h-3 shrink-0" />
+                    {:else if m.type === 'roadmap-node'}
+                      <MapPin class="w-3 h-3 shrink-0" />
+                    {:else}
+                      <FileText class="w-3 h-3 shrink-0" />
+                    {/if}
+                    <span class="truncate">@{m.label}</span>
+                  </span>
+                {/each}
+              </div>
             {/if}
             <div
               class="{isSidebarMode ? 'max-w-[92%]' : 'max-w-[82%] min-w-[180px]'} rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] px-4 py-3 text-sm font-mono text-[var(--text-primary)] shadow-sm leading-relaxed whitespace-pre-wrap break-words"
@@ -2076,31 +2503,81 @@
         {/if}
       </div>
     {:else}
-      <!-- Bottom Input Bar with Slash Command Suggestions -->
-      <div class="relative">
-        {#if slashSuggestions.length > 0}
+      <!-- Bottom Input Bar with @ Mention & Slash Command Suggestions -->
+      <div class="relative flex flex-col gap-1.5">
+        {#if mentionSuggestions.length > 0}
           <div
             role="listbox"
-            aria-label="Perintah Skill AI"
-            class="absolute left-0 right-0 bottom-full mb-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] py-1.5 shadow-2xl z-40 overflow-hidden"
+            aria-label="Referensi Konteks Workspace"
+            class="absolute left-0 right-0 bottom-full mb-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] py-1.5 shadow-2xl z-40 max-h-60 overflow-y-auto"
           >
-            <div class="px-3 py-1 text-[10px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              Perintah Skill AI
+            <div class="px-3 py-1 flex items-center justify-between gap-2 text-[10px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+              <span class="inline-flex items-center gap-1.5">
+                <AtSign class="w-3 h-3 text-[var(--accent-blue)]" />
+                <span>Referensi Catatan, File &amp; Bidang</span>
+              </span>
+              <span class="font-mono font-normal normal-case">{mentionSuggestions.length} hasil</span>
             </div>
-            {#each slashSuggestions as item, idx (item.cmd)}
+            {#each mentionSuggestions as item, idx (item.key)}
+              {@const isActiveMention = idx === Math.min(activeMentionIndex, mentionSuggestions.length - 1)}
               <button
                 type="button"
                 role="option"
-                aria-selected={idx === activeSlashIndex}
+                aria-selected={isActiveMention}
+                onclick={() => applyMentionSuggestion(item)}
+                onmouseenter={() => (activeMentionIndex = idx)}
+                class="w-full px-3 py-2 text-left flex items-center justify-between gap-2.5 transition-colors {isActiveMention
+                  ? 'bg-[var(--bg-hover)]'
+                  : 'hover:bg-[var(--bg-hover)]/70'}"
+              >
+                <div class="flex items-center gap-2 min-w-0">
+                  {#if item.type === 'field'}
+                    <Layers class="w-3.5 h-3.5 text-[var(--accent-purple)] shrink-0" />
+                  {:else if item.type === 'roadmap-node'}
+                    <MapPin class="w-3.5 h-3.5 text-[var(--accent-cyan)] shrink-0" />
+                  {:else}
+                    <FileText class="w-3.5 h-3.5 text-[var(--accent-blue)] shrink-0" />
+                  {/if}
+                  <div class="min-w-0">
+                    <div class="text-xs font-mono font-medium text-[var(--text-primary)] truncate">
+                      {item.label}
+                    </div>
+                    <div class="text-[10px] font-mono text-[var(--text-muted)] truncate">
+                      {item.subtitle}
+                    </div>
+                  </div>
+                </div>
+                <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--bg-secondary)] text-[var(--text-secondary)] shrink-0">
+                  {item.typeLabel}
+                </span>
+              </button>
+            {/each}
+          </div>
+        {:else if slashSuggestions.length > 0}
+          <div
+            role="listbox"
+            aria-label="Perintah Skill AI"
+            class="absolute left-0 right-0 bottom-full mb-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] py-1.5 shadow-2xl z-40 max-h-60 overflow-y-auto"
+          >
+            <div class="px-3 py-1 flex items-center justify-between gap-2 text-[10px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+              <span>Perintah Skill AI</span>
+              <span class="font-mono font-normal normal-case">{slashSuggestions.length} skill</span>
+            </div>
+            {#each slashSuggestions as item, idx (item.cmd)}
+              {@const isActiveSlash = idx === Math.min(activeSlashIndex, slashSuggestions.length - 1)}
+              <button
+                type="button"
+                role="option"
+                aria-selected={isActiveSlash}
                 onclick={() => applySlashCommand(item.cmd)}
                 onmouseenter={() => (activeSlashIndex = idx)}
-                class="w-full px-3 py-2 text-left flex flex-col gap-0.5 transition-colors {idx === activeSlashIndex
+                class="w-full px-3 py-2 text-left flex flex-col gap-0.5 transition-colors {isActiveSlash
                   ? 'bg-[var(--bg-hover)]'
                   : 'hover:bg-[var(--bg-hover)]/70'}"
               >
                 <div class="flex items-center justify-between gap-2">
                   <span class="text-xs font-mono font-semibold text-[var(--accent-blue)]">{item.label}</span>
-                  <span class="text-[10px] font-mono text-[var(--text-muted)]">{item.usage}</span>
+                  <span class="text-[10px] font-mono text-[var(--text-muted)] truncate">{item.usage}</span>
                 </div>
                 <span class="text-[11px] font-sans text-[var(--text-secondary)] leading-snug">
                   {item.description}
@@ -2110,24 +2587,56 @@
           </div>
         {/if}
 
+        {#if attachedMentions.length > 0}
+          <div class="flex flex-wrap items-center gap-1.5 px-1">
+            {#each attachedMentions as item (item.key)}
+              <span
+                class="inline-flex items-center gap-1.5 pl-2 pr-1 py-0.5 rounded-md border border-[color-mix(in_srgb,var(--accent-blue)_35%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-blue)_10%,var(--bg-surface))] text-[11px] font-mono text-[var(--accent-blue)] max-w-[220px]"
+                title={item.subtitle}
+              >
+                {#if item.type === 'field'}
+                  <Layers class="w-3 h-3 shrink-0" />
+                {:else if item.type === 'roadmap-node'}
+                  <MapPin class="w-3 h-3 shrink-0" />
+                {:else}
+                  <FileText class="w-3 h-3 shrink-0" />
+                {/if}
+                <span class="truncate">@{item.label}</span>
+                <button
+                  type="button"
+                  onclick={() => removeAttachedMention(item.key)}
+                  class="p-0.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
+                  aria-label={`Hapus referensi ${item.label}`}
+                >
+                  <X class="w-3 h-3" />
+                </button>
+              </span>
+            {/each}
+          </div>
+        {/if}
+
       <form onsubmit={handleFollowUpSubmit}>
         <div
-          class="h-12 flex items-center rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)] backdrop-blur-md shadow-lg focus-within:border-[var(--accent-blue)] transition-colors {followUpInput.trim() ? 'pr-2' : ''}"
+          class="h-12 flex items-center rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)] backdrop-blur-md shadow-lg focus-within:border-[var(--accent-blue)] transition-colors {followUpInput.trim() || attachedMentions.length > 0 ? 'pr-2' : ''}"
         >
           <input
             bind:this={followUpInputEl}
             type="text"
             bind:value={followUpInput}
+            oninput={syncInputCursorPos}
+            onclick={syncInputCursorPos}
+            onkeyup={syncInputCursorPos}
+            onfocus={syncInputCursorPos}
             onkeydown={handleFollowUpKeydown}
             disabled={isBusy}
             placeholder={linkedTopicName
-              ? `Tanya tentang ${linkedTopicName} atau ketik /create-soal...`
+              ? `Tanya tentang ${linkedTopicName}, ketik / untuk skill, atau @ untuk referensi...`
               : activeThread?.proposedPlan
                 ? 'Tulis revisi rencana belajar atau konfirmasi...'
-                : 'Tanya AI, atau ketik /create-field / /create-soal...'}
-            class="flex-1 min-w-0 h-full bg-transparent pl-4 {followUpInput.trim() ? 'pr-2' : 'pr-4'} text-sm font-sans text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none"
+                : 'Tanya AI, ketik / untuk skill, atau @ untuk referensi...'}
+            class="flex-1 min-w-0 h-full bg-transparent pl-4 {followUpInput.trim() || attachedMentions.length > 0 ? 'pr-2' : 'pr-4'} text-sm font-sans text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none"
           />
-          {#if followUpInput.trim()}
+          {#if followUpInput.trim() || attachedMentions.length > 0}
             <button
               type="submit"
               disabled={isBusy}
@@ -2142,8 +2651,10 @@
       </div>
     {/if}
 
-    <!-- Baris Bawah: Kiri = Agen Eksekutor, Kanan = Model AI & Thinking Level -->
-    <div class="flex items-center justify-between gap-2 px-1 text-xs font-mono text-[var(--text-secondary)]">
+    <!-- Baris Bawah: Kiri = Agen Eksekutor & Context Window, Kanan = Model AI & Thinking Level -->
+    <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 px-1 text-xs font-mono text-[var(--text-secondary)]">
+      <!-- Kiri: Selector Agen + Indikator Context Window -->
+      <div class="flex items-center gap-2 min-w-0">
       <!-- Selector Agen Eksternal / Bawaan -->
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div
@@ -2159,8 +2670,8 @@
             isThinkingDropdownOpen = false
             if (nextOpen) onRefreshModels()
           }}
-          class="inline-flex items-center gap-1.5 {isSidebarMode ? 'max-w-[175px]' : 'max-w-[260px]'} transition-colors focus:outline-none {activeExternalAgent
-            ? 'text-[var(--text-primary)] font-medium hover:opacity-80'
+          class="inline-flex items-center gap-1.5 px-2 py-1 rounded-md border-0 bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] {isSidebarMode ? 'max-w-[140px]' : 'max-w-[220px]'} transition-colors focus:outline-none {activeExternalAgent
+            ? 'text-[var(--text-primary)] font-medium'
             : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
           title={activeExternalAgent
             ? `Menggunakan agen eksternal: ${activeExternalAgent.name}`
@@ -2246,8 +2757,21 @@
         {/if}
       </div>
 
+        <!-- Indikator Context Window -->
+        <span
+          class="text-[11px] font-mono tabular-nums whitespace-nowrap shrink-0 select-none {contextWindowInfo.pctRaw >= 90
+            ? 'text-[var(--accent-red)]'
+            : contextWindowInfo.pctRaw >= 75
+              ? 'text-[var(--accent-yellow)]'
+              : 'text-[var(--text-muted)]'}"
+          title={`Penggunaan Context Window: ${contextWindowInfo.usedTokens.toLocaleString('id-ID')} / ${contextWindowInfo.maxTokens.toLocaleString('id-ID')} token`}
+        >
+          {contextWindowInfo.summary}
+        </span>
+      </div>
+
       <!-- Kanan: Pilihan Model AI & Level Thinking -->
-      <div class="flex items-center gap-2.5 shrink-0">
+      <div class="flex items-center gap-2 shrink-0">
         <!-- Selector Model AI -->
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div
@@ -2269,7 +2793,7 @@
                 }
               }
             }}
-            class="inline-flex items-center gap-1.5 {isSidebarMode ? 'max-w-[150px]' : 'max-w-[240px]'} hover:text-[var(--text-primary)] transition-colors focus:outline-none"
+            class="inline-flex items-center gap-1.5 px-2 py-1 rounded-md border-0 bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] {isSidebarMode ? 'max-w-[140px]' : 'max-w-[220px]'} hover:text-[var(--text-primary)] transition-colors focus:outline-none"
             title={getModelTriggerLabel(selectedModel)}
           >
             {#if activeExternalAgent && externalAgentModelsState?.loading}
@@ -2405,7 +2929,7 @@
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         {#if !activeExternalAgent || effectiveThinkingOptions.length > 0}
           <div
-            class="relative"
+            class="relative ml-1.5"
             onclick={(e) => e.stopPropagation()}
           >
             <button
@@ -2415,7 +2939,7 @@
                 isModelDropdownOpen = false
                 isExternalAgentDropdownOpen = false
               }}
-              class="inline-flex items-center gap-1 hover:text-[var(--text-primary)] transition-colors focus:outline-none"
+              class="inline-flex items-center gap-1 px-2 py-1 rounded-md border-0 bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors focus:outline-none"
             >
               <span>{activeExternalAgent ? effectiveExternalThinkingValue : selectedThinking}</span>
             </button>
