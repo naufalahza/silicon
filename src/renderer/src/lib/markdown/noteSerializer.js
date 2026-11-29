@@ -5,6 +5,21 @@ import {
   applyMathPlaceholders
 } from './mathUtils.js'
 
+const MAX_READ_HTML_CACHE_ENTRIES = 400
+const readHtmlCache = new Map()
+
+function setReadHtmlCache(key, value) {
+  if (readHtmlCache.has(key)) {
+    readHtmlCache.delete(key)
+  } else if (readHtmlCache.size >= MAX_READ_HTML_CACHE_ENTRIES) {
+    const oldestKey = readHtmlCache.keys().next().value
+    if (oldestKey !== undefined) {
+      readHtmlCache.delete(oldestKey)
+    }
+  }
+  readHtmlCache.set(key, value)
+}
+
 export const CODE_LANGUAGES = [
   'plaintext',
   'javascript',
@@ -216,7 +231,8 @@ export function renderKatexHtml(latex, displayMode = false, options = {}) {
   }
   const { html } = renderEnhancedKatexHtml(clean, {
     displayMode,
-    compactInlineFractions: Boolean(options?.compactInlineFractions)
+    compactInlineFractions: Boolean(options?.compactInlineFractions),
+    includeMathml: options?.includeMathml !== false
   })
   return html || `<code class="wysiwyg-math-error">${escapeHtml(clean)}</code>`
 }
@@ -237,15 +253,20 @@ export function buildCodeBlockHtml(lang = 'plaintext', code = '', editable = tru
   return `<div class="wysiwyg-code-block" data-lang="${escapeHtml(cleanLang)}"><div class="wysiwyg-code-header" contenteditable="false"><select class="wysiwyg-code-lang-select" aria-label="Bahasa kode">${extraOption}${optionsHtml}</select><div class="wysiwyg-code-actions"><button type="button" class="wysiwyg-code-copy" data-action="copy-code">Salin</button><button type="button" class="wysiwyg-code-delete" data-action="delete-code" title="Hapus blok kode">×</button></div></div><pre><code contenteditable="true" spellcheck="false">${escapeHtml(code)}</code></pre></div>`
 }
 
-export function buildMathBlockHtml(latex = '', editable = true) {
+export function buildMathBlockHtml(latex = '', editable = true, includeMathml = true) {
   const clean = String(latex || '').trim()
-  const rendered = renderKatexHtml(clean, true)
+  const rendered = renderKatexHtml(clean, true, { includeMathml })
   const ceAttr = editable ? ' contenteditable="false"' : ''
   const escaped = escapeHtml(clean)
   return `<div class="wysiwyg-math-block"${ceAttr} data-latex="${escaped}" data-math-latex="${escaped}" title="${editable ? 'Klik untuk menyunting rumus' : ''}"><div class="wysiwyg-math-rendered">${rendered}</div></div>`
 }
 
-export function buildInlineMathHtml(latex = '', editable = true, compactInlineFractions = false) {
+export function buildInlineMathHtml(
+  latex = '',
+  editable = true,
+  compactInlineFractions = false,
+  includeMathml = true
+) {
   const clean = String(latex || '').trim()
   const ceAttr = editable ? ' contenteditable="false"' : ''
   const escaped = escapeHtml(clean)
@@ -254,7 +275,8 @@ export function buildInlineMathHtml(latex = '', editable = true, compactInlineFr
   }
   const { html, wasCompacted } = renderEnhancedKatexHtml(clean, {
     displayMode: false,
-    compactInlineFractions: Boolean(compactInlineFractions)
+    compactInlineFractions: Boolean(compactInlineFractions),
+    includeMathml
   })
   const rendered = html || `<code class="wysiwyg-math-error">${escaped}</code>`
   const compactCls = wasCompacted ? ' is-compacted-math' : ''
@@ -314,11 +336,12 @@ function createMarkdownRenderer(editable = true) {
  */
 function preprocessCustomSyntax(markdownBody, editable = true, options = {}) {
   const compactInlineFractions = Boolean(options?.compactInlineFractions)
+  const includeMathml = options?.includeMathml !== false
   return extractMarkdownMath(markdownBody, {
     inline: false,
     tokenPrefix: 'WYSIWYG',
-    renderBlock: (latex) => buildMathBlockHtml(latex, editable),
-    renderInline: (latex) => buildInlineMathHtml(latex, editable, compactInlineFractions),
+    renderBlock: (latex) => buildMathBlockHtml(latex, editable, includeMathml),
+    renderInline: (latex) => buildInlineMathHtml(latex, editable, compactInlineFractions, includeMathml),
     onBeforeRestoreCode: (text, makeToken) =>
       text.replace(/\[\[([^\]|\n]+)(?:\|([^\]\n]+))?\]\]/g, (_m, target, alias) =>
         makeToken(buildWikilinkHtml(target, alias || '', editable), false)
@@ -363,13 +386,33 @@ export function markdownToEditorHtml(markdownBody = '', options = {}) {
  * Mengonversi isi Markdown catatan ke HTML mode Baca (Pratinjau)
  */
 export function markdownToReadHtml(markdownBody = '', options = {}) {
-  const trimmed = String(markdownBody || '').trim()
+  const src = String(markdownBody || '')
+  const trimmed = src.trim()
   if (!trimmed) {
     return ''
   }
-  const { text, placeholders } = preprocessCustomSyntax(markdownBody, false, options)
+
+  const compactFlag = options?.compactInlineFractions ? 1 : 0
+  const mathmlFlag = options?.includeMathml === false ? 0 : 1
+  const canCache = src.length <= 24000
+  const cacheKey = canCache ? `${compactFlag}|${mathmlFlag}|${src}` : ''
+
+  if (canCache && readHtmlCache.has(cacheKey)) {
+    const cached = readHtmlCache.get(cacheKey)
+    readHtmlCache.delete(cacheKey)
+    readHtmlCache.set(cacheKey, cached)
+    return cached
+  }
+
+  const { text, placeholders } = preprocessCustomSyntax(src, false, options)
   const rendered = readMd.render(text)
-  return postprocessRenderedHtml(rendered, placeholders, false)
+  const result = postprocessRenderedHtml(rendered, placeholders, false)
+
+  if (canCache) {
+    setReadHtmlCache(cacheKey, result)
+  }
+
+  return result
 }
 
 /**

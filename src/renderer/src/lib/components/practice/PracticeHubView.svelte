@@ -1,4 +1,5 @@
 <script>
+  import { untrack } from 'svelte'
   import {
     Search,
     ArrowUpDown,
@@ -67,32 +68,60 @@
   let pendingDeleteItem = $state(null)
   let isDeleting = $state(false)
 
-  let lastLoadedWorkspace = $state('')
+  let lastLoadedWorkspace = ''
+  let lastReportedItemKey = null
+  let inFlightListPromise = null
+  let inFlightListWorkspace = ''
+  let needsListSync = false
 
   $effect(() => {
-    onActiveItemChange(activeItem)
+    const item = activeItem
+    const key = item ? `${item.path || ''}::${item?.meta?.title || ''}` : ''
+    if (key === lastReportedItemKey) return
+    lastReportedItemKey = key
+    untrack(() => {
+      onActiveItemChange(item)
+    })
   })
 
   // Muat daftar latihan setiap kali workspace aktif berubah
   $effect(() => {
-    if (workspacePath && workspacePath !== lastLoadedWorkspace) {
-      lastLoadedWorkspace = workspacePath
+    const ws = workspacePath
+    if (ws && ws !== lastLoadedWorkspace) {
+      lastLoadedWorkspace = ws
       activeItem = null
+      needsListSync = false
       refreshList()
     }
   })
 
-  export async function refreshList() {
+  export async function refreshList({ force = false } = {}) {
     if (!workspacePath || !window.api?.practice?.list) return
-    isLoadingList = true
-    try {
-      const list = await window.api.practice.list(workspacePath)
-      items = Array.isArray(list) ? list : []
-    } catch (err) {
-      onNotify({ type: 'error', message: err?.message || 'Gagal memuat daftar latihan.' })
-    } finally {
-      isLoadingList = false
+    if (!force && inFlightListPromise && inFlightListWorkspace === workspacePath) {
+      return await inFlightListPromise
     }
+    const targetWs = workspacePath
+    isLoadingList = items.length === 0
+    inFlightListWorkspace = targetWs
+    const req = (async () => {
+      try {
+        const list = await window.api.practice.list(targetWs)
+        if (workspacePath === targetWs) {
+          items = Array.isArray(list) ? list : []
+          needsListSync = false
+        }
+      } catch (err) {
+        onNotify({ type: 'error', message: err?.message || 'Gagal memuat daftar latihan.' })
+      } finally {
+        if (inFlightListPromise === req) {
+          inFlightListPromise = null
+          inFlightListWorkspace = ''
+        }
+        isLoadingList = false
+      }
+    })()
+    inFlightListPromise = req
+    return await req
   }
 
   export async function openPracticeFile(filePath) {
@@ -314,7 +343,12 @@
   }
 
   function handlePracticeImported(item, list, fileTree, importedDirectly) {
-    if (Array.isArray(list)) items = list
+    if (Array.isArray(list)) {
+      items = list
+      needsListSync = false
+    } else {
+      needsListSync = true
+    }
     if (fileTree) onFileTreeUpdated(fileTree)
     if (item) activeItem = item
     onPracticeUpdated()
@@ -328,8 +362,20 @@
 
   function handleActiveItemUpdated(nextItem, nextList) {
     if (nextItem) activeItem = nextItem
-    if (Array.isArray(nextList)) items = nextList
+    if (Array.isArray(nextList)) {
+      items = nextList
+      needsListSync = false
+    } else {
+      needsListSync = true
+    }
     onPracticeUpdated()
+  }
+
+  function handleReturnToCatalog() {
+    activeItem = null
+    if (needsListSync || items.length === 0) {
+      refreshList()
+    }
   }
 
   async function confirmDeleteItem() {
@@ -340,7 +386,10 @@
         workspacePath,
         filePath: pendingDeleteItem.path
       })
-      if (Array.isArray(res?.list)) items = res.list
+      if (Array.isArray(res?.list)) {
+        items = res.list
+        needsListSync = false
+      }
       if (res?.fileTree) onFileTreeUpdated(res.fileTree)
       if (activeItem?.path === pendingDeleteItem.path) activeItem = null
       onPracticeUpdated()
@@ -380,10 +429,7 @@
         {selectedModel}
         {selectedThinking}
         {selectedExternalAgentId}
-        onBack={() => {
-          activeItem = null
-          refreshList()
-        }}
+        onBack={handleReturnToCatalog}
         onItemUpdated={handleActiveItemUpdated}
         {onOpenSettings}
         {onNotify}
@@ -396,10 +442,7 @@
         {selectedThinking}
         {selectedExternalAgentId}
         navigatorPosition={practiceNavigatorPosition}
-        onBack={() => {
-          activeItem = null
-          refreshList()
-        }}
+        onBack={handleReturnToCatalog}
         onItemUpdated={handleActiveItemUpdated}
         {onOpenSettings}
         {onNotify}
@@ -832,6 +875,7 @@
                       {@const cat = getCategoryMeta(item.category)}
                       <tr
                         onclick={() => openPracticeFile(item.path)}
+                        style="content-visibility: auto; contain-intrinsic-size: auto 56px;"
                         class="group cursor-pointer hover:bg-[var(--bg-hover)]/80 transition-colors"
                       >
                         <!-- Status -->
@@ -935,7 +979,7 @@
                                 e.stopPropagation()
                                 pendingDeleteItem = item
                               }}
-                              class="p-1 rounded-md text-[var(--text-muted)] opacity-0 group-hover:opacity-100 hover:text-[var(--accent-red)] hover:bg-[var(--accent-red)]/12 transition-all"
+                              class="p-1 rounded-md text-[var(--text-muted)] opacity-0 group-hover:opacity-100 hover:text-[var(--accent-red)] hover:bg-[var(--accent-red)]/12 transition-opacity"
                             >
                               <Trash2 class="w-3.5 h-3.5" />
                             </button>
@@ -969,7 +1013,7 @@
   <!-- Modal Konfirmasi Hapus Latihan -->
   {#if pendingDeleteItem}
     <div
-      class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-[2px]"
+      class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60"
       role="dialog"
       aria-modal="true"
     >

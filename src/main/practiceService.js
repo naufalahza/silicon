@@ -6,6 +6,7 @@ import { listWorkspaceSkills } from './settingsService.js'
 import { runStructuredAiCompletion, AiServiceError } from './aiChatService.js'
 import {
   parsePracticeFrontmatter,
+  parseQuestionPracticeSummary,
   parseQuestionPracticeDocument,
   serializeQuestionPracticeDocument,
   parseCodingPracticeDocument,
@@ -13,6 +14,19 @@ import {
 } from './practiceParser.js'
 
 const MAX_OUTPUT_BYTES = 256 * 1024
+const PRACTICE_SUMMARY_CACHE_MAX = 2000
+const PRACTICE_STAT_CONCURRENCY = 16
+const practiceSummaryCache = new Map()
+
+function setPracticeSummaryCache(filePath, entry) {
+  if (practiceSummaryCache.has(filePath)) {
+    practiceSummaryCache.delete(filePath)
+  } else if (practiceSummaryCache.size >= PRACTICE_SUMMARY_CACHE_MAX) {
+    const oldest = practiceSummaryCache.keys().next().value
+    if (oldest !== undefined) practiceSummaryCache.delete(oldest)
+  }
+  practiceSummaryCache.set(filePath, entry)
+}
 const RUN_TIMEOUT_MS = 8000
 const COMPILE_TIMEOUT_MS = 15000
 
@@ -239,66 +253,93 @@ export async function listPracticeItems(workspacePath) {
   ]
 
   const items = []
+  const entries = []
 
   for (const { dir, category } of categories) {
     const files = await collectPracticeMdFiles(dir, [])
     for (const filePath of files) {
-      try {
-        const raw = await fs.readFile(filePath, 'utf-8')
-        const stat = await fs.stat(filePath)
-        const fallbackTitle = basename(filePath, extname(filePath))
-        const relPath = relative(workspacePath, filePath).replace(/\\/g, '/')
+      entries.push({ filePath, category })
+    }
+  }
 
-        if (category === 'coding') {
-          const parsed = parseCodingPracticeDocument(raw, fallbackTitle)
-          const testCases = parsed.spec?.testCases || []
-          const lastRun = parsed.spec?.lastRun || null
-          items.push({
-            id: relPath,
-            path: filePath,
-            relativePath: relPath,
-            fileName: basename(filePath),
-            category: 'coding',
-            title: parsed.meta.title || fallbackTitle,
-            field: parsed.meta.field || 'Umum',
-            subtopic: parsed.meta.subtopic || '',
-            language: parsed.meta.language || parsed.spec?.language || 'Python',
-            difficulty: parsed.meta.difficulty || 2,
-            status: parsed.meta.status || 'unanswered',
-            score: parsed.meta.score,
-            questionCount: 1,
-            solvedParts: lastRun?.passedCount || 0,
-            totalParts: testCases.length,
-            sourceNotes: parsed.meta.source_notes || [],
-            createdAt: parsed.meta.created_at || stat.birthtime.toISOString(),
-            lastSubmittedAt: parsed.meta.last_submitted_at || ''
+  for (let i = 0; i < entries.length; i += PRACTICE_STAT_CONCURRENCY) {
+    const batch = entries.slice(i, i + PRACTICE_STAT_CONCURRENCY)
+    const batchResults = await Promise.all(
+      batch.map(async ({ filePath, category }) => {
+        try {
+          const stat = await fs.stat(filePath)
+          const cached = practiceSummaryCache.get(filePath)
+          if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+            return cached.item
+          }
+
+          const raw = await fs.readFile(filePath, 'utf-8')
+          const fallbackTitle = basename(filePath, extname(filePath))
+          const relPath = relative(workspacePath, filePath).replace(/\\/g, '/')
+
+          let item
+          if (category === 'coding') {
+            const parsed = parseCodingPracticeDocument(raw, fallbackTitle)
+            const testCases = parsed.spec?.testCases || []
+            const lastRun = parsed.spec?.lastRun || null
+            item = {
+              id: relPath,
+              path: filePath,
+              relativePath: relPath,
+              fileName: basename(filePath),
+              category: 'coding',
+              title: parsed.meta.title || fallbackTitle,
+              field: parsed.meta.field || 'Umum',
+              subtopic: parsed.meta.subtopic || '',
+              language: parsed.meta.language || parsed.spec?.language || 'Python',
+              difficulty: parsed.meta.difficulty || 2,
+              status: parsed.meta.status || 'unanswered',
+              score: parsed.meta.score,
+              questionCount: 1,
+              solvedParts: lastRun?.passedCount || 0,
+              totalParts: testCases.length,
+              sourceNotes: parsed.meta.source_notes || [],
+              createdAt: parsed.meta.created_at || stat.birthtime.toISOString(),
+              lastSubmittedAt: parsed.meta.last_submitted_at || ''
+            }
+          } else {
+            const parsed = parseQuestionPracticeSummary(raw, fallbackTitle)
+            item = {
+              id: relPath,
+              path: filePath,
+              relativePath: relPath,
+              fileName: basename(filePath),
+              category,
+              title: parsed.meta.title || fallbackTitle,
+              field: parsed.meta.field || 'Umum',
+              subtopic: parsed.meta.subtopic || '',
+              language: parsed.meta.language || '',
+              difficulty: parsed.meta.difficulty || 2,
+              status: parsed.meta.status || 'unanswered',
+              score: parsed.meta.score,
+              questionCount: parsed.stats.questionCount,
+              solvedParts: parsed.stats.correctParts,
+              totalParts: parsed.stats.totalParts,
+              sourceNotes: parsed.meta.source_notes || [],
+              createdAt: parsed.meta.created_at || stat.birthtime.toISOString(),
+              lastSubmittedAt: parsed.meta.last_submitted_at || ''
+            }
+          }
+
+          setPracticeSummaryCache(filePath, {
+            mtimeMs: stat.mtimeMs,
+            size: stat.size,
+            item
           })
-        } else {
-          const parsed = parseQuestionPracticeDocument(raw, fallbackTitle)
-          items.push({
-            id: relPath,
-            path: filePath,
-            relativePath: relPath,
-            fileName: basename(filePath),
-            category,
-            title: parsed.meta.title || fallbackTitle,
-            field: parsed.meta.field || 'Umum',
-            subtopic: parsed.meta.subtopic || '',
-            language: parsed.meta.language || '',
-            difficulty: parsed.meta.difficulty || 2,
-            status: parsed.meta.status || 'unanswered',
-            score: parsed.meta.score,
-            questionCount: parsed.stats.questionCount,
-            solvedParts: parsed.stats.correctParts,
-            totalParts: parsed.stats.totalParts,
-            sourceNotes: parsed.meta.source_notes || [],
-            createdAt: parsed.meta.created_at || stat.birthtime.toISOString(),
-            lastSubmittedAt: parsed.meta.last_submitted_at || ''
-          })
+          return item
+        } catch {
+          practiceSummaryCache.delete(filePath)
+          return null
         }
-      } catch {
-        // Abaikan file yang tidak bisa dibaca
-      }
+      })
+    )
+    for (const item of batchResults) {
+      if (item) items.push(item)
     }
   }
 

@@ -240,6 +240,23 @@ function readYamlBlockScalar(lines, startIdx, parentIndent) {
   }
 }
 
+function skipYamlBlockScalar(lines, startIdx, parentIndent) {
+  let idx = startIdx
+  while (idx < lines.length) {
+    const line = lines[idx]
+    if (!line.trim()) {
+      idx += 1
+      continue
+    }
+    const leadingSpaces = line.match(/^(\s*)/)[1].length
+    if (leadingSpaces <= parentIndent) {
+      break
+    }
+    idx += 1
+  }
+  return idx
+}
+
 /**
  * Mem-parsing isi YAML di dalam satu blok `~~~question` / ```` ```question ````
  */
@@ -463,6 +480,175 @@ export function parseQuestionYamlBlock(yamlContent = '', fallbackField = '', fal
   })
 
   return question
+}
+
+function summarizeQuestionYamlBlock(yamlContent = '') {
+  const lines = String(yamlContent || '').replace(/\r\n/g, '\n').split('\n')
+  const answerStatuses = []
+  let i = 0
+  let inAnswers = false
+  let hasCurrentAnswer = false
+  let inOptions = false
+  let optionsIndent = 0
+
+  while (i < lines.length) {
+    const rawLine = lines[i]
+    const trimmed = rawLine.trim()
+    if (!trimmed || trimmed.startsWith('#')) {
+      i += 1
+      continue
+    }
+
+    const indent = rawLine.match(/^(\s*)/)[1].length
+    if (indent === 0) {
+      inAnswers = false
+      inOptions = false
+      hasCurrentAnswer = false
+
+      const topMatch = rawLine.match(/^([a-zA-Z0-9_-]+):\s*(.*)$/)
+      if (!topMatch) {
+        i += 1
+        continue
+      }
+      const key = topMatch[1].toLowerCase()
+      const rest = stripInlineYamlComment(topMatch[2])
+
+      if (key === 'prompt' && (rest === '|' || rest === '|-' || rest === '>' || rest === '>-')) {
+        i = skipYamlBlockScalar(lines, i + 1, 0)
+        continue
+      }
+      if (key === 'answers') {
+        inAnswers = true
+      }
+      i += 1
+      continue
+    }
+
+    if (inAnswers) {
+      const newItemMatch = rawLine.match(/^(\s*)-\s+([a-zA-Z0-9_-]+):\s*(.*)$/)
+      if (newItemMatch && (!inOptions || newItemMatch[1].length <= optionsIndent)) {
+        inOptions = false
+        hasCurrentAnswer = true
+        const key = newItemMatch[2].toLowerCase()
+        const rest = stripInlineYamlComment(newItemMatch[3])
+        let status = 'unanswered'
+        if (key === 'status') {
+          status = String(unquoteYaml(rest) || 'unanswered').toLowerCase()
+        }
+        answerStatuses.push(status)
+        i += 1
+        continue
+      }
+
+      if (hasCurrentAnswer) {
+        if (inOptions && indent > optionsIndent) {
+          const optMatch = rawLine.match(/^\s*([A-Za-z0-9_-]+):\s*(.*)$/)
+          if (optMatch) {
+            const optRest = stripInlineYamlComment(optMatch[2])
+            if (optRest === '|' || optRest === '|-') {
+              i = skipYamlBlockScalar(lines, i + 1, indent)
+            } else {
+              i += 1
+            }
+            continue
+          }
+        } else if (inOptions && indent <= optionsIndent) {
+          inOptions = false
+        }
+
+        const propMatch = rawLine.match(/^(\s+)([a-zA-Z0-9_-]+):\s*(.*)$/)
+        if (propMatch) {
+          const propIndent = propMatch[1].length
+          const key = propMatch[2].toLowerCase()
+          const rest = stripInlineYamlComment(propMatch[3])
+
+          if (key === 'status') {
+            const s = String(unquoteYaml(rest) || 'unanswered').toLowerCase()
+            answerStatuses[answerStatuses.length - 1] = [
+              'unanswered',
+              'correct',
+              'incorrect',
+              'idontknow'
+            ].includes(s)
+              ? s
+              : 'unanswered'
+            i += 1
+            continue
+          }
+          if (key === 'options') {
+            inOptions = true
+            optionsIndent = propIndent
+            i += 1
+            continue
+          }
+          if (key === 'explanation') {
+            if (rest === '|' || rest === '|-' || rest === '>' || rest === '>-') {
+              i = skipYamlBlockScalar(lines, i + 1, propIndent)
+            } else {
+              i += 1
+            }
+            continue
+          }
+        }
+      }
+    }
+
+    i += 1
+  }
+
+  let totalParts = 0
+  let answeredParts = 0
+  let correctParts = 0
+  for (const status of answerStatuses) {
+    totalParts += 1
+    if (status && status !== 'unanswered') {
+      answeredParts += 1
+      if (status === 'correct') correctParts += 1
+    }
+  }
+  return { totalParts, answeredParts, correctParts }
+}
+
+/**
+ * Parser ringkas khusus katalog latihan soal (menghindari alokasi string prompt/explanation panjang)
+ */
+export function parseQuestionPracticeSummary(rawMarkdown = '', fallbackTitle = 'Latihan Soal') {
+  const { meta, body } = parsePracticeFrontmatter(rawMarkdown, fallbackTitle)
+  const normalizedBody = String(body || '').replace(/\r\n/g, '\n')
+  const blockRegex = /(?:^|\n)(~{3,}|`{3,})question[ \t]*\n([\s\S]*?)\n\1(?=\n|$)/g
+
+  let questionCount = 0
+  let totalParts = 0
+  let answeredParts = 0
+  let correctParts = 0
+  let match
+  while ((match = blockRegex.exec(normalizedBody)) !== null) {
+    questionCount += 1
+    const partStats = summarizeQuestionYamlBlock(match[2])
+    totalParts += partStats.totalParts
+    answeredParts += partStats.answeredParts
+    correctParts += partStats.correctParts
+  }
+
+  const computedStatus =
+    totalParts > 0 && correctParts === totalParts
+      ? 'solved'
+      : answeredParts > 0
+        ? 'attempted'
+        : meta.status || 'unanswered'
+
+  return {
+    meta: {
+      ...meta,
+      status: computedStatus
+    },
+    stats: {
+      questionCount,
+      totalParts,
+      answeredParts,
+      correctParts
+    }
+  }
 }
 
 /**

@@ -1,5 +1,5 @@
 <script>
-  import { onMount, onDestroy, tick } from 'svelte'
+  import { onMount, onDestroy, tick, untrack } from 'svelte'
   import {
     forceSimulation,
     forceLink,
@@ -1622,7 +1622,10 @@
 
   function handlePracticeActiveItemChange(item) {
     const nextTitle = item?.meta?.title ? `Latihan · ${item.meta.title}` : 'Latihan'
-    workspaceTabs = workspaceTabs.map((t) =>
+    const currentTabs = untrack(() => workspaceTabs)
+    const needsUpdate = currentTabs.some((t) => t.kind === 'practice' && t.title !== nextTitle)
+    if (!needsUpdate) return
+    workspaceTabs = currentTabs.map((t) =>
       t.kind === 'practice' && t.title !== nextTitle ? { ...t, title: nextTitle } : t
     )
   }

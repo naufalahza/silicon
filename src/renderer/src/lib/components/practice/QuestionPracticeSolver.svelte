@@ -1,4 +1,5 @@
 <script>
+  import { onDestroy, onMount, tick } from 'svelte'
   import {
     ArrowLeft,
     BookOpen,
@@ -24,12 +25,33 @@
     onNotify = () => {}
   } = $props()
 
+  const VIRTUALIZE_THRESHOLD = 10
+  const CARD_GAP_PX = 20
+  const OVERSCAN_BEFORE = 2
+  const OVERSCAN_AFTER = 4
+
   let evaluatingMap = $state({})
   let errorMap = $state({})
   let activeQuestionIdx = $state(0)
   let questionsScrollEl = $state(null)
+  let introSectionEl = $state(null)
+
+  let windowStart = $state(0)
+  let windowEnd = $state(7)
+  let heightsVersion = $state(0)
+
+  // Cache tinggi aktual per indeks soal (non-reaktif agar tidak memicu loop $effect)
+  const measuredHeights = new Map()
+  let lastLoadedPath = ''
+  let scrollRafId = null
+  let heightsRafId = null
+  let cardResizeObserver = null
 
   const questions = $derived(Array.isArray(item?.questions) ? item.questions : [])
+  const isVirtualized = $derived(questions.length > VIRTUALIZE_THRESHOLD)
+  const introHtml = $derived(
+    item?.introMarkdown?.trim() ? renderPracticeMarkdown(item.introMarkdown) : ''
+  )
   const stats = $derived(
     item?.stats || {
       questionCount: questions.length,
@@ -51,11 +73,169 @@
     navigatorPosition === 'right' ? 'right' : 'left'
   )
 
+  function estimateQuestionHeight(q) {
+    const ans = Array.isArray(q?.answers) ? q.answers : []
+    const isEval = ans.length > 0 && ans.every((a) => a.status && a.status !== 'unanswered')
+    const base = isEval ? 580 : 380
+    return base + Math.max(0, ans.length - 1) * 220
+  }
+
+  const layoutMetrics = $derived.by(() => {
+    void heightsVersion
+    const count = questions.length
+    const offsets = new Float64Array(count)
+    const heights = new Float64Array(count)
+    let cursor = 0
+    for (let i = 0; i < count; i += 1) {
+      offsets[i] = cursor
+      const h = measuredHeights.get(i) ?? estimateQuestionHeight(questions[i])
+      heights[i] = h
+      cursor += h + (i < count - 1 ? CARD_GAP_PX : 0)
+    }
+    return { offsets, heights, totalHeight: cursor }
+  })
+
+  const effectiveStart = $derived(
+    isVirtualized ? Math.max(0, Math.min(windowStart, Math.max(0, questions.length - 1))) : 0
+  )
+  const effectiveEnd = $derived(
+    isVirtualized
+      ? Math.max(effectiveStart, Math.min(windowEnd, Math.max(0, questions.length - 1)))
+      : Math.max(0, questions.length - 1)
+  )
+
+  const visibleQuestions = $derived.by(() => {
+    if (questions.length === 0) return []
+    const slice = []
+    for (let i = effectiveStart; i <= effectiveEnd; i += 1) {
+      if (questions[i]) {
+        slice.push({ question: questions[i], idx: i })
+      }
+    }
+    return slice
+  })
+
+  const topSpacerHeight = $derived(
+    isVirtualized && effectiveStart > 0 ? layoutMetrics.offsets[effectiveStart] || 0 : 0
+  )
+
+  const bottomSpacerHeight = $derived.by(() => {
+    if (!isVirtualized || questions.length === 0 || effectiveEnd >= questions.length - 1) {
+      return 0
+    }
+    const lastRenderedBottom =
+      (layoutMetrics.offsets[effectiveEnd] || 0) + (layoutMetrics.heights[effectiveEnd] || 0)
+    return Math.max(0, layoutMetrics.totalHeight - lastRenderedBottom - CARD_GAP_PX)
+  })
+
+  function findIndexAtOffset(offsets, heights, targetY) {
+    let lo = 0
+    let hi = offsets.length - 1
+    let ans = 0
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1
+      const top = offsets[mid]
+      const bottom = top + heights[mid]
+      if (bottom < targetY) {
+        lo = mid + 1
+      } else if (top > targetY) {
+        ans = mid
+        hi = mid - 1
+      } else {
+        return mid
+      }
+    }
+    return Math.min(offsets.length - 1, Math.max(0, lo < offsets.length ? lo : ans))
+  }
+
+  function updateViewportWindowFromScroll() {
+    if (!questionsScrollEl || questions.length === 0) return
+    const { offsets, heights } = layoutMetrics
+    const introOffset = introSectionEl ? introSectionEl.offsetHeight + CARD_GAP_PX : 0
+    const scrollTop = questionsScrollEl.scrollTop
+    const viewHeight = questionsScrollEl.clientHeight || 640
+    const relTop = Math.max(0, scrollTop - introOffset)
+
+    const firstVisible = findIndexAtOffset(offsets, heights, relTop)
+    const lastVisible = findIndexAtOffset(offsets, heights, relTop + viewHeight)
+
+    const activeIdx = findIndexAtOffset(offsets, heights, relTop + 88)
+    if (activeQuestionIdx !== activeIdx) {
+      activeQuestionIdx = activeIdx
+    }
+
+    if (isVirtualized) {
+      const nextStart = Math.max(0, firstVisible - OVERSCAN_BEFORE)
+      const nextEnd = Math.min(questions.length - 1, lastVisible + OVERSCAN_AFTER)
+      if (nextStart !== windowStart || nextEnd !== windowEnd) {
+        windowStart = nextStart
+        windowEnd = nextEnd
+      }
+    }
+  }
+
+  function observeVirtualCard(node, idx) {
+    let currentIdx = idx
+    if (cardResizeObserver) {
+      node.dataset.qIdx = String(currentIdx)
+      cardResizeObserver.observe(node)
+    }
+    return {
+      update(newIdx) {
+        currentIdx = newIdx
+        node.dataset.qIdx = String(currentIdx)
+      },
+      destroy() {
+        cardResizeObserver?.unobserve(node)
+      }
+    }
+  }
+
+  onMount(() => {
+    if (typeof ResizeObserver !== 'undefined') {
+      cardResizeObserver = new ResizeObserver((entries) => {
+        let changed = false
+        for (const entry of entries) {
+          const idx = Number(entry.target?.dataset?.qIdx)
+          if (!Number.isInteger(idx) || idx < 0) continue
+          const nextH = Math.round(entry.contentRect?.height || entry.target.offsetHeight || 0)
+          if (nextH > 0) {
+            const prevH = measuredHeights.get(idx)
+            if (prevH === undefined || Math.abs(prevH - nextH) >= 2) {
+              measuredHeights.set(idx, nextH)
+              changed = true
+            }
+          }
+        }
+        if (changed && heightsRafId === null) {
+          heightsRafId = requestAnimationFrame(() => {
+            heightsRafId = null
+            heightsVersion += 1
+          })
+        }
+      })
+    }
+  })
+
+  onDestroy(() => {
+    if (scrollRafId !== null) cancelAnimationFrame(scrollRafId)
+    if (heightsRafId !== null) cancelAnimationFrame(heightsRafId)
+    cardResizeObserver?.disconnect()
+    cardResizeObserver = null
+  })
+
   $effect(() => {
-    item?.path
-    activeQuestionIdx = 0
-    if (questionsScrollEl) {
-      questionsScrollEl.scrollTop = 0
+    const nextPath = item?.path || ''
+    if (nextPath !== lastLoadedPath) {
+      lastLoadedPath = nextPath
+      measuredHeights.clear()
+      heightsVersion += 1
+      activeQuestionIdx = 0
+      windowStart = 0
+      windowEnd = Math.min(Math.max(0, questions.length - 1), OVERSCAN_AFTER + 3)
+      if (questionsScrollEl) {
+        questionsScrollEl.scrollTop = 0
+      }
     }
   })
 
@@ -99,34 +279,29 @@
     return 'Belum dijawab'
   }
 
-  function scrollToQuestion(idx) {
+  async function scrollToQuestion(idx) {
     activeQuestionIdx = idx
+    if (isVirtualized) {
+      windowStart = Math.max(0, idx - OVERSCAN_BEFORE)
+      windowEnd = Math.min(questions.length - 1, idx + OVERSCAN_AFTER)
+      if (questionsScrollEl) {
+        const introOffset = introSectionEl ? introSectionEl.offsetHeight + CARD_GAP_PX : 0
+        questionsScrollEl.scrollTop = introOffset + (layoutMetrics.offsets[idx] || 0)
+      }
+      await tick()
+    }
     const el = document.getElementById(`practice-question-${idx}`)
     if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      el.scrollIntoView({ behavior: isVirtualized ? 'auto' : 'smooth', block: 'start' })
     }
   }
 
   function handleQuestionsScroll() {
-    if (!questionsScrollEl || questions.length === 0) return
-    const containerTop = questionsScrollEl.getBoundingClientRect().top
-    let bestIdx = 0
-    let bestOffset = -Infinity
-    for (let i = 0; i < questions.length; i += 1) {
-      const el = document.getElementById(`practice-question-${i}`)
-      if (!el) continue
-      const relTop = el.getBoundingClientRect().top - containerTop
-      if (relTop <= 88 && relTop > bestOffset) {
-        bestOffset = relTop
-        bestIdx = i
-      }
-    }
-    if (bestOffset === -Infinity) {
-      bestIdx = 0
-    }
-    if (activeQuestionIdx !== bestIdx) {
-      activeQuestionIdx = bestIdx
-    }
+    if (scrollRafId !== null) return
+    scrollRafId = requestAnimationFrame(() => {
+      scrollRafId = null
+      updateViewportWindowFromScroll()
+    })
   }
 
   async function handleSubmitQuestion(questionIndex, submittedAnswers) {
@@ -196,7 +371,7 @@
 <div class="h-full w-full flex flex-col bg-[var(--bg-primary)] overflow-hidden">
   <!-- Top Bar Solver -->
   <header
-    class="shrink-0 px-6 py-3.5 border-b border-[var(--border-color)] bg-[var(--bg-secondary)]/80 backdrop-blur-sm"
+    class="shrink-0 px-6 py-3.5 border-b border-[var(--border-color)] bg-[var(--bg-secondary)]"
   >
     <div class="flex flex-wrap items-end justify-between gap-4">
       <div class="min-w-0 flex-1">
@@ -339,19 +514,20 @@
       </aside>
     {/if}
 
-    <!-- Konten Utama Soal (Scroll Independen) -->
+    <!-- Konten Utama Soal (Scroll Independen + Virtualized Windowing) -->
     <div
       bind:this={questionsScrollEl}
       onscroll={handleQuestionsScroll}
       class="flex-1 min-w-0 h-full overflow-y-auto px-6 py-6"
     >
-      <div class="max-w-4xl mx-auto space-y-5 pb-12">
-        {#if item?.introMarkdown?.trim()}
+      <div class="max-w-4xl mx-auto pb-12">
+        {#if introHtml}
           <section
-            class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)]/70 p-5"
+            bind:this={introSectionEl}
+            class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)]/70 p-5 mb-5"
           >
             <div class="note-wysiwyg-prose text-[14px] leading-relaxed text-[var(--text-primary)]">
-              {@html renderPracticeMarkdown(item.introMarkdown)}
+              {@html introHtml}
             </div>
           </section>
         {/if}
@@ -368,22 +544,39 @@
             </p>
           </div>
         {:else}
-          {#each questions as question, idx (idx)}
-            <PracticeQuestionCard
-              {question}
-              index={idx}
-              total={questions.length}
-              isEvaluating={Boolean(evaluatingMap[idx])}
-              errorInfo={errorMap[idx] || null}
-              onSubmit={(submitted) => handleSubmitQuestion(idx, submitted)}
-              onReset={() => handleResetQuestion(idx)}
-              {onOpenSettings}
-            />
-          {/each}
+          <div class="flex flex-col">
+            {#if topSpacerHeight > 0}
+              <div aria-hidden="true" class="shrink-0" style={`height: ${topSpacerHeight}px;`}></div>
+            {/if}
+
+            <div class="space-y-5">
+              {#each visibleQuestions as entry (entry.idx)}
+                <div
+                  use:observeVirtualCard={entry.idx}
+                  style="contain: layout style;"
+                >
+                  <PracticeQuestionCard
+                    question={entry.question}
+                    index={entry.idx}
+                    total={questions.length}
+                    isEvaluating={Boolean(evaluatingMap[entry.idx])}
+                    errorInfo={errorMap[entry.idx] || null}
+                    onSubmit={(submitted) => handleSubmitQuestion(entry.idx, submitted)}
+                    onReset={() => handleResetQuestion(entry.idx)}
+                    {onOpenSettings}
+                  />
+                </div>
+              {/each}
+            </div>
+
+            {#if bottomSpacerHeight > 0}
+              <div aria-hidden="true" class="shrink-0" style={`height: ${bottomSpacerHeight}px;`}></div>
+            {/if}
+          </div>
 
           {#if stats.totalParts > 0 && stats.correctParts === stats.totalParts}
             <div
-              class="rounded-xl border p-4 flex items-center justify-between gap-4"
+              class="mt-5 rounded-xl border p-4 flex items-center justify-between gap-4"
               style="background-color: color-mix(in srgb, var(--accent-green) 11%, var(--bg-secondary)); border-color: color-mix(in srgb, var(--accent-green) 34%, transparent);"
             >
               <div class="flex items-center gap-3">
@@ -400,7 +593,7 @@
               <button
                 type="button"
                 onclick={onBack}
-                class="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-[var(--accent-green)] text-[#1E222A] hover:brightness-110 transition-all shrink-0"
+                class="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-[var(--accent-green)] text-[#1E222A] hover:brightness-110 transition-colors shrink-0"
               >
                 Kembali ke Katalog
               </button>

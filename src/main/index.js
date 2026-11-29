@@ -609,16 +609,6 @@ function createWindow() {
 
   mainWindow.on('ready-to-show', () => {
     mainWindow.show()
-    setTimeout(() => {
-      if (!isAppQuitting && mainWindow && !mainWindow.isDestroyed()) {
-        ensureSettingsWindow({
-          workspacePath: activeWorkspaceContext.path,
-          workspaceName: activeWorkspaceContext.name,
-          tab: 'general',
-          showImmediately: false
-        }).catch(() => {})
-      }
-    }, 900)
   })
 
   mainWindow.on('maximize', () => {
@@ -727,12 +717,8 @@ async function ensureSettingsWindow(options = {}) {
     }
   })
 
-  settingsWindow.on('close', (e) => {
-    if (!isAppQuitting && mainWindow && !mainWindow.isDestroyed()) {
-      e.preventDefault()
-      shouldShowSettingsWhenReady = false
-      settingsWindow?.hide()
-    }
+  settingsWindow.on('close', () => {
+    shouldShowSettingsWhenReady = false
   })
 
   settingsWindow.on('maximize', () => {
@@ -809,16 +795,6 @@ app.whenReady().then(() => {
 
   ipcMain.handle('window:close', (event) => {
     const win = BrowserWindow.fromWebContents(event.sender) || mainWindow
-    if (
-      win === settingsWindow &&
-      !isAppQuitting &&
-      mainWindow &&
-      !mainWindow.isDestroyed()
-    ) {
-      shouldShowSettingsWhenReady = false
-      settingsWindow?.hide()
-      return
-    }
     win?.close()
   })
 

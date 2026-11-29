@@ -1,6 +1,11 @@
 import { markdownToReadHtml } from '$lib/markdown/noteSerializer.js'
 import { getCompactInlineMathHover } from '$lib/stores/mathPreferences.svelte.js'
 
+const relativeDateFormatter = new Intl.DateTimeFormat('id-ID', {
+  day: 'numeric',
+  month: 'short'
+})
+
 export const CODING_LANGUAGES = [
   'Python',
   'JavaScript',
@@ -165,13 +170,15 @@ export function getFieldBadgeStyle(fieldName = '') {
 
 export function renderPracticeMarkdown(mdText = '') {
   return markdownToReadHtml(String(mdText || ''), {
-    compactInlineFractions: getCompactInlineMathHover()
+    compactInlineFractions: getCompactInlineMathHover(),
+    includeMathml: false
   })
 }
 
 export function renderInlineMarkdown(mdText = '') {
   const html = markdownToReadHtml(String(mdText || '').trim(), {
-    compactInlineFractions: getCompactInlineMathHover()
+    compactInlineFractions: getCompactInlineMathHover(),
+    includeMathml: false
   })
   // Jika hanya satu paragraf <p>...</p>, buka pembungkus p agar rapi di dalam tombol opsi
   const singleP = html.trim().match(/^<p>([\s\S]*)<\/p>$/)
@@ -190,5 +197,5 @@ export function formatRelativeTime(isoStr = '') {
   if (diffSec < 3600) return `${Math.floor(diffSec / 60)} mnt lalu`
   if (diffSec < 86400) return `${Math.floor(diffSec / 3600)} jam lalu`
   if (diffSec < 604800) return `${Math.floor(diffSec / 86400)} hari lalu`
-  return new Date(ts).toLocaleDateString('id-ID', { day: 'numeric', month: 'short' })
+  return relativeDateFormatter.format(ts)
 }

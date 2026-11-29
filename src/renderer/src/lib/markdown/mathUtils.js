@@ -1,5 +1,39 @@
 import katex from 'katex'
 
+const MAX_KATEX_CACHE_ENTRIES = 600
+const katexRenderCache = new Map()
+
+const MAX_CODESPAN_CACHE_ENTRIES = 300
+const codeSpanMathCache = new Map()
+
+const tokenRegexCache = new Map()
+
+function setBoundedCache(cache, maxSize, key, value) {
+  if (cache.has(key)) {
+    cache.delete(key)
+  } else if (cache.size >= maxSize) {
+    const oldestKey = cache.keys().next().value
+    if (oldestKey !== undefined) {
+      cache.delete(oldestKey)
+    }
+  }
+  cache.set(key, value)
+}
+
+function getTokenRegexSet(tokenPrefix = 'MATH_TOK') {
+  const cached = tokenRegexCache.get(tokenPrefix)
+  if (cached) return cached
+  const set = {
+    icodeRe: new RegExp(`@@${tokenPrefix}_ICODE_(\\d+)@@`, 'g'),
+    fenceRe: new RegExp(`\\n@@${tokenPrefix}_FENCE_(\\d+)@@\\n`, 'g'),
+    blkInPRe: new RegExp(`<p>\\s*@@${tokenPrefix}_BLK_(\\d+)@@\\s*</p>`, 'g'),
+    blkRe: new RegExp(`@@${tokenPrefix}_BLK_(\\d+)@@`, 'g'),
+    inlRe: new RegExp(`@@${tokenPrefix}_INL_(\\d+)@@`, 'g')
+  }
+  tokenRegexCache.set(tokenPrefix, set)
+  return set
+}
+
 function findMatchingBrace(str, openIdx) {
   let depth = 0
   for (let i = openIdx; i < str.length; i++) {
@@ -153,6 +187,13 @@ export function extractMathFromCodeSpan(rawInner = '') {
   const trimmed = String(rawInner || '').trim()
   if (!trimmed) return null
 
+  if (codeSpanMathCache.has(trimmed)) {
+    const cached = codeSpanMathCache.get(trimmed)
+    codeSpanMathCache.delete(trimmed)
+    codeSpanMathCache.set(trimmed, cached)
+    return cached
+  }
+
   let displayMode = false
   let latex = ''
 
@@ -172,24 +213,34 @@ export function extractMathFromCodeSpan(rawInner = '') {
         latex = inlineParen[1].trim()
       } else {
         const inlineDollar = trimmed.match(/^\$(?!\s|\$)([^\n$]+?)(?<!\s|\\)\$$/)
-        if (!inlineDollar) return null
+        if (!inlineDollar) {
+          setBoundedCache(codeSpanMathCache, MAX_CODESPAN_CACHE_ENTRIES, trimmed, null)
+          return null
+        }
         displayMode = false
         latex = inlineDollar[1].trim()
       }
     }
   }
 
-  if (!latex) return null
+  if (!latex) {
+    setBoundedCache(codeSpanMathCache, MAX_CODESPAN_CACHE_ENTRIES, trimmed, null)
+    return null
+  }
 
   try {
     katex.renderToString(latex, {
       displayMode,
+      output: 'html',
       throwOnError: true,
       strict: false,
       trust: false
     })
-    return { displayMode, latex }
+    const result = { displayMode, latex }
+    setBoundedCache(codeSpanMathCache, MAX_CODESPAN_CACHE_ENTRIES, trimmed, result)
+    return result
   } catch {
+    setBoundedCache(codeSpanMathCache, MAX_CODESPAN_CACHE_ENTRIES, trimmed, null)
     return null
   }
 }
@@ -200,7 +251,7 @@ export function extractMathFromCodeSpan(rawInner = '') {
  */
 export function renderEnhancedKatexHtml(
   latex = '',
-  { displayMode = false, compactInlineFractions = false } = {}
+  { displayMode = false, compactInlineFractions = false, includeMathml = true } = {}
 ) {
   const originalLatex = String(latex || '').trim()
   if (!originalLatex) {
@@ -212,6 +263,14 @@ export function renderEnhancedKatexHtml(
     }
   }
 
+  const cacheKey = `${displayMode ? 1 : 0}|${compactInlineFractions ? 1 : 0}|${includeMathml ? 1 : 0}|${originalLatex}`
+  if (katexRenderCache.has(cacheKey)) {
+    const cached = katexRenderCache.get(cacheKey)
+    katexRenderCache.delete(cacheKey)
+    katexRenderCache.set(cacheKey, cached)
+    return cached
+  }
+
   const renderLatex =
     !displayMode && compactInlineFractions
       ? compactSimpleInlineFractions(originalLatex)
@@ -220,16 +279,19 @@ export function renderEnhancedKatexHtml(
   try {
     const html = katex.renderToString(renderLatex, {
       displayMode,
+      output: includeMathml ? 'htmlAndMathml' : 'html',
       throwOnError: false,
       strict: false,
       trust: false
     })
-    return {
+    const result = {
       html,
       originalLatex,
       renderLatex,
       wasCompacted: renderLatex !== originalLatex
     }
+    setBoundedCache(katexRenderCache, MAX_KATEX_CACHE_ENTRIES, cacheKey, result)
+    return result
   } catch {
     return {
       html: '',
@@ -365,19 +427,21 @@ export function extractMarkdownMath(
   }
 
   // 7. Kembalikan inline code & fenced code
-  const icodeRe = new RegExp(`@@${tokenPrefix}_ICODE_(\\d+)@@`, 'g')
-  const fenceRe = new RegExp(`\\n@@${tokenPrefix}_FENCE_(\\d+)@@\\n`, 'g')
-  text = text.replace(icodeRe, (_m, i) => inlineCodeSegments[Number(i)])
-  text = text.replace(fenceRe, (_m, i) => codeSegments[Number(i)])
+  const { icodeRe, fenceRe } = getTokenRegexSet(tokenPrefix)
+  if (inlineCodeSegments.length > 0) {
+    text = text.replace(icodeRe, (_m, i) => inlineCodeSegments[Number(i)])
+  }
+  if (codeSegments.length > 0) {
+    text = text.replace(fenceRe, (_m, i) => codeSegments[Number(i)])
+  }
 
   return { text, placeholders }
 }
 
 export function applyMathPlaceholders(renderedHtml = '', placeholders = [], tokenPrefix = 'MATH_TOK') {
   let out = String(renderedHtml || '')
-  const blkInPRe = new RegExp(`<p>\\s*@@${tokenPrefix}_BLK_(\\d+)@@\\s*</p>`, 'g')
-  const blkRe = new RegExp(`@@${tokenPrefix}_BLK_(\\d+)@@`, 'g')
-  const inlRe = new RegExp(`@@${tokenPrefix}_INL_(\\d+)@@`, 'g')
+  if (!placeholders || placeholders.length === 0) return out
+  const { blkInPRe, blkRe, inlRe } = getTokenRegexSet(tokenPrefix)
   out = out.replace(blkInPRe, (_m, i) => placeholders[Number(i)] ?? '')
   out = out.replace(blkRe, (_m, i) => placeholders[Number(i)] ?? '')
   out = out.replace(inlRe, (_m, i) => placeholders[Number(i)] ?? '')

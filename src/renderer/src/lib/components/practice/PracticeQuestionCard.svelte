@@ -32,6 +32,22 @@
   const difficultyMeta = $derived(getDifficultyMeta(question?.difficulty || 2))
   const fieldStyle = $derived(getFieldBadgeStyle(question?.field || 'Umum'))
   const answers = $derived(Array.isArray(question?.answers) ? question.answers : [])
+  const promptHtml = $derived(renderPracticeMarkdown(question?.prompt || ''))
+  const renderedAnswersMeta = $derived.by(() =>
+    answers.map((ans) => {
+      const options =
+        ans?.type === 'multiple_choice' && ans.options && typeof ans.options === 'object'
+          ? Object.entries(ans.options).map(([optKey, optText]) => [
+              optKey,
+              renderInlineMarkdown(optText)
+            ])
+          : []
+      const partEvaluated = Boolean(ans?.status && ans.status !== 'unanswered')
+      const explanationHtml =
+        partEvaluated && ans?.explanation ? renderPracticeMarkdown(ans.explanation) : ''
+      return { options, explanationHtml }
+    })
+  )
 
   const isEvaluated = $derived(
     answers.length > 0 && answers.every((a) => a.status && a.status !== 'unanswered')
@@ -193,7 +209,7 @@
   <!-- Isi Pertanyaan (Markdown + KaTeX + Blok Kode) -->
   <div class="px-5 pt-4 pb-3">
     <div class="note-wysiwyg-prose text-[14px] leading-relaxed text-[var(--text-primary)]">
-      {@html renderPracticeMarkdown(question?.prompt || '')}
+      {@html promptHtml}
     </div>
   </div>
 
@@ -202,6 +218,7 @@
     {#each answers as ans, partIdx (partIdx)}
       {@const draft = draftAnswers[partIdx] || { type: ans.type, selected: null, value: '', idontknow: false }}
       {@const partEvaluated = ans.status && ans.status !== 'unanswered'}
+      {@const renderMeta = renderedAnswersMeta[partIdx] || { options: [], explanationHtml: '' }}
 
       <div
         class={answers.length > 1
@@ -217,12 +234,12 @@
         {/if}
 
         {#if ans.type === 'multiple_choice'}
-          {@const optionEntries = Object.entries(ans.options || {})}
+          {@const optionEntries = renderMeta.options}
           {@const isIdkSelected = (partEvaluated ? ans.selected : draft.selected) === 'idontknow'}
           <div class="space-y-2">
             <div class="text-xs font-medium text-[var(--text-secondary)]">Pilih Satu:</div>
             <div class="grid grid-cols-1 gap-2">
-              {#each optionEntries as [optKey, optText] (optKey)}
+              {#each optionEntries as [optKey, optHtml] (optKey)}
                 {@const isSelected = (partEvaluated ? ans.selected : draft.selected) === optKey}
                 {@const isCorrectSel = partEvaluated && isSelected && ans.status === 'correct'}
                 {@const isIncorrectSel = partEvaluated && isSelected && ans.status === 'incorrect'}
@@ -231,7 +248,7 @@
                   type="button"
                   disabled={partEvaluated || isEvaluating}
                   onclick={() => selectMcOption(partIdx, optKey)}
-                  class="group w-full flex items-start gap-3 px-3.5 py-2.5 rounded-lg border text-left transition-all duration-150 disabled:cursor-default
+                  class="group w-full flex items-start gap-3 px-3.5 py-2.5 rounded-lg border text-left transition-colors duration-150 disabled:cursor-default
                     {isCorrectSel
                       ? 'border-[var(--accent-green)] bg-[var(--accent-green)]/12 text-[var(--text-primary)]'
                       : isIncorrectSel
@@ -253,7 +270,7 @@
                     {optKey}
                   </span>
                   <div class="flex-1 min-w-0 text-[13.5px] leading-snug pt-0.5 practice-inline-prose">
-                    {@html renderInlineMarkdown(optText)}
+                    {@html optHtml}
                   </div>
                 </button>
               {/each}
@@ -263,7 +280,7 @@
                 type="button"
                 disabled={partEvaluated || isEvaluating}
                 onclick={() => selectMcOption(partIdx, 'idontknow')}
-                class="w-full flex items-center gap-2.5 px-3.5 py-2 rounded-lg border border-dashed text-left text-xs transition-all duration-150 disabled:cursor-default
+                class="w-full flex items-center gap-2.5 px-3.5 py-2 rounded-lg border border-dashed text-left text-xs transition-colors duration-150 disabled:cursor-default
                   {isIdkSelected
                     ? 'border-[var(--accent-yellow)] bg-[var(--accent-yellow)]/12 text-[var(--accent-yellow)] font-medium'
                     : 'border-[var(--border-color)] bg-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'}"
@@ -355,13 +372,13 @@
               </div>
             </div>
 
-            {#if ans.explanation}
+            {#if renderMeta.explanationHtml}
               <div class="pt-1.5 border-t border-[var(--border-subtle)]/70">
                 <div class="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)] mb-1.5">
                   Penjelasan
                 </div>
                 <div class="note-wysiwyg-prose text-[13.5px] leading-relaxed text-[var(--text-primary)]">
-                  {@html renderPracticeMarkdown(ans.explanation)}
+                  {@html renderMeta.explanationHtml}
                 </div>
               </div>
             {/if}
@@ -429,7 +446,7 @@
           type="button"
           onclick={handleSubmit}
           disabled={!canSubmit}
-          class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-[var(--accent-blue)] text-[#1E222A] hover:brightness-110 transition-all disabled:opacity-45 disabled:cursor-not-allowed"
+          class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-[var(--accent-blue)] text-[#1E222A] hover:brightness-110 transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
         >
           {#if isEvaluating}
             <Loader2 class="w-3.5 h-3.5 animate-spin" />
