@@ -51,6 +51,7 @@
   import PracticeHubView from './practice/PracticeHubView.svelte'
   import AcpRegistryView from './AcpRegistryView.svelte'
   import AcpAgentIcon from './AcpAgentIcon.svelte'
+  import { resolveFieldColor } from '../fieldColors.js'
 
   let {
     workspace,
@@ -505,20 +506,8 @@
     }
   ]
 
-  // Warna aksen klaster Field (Atom One Dark/Light compatible)
-  const CLUSTER_COLORS = [
-    { hex: '#61AFEF', rgb: '97, 175, 239' }, // Accent Blue
-    { hex: '#56B6C2', rgb: '86, 182, 194' }, // Accent Cyan
-    { hex: '#C678DD', rgb: '198, 120, 221' }, // Accent Purple
-    { hex: '#98C379', rgb: '152, 195, 121' }, // Accent Green
-    { hex: '#E5C07B', rgb: '229, 192, 123' } // Accent Yellow
-  ]
-
   function getFieldColor(fieldName) {
-    if (!fieldName) return CLUSTER_COLORS[0]
-    const idx = fields.findIndex((f) => f.name === fieldName)
-    if (idx <= 0) return CLUSTER_COLORS[0]
-    return CLUSTER_COLORS[idx % CLUSTER_COLORS.length]
+    return resolveFieldColor(fieldName, fields, roadmaps)
   }
 
   function getMasteryStyle(mastery) {
@@ -3079,8 +3068,15 @@
           {hoveredNode.title}
         </div>
         {#if hoveredNode.field}
-          <div class="text-[11px] font-sans text-[var(--accent-blue)] mt-0.5 truncate">
-            {hoveredNode.field}
+          <div
+            class="text-[11px] font-sans mt-0.5 truncate flex items-center gap-1.5"
+            style="color: {getFieldColor(hoveredNode.field).hex};"
+          >
+            <span
+              class="w-1.5 h-1.5 rounded-full shrink-0"
+              style="background-color: {getFieldColor(hoveredNode.field).hex};"
+            ></span>
+            <span class="truncate">{hoveredNode.field}</span>
           </div>
         {/if}
         <div class="mt-2.5 flex items-center gap-1.5 text-xs font-mono">

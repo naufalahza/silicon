@@ -29,6 +29,18 @@ function sanitizeFolder(rawName) {
     .trim()
 }
 
+function normalizeHexColor(raw = '') {
+  const clean = String(raw || '').trim()
+  if (!clean) return ''
+  const withHash = clean.startsWith('#') ? clean : `#${clean}`
+  if (/^#[0-9a-fA-F]{6}$/.test(withHash)) return withHash.toUpperCase()
+  if (/^#[0-9a-fA-F]{3}$/.test(withHash)) {
+    const [, r, g, b] = withHash
+    return `#${r}${r}${g}${g}${b}${b}`.toUpperCase()
+  }
+  return ''
+}
+
 function normalizeNodeDescKey(raw = '') {
   return String(raw || '')
     .toLowerCase()
@@ -2099,6 +2111,10 @@ function migrateLegacyRoadmapIfNeeded(roadmap, fieldName, fieldNodes = []) {
     if (Array.isArray(roadmap?.webSources) && roadmap.webSources.length > 0) {
       fresh.webSources = roadmap.webSources
     }
+    const preservedColor = normalizeHexColor(roadmap?.graphColor || '')
+    if (preservedColor) {
+      fresh.graphColor = preservedColor
+    }
     return { roadmap: fresh, migrated: true }
   }
 
@@ -2122,10 +2138,12 @@ function migrateLegacyRoadmapIfNeeded(roadmap, fieldName, fieldNodes = []) {
     }
     if (flatSubs.length > 0) {
       const { groups, nodes, edges } = layoutRoadmapGraph(flatSubs, buildLinearEdges(flatSubs))
+      const preservedColor = normalizeHexColor(roadmap?.graphColor || '')
       const stageRoadmap = {
         schemaVersion: ROADMAP_SCHEMA_VERSION,
         fieldName,
         description: roadmap.description || '',
+        ...(preservedColor ? { graphColor: preservedColor } : {}),
         webSources: Array.isArray(roadmap.webSources) ? roadmap.webSources : [],
         groups,
         nodes,
@@ -2627,6 +2645,11 @@ export async function saveWorkspaceFieldRoadmap(workspacePath, fieldName, update
   const preserveManualDescriptions =
     Boolean(updatedRoadmap.preserveManualDescriptions) || isManual
 
+  const nextGraphColor =
+    updatedRoadmap.graphColor !== undefined
+      ? normalizeHexColor(updatedRoadmap.graphColor)
+      : normalizeHexColor(prevSaved?.graphColor || '')
+
   const toSave = {
     schemaVersion: ROADMAP_SCHEMA_VERSION,
     fieldName,
@@ -2635,6 +2658,7 @@ export async function saveWorkspaceFieldRoadmap(workspacePath, fieldName, update
       updatedRoadmap.description !== undefined
         ? String(updatedRoadmap.description || '')
         : String(prevSaved?.description || ''),
+    ...(nextGraphColor ? { graphColor: nextGraphColor } : {}),
     webSources: Array.isArray(updatedRoadmap.webSources) ? updatedRoadmap.webSources : [],
     ...(Array.isArray(updatedRoadmap.unlinkedNoteKeys) && updatedRoadmap.unlinkedNoteKeys.length > 0
       ? { unlinkedNoteKeys: updatedRoadmap.unlinkedNoteKeys }
@@ -2835,6 +2859,10 @@ export async function saveFieldRoadmapFromPlan(workspacePath, fieldName, plan = 
     }
   }
 
+  const existingGraphColor = normalizeHexColor(existing?.graphColor || '')
+  if (existingGraphColor && !roadmapObj.graphColor) {
+    roadmapObj.graphColor = existingGraphColor
+  }
   ensureNodeDescriptionsAndReferences(roadmapObj, fieldName)
   const practiceItems = await listPracticeItems(workspacePath)
   syncWorkspacePracticeIntoRoadmap(roadmapObj, fieldName, practiceItems)

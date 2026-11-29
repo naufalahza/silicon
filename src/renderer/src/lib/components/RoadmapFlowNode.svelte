@@ -6,6 +6,12 @@
   let pct = $derived(
     Math.min(100, Math.max(0, Number.isFinite(data?.progressPct) ? data.progressPct : 0))
   )
+  let completedCount = $derived(
+    Math.max(0, Number.isFinite(data?.completedCount) ? data.completedCount : 0)
+  )
+  let totalCount = $derived(
+    Math.max(0, Number.isFinite(data?.totalCount) ? data.totalCount : 0)
+  )
   let isCompleted = $derived(pct >= 100 || Boolean(data?.isCompleted))
   let isEditorMode = $derived(Boolean(data?.isEditorMode))
 </script>
@@ -14,7 +20,7 @@
   class="roadmap-flow-node {isCompleted ? 'is-completed' : 'is-incomplete'} {selected
     ? 'is-selected'
     : ''} {isEditorMode ? 'is-editor-mode' : ''}"
-  title="{data?.title || ''} ({data?.completedCount ?? 0}/{data?.totalCount ?? 0})"
+  title="{data?.title || ''} ({completedCount}/{totalCount})"
 >
   <Handle
     type="target"
@@ -25,6 +31,11 @@
 
   <div class="node-title">
     {data?.title || 'Subtopik'}
+  </div>
+
+  <div class="progress-meta">
+    <span class="progress-label">Progres</span>
+    <span class="progress-ratio {isCompleted ? 'is-complete' : ''}">{completedCount}/{totalCount}</span>
   </div>
 
   <div class="progress-track">
@@ -43,7 +54,7 @@
   .roadmap-flow-node {
     width: 240px;
     border-radius: 10px;
-    padding: 12px 16px 11px 16px;
+    padding: 11px 16px 10px 16px;
     border: 1.5px solid var(--border-color);
     background-color: var(--bg-surface);
     color: var(--text-primary);
@@ -141,7 +152,7 @@
     font-family: var(--font-sans, sans-serif);
     font-size: 13.5px;
     font-weight: 600;
-    line-height: 1.32;
+    line-height: 1.28;
     text-align: center;
     letter-spacing: -0.01em;
     display: -webkit-box;
@@ -152,9 +163,36 @@
     word-break: break-word;
   }
 
+  .progress-meta {
+    margin-top: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-family: var(--font-mono, monospace);
+    font-size: 10.5px;
+    line-height: 1.2;
+    color: var(--text-secondary);
+  }
+
+  .progress-label {
+    letter-spacing: 0.01em;
+  }
+
+  .progress-ratio {
+    font-variant-numeric: tabular-nums;
+    font-weight: 500;
+    color: var(--text-secondary);
+  }
+
+  .progress-ratio.is-complete {
+    color: var(--accent-green);
+    font-weight: 600;
+  }
+
   .progress-track {
-    margin-top: 10px;
-    height: 6px;
+    margin-top: 5px;
+    height: 5px;
     width: 100%;
     border-radius: 9999px;
     overflow: hidden;
@@ -165,10 +203,6 @@
   :global(html.dark) .progress-track {
     background-color: color-mix(in srgb, var(--text-primary) 22%, var(--bg-surface));
     box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
-  }
-
-  .roadmap-flow-node.is-completed .progress-track {
-    background-color: color-mix(in srgb, var(--accent-green) 26%, var(--bg-primary));
   }
 
   .progress-fill {

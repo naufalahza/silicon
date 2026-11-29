@@ -35,6 +35,7 @@
     normalizeReferenceItem,
     resolveNodeDescriptionAndReferences
   } from '../roadmapReferences.js'
+  import { normalizeHexColor, resolveDefaultFieldColor } from '../fieldColors.js'
 
   const descMd = new MarkdownIt({
     html: false,
@@ -810,6 +811,13 @@
     const next = JSON.parse(JSON.stringify(currentRoadmap))
     next.description = String(nextDescription ?? '')
     commitRoadmapMutation(next, { immediate: false })
+  }
+
+  function handleUpdateFieldColor(nextColor, { immediate = true } = {}) {
+    if (!currentRoadmap) return
+    const next = JSON.parse(JSON.stringify(currentRoadmap))
+    next.graphColor = normalizeHexColor(nextColor)
+    commitRoadmapMutation(next, { immediate })
   }
 
   function computeNewFreeNodePosition(roadmapObj) {
@@ -2270,7 +2278,9 @@
           {selectedNodeRelations}
           {selectedNodeProgress}
           {liveDragPos}
+          defaultGraphColor={resolveDefaultFieldColor(activeField, fields).hex}
           onUpdateFieldDescription={handleUpdateFieldDescription}
+          onUpdateFieldColor={handleUpdateFieldColor}
           onAddNode={handleAddNode}
           onAddChildNode={handleAddChildNode}
           onUpdateNode={handleUpdateNode}
