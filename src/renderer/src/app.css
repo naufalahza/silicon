@@ -514,62 +514,9 @@ body {
   border-color: color-mix(in srgb, var(--accent-purple) 55%, transparent);
 }
 
-/* KaTeX Math Widgets */
+/* KaTeX Math Rendering — tanpa highlight latar belakang di semua tampilan selain editor markdown */
 .note-wysiwyg-prose .wysiwyg-math-inline {
   display: inline-block;
-  padding: 0.05rem 0.35rem;
-  margin: 0 0.08rem;
-  border-radius: 5px;
-  background-color: color-mix(in srgb, var(--bg-surface) 75%, transparent);
-  border: 1px solid transparent;
-  cursor: pointer;
-  user-select: none;
-  transition: border-color 120ms ease, background-color 120ms ease;
-}
-
-.note-wysiwyg-prose .wysiwyg-math-inline:hover {
-  border-color: color-mix(in srgb, var(--accent-blue) 50%, transparent);
-  background-color: color-mix(in srgb, var(--accent-blue) 10%, transparent);
-}
-
-.note-wysiwyg-prose .wysiwyg-math-block {
-  margin: 1rem 0;
-  padding: 0.9rem 1rem;
-  border-radius: 10px;
-  background-color: color-mix(in srgb, var(--bg-surface) 60%, transparent);
-  border: 1px solid color-mix(in srgb, var(--border-color) 70%, transparent);
-  text-align: center;
-  overflow-x: auto;
-  cursor: pointer;
-  user-select: none;
-  transition: border-color 120ms ease, background-color 120ms ease;
-}
-
-.note-wysiwyg-prose .wysiwyg-math-block:hover {
-  border-color: color-mix(in srgb, var(--accent-blue) 55%, transparent);
-  background-color: color-mix(in srgb, var(--accent-blue) 8%, transparent);
-}
-
-.note-wysiwyg-prose .wysiwyg-math-inline.is-math-editing,
-.note-wysiwyg-prose .wysiwyg-math-block.is-math-editing {
-  border-color: var(--accent-blue);
-  background-color: color-mix(in srgb, var(--accent-blue) 10%, transparent);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-blue) 35%, transparent);
-}
-
-.note-wysiwyg-prose .wysiwyg-math-empty {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  color: var(--text-muted);
-  font-style: italic;
-}
-
-.note-wysiwyg-prose .wysiwyg-math-error {
-  color: var(--accent-red);
-}
-
-/* Mode Baca: persamaan matematika tanpa latar belakang dan menyatu sebagai teks yang dapat diseleksi */
-.note-wysiwyg-prose.is-read-mode .wysiwyg-math-inline {
   padding: 0 0.06rem;
   margin: 0;
   border-radius: 0;
@@ -580,36 +527,84 @@ body {
   -webkit-user-select: text;
 }
 
-.note-wysiwyg-prose.is-read-mode .wysiwyg-math-inline:hover {
-  background-color: transparent;
-  border-color: transparent;
-}
-
-.note-wysiwyg-prose.is-read-mode .wysiwyg-math-block {
-  margin: 0.25rem 0;
+.note-wysiwyg-prose .wysiwyg-math-block {
+  margin: 0.65rem 0;
   padding: 0.15rem 0;
   border-radius: 0;
   background-color: transparent;
   border: none;
+  text-align: center;
+  overflow-x: auto;
   cursor: text;
   user-select: text;
   -webkit-user-select: text;
 }
 
-.note-wysiwyg-prose.is-read-mode .wysiwyg-math-block:hover {
-  background-color: transparent;
-  border-color: transparent;
-}
-
-.note-wysiwyg-prose.is-read-mode .wysiwyg-math-inline .katex,
-.note-wysiwyg-prose.is-read-mode .wysiwyg-math-block .katex,
-.note-wysiwyg-prose.is-read-mode .wysiwyg-math-block .katex-display {
+.note-wysiwyg-prose .wysiwyg-math-inline .katex,
+.note-wysiwyg-prose .wysiwyg-math-block .katex,
+.note-wysiwyg-prose .wysiwyg-math-block .katex-display {
   user-select: text;
   -webkit-user-select: text;
 }
 
-.note-wysiwyg-prose.is-read-mode .katex .katex-mathml {
+.note-wysiwyg-prose .katex .katex-mathml {
   user-select: none;
   -webkit-user-select: none;
+}
+
+.note-wysiwyg-prose .wysiwyg-math-empty {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.note-wysiwyg-prose code.wysiwyg-math-error {
+  color: var(--accent-red);
+  background-color: transparent;
+  border: none;
+  padding: 0;
+}
+
+/* Highlight interaktif persamaan matematika khusus di dalam Editor Markdown WYSIWYG */
+.note-wysiwyg-prose.is-editor-mode .wysiwyg-math-inline {
+  padding: 0.05rem 0.35rem;
+  margin: 0 0.08rem;
+  border-radius: 5px;
+  background-color: color-mix(in srgb, var(--bg-surface) 75%, transparent);
+  border: 1px solid transparent;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.note-wysiwyg-prose.is-editor-mode .wysiwyg-math-inline:hover {
+  border-color: color-mix(in srgb, var(--accent-blue) 50%, transparent);
+  background-color: color-mix(in srgb, var(--accent-blue) 10%, transparent);
+}
+
+.note-wysiwyg-prose.is-editor-mode .wysiwyg-math-block {
+  margin: 1rem 0;
+  padding: 0.9rem 1rem;
+  border-radius: 10px;
+  background-color: color-mix(in srgb, var(--bg-surface) 60%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border-color) 70%, transparent);
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.note-wysiwyg-prose.is-editor-mode .wysiwyg-math-block:hover {
+  border-color: color-mix(in srgb, var(--accent-blue) 55%, transparent);
+  background-color: color-mix(in srgb, var(--accent-blue) 8%, transparent);
+}
+
+.note-wysiwyg-prose.is-editor-mode .wysiwyg-math-inline.is-math-editing,
+.note-wysiwyg-prose.is-editor-mode .wysiwyg-math-block.is-math-editing {
+  border-color: var(--accent-blue);
+  background-color: color-mix(in srgb, var(--accent-blue) 10%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-blue) 35%, transparent);
 }
 

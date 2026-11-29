@@ -2389,7 +2389,7 @@
           onmouseup={handleSelectionCheck}
           onkeyup={handleSelectionCheck}
           oncontextmenu={handleEditorContextMenu}
-          class="note-wysiwyg-prose min-h-[420px] relative {isCanvasEmpty ? 'is-empty' : ''}"
+          class="note-wysiwyg-prose is-editor-mode min-h-[420px] relative {isCanvasEmpty ? 'is-empty' : ''}"
         ></div>
       {:else if editorMode === 'source'}
         <textarea

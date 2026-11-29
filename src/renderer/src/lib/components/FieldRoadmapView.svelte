@@ -25,7 +25,11 @@
     Magnet
   } from 'lucide-svelte'
   import MarkdownIt from 'markdown-it'
-  import { renderEnhancedKatexHtml, extractMathFromCodeSpan } from '../markdown/mathUtils.js'
+  import {
+    renderEnhancedKatexHtml,
+    extractMarkdownMath,
+    applyMathPlaceholders
+  } from '../markdown/mathUtils.js'
   import { getCompactInlineMathHover } from '$lib/stores/mathPreferences.svelte.js'
   import RoadmapFlowNode from './RoadmapFlowNode.svelte'
   import RoadmapGroupNode from './RoadmapGroupNode.svelte'
@@ -91,69 +95,20 @@
 
   function renderNodeDescriptionMarkdown(rawText) {
     if (!rawText) return ''
-    let text = String(rawText).replace(/\r\n/g, '\n')
-    const placeholders = []
-    const makeToken = (html, isBlock = false) => {
-      const idx = placeholders.length
-      placeholders.push(html)
-      return isBlock ? `\n\n@@DESC_MATH_BLK_${idx}@@\n\n` : `@@DESC_MATH_INL_${idx}@@`
-    }
-
-    const codeSegments = []
-    text = text.replace(/(^|\n)(`{3,}|~{3,})([^\n]*)\n([\s\S]*?)\n\2(?=\n|$)/g, (match) => {
-      const idx = codeSegments.length
-      codeSegments.push(match)
-      return `\n@@DESC_CODE_FENCE_${idx}@@\n`
-    })
-
-    text = text.replace(/\$\$\s*\n([\s\S]*?)\n\s*\$\$/g, (_m, latex) => {
-      const rendered = renderDescMathSafe(latex, true)
-      return rendered ? makeToken(buildDescMathTag(rendered, true), true) : _m
-    })
-    text = text.replace(/\\\[\s*\n([\s\S]*?)\n\s*\\\]/g, (_m, latex) => {
-      const rendered = renderDescMathSafe(latex, true)
-      return rendered ? makeToken(buildDescMathTag(rendered, true), true) : _m
-    })
-
-    const inlineCodeSegments = []
-    text = text.replace(/`([^`\n]+)`/g, (match, inner) => {
-      const extracted = extractMathFromCodeSpan(inner)
-      if (extracted) {
-        const rendered = renderDescMathSafe(extracted.latex, extracted.displayMode)
-        if (rendered) {
-          return makeToken(buildDescMathTag(rendered, extracted.displayMode), extracted.displayMode)
-        }
+    const { text, placeholders } = extractMarkdownMath(rawText, {
+      inline: false,
+      tokenPrefix: 'DESC_MATH',
+      renderBlock: (latex) => {
+        const rendered = renderDescMathSafe(latex, true)
+        return rendered ? buildDescMathTag(rendered, true) : ''
+      },
+      renderInline: (latex) => {
+        const rendered = renderDescMathSafe(latex, false)
+        return rendered ? buildDescMathTag(rendered, false) : ''
       }
-      const idx = inlineCodeSegments.length
-      inlineCodeSegments.push(match)
-      return `@@DESC_INLINE_CODE_${idx}@@`
     })
-
-    text = text.replace(/(?<!\\)\$\$([^\n]+?)(?<!\\)\$\$/g, (_m, latex) => {
-      const rendered = renderDescMathSafe(latex, true)
-      return rendered ? makeToken(buildDescMathTag(rendered, true), true) : _m
-    })
-    text = text.replace(/\\\[([^\n]+?)\\\]/g, (_m, latex) => {
-      const rendered = renderDescMathSafe(latex, true)
-      return rendered ? makeToken(buildDescMathTag(rendered, true), true) : _m
-    })
-    text = text.replace(/\\\(([^\n]+?)\\\)/g, (_m, latex) => {
-      const rendered = renderDescMathSafe(latex, false)
-      return rendered ? makeToken(buildDescMathTag(rendered, false), false) : _m
-    })
-    text = text.replace(/(?<!\\)\$(?!\s|\$)([^\n$]+?)(?<!\s|\\)\$/g, (_m, latex) => {
-      const rendered = renderDescMathSafe(latex, false)
-      return rendered ? makeToken(buildDescMathTag(rendered, false), false) : _m
-    })
-
-    text = text.replace(/@@DESC_INLINE_CODE_(\d+)@@/g, (_m, i) => inlineCodeSegments[Number(i)])
-    text = text.replace(/\n@@DESC_CODE_FENCE_(\d+)@@\n/g, (_m, i) => codeSegments[Number(i)])
-
-    let rendered = descMd.render(text)
-    rendered = rendered.replace(/<p>@@DESC_MATH_BLK_(\d+)@@<\/p>/g, (_m, i) => placeholders[Number(i)])
-    rendered = rendered.replace(/@@DESC_MATH_BLK_(\d+)@@/g, (_m, i) => placeholders[Number(i)])
-    rendered = rendered.replace(/@@DESC_MATH_INL_(\d+)@@/g, (_m, i) => placeholders[Number(i)])
-    return rendered
+    const rendered = descMd.render(text)
+    return applyMathPlaceholders(rendered, placeholders, 'DESC_MATH')
   }
 
   const nodeTypes = {

@@ -1,5 +1,9 @@
 import MarkdownIt from 'markdown-it'
-import { renderEnhancedKatexHtml, extractMathFromCodeSpan } from './mathUtils.js'
+import {
+  renderEnhancedKatexHtml,
+  extractMarkdownMath,
+  applyMathPlaceholders
+} from './mathUtils.js'
 
 export const CODE_LANGUAGES = [
   'plaintext',
@@ -310,68 +314,20 @@ function createMarkdownRenderer(editable = true) {
  */
 function preprocessCustomSyntax(markdownBody, editable = true, options = {}) {
   const compactInlineFractions = Boolean(options?.compactInlineFractions)
-  const placeholders = []
-  const makeToken = (html, isBlock = false) => {
-    const idx = placeholders.length
-    placeholders.push(html)
-    return isBlock ? `\n\n@@WYSIWYG_BLK_${idx}@@\n\n` : `@@WYSIWYG_INL_${idx}@@`
-  }
-
-  // 1. Pisahkan segmen fenced code agar tidak tersentuh regex math/wikilink
-  const codeSegments = []
-  let text = String(markdownBody || '').replace(/\r\n/g, '\n')
-  text = text.replace(/(^|\n)(`{3,}|~{3,})([^\n]*)\n([\s\S]*?)\n\2(?=\n|$)/g, (match) => {
-    const idx = codeSegments.length
-    codeSegments.push(match)
-    return `\n@@CODE_FENCE_KEEP_${idx}@@\n`
+  return extractMarkdownMath(markdownBody, {
+    inline: false,
+    tokenPrefix: 'WYSIWYG',
+    renderBlock: (latex) => buildMathBlockHtml(latex, editable),
+    renderInline: (latex) => buildInlineMathHtml(latex, editable, compactInlineFractions),
+    onBeforeRestoreCode: (text, makeToken) =>
+      text.replace(/\[\[([^\]|\n]+)(?:\|([^\]\n]+))?\]\]/g, (_m, target, alias) =>
+        makeToken(buildWikilinkHtml(target, alias || '', editable), false)
+      )
   })
-
-  // 2. Ekstrak block math $$...$$
-  text = text.replace(/\$\$\s*\n([\s\S]*?)\n\s*\$\$/g, (_m, latex) => {
-    return makeToken(buildMathBlockHtml(latex, editable), true)
-  })
-  text = text.replace(/(^|\n)\$\$([^\n]+?)\$\$(?=\n|$)/g, (_m, lead, latex) => {
-    return `${lead}${makeToken(buildMathBlockHtml(latex, editable), true)}`
-  })
-
-  // 3. Lindungi inline code `...` (kecuali jika seluruh isinya adalah ekspresi LaTeX valid)
-  const inlineCodeSegments = []
-  text = text.replace(/`([^`\n]+)`/g, (match, inner) => {
-    const extracted = extractMathFromCodeSpan(inner)
-    if (extracted) {
-      return extracted.displayMode
-        ? makeToken(buildMathBlockHtml(extracted.latex, editable), true)
-        : makeToken(buildInlineMathHtml(extracted.latex, editable, compactInlineFractions), false)
-    }
-    const idx = inlineCodeSegments.length
-    inlineCodeSegments.push(match)
-    return `@@INLINE_CODE_KEEP_${idx}@@`
-  })
-
-  // 4. Ekstrak inline math $...$ (hindari $$ atau spasi pembuka/penutup)
-  text = text.replace(/(?<!\\)\$(?!\s|\$)([^\n$]+?)(?<!\s|\\)\$/g, (_m, latex) => {
-    return makeToken(buildInlineMathHtml(latex, editable, compactInlineFractions), false)
-  })
-
-  // 5. Ekstrak wikilinks [[Target]] atau [[Target|Alias]]
-  text = text.replace(/\[\[([^\]|\n]+)(?:\|([^\]\n]+))?\]\]/g, (_m, target, alias) => {
-    return makeToken(buildWikilinkHtml(target, alias || '', editable), false)
-  })
-
-  // Kembalikan inline code & fenced code
-  text = text.replace(/@@INLINE_CODE_KEEP_(\d+)@@/g, (_m, i) => inlineCodeSegments[Number(i)])
-  text = text.replace(/\n@@CODE_FENCE_KEEP_(\d+)@@\n/g, (_m, i) => codeSegments[Number(i)])
-
-  return { text, placeholders }
 }
 
 function postprocessRenderedHtml(html, placeholders, editable = true) {
-  let out = html
-
-  // Ganti block placeholders (yang dibungkus <p> oleh markdown-it)
-  out = out.replace(/<p>@@WYSIWYG_BLK_(\d+)@@<\/p>/g, (_m, i) => placeholders[Number(i)])
-  out = out.replace(/@@WYSIWYG_BLK_(\d+)@@/g, (_m, i) => placeholders[Number(i)])
-  out = out.replace(/@@WYSIWYG_INL_(\d+)@@/g, (_m, i) => placeholders[Number(i)])
+  let out = applyMathPlaceholders(html, placeholders, 'WYSIWYG')
 
   // Konversi item task list (- [ ] / - [x]) menjadi checkbox interaktif
   const ceAttr = editable ? ' contenteditable="false"' : ''

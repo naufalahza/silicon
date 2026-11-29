@@ -1,7 +1,11 @@
 <script>
   import { onMount, tick } from 'svelte'
   import MarkdownIt from 'markdown-it'
-  import { renderEnhancedKatexHtml, extractMathFromCodeSpan } from '../markdown/mathUtils.js'
+  import {
+    renderEnhancedKatexHtml,
+    extractMarkdownMath,
+    applyMathPlaceholders
+  } from '../markdown/mathUtils.js'
   import { getCompactInlineMathHover } from '$lib/stores/mathPreferences.svelte.js'
   import {
     Sparkles,
@@ -90,84 +94,20 @@
 
   function renderMarkdownWithKatex(rawText, { inline = false } = {}) {
     if (!rawText) return ''
-    let text = String(rawText).replace(/\r\n/g, '\n')
-
-    const placeholders = []
-    const makeToken = (html, isBlock = false) => {
-      const idx = placeholders.length
-      placeholders.push(html)
-      return isBlock && !inline ? `\n\n@@CHAT_MATH_BLK_${idx}@@\n\n` : `@@CHAT_MATH_INL_${idx}@@`
-    }
-
-    // 1. Lindungi fenced code blocks agar $...$ di dalam blok kode tidak diproses sebagai math
-    const codeSegments = []
-    if (!inline) {
-      text = text.replace(/(^|\n)(`{3,}|~{3,})([^\n]*)\n([\s\S]*?)\n\2(?=\n|$)/g, (match) => {
-        const idx = codeSegments.length
-        codeSegments.push(match)
-        return `\n@@CHAT_CODE_FENCE_${idx}@@\n`
-      })
-    }
-
-    // 2. Ekstrak block math multi-baris $$...$$ dan \[...\]
-    text = text.replace(/\$\$\s*\n([\s\S]*?)\n\s*\$\$/g, (_m, latex) => {
-      const rendered = renderMathSafe(latex, !inline)
-      if (!rendered) return _m
-      return makeToken(buildChatMathTag(rendered, !inline), !inline)
-    })
-    text = text.replace(/\\\[\s*\n([\s\S]*?)\n\s*\\\]/g, (_m, latex) => {
-      const rendered = renderMathSafe(latex, !inline)
-      if (!rendered) return _m
-      return makeToken(buildChatMathTag(rendered, !inline), !inline)
-    })
-
-    // 3. Lindungi inline code `...` (kecuali jika seluruh isinya ekspresi LaTeX valid)
-    const inlineCodeSegments = []
-    text = text.replace(/`([^`\n]+)`/g, (match, inner) => {
-      const extracted = extractMathFromCodeSpan(inner)
-      if (extracted) {
-        const asBlock = extracted.displayMode && !inline
-        const rendered = renderMathSafe(extracted.latex, asBlock)
-        if (rendered) {
-          return makeToken(buildChatMathTag(rendered, asBlock), asBlock)
-        }
+    const { text, placeholders } = extractMarkdownMath(rawText, {
+      inline,
+      tokenPrefix: 'CHAT_MATH',
+      renderBlock: (latex) => {
+        const rendered = renderMathSafe(latex, !inline)
+        return rendered ? buildChatMathTag(rendered, !inline) : ''
+      },
+      renderInline: (latex) => {
+        const rendered = renderMathSafe(latex, false)
+        return rendered ? buildChatMathTag(rendered, false) : ''
       }
-      const idx = inlineCodeSegments.length
-      inlineCodeSegments.push(match)
-      return `@@CHAT_INLINE_CODE_${idx}@@`
     })
-
-    // 4. Ekstrak display math satu baris $$...$$ dan \[...\]
-    text = text.replace(/(?<!\\)\$\$([^\n]+?)(?<!\\)\$\$/g, (_m, latex) => {
-      const rendered = renderMathSafe(latex, !inline)
-      if (!rendered) return _m
-      return makeToken(buildChatMathTag(rendered, !inline), !inline)
-    })
-    text = text.replace(/\\\[([^\n]+?)\\\]/g, (_m, latex) => {
-      const rendered = renderMathSafe(latex, !inline)
-      if (!rendered) return _m
-      return makeToken(buildChatMathTag(rendered, !inline), !inline)
-    })
-
-    // 5. Ekstrak inline math \(...\) dan $...$
-    text = text.replace(/\\\(([^\n]+?)\\\)/g, (_m, latex) => {
-      const rendered = renderMathSafe(latex, false)
-      return rendered ? makeToken(buildChatMathTag(rendered, false), false) : _m
-    })
-    text = text.replace(/(?<!\\)\$(?!\s|\$)([^\n$]+?)(?<!\s|\\)\$/g, (_m, latex) => {
-      const rendered = renderMathSafe(latex, false)
-      return rendered ? makeToken(buildChatMathTag(rendered, false), false) : _m
-    })
-
-    // 6. Kembalikan inline code & fenced code sebelum markdown-it merender
-    text = text.replace(/@@CHAT_INLINE_CODE_(\d+)@@/g, (_m, i) => inlineCodeSegments[Number(i)])
-    text = text.replace(/\n@@CHAT_CODE_FENCE_(\d+)@@\n/g, (_m, i) => codeSegments[Number(i)])
-
-    let rendered = inline ? md.renderInline(text) : md.render(text)
-    rendered = rendered.replace(/<p>@@CHAT_MATH_BLK_(\d+)@@<\/p>/g, (_m, i) => placeholders[Number(i)])
-    rendered = rendered.replace(/@@CHAT_MATH_BLK_(\d+)@@/g, (_m, i) => placeholders[Number(i)])
-    rendered = rendered.replace(/@@CHAT_MATH_INL_(\d+)@@/g, (_m, i) => placeholders[Number(i)])
-    return rendered
+    const rendered = inline ? md.renderInline(text) : md.render(text)
+    return applyMathPlaceholders(rendered, placeholders, 'CHAT_MATH')
   }
 
   function renderMarkdown(text) {
