@@ -37,6 +37,8 @@
     selectedModel = null,
     selectedThinking = 'Medium',
     selectedExternalAgentId = undefined,
+    practiceNavigatorPosition = 'left',
+    onActiveItemChange = () => {},
     onFileTreeUpdated = () => {},
     onPracticeUpdated = () => {},
     onOpenSettings = () => {},
@@ -66,6 +68,10 @@
   let isDeleting = $state(false)
 
   let lastLoadedWorkspace = $state('')
+
+  $effect(() => {
+    onActiveItemChange(activeItem)
+  })
 
   // Muat daftar latihan setiap kali workspace aktif berubah
   $effect(() => {
@@ -389,6 +395,7 @@
         {selectedModel}
         {selectedThinking}
         {selectedExternalAgentId}
+        navigatorPosition={practiceNavigatorPosition}
         onBack={() => {
           activeItem = null
           refreshList()

@@ -146,7 +146,8 @@
         fontMono: 'Cascadia Code',
         fontSize: 14,
         compactInlineMathHover: true,
-        roadmapHoverEdgeMode: 'both'
+        roadmapHoverEdgeMode: 'both',
+        practiceNavigatorPosition: 'left'
       },
       ai: {
         chatButtonPosition: 'right',
@@ -284,6 +285,18 @@
         'prasyarat',
         'lanjutan',
         'tetangga'
+      ),
+      appearancePractice: match(
+        'appearance',
+        'latihan',
+        'practice',
+        'navigasi',
+        'navigasi soal',
+        'soal',
+        'grid',
+        'kiri',
+        'kanan',
+        'posisi'
       ),
       aiGeneral: match(
         'ai',
@@ -1273,7 +1286,7 @@
           <!-- =========================================================
                SECTION: APPEARANCE
           ========================================================== -->
-          {#if (!searchQuery.trim() && activeTab === 'appearance') || searchMatches?.appearanceTheme || searchMatches?.appearanceFont || searchMatches?.appearanceMath || searchMatches?.appearanceRoadmap}
+          {#if (!searchQuery.trim() && activeTab === 'appearance') || searchMatches?.appearanceTheme || searchMatches?.appearanceFont || searchMatches?.appearanceMath || searchMatches?.appearanceRoadmap || searchMatches?.appearancePractice}
             {#if !searchQuery.trim() || searchMatches?.appearanceTheme}
               <div class="space-y-3">
                 <div>
@@ -1538,6 +1551,46 @@
                         {#each ROADMAP_EDGE_MODE_OPTIONS as opt (opt.id)}
                           <option value={opt.id}>{opt.label}</option>
                         {/each}
+                      </select>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            {/if}
+
+            {#if !searchQuery.trim() || searchMatches?.appearancePractice}
+              <div class="space-y-3">
+                <div>
+                  <h2 class="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                    Latihan
+                  </h2>
+                  <p class="text-xs text-[var(--text-muted)] mt-0.5">
+                    Atur tata letak panel navigasi nomor soal saat mengerjakan paket latihan.
+                  </p>
+                </div>
+                <div
+                  class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-4"
+                >
+                  <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
+                    <div class="sm:col-span-2">
+                      <label
+                        for="practice-nav-pos-combobox"
+                        class="text-xs font-medium text-[var(--text-primary)]"
+                      >
+                        Posisi Navigasi Soal
+                      </label>
+                      <p class="text-[11px] text-[var(--text-muted)] mt-0.5 leading-relaxed">
+                        Pilih sisi tampilan panel kisi navigasi nomor soal di samping daftar soal.
+                      </p>
+                    </div>
+                    <div class="sm:col-span-1 flex sm:justify-end">
+                      <select
+                        id="practice-nav-pos-combobox"
+                        bind:value={settings.appearance.practiceNavigatorPosition}
+                        class="w-full px-3 py-1.5 text-xs rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)]"
+                      >
+                        <option value="left">Kiri (Default)</option>
+                        <option value="right">Kanan</option>
                       </select>
                     </div>
                   </div>

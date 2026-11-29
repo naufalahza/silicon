@@ -37,7 +37,8 @@ export const DEFAULT_APP_SETTINGS = {
     fontMono: 'Cascadia Code',
     fontSize: 14,
     compactInlineMathHover: true,
-    roadmapHoverEdgeMode: 'both'
+    roadmapHoverEdgeMode: 'both',
+    practiceNavigatorPosition: 'left'
   },
   ai: {
     chatButtonPosition: 'right',
@@ -93,7 +94,11 @@ function mergeAppSettings(raw = {}) {
       ...DEFAULT_APP_SETTINGS.appearance,
       ...rawAppearance,
       fontSize: sanitizeFontSize(rawAppearance.fontSize),
-      roadmapHoverEdgeMode: sanitizeRoadmapHoverEdgeMode(rawAppearance.roadmapHoverEdgeMode)
+      roadmapHoverEdgeMode: sanitizeRoadmapHoverEdgeMode(rawAppearance.roadmapHoverEdgeMode),
+      practiceNavigatorPosition: sanitizeDockPosition(
+        rawAppearance.practiceNavigatorPosition,
+        DEFAULT_APP_SETTINGS.appearance.practiceNavigatorPosition
+      )
     },
     ai: {
       chatButtonPosition: sanitizeDockPosition(

@@ -132,25 +132,20 @@
 
 <article
   id={`practice-question-${index}`}
-  class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)]/85 shadow-sm overflow-hidden transition-colors"
+  class="scroll-mt-5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)]/85 shadow-sm overflow-hidden transition-colors"
 >
   <!-- Header Kartu Soal -->
   <header
     class="flex flex-wrap items-center justify-between gap-2 px-5 py-3 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/45"
   >
     <div class="flex items-center gap-2.5 min-w-0">
-      <span
-        class="inline-flex items-center justify-center w-6 h-6 rounded-md text-xs font-mono font-semibold border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)]"
-      >
-        {index + 1}
-      </span>
       <span class="text-xs font-semibold tracking-wide text-[var(--text-primary)]">
-        Soal {index + 1} <span class="font-normal text-[var(--text-muted)]">dari {total}</span>
+        Soal {index + 1}
       </span>
 
       {#if overallStatus === 'correct'}
         <span
-          class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border"
+          class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium"
           style="background-color: color-mix(in srgb, var(--accent-green) 14%, transparent); color: var(--accent-green); border-color: color-mix(in srgb, var(--accent-green) 32%, transparent);"
         >
           <CheckCircle2 class="w-3 h-3" />
@@ -158,15 +153,15 @@
         </span>
       {:else if overallStatus === 'incorrect'}
         <span
-          class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border"
+          class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium"
           style="background-color: color-mix(in srgb, var(--accent-red) 14%, transparent); color: var(--accent-red); border-color: color-mix(in srgb, var(--accent-red) 32%, transparent);"
         >
           <XCircle class="w-3 h-3" />
-          Perlu Tinjauan
+          Salah
         </span>
       {:else if overallStatus === 'idontknow'}
         <span
-          class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border"
+          class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium"
           style="background-color: color-mix(in srgb, var(--accent-yellow) 14%, transparent); color: var(--accent-yellow); border-color: color-mix(in srgb, var(--accent-yellow) 32%, transparent);"
         >
           <HelpCircle class="w-3 h-3" />
@@ -177,7 +172,7 @@
 
     <div class="flex items-center gap-2 shrink-0">
       <span
-        class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-medium border"
+        class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-medium"
         style={difficultyMeta.badgeStyle}
         title={`${difficultyMeta.label} (${difficultyMeta.mode === 'masokis' ? 'Masokis' : 'Normal'})`}
       >
@@ -185,7 +180,7 @@
       </span>
       {#if question?.field}
         <span
-          class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-medium border max-w-[180px] truncate"
+          class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-medium max-w-[180px] truncate"
           style={fieldStyle}
           title={question.field}
         >

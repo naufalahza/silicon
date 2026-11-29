@@ -444,9 +444,13 @@
   let fieldRoadmapRef = $state(null)
   let practiceHubRef = $state(null)
 
-  // Tab Terpadu Workspace (Catatan, Roadmap Bidang, & ACP Registry)
+  // Tab Terpadu Workspace (Catatan, Roadmap Bidang, Skill, Latihan, & ACP Registry)
   let workspaceTabs = $state([])
   let openNoteTabs = $derived(workspaceTabs.filter((t) => t.kind === 'note'))
+  let hasPracticeTab = $derived(workspaceTabs.some((t) => t.kind === 'practice'))
+  let practiceNavigatorPosition = $derived(
+    appSettings?.appearance?.practiceNavigatorPosition === 'right' ? 'right' : 'left'
+  )
   let activeNotePath = $state(null)
   let activeNoteTab = $derived(openNoteTabs.find((t) => t.path === activeNotePath) || null)
   let activeSkillId = $state(null)
@@ -1148,9 +1152,7 @@
   }
 
   async function openPracticeFileFromTree(filePath) {
-    await noteEditorRef?.flushSave?.()
-    isAiChatExpanded = false
-    activeMainPane = 'practice'
+    await openPracticeTab()
     await tick()
     practiceHubRef?.openPracticeFile?.(filePath)
   }
@@ -1166,11 +1168,11 @@
     await noteEditorRef?.flushSave?.()
     isAiChatExpanded = false
     if (filePath) {
-      activeMainPane = 'practice'
+      await openPracticeTab()
       await tick()
       practiceHubRef?.openPracticeFile?.(filePath)
     } else if (action === 'browse') {
-      activeMainPane = 'practice'
+      await openPracticeTab()
       await tick()
       practiceHubRef?.openBrowseWithFilter?.({
         field,
@@ -1451,6 +1453,8 @@
     } else if (tab.kind === 'roadmap') {
       activeRoadmapField = tab.fieldName
       activeMainPane = 'roadmap'
+    } else if (tab.kind === 'practice') {
+      activeMainPane = 'practice'
     } else if (tab.kind === 'acp-registry') {
       activeMainPane = 'acp-registry'
     }
@@ -1469,6 +1473,8 @@
       } else if (fallback.kind === 'roadmap') {
         activeRoadmapField = fallback.fieldName
         activeMainPane = 'roadmap'
+      } else if (fallback.kind === 'practice') {
+        activeMainPane = 'practice'
       } else if (fallback.kind === 'acp-registry') {
         activeMainPane = 'acp-registry'
       }
@@ -1588,6 +1594,37 @@
       activateFallbackTabAfterClose(idx, nextTabs)
     }
     onNotify('Skill dihapus', 'Definisi skill telah dihapus dari workspace.')
+  }
+
+  export async function openPracticeTab() {
+    await noteEditorRef?.flushSave?.()
+    fieldRoadmapRef?.flushPendingPersist?.()
+    isAiChatExpanded = false
+    if (!workspaceTabs.some((t) => t.kind === 'practice')) {
+      workspaceTabs = [
+        ...workspaceTabs,
+        { id: 'practice', kind: 'practice', title: 'Latihan' }
+      ]
+    }
+    activeMainPane = 'practice'
+  }
+
+  function closePracticeTab(e) {
+    e?.stopPropagation()
+    const idx = workspaceTabs.findIndex((t) => t.kind === 'practice')
+    if (idx === -1) return
+    const nextTabs = workspaceTabs.filter((t) => t.kind !== 'practice')
+    workspaceTabs = nextTabs
+    if (activeMainPane === 'practice') {
+      activateFallbackTabAfterClose(idx, nextTabs)
+    }
+  }
+
+  function handlePracticeActiveItemChange(item) {
+    const nextTitle = item?.meta?.title ? `Latihan · ${item.meta.title}` : 'Latihan'
+    workspaceTabs = workspaceTabs.map((t) =>
+      t.kind === 'practice' && t.title !== nextTitle ? { ...t, title: nextTitle } : t
+    )
   }
 
   export async function openAcpRegistryTab() {
@@ -1981,9 +2018,7 @@
       if (activeMainPane === 'practice') {
         activeMainPane = 'graph'
       } else {
-        await noteEditorRef?.flushSave?.()
-        fieldRoadmapRef?.flushPendingPersist?.()
-        activeMainPane = 'practice'
+        await openPracticeTab()
       }
     }
   }
@@ -2966,6 +3001,42 @@
                 <X class="w-3 h-3" />
               </button>
             </div>
+          {:else if tab.kind === 'practice'}
+            {@const isPracticeActive = activeMainPane === 'practice'}
+            <div
+              role="tab"
+              tabindex="0"
+              aria-selected={isPracticeActive}
+              onclick={() => activateWorkspaceTab(tab)}
+              onkeydown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault()
+                  activateWorkspaceTab(tab)
+                }
+              }}
+              onauxclick={(e) => {
+                if (e.button === 1) closePracticeTab(e)
+              }}
+              class="group inline-flex items-center gap-2 pl-3 pr-2 border-r border-[var(--border-color)] text-xs font-sans cursor-pointer transition-colors shrink-0 max-w-[260px] {isPracticeActive
+                ? 'bg-[var(--bg-primary)] text-[var(--text-primary)] font-medium border-t-2 border-t-[var(--accent-blue)]'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/60 border-t-2 border-t-transparent'}"
+            >
+              <ListChecks
+                class="w-3.5 h-3.5 shrink-0 {isPracticeActive
+                  ? 'text-[var(--accent-blue)]'
+                  : 'text-[var(--text-muted)]'}"
+              />
+              <span class="truncate" title={tab.title || 'Latihan'}>{tab.title || 'Latihan'}</span>
+              <button
+                type="button"
+                onclick={(e) => closePracticeTab(e)}
+                title="Tutup tab Latihan"
+                aria-label="Tutup tab Latihan"
+                class="p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors shrink-0"
+              >
+                <X class="w-3 h-3" />
+              </button>
+            </div>
           {:else if tab.kind === 'acp-registry'}
             {@const isRegistryActive = activeMainPane === 'acp-registry'}
             <div
@@ -3074,28 +3145,38 @@
           onOpenPractice={openPracticeFromRoadmap}
           {onNotify}
         />
-      {:else if activeMainPane === 'practice'}
-        <PracticeHubView
-          bind:this={practiceHubRef}
-          workspacePath={workspace?.path || ''}
-          {fields}
-          allNotes={rawNodes}
-          {selectedModel}
-          {selectedThinking}
-          {selectedExternalAgentId}
-          onFileTreeUpdated={(nextTree) => {
-            fileTree = nextTree
-          }}
-          onPracticeUpdated={refreshWorkspaceRoadmapsAndTree}
-          {onOpenSettings}
-          onNotify={handlePracticeNotify}
-        />
       {:else if activeMainPane === 'acp-registry'}
         <AcpRegistryView
           registryUrl={appSettings?.ai?.acp?.registryUrl || 'https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json'}
           {onOpenSettings}
           {onNotify}
         />
+      {/if}
+
+      {#if hasPracticeTab}
+        <div
+          class="flex-1 h-full min-h-0 min-w-0 {activeMainPane === 'practice'
+            ? 'flex'
+            : 'hidden'}"
+        >
+          <PracticeHubView
+            bind:this={practiceHubRef}
+            workspacePath={workspace?.path || ''}
+            {fields}
+            allNotes={rawNodes}
+            {selectedModel}
+            {selectedThinking}
+            {selectedExternalAgentId}
+            {practiceNavigatorPosition}
+            onActiveItemChange={handlePracticeActiveItemChange}
+            onFileTreeUpdated={(nextTree) => {
+              fileTree = nextTree
+            }}
+            onPracticeUpdated={refreshWorkspaceRoadmapsAndTree}
+            {onOpenSettings}
+            onNotify={handlePracticeNotify}
+          />
+        </div>
       {/if}
 
       <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
