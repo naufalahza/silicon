@@ -1,5 +1,5 @@
 <script>
-  import { tick } from 'svelte'
+  import { onDestroy, tick } from 'svelte'
   import {
     Plus,
     Trash2,
@@ -98,26 +98,85 @@
 
   let titleInputEl = $state(null)
   let groupTitleInputEl = $state(null)
+  let colorPickerEl = $state(null)
   let customColorHexInput = $state('')
+  let draggingColor = $state('')
+  let draggingColorField = ''
 
   let savedGraphColor = $derived(normalizeHexColor(roadmap?.graphColor || ''))
-  let effectiveGraphColor = $derived(
+  let resolvedGraphColor = $derived(
     savedGraphColor || normalizeHexColor(defaultGraphColor) || '#61AFEF'
   )
+  let effectiveGraphColor = $derived(draggingColor || resolvedGraphColor)
+
+  let lastActiveFieldForColor = ''
+  $effect(() => {
+    if (activeField !== lastActiveFieldForColor) {
+      lastActiveFieldForColor = activeField
+      draggingColor = ''
+      draggingColorField = ''
+    }
+  })
 
   $effect(() => {
-    customColorHexInput = effectiveGraphColor
+    if (!draggingColor) {
+      customColorHexInput = resolvedGraphColor
+    }
   })
+
+  $effect(() => {
+    if (
+      colorPickerEl &&
+      !draggingColor &&
+      colorPickerEl.value?.toUpperCase?.() !== resolvedGraphColor
+    ) {
+      colorPickerEl.value = resolvedGraphColor
+    }
+  })
+
+  function handleNativeColorInput(e) {
+    const normalized = normalizeHexColor(e.currentTarget.value)
+    if (!normalized) return
+    draggingColor = normalized
+    draggingColorField = activeField
+    customColorHexInput = normalized
+  }
+
+  function handleNativeColorChange(e) {
+    const normalized = normalizeHexColor(e.currentTarget.value)
+    draggingColor = ''
+    draggingColorField = ''
+    if (!normalized) return
+    customColorHexInput = normalized
+    onUpdateFieldColor(normalized, { immediate: true })
+  }
+
+  function commitFieldColorImmediate(nextColor) {
+    draggingColor = ''
+    draggingColorField = ''
+    onUpdateFieldColor(nextColor, { immediate: true })
+  }
 
   function handleCustomHexCommit() {
     const normalized = normalizeHexColor(customColorHexInput)
     if (normalized) {
       customColorHexInput = normalized
-      onUpdateFieldColor(normalized, { immediate: true })
+      commitFieldColorImmediate(normalized)
     } else {
-      customColorHexInput = effectiveGraphColor
+      draggingColor = ''
+      draggingColorField = ''
+      customColorHexInput = resolvedGraphColor
     }
   }
+
+  onDestroy(() => {
+    if (draggingColor && draggingColorField === activeField) {
+      const pending = draggingColor
+      draggingColor = ''
+      draggingColorField = ''
+      onUpdateFieldColor(pending, { immediate: true })
+    }
+  })
 
   let allNodes = $derived(Array.isArray(roadmap?.nodes) ? roadmap.nodes : [])
   let allGroups = $derived(Array.isArray(roadmap?.groups) ? roadmap.groups : [])
@@ -570,10 +629,10 @@
               <Palette class="w-3.5 h-3.5 text-[var(--text-muted)]" />
               <span>Warna di Graf Catatan</span>
             </span>
-            {#if savedGraphColor}
+            {#if savedGraphColor || draggingColor}
               <button
                 type="button"
-                onclick={() => onUpdateFieldColor('', { immediate: true })}
+                onclick={() => commitFieldColorImmediate('')}
                 title="Kembalikan warna otomatis"
                 class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
               >
@@ -587,7 +646,7 @@
 
           <!-- Pratinjau Klaster -->
           <div
-            class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border transition-colors"
+            class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border"
             style="background-color: color-mix(in srgb, {effectiveGraphColor} 14%, var(--bg-primary)); border-color: color-mix(in srgb, {effectiveGraphColor} 38%, var(--border-color));"
           >
             <div class="flex items-center gap-2 min-w-0">
@@ -610,10 +669,12 @@
           <!-- Pilihan Preset Warna -->
           <div class="flex items-center justify-between gap-1.5 pt-0.5">
             {#each FIELD_COLOR_PRESETS as preset (preset.hex)}
-              {@const isSelected = savedGraphColor === preset.hex || (!savedGraphColor && effectiveGraphColor === preset.hex)}
+              {@const isSelected = draggingColor
+                ? draggingColor === preset.hex
+                : savedGraphColor === preset.hex || (!savedGraphColor && resolvedGraphColor === preset.hex)}
               <button
                 type="button"
-                onclick={() => onUpdateFieldColor(preset.hex, { immediate: true })}
+                onclick={() => commitFieldColorImmediate(preset.hex)}
                 title="{preset.name} ({preset.hex})"
                 aria-label="Pilih warna {preset.name}"
                 aria-pressed={isSelected}
@@ -640,11 +701,11 @@
                 style="background-color: {effectiveGraphColor};"
               ></span>
               <input
+                bind:this={colorPickerEl}
                 type="color"
                 aria-label="Pilih warna kustom bidang"
-                value={effectiveGraphColor}
-                oninput={(e) => onUpdateFieldColor(e.currentTarget.value, { immediate: false })}
-                onchange={(e) => onUpdateFieldColor(e.currentTarget.value, { immediate: true })}
+                oninput={handleNativeColorInput}
+                onchange={handleNativeColorChange}
                 class="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
               />
             </label>

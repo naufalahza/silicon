@@ -263,20 +263,36 @@
   })
 
   let currentRoadmap = $derived(activeField && roadmaps?.[activeField] ? roadmaps[activeField] : null)
+  let hasCurrentRoadmap = $derived(Boolean(currentRoadmap))
+  let currentRoadmapNodes = $derived(Array.isArray(currentRoadmap?.nodes) ? currentRoadmap.nodes : null)
+  let currentRoadmapGroups = $derived(Array.isArray(currentRoadmap?.groups) ? currentRoadmap.groups : null)
+  let currentRoadmapEdges = $derived(Array.isArray(currentRoadmap?.edges) ? currentRoadmap.edges : null)
+  let flowFitViewOptions = $derived.by(() => {
+    const groups = currentRoadmapGroups || []
+    const topics = currentRoadmapNodes || []
+    if (topics.length > 12 && groups.length > 0) {
+      const topGroupIds = [...groups]
+        .sort((a, b) => (a.position?.y ?? 0) - (b.position?.y ?? 0) || (a.position?.x ?? 0) - (b.position?.x ?? 0))
+        .slice(0, 4)
+        .map((g) => ({ id: g.id }))
+      return { padding: 0.18, maxZoom: 0.96, nodes: topGroupIds }
+    }
+    return { padding: 0.2, maxZoom: 1.04 }
+  })
 
   let selectedNode = $derived.by(() => {
-    if (!currentRoadmap || !selectedNodeId) return null
-    return (currentRoadmap.nodes || []).find((n) => n.id === selectedNodeId) || null
+    if (!hasCurrentRoadmap || !selectedNodeId) return null
+    return (currentRoadmapNodes || []).find((n) => n.id === selectedNodeId) || null
   })
 
   let selectedGroup = $derived.by(() => {
-    if (!currentRoadmap || !selectedGroupId) return null
-    return (currentRoadmap.groups || []).find((g) => g.id === selectedGroupId) || null
+    if (!hasCurrentRoadmap || !selectedGroupId) return null
+    return (currentRoadmapGroups || []).find((g) => g.id === selectedGroupId) || null
   })
 
   let selectedEdge = $derived.by(() => {
-    if (!currentRoadmap || !selectedEdgeId) return null
-    return (currentRoadmap.edges || []).find((e) => e.id === selectedEdgeId) || null
+    if (!hasCurrentRoadmap || !selectedEdgeId) return null
+    return (currentRoadmapEdges || []).find((e) => e.id === selectedEdgeId) || null
   })
 
   function computeNodeProgress(node) {
@@ -341,11 +357,11 @@
   let renderedNodeDescription = $derived(renderNodeDescriptionMarkdown(selectedNodeDescription))
 
   let selectedNodeRelations = $derived.by(() => {
-    if (!currentRoadmap || !selectedNode) {
+    if (!hasCurrentRoadmap || !selectedNode) {
       return { initialNodes: [], terminalNodes: [] }
     }
-    const rawNodes = Array.isArray(currentRoadmap.nodes) ? currentRoadmap.nodes : []
-    const rawEdges = Array.isArray(currentRoadmap.edges) ? currentRoadmap.edges : []
+    const rawNodes = currentRoadmapNodes || []
+    const rawEdges = currentRoadmapEdges || []
     const nodeById = new Map(rawNodes.map((n) => [n.id, n]))
 
     const initialSeen = new Set()
@@ -387,7 +403,7 @@
   // Sinkronkan data DAG roadmap ke nodes Svelte Flow sebelum mount/update DOM
   $effect.pre(() => {
     const fieldKey = activeField || null
-    if (!currentRoadmap) {
+    if (!hasCurrentRoadmap) {
       lastSyncedField = null
       hoveredNodeId = null
       flowNodes = []
@@ -407,8 +423,8 @@
       : new Map()
     lastSyncedField = fieldKey
 
-    const rawGroups = Array.isArray(currentRoadmap.groups) ? currentRoadmap.groups : []
-    const rawNodes = Array.isArray(currentRoadmap.nodes) ? currentRoadmap.nodes : []
+    const rawGroups = currentRoadmapGroups || []
+    const rawNodes = currentRoadmapNodes || []
     const validGroupIds = new Set(rawGroups.map((g) => g?.id).filter(Boolean))
 
     // Hitung progres per kelompok agar header group container menampilkan ringkasan selesai
@@ -503,12 +519,12 @@
 
   // Sinkronkan visibilitas edge agar hanya edge tetangga dari node yang di-hover yang terlihat
   $effect.pre(() => {
-    if (!currentRoadmap) {
+    if (!hasCurrentRoadmap) {
       flowEdges = []
       return
     }
 
-    const rawEdges = Array.isArray(currentRoadmap.edges) ? currentRoadmap.edges : []
+    const rawEdges = currentRoadmapEdges || []
     const mode = roadmapHoverEdgeMode || 'both'
     const activeHoverId = hoveredNodeId
     const editorMode = isEditorMode
@@ -644,7 +660,8 @@
       const payload = pendingPersistPayload
       pendingPersistPayload = null
       persistCurrentRoadmap(payload.roadmap, {
-        fieldNameOverride: payload.fieldName
+        fieldNameOverride: payload.fieldName,
+        metadataOnly: Boolean(payload.metadataOnly)
       })
     }
   }
@@ -741,13 +758,17 @@
     selectedGroupId = null
   }
 
-  async function persistCurrentRoadmap(mutatedRoadmap, { autoLayout = false, fieldNameOverride = null } = {}) {
+  async function persistCurrentRoadmap(
+    mutatedRoadmap,
+    { autoLayout = false, fieldNameOverride = null, metadataOnly = false } = {}
+  ) {
     const targetField = fieldNameOverride || activeField
     if (!workspacePath || !targetField || !mutatedRoadmap) return
     const reqId = ++saveRequestSeq
     try {
+      const plainRoadmap = JSON.parse(JSON.stringify(mutatedRoadmap))
       const payload = {
-        ...mutatedRoadmap,
+        ...plainRoadmap,
         preserveManualDescriptions: true,
         ...(autoLayout ? { autoLayout: true } : {})
       }
@@ -757,7 +778,16 @@
         roadmap: payload
       })
       if (saved && reqId === saveRequestSeq) {
-        onRoadmapUpdated(targetField, saved)
+        if (metadataOnly && roadmaps?.[targetField]) {
+          const latest = roadmaps[targetField]
+          onRoadmapUpdated(targetField, {
+            ...latest,
+            graphColor: saved.graphColor || '',
+            description: saved.description ?? latest.description ?? ''
+          })
+        } else {
+          onRoadmapUpdated(targetField, saved)
+        }
       }
     } catch (err) {
       onNotify('Gagal menyimpan perubahan roadmap', err?.message || 'Terjadi kesalahan.')
@@ -766,10 +796,15 @@
     }
   }
 
-  function commitRoadmapMutation(mutatedRoadmap, { immediate = false, autoLayout = false } = {}) {
+  function commitRoadmapMutation(
+    mutatedRoadmap,
+    { immediate = false, autoLayout = false, skipProgressRecompute = false, metadataOnly = false } = {}
+  ) {
     if (!activeField || !mutatedRoadmap) return
     const targetField = activeField
-    mutatedRoadmap.progress = computeLocalRoadmapProgress(mutatedRoadmap)
+    if (!skipProgressRecompute) {
+      mutatedRoadmap.progress = computeLocalRoadmapProgress(mutatedRoadmap)
+    }
     onRoadmapUpdated(targetField, mutatedRoadmap)
 
     if (pendingPersistTimer) {
@@ -779,17 +814,24 @@
 
     if (immediate || autoLayout) {
       pendingPersistPayload = null
-      persistCurrentRoadmap(mutatedRoadmap, { autoLayout, fieldNameOverride: targetField })
+      persistCurrentRoadmap(mutatedRoadmap, {
+        autoLayout,
+        fieldNameOverride: targetField,
+        metadataOnly
+      })
       return
     }
 
-    pendingPersistPayload = { fieldName: targetField, roadmap: mutatedRoadmap }
+    pendingPersistPayload = { fieldName: targetField, roadmap: mutatedRoadmap, metadataOnly }
     pendingPersistTimer = setTimeout(() => {
       const payload = pendingPersistPayload
       pendingPersistTimer = null
       pendingPersistPayload = null
       if (payload) {
-        persistCurrentRoadmap(payload.roadmap, { fieldNameOverride: payload.fieldName })
+        persistCurrentRoadmap(payload.roadmap, {
+          fieldNameOverride: payload.fieldName,
+          metadataOnly: Boolean(payload.metadataOnly)
+        })
       }
     }, 340)
   }
@@ -808,16 +850,27 @@
 
   function handleUpdateFieldDescription(nextDescription) {
     if (!currentRoadmap) return
-    const next = JSON.parse(JSON.stringify(currentRoadmap))
-    next.description = String(nextDescription ?? '')
-    commitRoadmapMutation(next, { immediate: false })
+    const next = {
+      ...currentRoadmap,
+      description: String(nextDescription ?? '')
+    }
+    commitRoadmapMutation(next, { immediate: false, skipProgressRecompute: true, metadataOnly: true })
   }
 
   function handleUpdateFieldColor(nextColor, { immediate = true } = {}) {
     if (!currentRoadmap) return
-    const next = JSON.parse(JSON.stringify(currentRoadmap))
-    next.graphColor = normalizeHexColor(nextColor)
-    commitRoadmapMutation(next, { immediate })
+    const normalized = normalizeHexColor(nextColor)
+    if (normalizeHexColor(currentRoadmap.graphColor || '') === normalized) {
+      if (immediate && pendingPersistPayload?.fieldName === activeField) {
+        flushPendingPersist()
+      }
+      return
+    }
+    const next = {
+      ...currentRoadmap,
+      graphColor: normalized
+    }
+    commitRoadmapMutation(next, { immediate, skipProgressRecompute: true, metadataOnly: true })
   }
 
   function computeNewFreeNodePosition(roadmapObj) {
@@ -2122,18 +2175,7 @@
               bind:edges={flowEdges}
               {nodeTypes}
               fitView
-              fitViewOptions={(() => {
-                const groups = currentRoadmap?.groups || []
-                const topics = currentRoadmap?.nodes || []
-                if (topics.length > 12 && groups.length > 0) {
-                  const topGroupIds = [...groups]
-                    .sort((a, b) => (a.position?.y ?? 0) - (b.position?.y ?? 0) || (a.position?.x ?? 0) - (b.position?.x ?? 0))
-                    .slice(0, 4)
-                    .map((g) => ({ id: g.id }))
-                  return { padding: 0.18, maxZoom: 0.96, nodes: topGroupIds }
-                }
-                return { padding: 0.2, maxZoom: 1.04 }
-              })()}
+              fitViewOptions={flowFitViewOptions}
               minZoom={0.08}
               maxZoom={1.8}
               nodesDraggable={isEditorMode}
