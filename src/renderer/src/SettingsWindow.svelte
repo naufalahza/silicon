@@ -25,13 +25,15 @@
     Settings,
     Plug,
     Layers,
-    ChevronDown
+    ChevronDown,
+    Code2
   } from 'lucide-svelte'
   import ExternalAgentsSettingsSection from './lib/components/ExternalAgentsSettingsSection.svelte'
 
   const NAV_TABS = [
     { id: 'general', label: 'General', icon: SlidersHorizontal, subtitle: 'Umum & Workspace' },
     { id: 'appearance', label: 'Appearance', icon: Palette, subtitle: 'Tema & Tipografi' },
+    { id: 'editor', label: 'Editor', icon: Code2, subtitle: 'Editor Kode Latihan' },
     {
       id: 'ai',
       label: 'AI',
@@ -148,6 +150,18 @@
         compactInlineMathHover: true,
         roadmapHoverEdgeMode: 'both',
         practiceNavigatorPosition: 'left'
+      },
+      editor: {
+        fontSize: 14,
+        tabSize: 4,
+        wordWrap: 'off',
+        minimap: false,
+        lineNumbers: 'on',
+        bracketPairColorization: true,
+        autoClosingBrackets: 'always',
+        renderWhitespace: 'selection',
+        smoothScrolling: true,
+        fontLigatures: true
       },
       ai: {
         chatButtonPosition: 'right',
@@ -298,6 +312,28 @@
         'kanan',
         'posisi'
       ),
+      editorSettings: match(
+        'editor',
+        'monaco',
+        'kode',
+        'coding',
+        'font size',
+        'ukuran font',
+        'tab',
+        'indentasi',
+        'word wrap',
+        'wrap',
+        'minimap',
+        'line numbers',
+        'nomor baris',
+        'bracket',
+        'kurung',
+        'whitespace',
+        'spasi',
+        'smooth scrolling',
+        'ligatures',
+        'ligatur'
+      ),
       aiGeneral: match(
         'ai',
         'general',
@@ -403,6 +439,10 @@
         appearance: {
           ...createDefaultSettings().appearance,
           ...(res.appSettings.appearance || {})
+        },
+        editor: {
+          ...createDefaultSettings().editor,
+          ...(res.appSettings.editor || {})
         },
         ai: {
           ...createDefaultSettings().ai,
@@ -603,6 +643,10 @@
     settings.appearance.fontSize = 14
     sansFontFilter = ''
     monoFontFilter = ''
+  }
+
+  function resetEditorDefaults() {
+    settings.editor = { ...createDefaultSettings().editor }
   }
 
   async function handleSaveProviderKey(providerId) {
@@ -1103,7 +1147,7 @@
               Tidak ada setelan yang cocok
             </p>
             <p class="text-xs text-[var(--text-muted)]">
-              Coba kata kunci lain seperti "tema", "font", "roadmap", "provider", "ollama", atau "skill".
+              Coba kata kunci lain seperti "tema", "font", "editor", "roadmap", "provider", "ollama", atau "skill".
             </p>
           </div>
         {:else}
@@ -1597,6 +1641,288 @@
                 </div>
               </div>
             {/if}
+          {/if}
+
+          <!-- =========================================================
+               SECTION: EDITOR
+          ========================================================== -->
+          {#if (!searchQuery.trim() && activeTab === 'editor') || searchMatches?.editorSettings}
+            <div class="space-y-4">
+              <div class="flex items-start justify-between gap-3">
+                <div>
+                  <h2 class="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                    Editor Kode
+                  </h2>
+                  <p class="text-xs text-[var(--text-muted)] mt-0.5">
+                    Sesuaikan kenyamanan, keterbacaan, dan perilaku editor kode pada halaman Latihan Coding.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onclick={resetEditorDefaults}
+                  class="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] rounded-md border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors shrink-0"
+                >
+                  <RotateCcw class="w-3 h-3" />
+                  <span>Reset Default</span>
+                </button>
+              </div>
+
+              <div
+                class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] divide-y divide-[var(--border-color)]/60"
+              >
+                <!-- Font Size -->
+                <div class="p-4 grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
+                  <div>
+                    <label for="editor-font-size-slider" class="text-xs font-medium text-[var(--text-primary)]">
+                      Ukuran Font Editor
+                    </label>
+                    <div class="text-[11px] text-[var(--text-muted)] mt-0.5">
+                      Ukuran teks kode dalam piksel (11–24 px).
+                    </div>
+                  </div>
+                  <div class="sm:col-span-2 flex items-center gap-3">
+                    <input
+                      id="editor-font-size-slider"
+                      type="range"
+                      min="11"
+                      max="24"
+                      step="1"
+                      style="--range-pct: {(((settings.editor.fontSize || 14) - 11) / 13) * 100}%;"
+                      bind:value={settings.editor.fontSize}
+                      class="settings-range-slider flex-1 cursor-pointer"
+                    />
+                    <span
+                      class="w-14 text-right font-mono text-xs px-2 py-1 rounded bg-[var(--bg-primary)] border border-[var(--border-color)] text-[var(--text-primary)]"
+                    >
+                      {settings.editor.fontSize || 14}px
+                    </span>
+                  </div>
+                </div>
+
+                <!-- Tab Size -->
+                <div class="p-4 flex items-center justify-between gap-4">
+                  <div>
+                    <div class="text-xs font-medium text-[var(--text-primary)]">Lebar Tab (Indentasi)</div>
+                    <div class="text-[11px] text-[var(--text-muted)] mt-0.5">
+                      Jumlah spasi per level indentasi saat menekan tombol Tab.
+                    </div>
+                  </div>
+                  <div class="inline-flex items-center rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] p-0.5 shrink-0">
+                    {#each [2, 4] as size (size)}
+                      <button
+                        type="button"
+                        onclick={() => (settings.editor.tabSize = size)}
+                        class="px-3 py-1 rounded-md text-xs font-mono transition-colors {Number(settings.editor.tabSize) === size
+                          ? 'bg-[var(--accent-blue)] text-[#21252B] font-semibold'
+                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
+                      >
+                        {size} spasi
+                      </button>
+                    {/each}
+                  </div>
+                </div>
+
+                <!-- Line Numbers -->
+                <div class="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <label for="editor-line-numbers" class="text-xs font-medium text-[var(--text-primary)]">
+                      Nomor Baris (Line Numbers)
+                    </label>
+                    <div class="text-[11px] text-[var(--text-muted)] mt-0.5">
+                      Mode tampilan angka pada gutter sebelah kiri editor.
+                    </div>
+                  </div>
+                  <select
+                    id="editor-line-numbers"
+                    bind:value={settings.editor.lineNumbers}
+                    class="px-3 py-1.5 text-xs rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)] shrink-0"
+                  >
+                    <option value="on">Aktif (Absolut)</option>
+                    <option value="relative">Relatif terhadap Kursor</option>
+                    <option value="off">Nonaktif</option>
+                  </select>
+                </div>
+
+                <!-- Word Wrap -->
+                <div class="p-4 flex items-center justify-between gap-4">
+                  <div>
+                    <div class="text-xs font-medium text-[var(--text-primary)]">Word Wrap</div>
+                    <div class="text-[11px] text-[var(--text-muted)] mt-0.5">
+                      Membungkus baris kode panjang secara otomatis agar tidak perlu scroll horizontal.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={settings.editor.wordWrap === 'on'}
+                    aria-label="Word Wrap"
+                    onclick={() =>
+                      (settings.editor.wordWrap = settings.editor.wordWrap === 'on' ? 'off' : 'on')}
+                    class="w-9 h-5 rounded-full transition-colors p-0.5 shrink-0 {settings.editor.wordWrap === 'on'
+                      ? 'bg-[var(--accent-blue)]'
+                      : 'bg-[var(--border-color)]'}"
+                  >
+                    <span
+                      class="block w-4 h-4 rounded-full bg-white shadow transition-transform {settings.editor.wordWrap === 'on'
+                        ? 'translate-x-4'
+                        : 'translate-x-0'}"
+                    ></span>
+                  </button>
+                </div>
+
+                <!-- Minimap -->
+                <div class="p-4 flex items-center justify-between gap-4">
+                  <div>
+                    <div class="text-xs font-medium text-[var(--text-primary)]">Minimap Kode</div>
+                    <div class="text-[11px] text-[var(--text-muted)] mt-0.5">
+                      Tampilkan pratinjau mini struktur berkas kode di sisi kanan editor.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={Boolean(settings.editor.minimap)}
+                    aria-label="Minimap Kode"
+                    onclick={() => (settings.editor.minimap = !settings.editor.minimap)}
+                    class="w-9 h-5 rounded-full transition-colors p-0.5 shrink-0 {settings.editor.minimap
+                      ? 'bg-[var(--accent-blue)]'
+                      : 'bg-[var(--border-color)]'}"
+                  >
+                    <span
+                      class="block w-4 h-4 rounded-full bg-white shadow transition-transform {settings.editor.minimap
+                        ? 'translate-x-4'
+                        : 'translate-x-0'}"
+                    ></span>
+                  </button>
+                </div>
+
+                <!-- Bracket Pair Colorization -->
+                <div class="p-4 flex items-center justify-between gap-4">
+                  <div>
+                    <div class="text-xs font-medium text-[var(--text-primary)]">
+                      Pewarnaan Pasangan Kurung (Bracket Pair)
+                    </div>
+                    <div class="text-[11px] text-[var(--text-muted)] mt-0.5">
+                      Membedakan warna tiap level tanda kurung bersarang beserta garis bantu indentasi.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={settings.editor.bracketPairColorization !== false}
+                    aria-label="Pewarnaan Pasangan Kurung"
+                    onclick={() =>
+                      (settings.editor.bracketPairColorization =
+                        settings.editor.bracketPairColorization === false)}
+                    class="w-9 h-5 rounded-full transition-colors p-0.5 shrink-0 {settings.editor.bracketPairColorization !== false
+                      ? 'bg-[var(--accent-blue)]'
+                      : 'bg-[var(--border-color)]'}"
+                  >
+                    <span
+                      class="block w-4 h-4 rounded-full bg-white shadow transition-transform {settings.editor.bracketPairColorization !== false
+                        ? 'translate-x-4'
+                        : 'translate-x-0'}"
+                    ></span>
+                  </button>
+                </div>
+
+                <!-- Auto Closing Brackets -->
+                <div class="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <label for="editor-auto-closing-brackets" class="text-xs font-medium text-[var(--text-primary)]">
+                      Penutup Kurung Otomatis
+                    </label>
+                    <div class="text-[11px] text-[var(--text-muted)] mt-0.5">
+                      Menyisipkan pasangan kurung atau tanda kutip secara otomatis saat mengetik.
+                    </div>
+                  </div>
+                  <select
+                    id="editor-auto-closing-brackets"
+                    bind:value={settings.editor.autoClosingBrackets}
+                    class="px-3 py-1.5 text-xs rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)] shrink-0"
+                  >
+                    <option value="always">Selalu Aktif</option>
+                    <option value="languageDefined">Sesuai Bahasa</option>
+                    <option value="never">Nonaktif</option>
+                  </select>
+                </div>
+
+                <!-- Render Whitespace -->
+                <div class="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <label for="editor-render-whitespace" class="text-xs font-medium text-[var(--text-primary)]">
+                      Tampilan Karakter Spasi (Whitespace)
+                    </label>
+                    <div class="text-[11px] text-[var(--text-muted)] mt-0.5">
+                      Menampilkan penanda titik untuk spasi dan panah untuk tab pada kode.
+                    </div>
+                  </div>
+                  <select
+                    id="editor-render-whitespace"
+                    bind:value={settings.editor.renderWhitespace}
+                    class="px-3 py-1.5 text-xs rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)] shrink-0"
+                  >
+                    <option value="selection">Hanya Saat Diseleksi</option>
+                    <option value="all">Selalu Tampilkan</option>
+                    <option value="none">Sembunyikan</option>
+                  </select>
+                </div>
+
+                <!-- Smooth Scrolling -->
+                <div class="p-4 flex items-center justify-between gap-4">
+                  <div>
+                    <div class="text-xs font-medium text-[var(--text-primary)]">Smooth Scrolling</div>
+                    <div class="text-[11px] text-[var(--text-muted)] mt-0.5">
+                      Memberikan animasi gulir yang halus saat menggulir dokumen kode.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={settings.editor.smoothScrolling !== false}
+                    aria-label="Smooth Scrolling"
+                    onclick={() =>
+                      (settings.editor.smoothScrolling = settings.editor.smoothScrolling === false)}
+                    class="w-9 h-5 rounded-full transition-colors p-0.5 shrink-0 {settings.editor.smoothScrolling !== false
+                      ? 'bg-[var(--accent-blue)]'
+                      : 'bg-[var(--border-color)]'}"
+                  >
+                    <span
+                      class="block w-4 h-4 rounded-full bg-white shadow transition-transform {settings.editor.smoothScrolling !== false
+                        ? 'translate-x-4'
+                        : 'translate-x-0'}"
+                    ></span>
+                  </button>
+                </div>
+
+                <!-- Font Ligatures -->
+                <div class="p-4 flex items-center justify-between gap-4">
+                  <div>
+                    <div class="text-xs font-medium text-[var(--text-primary)]">Font Ligatures</div>
+                    <div class="text-[11px] text-[var(--text-muted)] mt-0.5">
+                      Menggabungkan simbol operator seperti !=, ===, dan =&gt; jika font monospace mendukung ligatur.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={settings.editor.fontLigatures !== false}
+                    aria-label="Font Ligatures"
+                    onclick={() =>
+                      (settings.editor.fontLigatures = settings.editor.fontLigatures === false)}
+                    class="w-9 h-5 rounded-full transition-colors p-0.5 shrink-0 {settings.editor.fontLigatures !== false
+                      ? 'bg-[var(--accent-blue)]'
+                      : 'bg-[var(--border-color)]'}"
+                  >
+                    <span
+                      class="block w-4 h-4 rounded-full bg-white shadow transition-transform {settings.editor.fontLigatures !== false
+                        ? 'translate-x-4'
+                        : 'translate-x-0'}"
+                    ></span>
+                  </button>
+                </div>
+              </div>
+            </div>
           {/if}
 
           <!-- =========================================================

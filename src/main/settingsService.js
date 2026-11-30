@@ -18,6 +18,31 @@ function sanitizeFontSize(value) {
   return Math.min(24, Math.max(10, parsed))
 }
 
+function sanitizeEditorFontSize(value) {
+  const parsed = Math.round(Number(value))
+  if (!Number.isFinite(parsed)) return 14
+  return Math.min(24, Math.max(11, parsed))
+}
+
+function sanitizeEditorTabSize(value) {
+  return Number(value) === 2 ? 2 : 4
+}
+
+function sanitizeEditorLineNumbers(value) {
+  const clean = String(value || '').trim()
+  return ['on', 'off', 'relative'].includes(clean) ? clean : 'on'
+}
+
+function sanitizeEditorAutoClosingBrackets(value) {
+  const clean = String(value || '').trim()
+  return ['always', 'languageDefined', 'never'].includes(clean) ? clean : 'always'
+}
+
+function sanitizeEditorRenderWhitespace(value) {
+  const clean = String(value || '').trim()
+  return ['none', 'selection', 'all'].includes(clean) ? clean : 'selection'
+}
+
 function sanitizeDockPosition(pos, fallback = 'right') {
   const clean = String(pos || '').trim().toLowerCase()
   if (clean === 'left' || clean === 'right') return clean
@@ -39,6 +64,18 @@ export const DEFAULT_APP_SETTINGS = {
     compactInlineMathHover: true,
     roadmapHoverEdgeMode: 'both',
     practiceNavigatorPosition: 'left'
+  },
+  editor: {
+    fontSize: 14,
+    tabSize: 4,
+    wordWrap: 'off',
+    minimap: false,
+    lineNumbers: 'on',
+    bracketPairColorization: true,
+    autoClosingBrackets: 'always',
+    renderWhitespace: 'selection',
+    smoothScrolling: true,
+    fontLigatures: true
   },
   ai: {
     chatButtonPosition: 'right',
@@ -70,6 +107,7 @@ function getCredentialsPath() {
 function mergeAppSettings(raw = {}) {
   const rawGeneral = raw.general || {}
   const rawAppearance = raw.appearance || {}
+  const rawEditor = raw.editor || {}
   const rawAi = raw.ai || {}
   const rawProviders = rawAi.providers || {}
   const rawAcp = rawAi.acp || {}
@@ -99,6 +137,30 @@ function mergeAppSettings(raw = {}) {
         rawAppearance.practiceNavigatorPosition,
         DEFAULT_APP_SETTINGS.appearance.practiceNavigatorPosition
       )
+    },
+    editor: {
+      fontSize: sanitizeEditorFontSize(rawEditor.fontSize),
+      tabSize: sanitizeEditorTabSize(rawEditor.tabSize),
+      wordWrap: rawEditor.wordWrap === 'on' ? 'on' : 'off',
+      minimap:
+        typeof rawEditor.minimap === 'boolean'
+          ? rawEditor.minimap
+          : DEFAULT_APP_SETTINGS.editor.minimap,
+      lineNumbers: sanitizeEditorLineNumbers(rawEditor.lineNumbers),
+      bracketPairColorization:
+        typeof rawEditor.bracketPairColorization === 'boolean'
+          ? rawEditor.bracketPairColorization
+          : DEFAULT_APP_SETTINGS.editor.bracketPairColorization,
+      autoClosingBrackets: sanitizeEditorAutoClosingBrackets(rawEditor.autoClosingBrackets),
+      renderWhitespace: sanitizeEditorRenderWhitespace(rawEditor.renderWhitespace),
+      smoothScrolling:
+        typeof rawEditor.smoothScrolling === 'boolean'
+          ? rawEditor.smoothScrolling
+          : DEFAULT_APP_SETTINGS.editor.smoothScrolling,
+      fontLigatures:
+        typeof rawEditor.fontLigatures === 'boolean'
+          ? rawEditor.fontLigatures
+          : DEFAULT_APP_SETTINGS.editor.fontLigatures
     },
     ai: {
       chatButtonPosition: sanitizeDockPosition(

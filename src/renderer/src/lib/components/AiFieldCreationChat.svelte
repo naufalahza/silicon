@@ -25,23 +25,24 @@
     RotateCcw,
     FolderOpen,
     X,
-    Plug,
     ShieldAlert,
-    Square,
     LogIn,
     ExternalLink,
     Plus,
     Maximize2,
     Minimize2,
-    Store,
-    RefreshCw,
     ClipboardCheck,
     FileText,
-    MapPin,
-    AtSign,
-    SendHorizontal
+    MapPin
   } from 'lucide-svelte'
   import AcpAgentIcon from './AcpAgentIcon.svelte'
+  import AiChatComposer from './AiChatComposer.svelte'
+  import {
+    CORE_FALLBACK_SKILLS,
+    parseClientSlashCommand,
+    buildMentionCandidates,
+    tokenizeMessageWithMentions
+  } from '$lib/chat/chatComposerUtils.js'
 
   const md = new MarkdownIt({
     html: false,
@@ -171,469 +172,13 @@
   } = $props()
 
   let chatScrollContainer = $state(null)
-  let followUpInput = $state('')
-  let followUpInputEl = $state(null)
+  let composerRef = $state(null)
   let customAnswerInput = $state('')
-  let activeSlashIndex = $state(0)
-  let activeMentionIndex = $state(0)
-  let inputCursorPos = $state(0)
-  let draftMentionPool = $state([])
-  let mentionDismissedAt = $state(-1)
-  let workspaceSkills = $state([])
-  let hasLoadedWorkspaceSkills = $state(false)
+  let composerSkills = $state([])
 
-  const CORE_FALLBACK_SKILLS = [
-    {
-      id: 'create-field',
-      name: 'create-field',
-      enabled: true,
-      description: 'Buat bidang belajar baru lengkap dengan probing acak & roadmap kurikulum'
-    },
-    {
-      id: 'create-soal',
-      name: 'create-soal',
-      enabled: true,
-      description: 'Buat latihan soal (kesulitan 1–5) atau coding dengan klarifikasi interaktif'
-    }
-  ]
-
-  function formatSkillUsage(skillId) {
-    if (skillId === 'create-field') return '/create-field <nama bidang>'
-    if (skillId === 'create-soal') return '/create-soal <topik materi>'
-    return `/${skillId} [instruksi]`
-  }
-
-  let allSlashCommands = $derived.by(() => {
-    const source = hasLoadedWorkspaceSkills ? workspaceSkills : CORE_FALLBACK_SKILLS
-    return (Array.isArray(source) ? source : [])
-      .filter((s) => s && s.id && s.enabled !== false)
-      .map((s) => {
-        const id = String(s.id).trim().toLowerCase()
-        return {
-          id,
-          cmd: `/${id}`,
-          label: `/${id}`,
-          name: String(s.name || id).trim(),
-          usage: formatSkillUsage(id),
-          description: String(s.description || `Aktifkan skill ${s.name || id}`).trim()
-        }
-      })
-  })
-
-  async function refreshWorkspaceSkills(targetWorkspacePath = workspacePath) {
-    if (!targetWorkspacePath) {
-      workspaceSkills = []
-      hasLoadedWorkspaceSkills = false
-      return
-    }
-    try {
-      const details = await window.api?.settings?.loadAiDetails?.(targetWorkspacePath)
-      if (Array.isArray(details?.skills)) {
-        workspaceSkills = details.skills
-        hasLoadedWorkspaceSkills = true
-      }
-    } catch {
-      // Biarkan fallback bawaan jika di luar Electron
-    }
-  }
-
-  $effect(() => {
-    const wp = workspacePath
-    if (wp) {
-      refreshWorkspaceSkills(wp)
-    } else {
-      workspaceSkills = []
-      hasLoadedWorkspaceSkills = false
-    }
-  })
-
-  function parseClientSlashCommand(text = '') {
-    const clean = String(text || '').trim()
-    if (!clean.startsWith('/')) return { command: null, argsText: clean }
-    const match = clean.match(/^\/([a-z0-9][a-z0-9_-]*)(?:\s+([\s\S]*))?$/i)
-    if (!match) return { command: null, argsText: clean }
-    return {
-      command: match[1].toLowerCase(),
-      argsText: String(match[2] || '').trim()
-    }
-  }
-
-  let allMentionCandidates = $derived.by(() => {
-    const items = []
-    const seenKeys = new Set()
-    const seenFilePaths = new Set()
-
-    const addItem = (entry) => {
-      if (!entry?.key || seenKeys.has(entry.key)) return
-      seenKeys.add(entry.key)
-      items.push(entry)
-    }
-
-    for (const f of Array.isArray(fields) ? fields : []) {
-      const name = String(f?.name || '').trim()
-      if (!name) continue
-      addItem({
-        key: `field:${name.toLowerCase()}`,
-        type: 'field',
-        typeLabel: 'Bidang',
-        label: name,
-        fieldName: name,
-        subtitle: `Bidang Belajar${f?.nodeCount ? ` · ${f.nodeCount} catatan` : ''}`,
-        searchText: name.toLowerCase()
-      })
-    }
-
-    for (const n of Array.isArray(allNotes) ? allNotes : []) {
-      const rel = String(n?.relativePath || '').replace(/\\/g, '/').trim()
-      const title = String(n?.title || n?.fileName || '').trim()
-      if (!title || !rel || rel.toLowerCase().startsWith('.app')) continue
-      seenFilePaths.add(rel.toLowerCase())
-      addItem({
-        key: `note:${rel.toLowerCase()}`,
-        type: 'note',
-        typeLabel: 'Catatan',
-        label: title,
-        path: rel,
-        fieldName: String(n?.field || '').trim(),
-        subtitle: rel,
-        searchText: `${title} ${rel} ${n?.field || ''}`.toLowerCase()
-      })
-    }
-
-    const walkTree = (nodes) => {
-      if (!Array.isArray(nodes)) return
-      for (const node of nodes) {
-        if (!node) continue
-        const rel = String(node.relativePath || node.name || '').replace(/\\/g, '/').trim()
-        const relLower = rel.toLowerCase()
-        if (relLower === '.app' || relLower.startsWith('.app/')) continue
-        if (node.type === 'file') {
-          if (!seenFilePaths.has(relLower) && rel) {
-            seenFilePaths.add(relLower)
-            addItem({
-              key: `file:${relLower}`,
-              type: 'file',
-              typeLabel: 'File',
-              label: String(node.name || rel).trim(),
-              path: rel,
-              subtitle: rel,
-              searchText: `${node.name || ''} ${rel}`.toLowerCase()
-            })
-          }
-        } else if (Array.isArray(node.children)) {
-          walkTree(node.children)
-        }
-      }
-    }
-    walkTree(fileTree)
-
-    for (const [rmFieldName, rm] of Object.entries(roadmaps || {})) {
-      const nodes = Array.isArray(rm?.nodes) ? rm.nodes : []
-      for (const rNode of nodes) {
-        const nodeTitle = String(rNode?.title || '').trim()
-        if (!nodeTitle) continue
-        addItem({
-          key: `roadmap-node:${rmFieldName.toLowerCase()}:${nodeTitle.toLowerCase()}`,
-          type: 'roadmap-node',
-          typeLabel: 'Node',
-          label: nodeTitle,
-          fieldName: rmFieldName,
-          nodeTitle,
-          subtitle: `Roadmap · ${rmFieldName}${rNode?.group ? ` / ${rNode.group}` : ''}`,
-          searchText: `${nodeTitle} ${rmFieldName} ${rNode?.group || ''}`.toLowerCase()
-        })
-      }
-    }
-
-    return items
-  })
-
-  function buildMentionPool(extraCandidates = []) {
-    const pool = []
-    const seenKeys = new Set()
-    const seenLabels = new Set()
-    for (const cand of [
-      ...(Array.isArray(extraCandidates) ? extraCandidates : []),
-      ...draftMentionPool,
-      ...allMentionCandidates
-    ]) {
-      const label = String(cand?.label || '').trim()
-      if (!label) continue
-      const key = String(
-        cand?.key || `${cand?.type || 'file'}:${cand?.path || cand?.fieldName || label}`
-      ).toLowerCase()
-      const labelLower = label.toLowerCase()
-      if (!seenKeys.has(key) || !seenLabels.has(labelLower)) {
-        seenKeys.add(key)
-        seenLabels.add(labelLower)
-        pool.push({ ...cand, label, key })
-      }
-    }
-    pool.sort((a, b) => b.label.length - a.label.length)
-    return pool
-  }
-
-  function findInlineMentionMatches(text, extraCandidates = []) {
-    const raw = String(text || '')
-    if (!raw.includes('@')) return []
-    const pool = buildMentionPool(extraCandidates)
-    const matches = []
-    let i = 0
-    while (i < raw.length) {
-      if (raw[i] === '@' && (i === 0 || /\s|[(\[{'"`]/.test(raw[i - 1]))) {
-        const rest = raw.slice(i + 1)
-        let matched = null
-        for (const cand of pool) {
-          if (rest.slice(0, cand.label.length).toLowerCase() === cand.label.toLowerCase()) {
-            const nextCh = rest[cand.label.length]
-            if (nextCh === undefined || /[\s,.;:!?()\]}"'`]/.test(nextCh)) {
-              matched = cand
-              break
-            }
-          }
-        }
-        if (matched) {
-          matches.push({ start: i, end: i + 1 + matched.label.length, mention: matched })
-          i += 1 + matched.label.length
-          continue
-        }
-      }
-      i += 1
-    }
-    return matches
-  }
-
-  function extractInlineMentions(text) {
-    const matches = findInlineMentionMatches(text)
-    const seen = new Set()
-    const out = []
-    for (const m of matches) {
-      const cand = m.mention
-      const dedupeKey = `${cand.type}:${(cand.path || cand.fieldName || cand.label || '').toLowerCase()}`
-      if (seen.has(dedupeKey)) continue
-      seen.add(dedupeKey)
-      out.push(cand)
-    }
-    return out
-  }
-
-  function tokenizeMessageWithMentions(text, explicitMentions = []) {
-    const raw = String(text || '')
-    const matches = findInlineMentionMatches(raw, explicitMentions)
-    const matchedKeys = new Set(
-      matches.map((m) =>
-        `${m.mention.type}:${(m.mention.path || m.mention.fieldName || m.mention.label || '').toLowerCase()}`
-      )
-    )
-    const missingExplicit = (Array.isArray(explicitMentions) ? explicitMentions : []).filter((m) => {
-      if (!m?.label) return false
-      const k = `${m.type || 'file'}:${(m.path || m.fieldName || m.label || '').toLowerCase()}`
-      return !matchedKeys.has(k)
-    })
-
-    const segments = []
-    for (let idx = 0; idx < missingExplicit.length; idx++) {
-      segments.push({ kind: 'mention', value: `@${missingExplicit[idx].label}`, mention: missingExplicit[idx] })
-      segments.push({ kind: 'text', value: ' ' })
-    }
-
-    let cursor = 0
-    for (const match of matches) {
-      if (match.start > cursor) {
-        segments.push({ kind: 'text', value: raw.slice(cursor, match.start) })
-      }
-      segments.push({ kind: 'mention', value: raw.slice(match.start, match.end), mention: match.mention })
-      cursor = match.end
-    }
-    if (cursor < raw.length) {
-      segments.push({ kind: 'text', value: raw.slice(cursor) })
-    }
-    return segments
-  }
-
-  let mentionQueryState = $derived.by(() => {
-    const text = String(followUpInput || '')
-    const pos = Math.min(text.length, Math.max(0, Number(inputCursorPos) || text.length))
-    const before = text.slice(0, pos)
-    const match = before.match(/(?:^|\s)@([^\r\n@]{0,64})$/)
-    if (!match) return null
-    const atIndex = before.lastIndexOf('@')
-    if (atIndex < 0 || atIndex === mentionDismissedAt) return null
-    const afterAt = before.slice(atIndex + 1)
-    const sortedDraftPool = [...draftMentionPool].sort((a, b) => b.label.length - a.label.length)
-    for (const picked of sortedDraftPool) {
-      if (
-        afterAt.slice(0, picked.label.length).toLowerCase() === picked.label.toLowerCase() &&
-        afterAt.length > picked.label.length &&
-        /[\s,.;:!?()\]}"'`]/.test(afterAt[picked.label.length])
-      ) {
-        return null
-      }
-    }
-    return {
-      start: atIndex,
-      end: pos,
-      query: String(match[1] || '').trim().toLowerCase()
-    }
-  })
-
-  let mentionSuggestions = $derived.by(() => {
-    if (!mentionQueryState) return []
-    const q = mentionQueryState.query
-    const usedKeys = new Set(extractInlineMentions(followUpInput).map((m) => m.key))
-    const pool = allMentionCandidates.filter((item) => !usedKeys.has(item.key))
-    if (!q) return pool.slice(0, 16)
-    return pool
-      .filter((item) => item.searchText.includes(q))
-      .sort((a, b) => {
-        const aStarts = a.label.toLowerCase().startsWith(q) ? 0 : 1
-        const bStarts = b.label.toLowerCase().startsWith(q) ? 0 : 1
-        if (aStarts !== bStarts) return aStarts - bStarts
-        return a.label.localeCompare(b.label, 'id')
-      })
-      .slice(0, 18)
-  })
-
-  let slashSuggestions = $derived.by(() => {
-    if (mentionQueryState) return []
-    const raw = String(followUpInput || '')
-    if (!raw.startsWith('/') || /\s/.test(raw)) return []
-    const q = raw.toLowerCase()
-    const needle = q.slice(1)
-    return allSlashCommands
-      .filter((c) => c.cmd.toLowerCase().startsWith(q) || (needle && c.name.toLowerCase().includes(needle)))
-      .sort((a, b) => {
-        const aPrefix = a.cmd.toLowerCase().startsWith(q) ? 0 : 1
-        const bPrefix = b.cmd.toLowerCase().startsWith(q) ? 0 : 1
-        if (aPrefix !== bPrefix) return aPrefix - bPrefix
-        return a.cmd.localeCompare(b.cmd)
-      })
-  })
-
-  function resizeFollowUpTextarea() {
-    if (!followUpInputEl) return
-    followUpInputEl.style.height = 'auto'
-    const nextHeight = Math.min(160, Math.max(32, followUpInputEl.scrollHeight || 32))
-    followUpInputEl.style.height = `${nextHeight}px`
-  }
-
-  $effect(() => {
-    followUpInput
-    tick().then(resizeFollowUpTextarea)
-  })
-
-  function syncInputCursorPos() {
-    if (typeof followUpInputEl?.selectionStart === 'number') {
-      inputCursorPos = followUpInputEl.selectionStart
-    } else {
-      inputCursorPos = String(followUpInput || '').length
-    }
-    if (mentionDismissedAt >= 0 && !String(followUpInput || '').slice(0, inputCursorPos).includes('@')) {
-      mentionDismissedAt = -1
-    }
-  }
-
-  function handleFollowUpInput() {
-    syncInputCursorPos()
-    resizeFollowUpTextarea()
-  }
-
-  function applySlashCommand(cmd) {
-    followUpInput = `${cmd} `
-    activeSlashIndex = 0
-    inputCursorPos = followUpInput.length
-    tick().then(() => {
-      followUpInputEl?.focus?.()
-      followUpInputEl?.setSelectionRange?.(followUpInput.length, followUpInput.length)
-      resizeFollowUpTextarea()
-    })
-  }
-
-  function applyMentionSuggestion(item) {
-    if (!item || !mentionQueryState) return
-    if (!draftMentionPool.some((m) => m.key === item.key)) {
-      draftMentionPool = [...draftMentionPool, item]
-    }
-    const text = String(followUpInput || '')
-    const beforeAt = text.slice(0, mentionQueryState.start)
-    const afterCursor = text.slice(mentionQueryState.end)
-    const token = `@${item.label}`
-    const trailing = /^\s/.test(afterCursor) ? '' : ' '
-    const nextText = `${beforeAt}${token}${trailing}${afterCursor}`
-    const nextCursor = beforeAt.length + token.length + 1
-    followUpInput = nextText
-    inputCursorPos = nextCursor
-    activeMentionIndex = 0
-    mentionDismissedAt = -1
-    tick().then(() => {
-      followUpInputEl?.focus?.()
-      followUpInputEl?.setSelectionRange?.(nextCursor, nextCursor)
-      resizeFollowUpTextarea()
-    })
-  }
-
-  function handleFollowUpKeydown(e) {
-    if (mentionSuggestions.length > 0 && mentionQueryState) {
-      if (e.key === 'ArrowDown') {
-        e.preventDefault()
-        activeMentionIndex = (activeMentionIndex + 1) % mentionSuggestions.length
-        return
-      }
-      if (e.key === 'ArrowUp') {
-        e.preventDefault()
-        activeMentionIndex = (activeMentionIndex - 1 + mentionSuggestions.length) % mentionSuggestions.length
-        return
-      }
-      if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
-        e.preventDefault()
-        const picked = mentionSuggestions[activeMentionIndex] || mentionSuggestions[0]
-        if (picked) applyMentionSuggestion(picked)
-        return
-      }
-      if (e.key === 'Escape') {
-        e.preventDefault()
-        mentionDismissedAt = mentionQueryState.start
-        return
-      }
-    }
-
-    if (slashSuggestions.length > 0) {
-      if (e.key === 'ArrowDown') {
-        e.preventDefault()
-        activeSlashIndex = (activeSlashIndex + 1) % slashSuggestions.length
-        return
-      }
-      if (e.key === 'ArrowUp') {
-        e.preventDefault()
-        activeSlashIndex = (activeSlashIndex - 1 + slashSuggestions.length) % slashSuggestions.length
-        return
-      }
-      if (e.key === 'Tab') {
-        e.preventDefault()
-        const picked = slashSuggestions[activeSlashIndex] || slashSuggestions[0]
-        if (picked) applySlashCommand(picked.cmd)
-        return
-      }
-      if (e.key === 'Enter' && !e.shiftKey) {
-        const trimmed = followUpInput.trim().toLowerCase()
-        const exactMatch = slashSuggestions.find((c) => c.cmd === trimmed)
-        if (!exactMatch) {
-          e.preventDefault()
-          const picked = slashSuggestions[activeSlashIndex] || slashSuggestions[0]
-          if (picked) applySlashCommand(picked.cmd)
-          return
-        }
-      }
-    }
-
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault()
-      handleFollowUpSubmit()
-    }
-  }
-  let isModelDropdownOpen = $state(false)
-  let isThinkingDropdownOpen = $state(false)
-  let isExternalAgentDropdownOpen = $state(false)
+  let allMentionCandidates = $derived.by(() =>
+    buildMentionCandidates({ fields, allNotes, roadmaps, fileTree })
+  )
 
   // State thread persisten yang tersinkronisasi dengan proses utama Electron
   let activeThread = $state(null)
@@ -813,10 +358,6 @@
     activeExternalAgent ? effectiveExternalThinkingValue || selectedThinking : selectedThinking
   )
 
-  function getModelTriggerLabel(val) {
-    if (activeExternalAgent) return effectiveExternalModelLabel
-    return val
-  }
 
   function resolveClientModelContextLimit(modelName = '') {
     const lower = String(modelName || '').trim().toLowerCase()
@@ -893,7 +434,6 @@
   async function selectExternalAgent(agentId) {
     const nextId = agentId || null
     selectedExternalAgentId = nextId
-    isExternalAgentDropdownOpen = false
     try {
       await window.api?.acp?.setActiveAgent?.(nextId)
     } catch {
@@ -915,10 +455,10 @@
 
   function getMasteryBadgeClass(mastery) {
     const m = String(mastery || '').toUpperCase()
-    if (m === 'MAHIR') return 'text-[var(--accent-green)] border-[color-mix(in_srgb,var(--accent-green)_35%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-green)_10%,transparent)]'
-    if (m === 'MENENGAH') return 'text-[var(--accent-yellow)] border-[color-mix(in_srgb,var(--accent-yellow)_35%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-yellow)_10%,transparent)]'
-    if (m === 'PEMULA') return 'text-[var(--accent-blue)] border-[color-mix(in_srgb,var(--accent-blue)_35%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-blue)_10%,transparent)]'
-    return 'text-[var(--text-secondary)] border-[var(--border-color)] bg-[var(--bg-surface)]'
+    if (m === 'MAHIR') return 'text-[var(--accent-green)] bg-[color-mix(in_srgb,var(--accent-green)_12%,transparent)]'
+    if (m === 'MENENGAH') return 'text-[var(--accent-yellow)] bg-[color-mix(in_srgb,var(--accent-yellow)_12%,transparent)]'
+    if (m === 'PEMULA') return 'text-[var(--accent-blue)] bg-[color-mix(in_srgb,var(--accent-blue)_12%,transparent)]'
+    return 'text-[var(--text-secondary)] bg-[var(--bg-surface)]'
   }
 
   async function scrollToBottom(smooth = true) {
@@ -999,10 +539,7 @@
     optimisticProbingResult = null
     optimisticPermissionResults = []
     customAnswerInput = ''
-    followUpInput = ''
-    draftMentionPool = []
-    mentionDismissedAt = -1
-    inputCursorPos = 0
+    composerRef?.resetDraft?.()
     isLinkedFromCreation = false
   }
 
@@ -1023,8 +560,9 @@
     if (!cleanPrompt || !workspacePath) return
 
     const parsedSlash = parseClientSlashCommand(cleanPrompt)
+    const activeSkillsPool = composerSkills.length > 0 ? composerSkills : CORE_FALLBACK_SKILLS
     const matchedSkill = parsedSlash.command
-      ? allSlashCommands.find((s) => s.id === parsedSlash.command) || null
+      ? activeSkillsPool.find((sk) => sk.id === parsedSlash.command) || null
       : null
 
     const inferredMode =
@@ -1059,10 +597,7 @@
     optimisticProbingResult = null
     optimisticPermissionResults = []
     customAnswerInput = ''
-    followUpInput = ''
-    draftMentionPool = []
-    mentionDismissedAt = -1
-    inputCursorPos = 0
+    composerRef?.resetDraft?.()
     isLinkedFromCreation = false
     isLoadingThread = true
 
@@ -1094,22 +629,22 @@
     await dispatchUserMessage(cleanPrompt, mentions)
   }
 
-  export async function startNewChatThread(promptText) {
-    await createAndDispatchThread(promptText, 'general')
+  export async function startNewChatThread(promptText, mentions = []) {
+    await createAndDispatchThread(promptText, 'general', mentions)
   }
 
-  export async function startNewFieldThread(promptText) {
+  export async function startNewFieldThread(promptText, mentions = []) {
     const clean = String(promptText || '').trim()
     if (!clean) return
     const formatted = clean.startsWith('/') ? clean : `/create-field ${clean}`
-    await createAndDispatchThread(formatted, 'create-field')
+    await createAndDispatchThread(formatted, 'create-field', mentions)
   }
 
-  export async function startNewPracticeThread(promptText) {
+  export async function startNewPracticeThread(promptText, mentions = []) {
     const clean = String(promptText || '').trim()
     if (!clean) return
     const formatted = clean.startsWith('/') ? clean : `/create-soal ${clean}`
-    await createAndDispatchThread(formatted, 'create-soal')
+    await createAndDispatchThread(formatted, 'create-soal', mentions)
   }
 
   export async function openLinkedTopicThread(topicName, fieldNodes = []) {
@@ -1126,9 +661,7 @@
     optimisticProbingResult = null
     optimisticPermissionResults = []
     customAnswerInput = ''
-    followUpInput = ''
-    draftMentionPool = []
-    mentionDismissedAt = -1
+    composerRef?.resetDraft?.()
     isLoadingThread = true
 
     try {
@@ -1172,9 +705,7 @@
     optimisticProbingResult = null
     optimisticPermissionResults = []
     customAnswerInput = ''
-    followUpInput = ''
-    draftMentionPool = []
-    mentionDismissedAt = -1
+    composerRef?.resetDraft?.()
     isLoadingThread = true
 
     try {
@@ -1342,30 +873,16 @@
     submitQuestionResponse(clean, 'custom')
   }
 
-  async function handleFollowUpSubmit(e) {
-    e?.preventDefault()
-    const clean = followUpInput.trim()
-    const mentionsSnapshot = extractInlineMentions(clean).map((m) => ({
-      type: m.type,
-      label: m.label,
-      ...(m.path ? { path: m.path } : {}),
-      ...(m.fieldName ? { fieldName: m.fieldName } : {}),
-      ...(m.nodeTitle ? { nodeTitle: m.nodeTitle } : {})
-    }))
+  async function handleComposerSubmit({ text = '', mentions = [] } = {}) {
+    const clean = String(text || '').trim()
     if (!clean || isBusy) return
 
-    followUpInput = ''
-    draftMentionPool = []
-    mentionDismissedAt = -1
-    inputCursorPos = 0
-    tick().then(resizeFollowUpTextarea)
-
     if (!activeThread) {
-      await createAndDispatchThread(clean, 'general', mentionsSnapshot)
+      await createAndDispatchThread(clean, 'general', mentions)
       return
     }
 
-    await dispatchUserMessage(clean, mentionsSnapshot)
+    await dispatchUserMessage(clean, mentions)
   }
 
   async function handleConfirmTopicPlan(fieldNameOverride = '') {
@@ -1606,39 +1123,20 @@
       }
     })
 
-    const unsubSkills = window.api?.settings?.onSkillsUpdated?.((payload) => {
-      if (!workspacePath) return
-      if (payload?.workspacePath && payload.workspacePath !== workspacePath) return
-      if (Array.isArray(payload?.skills)) {
-        workspaceSkills = payload.skills
-        hasLoadedWorkspaceSkills = true
-      } else {
-        refreshWorkspaceSkills(workspacePath)
-      }
-    })
-
     return () => {
       unsubProgress?.()
       unsubPermission?.()
       unsubAuthProgress?.()
-      unsubSkills?.()
     }
   })
 </script>
 
-<!-- svelte-ignore a11y_click_events_have_key_events -->
-<!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
-  onclick={() => {
-    isExternalAgentDropdownOpen = false
-    isModelDropdownOpen = false
-    isThinkingDropdownOpen = false
-  }}
   class="w-full h-full flex flex-col bg-[var(--bg-primary)] text-[var(--text-primary)] overflow-hidden relative select-text min-w-0"
 >
   <!-- Top Header Bar (h-9 konsisten dengan Pohon Folder & Tab Roadmap) -->
   <div
-    class="h-9 px-3 border-b border-[var(--border-color)] bg-[var(--bg-secondary)] flex items-center justify-between gap-2 shrink-0 select-none"
+    class="h-9 px-3 bg-[var(--bg-secondary)] flex items-center justify-between gap-2 shrink-0 select-none"
   >
     <div class="flex items-center gap-2 min-w-0">
       {#if activeExternalAgent}
@@ -1718,7 +1216,7 @@
       {:else if messages.length === 0 && !optimisticUserMsg && !isThinking}
         <!-- Clean Idle State -->
         <div class="flex-1 flex flex-col items-center justify-center text-center px-4 py-10 select-none">
-          <div class="w-10 h-10 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] flex items-center justify-center mb-3 shadow-sm">
+          <div class="w-10 h-10 rounded-xl bg-[var(--bg-surface)] flex items-center justify-center mb-3 shadow-sm">
             <Sparkles class="w-5 h-5 text-[var(--accent-blue)]" />
           </div>
           <h3 class="text-base font-mono font-semibold text-[var(--text-primary)]">
@@ -1731,28 +1229,28 @@
       {:else}
         {#snippet probingResultCard(res)}
           {@const outcome = res.outcome || 'answered'}
-          <div class="w-full rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-4 shadow-sm flex flex-col gap-3">
+          <div class="w-full rounded-xl bg-[var(--bg-surface)] p-4 shadow-sm flex flex-col gap-3">
             <div class="flex items-center justify-between gap-2 flex-wrap">
               <span class="text-[11px] font-mono uppercase tracking-wider text-[var(--text-muted)]">
                 {res.badge || 'Pertanyaan Probing'}
               </span>
               {#if outcome === 'correct'}
-                <span class="inline-flex items-center gap-1 text-[10px] font-mono font-medium px-2 py-0.5 rounded border border-[color-mix(in_srgb,var(--accent-green)_35%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-green)_12%,transparent)] text-[var(--accent-green)]">
+                <span class="inline-flex items-center gap-1 text-[10px] font-mono font-medium px-2 py-0.5 rounded bg-[color-mix(in_srgb,var(--accent-green)_12%,transparent)] text-[var(--accent-green)]">
                   <CheckCircle2 class="w-3 h-3" />
                   <span>Benar</span>
                 </span>
               {:else if outcome === 'incorrect'}
-                <span class="inline-flex items-center gap-1 text-[10px] font-mono font-medium px-2 py-0.5 rounded border border-[color-mix(in_srgb,var(--accent-red)_35%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-red)_12%,transparent)] text-[var(--accent-red)]">
+                <span class="inline-flex items-center gap-1 text-[10px] font-mono font-medium px-2 py-0.5 rounded bg-[color-mix(in_srgb,var(--accent-red)_12%,transparent)] text-[var(--accent-red)]">
                   <XCircle class="w-3 h-3" />
                   <span>Kurang Tepat</span>
                 </span>
               {:else if outcome === 'idontknow'}
-                <span class="inline-flex items-center gap-1 text-[10px] font-mono font-medium px-2 py-0.5 rounded border border-[color-mix(in_srgb,var(--accent-yellow)_35%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-yellow)_10%,transparent)] text-[var(--accent-yellow)]">
+                <span class="inline-flex items-center gap-1 text-[10px] font-mono font-medium px-2 py-0.5 rounded bg-[color-mix(in_srgb,var(--accent-yellow)_10%,transparent)] text-[var(--accent-yellow)]">
                   <HelpCircle class="w-3 h-3" />
                   <span>Belum Tahu</span>
                 </span>
               {:else}
-                <span class="inline-flex items-center gap-1 text-[10px] font-mono font-medium px-2 py-0.5 rounded border border-[color-mix(in_srgb,var(--accent-blue)_35%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-blue)_10%,transparent)] text-[var(--accent-blue)]">
+                <span class="inline-flex items-center gap-1 text-[10px] font-mono font-medium px-2 py-0.5 rounded bg-[color-mix(in_srgb,var(--accent-blue)_10%,transparent)] text-[var(--accent-blue)]">
                   <Check class="w-3 h-3" />
                   <span>Terjawab</span>
                 </span>
@@ -1771,13 +1269,13 @@
                   {@const isWrongSelected = isSelectedOpt && !isCorrectOpt && Boolean(res.correctKey)}
                   {@const isNeutralSelected = isSelectedOpt && !res.correctKey}
                   <div
-                    class="w-full rounded-lg border px-3 py-2 flex items-center justify-between gap-2.5 transition-colors {isCorrectOpt
-                      ? 'border-[color-mix(in_srgb,var(--accent-green)_50%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-green)_12%,transparent)]'
+                    class="w-full rounded-lg px-3 py-2 flex items-center justify-between gap-2.5 transition-colors {isCorrectOpt
+                      ? ' bg-[color-mix(in_srgb,var(--accent-green)_12%,transparent)]'
                       : isWrongSelected
-                        ? 'border-[color-mix(in_srgb,var(--accent-red)_50%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-red)_12%,transparent)]'
+                        ? ' bg-[color-mix(in_srgb,var(--accent-red)_12%,transparent)]'
                         : isNeutralSelected
-                          ? 'border-[color-mix(in_srgb,var(--accent-blue)_45%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-blue)_10%,transparent)]'
-                          : 'border-[var(--border-color)] bg-[var(--bg-secondary)] opacity-75'}"
+                          ? ' bg-[color-mix(in_srgb,var(--accent-blue)_10%,transparent)]'
+                          : ' bg-[var(--bg-secondary)] opacity-75'}"
                   >
                     <div class="flex items-center gap-2.5 min-w-0 flex-1">
                       <span
@@ -1829,9 +1327,9 @@
                 {#if res.showIDontKnow || res.selectedKey === 'idontknow'}
                   {@const isIdkSelected = res.selectedKey === 'idontknow'}
                   <div
-                    class="w-full rounded-lg border px-3.5 py-2.5 flex items-center justify-between gap-2 text-sm font-sans {isIdkSelected
-                      ? 'border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] shadow-xs'
-                      : 'border-dashed border-[var(--border-color)] bg-[var(--bg-secondary)] text-[var(--text-muted)] opacity-75'}"
+                    class="w-full rounded-lg px-3.5 py-2.5 flex items-center justify-between gap-2 text-sm font-sans {isIdkSelected
+                      ? ' bg-[var(--bg-primary)] text-[var(--text-primary)] shadow-xs'
+                      : ' bg-[var(--bg-secondary)] text-[var(--text-muted)] opacity-75'}"
                   >
                     <div class="flex items-center gap-2 min-w-0">
                       <HelpCircle class="w-3.5 h-3.5 shrink-0 {isIdkSelected ? 'text-[var(--accent-yellow)]' : 'text-[var(--text-muted)]'}" />
@@ -1849,11 +1347,11 @@
 
             {#if res.selectedKey === 'custom' && res.selectedText}
               <div
-                class="w-full rounded-lg border px-3.5 py-2.5 flex items-center justify-between gap-2 text-sm font-sans {outcome === 'correct'
-                  ? 'border-[color-mix(in_srgb,var(--accent-green)_50%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-green)_12%,transparent)] text-[var(--text-primary)]'
+                class="w-full rounded-lg px-3.5 py-2.5 flex items-center justify-between gap-2 text-sm font-sans {outcome === 'correct'
+                  ? ' bg-[color-mix(in_srgb,var(--accent-green)_12%,transparent)] text-[var(--text-primary)]'
                   : outcome === 'incorrect'
-                    ? 'border-[color-mix(in_srgb,var(--accent-red)_50%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-red)_12%,transparent)] text-[var(--text-primary)]'
-                    : 'border-[color-mix(in_srgb,var(--accent-blue)_45%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-blue)_10%,transparent)] text-[var(--text-primary)]'}"
+                    ? ' bg-[color-mix(in_srgb,var(--accent-red)_12%,transparent)] text-[var(--text-primary)]'
+                    : ' bg-[color-mix(in_srgb,var(--accent-blue)_10%,transparent)] text-[var(--text-primary)]'}"
               >
                 <span class="ai-markdown-inline min-w-0 break-words">Jawaban Anda: {@html renderInlineMarkdown(res.selectedText)}</span>
                 {#if outcome === 'correct'}
@@ -1870,7 +1368,7 @@
             {/if}
 
             {#if res.explanation}
-              <div class="ai-markdown ai-markdown-compact pt-2.5 border-t border-[var(--border-color)] text-[13px] font-sans text-[var(--text-secondary)] leading-relaxed break-words">
+              <div class="ai-markdown ai-markdown-compact pt-2.5 text-[13px] font-sans text-[var(--text-secondary)] leading-relaxed break-words">
                 {@html renderMarkdown(res.explanation)}
               </div>
             {/if}
@@ -1879,16 +1377,16 @@
 
         {#snippet permissionResultCard(perm)}
           {@const isCancelled = perm.outcome === 'cancelled'}
-          <div class="w-full rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-3.5 shadow-sm flex flex-col gap-2.5">
+          <div class="w-full rounded-xl bg-[var(--bg-surface)] p-3.5 shadow-sm flex flex-col gap-2.5">
             <div class="flex items-center justify-between gap-2 flex-wrap">
               <span class="inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-wider text-[var(--text-muted)]">
                 <ShieldAlert class="w-3.5 h-3.5 text-[var(--accent-yellow)]" />
                 <span>{perm.badge || 'Konfirmasi Izin'}</span>
               </span>
               <span
-                class="inline-flex items-center gap-1 text-[10px] font-mono font-medium px-2 py-0.5 rounded border {isCancelled
-                  ? 'border-[color-mix(in_srgb,var(--accent-red)_35%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-red)_10%,transparent)] text-[var(--accent-red)]'
-                  : 'border-[color-mix(in_srgb,var(--accent-blue)_35%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-blue)_10%,transparent)] text-[var(--accent-blue)]'}"
+                class="inline-flex items-center gap-1 text-[10px] font-mono font-medium px-2 py-0.5 rounded {isCancelled
+                  ? ' bg-[color-mix(in_srgb,var(--accent-red)_10%,transparent)] text-[var(--accent-red)]'
+                  : ' bg-[color-mix(in_srgb,var(--accent-blue)_10%,transparent)] text-[var(--accent-blue)]'}"
               >
                 {#if isCancelled}
                   <XCircle class="w-3 h-3" />
@@ -1906,9 +1404,9 @@
                 {#each perm.options as opt (opt.optionId)}
                   {@const isChosen = !isCancelled && opt.optionId === perm.selectedOptionId}
                   <span
-                    class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border text-xs font-sans {isChosen
-                      ? 'border-[color-mix(in_srgb,var(--accent-blue)_50%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-blue)_12%,transparent)] text-[var(--accent-blue)] font-medium'
-                      : 'border-[var(--border-color)] bg-[var(--bg-secondary)] text-[var(--text-muted)] opacity-70'}"
+                    class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-sans {isChosen
+                      ? ' bg-[color-mix(in_srgb,var(--accent-blue)_12%,transparent)] text-[var(--accent-blue)] font-medium'
+                      : ' bg-[var(--bg-secondary)] text-[var(--text-muted)] opacity-70'}"
                   >
                     {#if isChosen}
                       <Check class="w-3 h-3" />
@@ -1922,7 +1420,7 @@
         {/snippet}
 
         {#snippet inlineUserText(rawText, rawMentions)}
-          {@const segments = tokenizeMessageWithMentions(rawText, rawMentions)}
+          {@const segments = tokenizeMessageWithMentions(rawText, rawMentions, { allMentionCandidates })}
           {#each segments as seg, segIdx (segIdx)}{#if seg.kind === 'mention'}<span
                 class="inline-flex items-center gap-1 px-1.5 py-0.5 mx-0.5 rounded-md bg-[color-mix(in_srgb,var(--accent-blue)_14%,transparent)] text-[var(--accent-blue)] text-[12px] font-mono align-baseline"
                 title={seg.mention.path || seg.mention.fieldName || seg.mention.label}
@@ -1945,7 +1443,7 @@
                 </span>
               {/if}
               <div
-                class="{isSidebarMode ? 'max-w-[92%]' : 'max-w-[82%] min-w-[180px]'} rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] px-4 py-3 text-sm font-mono text-[var(--text-primary)] shadow-sm leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] break-words"
+                class="{isSidebarMode ? 'max-w-[92%]' : 'max-w-[82%] min-w-[180px]'} rounded-xl bg-[var(--bg-surface)] px-4 py-3 text-sm font-mono text-[var(--text-primary)] shadow-sm leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] break-words"
               >{@render inlineUserText(msg.text, msg.mentions)}</div>
             </div>
           {:else}
@@ -1955,7 +1453,7 @@
             <div class="flex flex-col items-start gap-2.5">
               {#if hasThoughtProcess}
                 {@const isThoughtOpen = Boolean(expandedThinkingMap[msg.id])}
-                <div class="w-full rounded-lg border border-[var(--border-color)] bg-[var(--bg-secondary)] overflow-hidden">
+                <div class="w-full rounded-lg bg-[var(--bg-secondary)] overflow-hidden">
                   <button
                     type="button"
                     onclick={() => toggleThinkingMessage(msg.id)}
@@ -1975,11 +1473,11 @@
                     />
                   </button>
                   {#if isThoughtOpen}
-                    <div class="px-3.5 py-2.5 border-t border-[var(--border-color)] flex flex-col gap-2.5 max-h-72 overflow-y-auto">
+                    <div class="px-3.5 py-2.5 flex flex-col gap-2.5 max-h-72 overflow-y-auto">
                       {#if visibleSteps.length > 0}
                         <div class="flex flex-col gap-1.5">
                           {#each visibleSteps as step, sIdx (step.id || sIdx)}
-                            <div class="rounded-md border border-[var(--border-color)]/80 bg-[var(--bg-primary)]/70 px-2.5 py-2 flex flex-col gap-1">
+                            <div class="rounded-md bg-[var(--bg-primary)]/70 px-2.5 py-2 flex flex-col gap-1">
                               <div class="flex items-start justify-between gap-2 text-xs font-mono">
                                 <div class="flex items-start gap-2 min-w-0">
                                   {#if step.status === 'loading'}
@@ -1992,7 +1490,7 @@
                                   <span class="text-[var(--text-primary)] break-words leading-snug">{step.label}</span>
                                 </div>
                                 {#if step.toolName}
-                                  <span class="text-[10px] px-1.5 py-0.5 rounded bg-[var(--bg-secondary)] border border-[var(--border-color)] text-[var(--accent-cyan)] shrink-0">
+                                  <span class="text-[10px] px-1.5 py-0.5 rounded bg-[var(--bg-secondary)] text-[var(--accent-cyan)] shrink-0">
                                     {step.toolName}
                                   </span>
                                 {/if}
@@ -2013,7 +1511,7 @@
                       {/if}
                       {#if msg.thinking}
                         <div
-                          class="{visibleSteps.length > 0 ? 'pt-2 border-t border-[var(--border-color)]/70 ' : ''}text-xs font-mono text-[var(--text-secondary)] leading-relaxed whitespace-pre-wrap break-words"
+                          class="{visibleSteps.length > 0 ? 'pt-2 ' : ''}text-xs font-mono text-[var(--text-secondary)] leading-relaxed whitespace-pre-wrap break-words"
                         >
                           {msg.thinking}
                         </div>
@@ -2025,7 +1523,7 @@
 
               {#if msg.text}
                 <div
-                  class="ai-markdown w-full rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)] px-4 py-3.5 text-sm font-sans text-[var(--text-primary)] leading-relaxed break-words"
+                  class="ai-markdown w-full bg-transparent px-0.5 py-1 text-sm font-sans text-[var(--text-primary)] leading-relaxed break-words"
                 >
                   {@html renderMarkdown(msg.text)}
                 </div>
@@ -2034,9 +1532,9 @@
               <!-- Rencana Pembelajaran / Silabus Card dari function call propose_topic_plan -->
               {#if msg.syllabus}
                 <div
-                  class="w-full rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-3.5 shadow-lg flex flex-col gap-3"
+                  class="w-full rounded-xl bg-[var(--bg-surface)] p-3.5 shadow-lg flex flex-col gap-3"
                 >
-                  <div class="flex items-start justify-between gap-2.5 border-b border-[var(--border-color)] pb-2.5">
+                  <div class="flex items-start justify-between gap-2.5 pb-2.5">
                     <div class="min-w-0">
                       <div class="flex items-center gap-2">
                         <Layers class="w-4 h-4 text-[var(--accent-blue)] shrink-0" />
@@ -2052,13 +1550,13 @@
                     </div>
                     {#if linkedTopicName}
                       <span
-                        class="text-[10px] font-mono px-2 py-0.5 rounded bg-[color-mix(in_srgb,var(--accent-green)_14%,transparent)] text-[var(--accent-green)] border border-[color-mix(in_srgb,var(--accent-green)_35%,var(--border-color))] shrink-0"
+                        class="text-[10px] font-mono px-2 py-0.5 rounded bg-[color-mix(in_srgb,var(--accent-green)_14%,transparent)] text-[var(--accent-green)] shrink-0"
                       >
                         Sudah Dibuat
                       </span>
                     {:else}
                       <span
-                        class="text-[10px] font-mono px-2 py-0.5 rounded bg-[color-mix(in_srgb,var(--accent-blue)_14%,transparent)] text-[var(--accent-blue)] border border-[color-mix(in_srgb,var(--accent-blue)_35%,var(--border-color))] shrink-0"
+                        class="text-[10px] font-mono px-2 py-0.5 rounded bg-[color-mix(in_srgb,var(--accent-blue)_14%,transparent)] text-[var(--accent-blue)] shrink-0"
                       >
                         Siap Dikonfirmasi
                       </span>
@@ -2066,7 +1564,7 @@
                   </div>
 
                   <div class="grid grid-cols-1 {isSidebarMode ? '' : 'sm:grid-cols-2'} gap-2 text-xs">
-                    <div class="rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-color)] px-3 py-2">
+                    <div class="rounded-lg bg-[var(--bg-secondary)] px-3 py-2">
                       <span class="text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)] block">
                         Fokus & Preferensi
                       </span>
@@ -2074,7 +1572,7 @@
                         {msg.syllabus.focusSummary || 'Keseimbangan Teori & Implementasi SE'}
                       </span>
                     </div>
-                    <div class="rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-color)] px-3 py-2">
+                    <div class="rounded-lg bg-[var(--bg-secondary)] px-3 py-2">
                       <span class="text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)] block">
                         Pemetaan Pemahaman Awal
                       </span>
@@ -2092,7 +1590,7 @@
                       <div class="grid grid-cols-1 gap-1.5 max-h-[320px] overflow-y-auto pr-1">
                         {#each msg.syllabus.modules as mod, mIdx (mIdx)}
                           <div
-                            class="rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] px-3 py-2 flex items-start justify-between gap-2.5"
+                            class="rounded-lg bg-[var(--bg-primary)] px-3 py-2 flex items-start justify-between gap-2.5"
                           >
                             <div class="min-w-0">
                               <div class="flex items-center gap-1.5 flex-wrap">
@@ -2103,7 +1601,7 @@
                                   {mod.title}
                                 </span>
                                 {#if mod.group}
-                                  <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--bg-secondary)] text-[var(--text-secondary)] border border-[var(--border-color)]">
+                                  <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--bg-secondary)] text-[var(--text-secondary)]">
                                     {mod.group}
                                   </span>
                                 {/if}
@@ -2117,14 +1615,14 @@
                             <div class="flex flex-col items-end gap-1 shrink-0">
                               {#if mod.level}
                                 <span
-                                  class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--bg-surface)] text-[var(--text-secondary)] border border-[var(--border-color)]"
+                                  class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--bg-surface)] text-[var(--text-secondary)]"
                                 >
                                   {mod.level}
                                 </span>
                               {/if}
                               {#if mod.mastery}
                                 <span
-                                  class="text-[9px] font-mono px-1.5 py-0.5 rounded border {getMasteryBadgeClass(mod.mastery)}"
+                                  class="text-[9px] font-mono px-1.5 py-0.5 rounded {getMasteryBadgeClass(mod.mastery)}"
                                 >
                                   {mod.mastery}
                                 </span>
@@ -2141,7 +1639,7 @@
                       <button
                         type="button"
                         onclick={() => onOpenRoadmap(linkedTopicName)}
-                        class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-sans font-medium border border-[color-mix(in_srgb,var(--accent-blue)_50%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-blue)_10%,transparent)] text-[var(--accent-blue)] hover:bg-[color-mix(in_srgb,var(--accent-blue)_20%,transparent)] transition-colors"
+                        class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-sans font-medium bg-[color-mix(in_srgb,var(--accent-blue)_10%,transparent)] text-[var(--accent-blue)] hover:bg-[color-mix(in_srgb,var(--accent-blue)_20%,transparent)] transition-colors"
                       >
                         <FolderOpen class="w-3.5 h-3.5" />
                         <span>Buka Roadmap</span>
@@ -2164,7 +1662,7 @@
               <!-- Banner Konfirmasi saat Bidang Berhasil Dibuat -->
               {#if msg.createdTopicName}
                 <div
-                  class="w-full rounded-xl border border-[color-mix(in_srgb,var(--accent-green)_35%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-green)_10%,transparent)] px-3.5 py-2.5 flex items-center justify-between gap-2.5"
+                  class="w-full rounded-xl bg-[color-mix(in_srgb,var(--accent-green)_10%,transparent)] px-3.5 py-2.5 flex items-center justify-between gap-2.5"
                 >
                   <div class="flex items-center gap-2 text-xs font-sans text-[var(--text-primary)] min-w-0">
                     <CheckCircle2 class="w-4 h-4 text-[var(--accent-green)] shrink-0" />
@@ -2186,10 +1684,10 @@
               <!-- Banner Konfirmasi saat Latihan Soal/Coding Berhasil Dibuat -->
               {#if msg.createdPractice}
                 <div
-                  class="w-full rounded-xl border border-[color-mix(in_srgb,var(--accent-blue)_40%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-blue)_10%,transparent)] px-3.5 py-3 flex items-center justify-between gap-3"
+                  class="w-full rounded-xl bg-[color-mix(in_srgb,var(--accent-blue)_10%,transparent)] px-3.5 py-3 flex items-center justify-between gap-3"
                 >
                   <div class="flex items-center gap-2.5 min-w-0">
-                    <div class="w-8 h-8 rounded-lg border border-[color-mix(in_srgb,var(--accent-blue)_35%,var(--border-color))] bg-[var(--bg-surface)] flex items-center justify-center text-[var(--accent-blue)] shrink-0">
+                    <div class="w-8 h-8 rounded-lg bg-[var(--bg-surface)] flex items-center justify-center text-[var(--accent-blue)] shrink-0">
                       <ClipboardCheck class="w-4 h-4" />
                     </div>
                     <div class="min-w-0">
@@ -2246,7 +1744,7 @@
               </span>
             {/if}
             <div
-              class="{isSidebarMode ? 'max-w-[92%]' : 'max-w-[82%] min-w-[180px]'} rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] px-4 py-3 text-sm font-mono text-[var(--text-primary)] shadow-sm leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] break-words"
+              class="{isSidebarMode ? 'max-w-[92%]' : 'max-w-[82%] min-w-[180px]'} rounded-xl bg-[var(--bg-surface)] px-4 py-3 text-sm font-mono text-[var(--text-primary)] shadow-sm leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] break-words"
             >{@render inlineUserText(optimisticUserMsg.text, optimisticUserMsg.mentions)}</div>
           </div>
         {/if}
@@ -2256,8 +1754,8 @@
           {@const hasLoadingStep = inFlightSteps.some((s) => s.status === 'loading')}
           {@const liveToolCount = getToolStepCount(inFlightSteps)}
           <div class="flex flex-col items-start gap-2.5 w-full">
-            <div class="w-full rounded-lg border border-[color-mix(in_srgb,var(--accent-purple)_35%,var(--border-color))] bg-[var(--bg-secondary)] overflow-hidden">
-              <div class="px-3.5 py-2 flex items-center justify-between gap-2 border-b border-[var(--border-color)]/80">
+            <div class="w-full rounded-lg bg-[var(--bg-secondary)] overflow-hidden">
+              <div class="px-3.5 py-2 flex items-center justify-between gap-2">
                 <div class="inline-flex items-center gap-1.5 text-xs font-mono text-[var(--text-primary)] min-w-0">
                   <Brain class="w-3.5 h-3.5 text-[var(--accent-purple)] animate-pulse shrink-0" />
                   <span>Proses Berpikir</span>
@@ -2287,7 +1785,7 @@
                           <span class="break-words">{step.label}</span>
                         </div>
                       {:else}
-                        <div class="rounded-md border border-[var(--border-color)]/80 bg-[var(--bg-primary)]/70 px-2.5 py-2 flex flex-col gap-1">
+                        <div class="rounded-md bg-[var(--bg-primary)]/70 px-2.5 py-2 flex flex-col gap-1">
                           <div class="flex items-start justify-between gap-2 text-xs font-mono">
                             <div class="flex items-start gap-2 min-w-0">
                               {#if step.status === 'loading'}
@@ -2300,7 +1798,7 @@
                               <span class="text-[var(--text-primary)] break-words leading-snug">{step.label}</span>
                             </div>
                             {#if step.toolName}
-                              <span class="text-[10px] px-1.5 py-0.5 rounded bg-[var(--bg-secondary)] border border-[var(--border-color)] text-[var(--accent-cyan)] shrink-0">
+                              <span class="text-[10px] px-1.5 py-0.5 rounded bg-[var(--bg-secondary)] text-[var(--accent-cyan)] shrink-0">
                                 {step.toolName}
                               </span>
                             {/if}
@@ -2334,7 +1832,7 @@
 
                 {#if streamingThinking}
                   <div
-                    class="{inFlightSteps.length > 0 ? 'pt-2 border-t border-[var(--border-color)]/70 ' : ''}text-xs font-mono text-[var(--text-secondary)] leading-relaxed whitespace-pre-wrap break-words"
+                    class="{inFlightSteps.length > 0 ? 'pt-2 ' : ''}text-xs font-mono text-[var(--text-secondary)] leading-relaxed whitespace-pre-wrap break-words"
                   >
                     {streamingThinking}
                   </div>
@@ -2357,7 +1855,7 @@
 
             {#if streamingText}
               <div
-                class="ai-markdown w-full rounded-xl border border-[color-mix(in_srgb,var(--accent-blue)_45%,var(--border-color))] bg-[var(--bg-secondary)] px-4 py-3.5 text-sm font-sans text-[var(--text-primary)] leading-relaxed break-words"
+                class="ai-markdown w-full bg-transparent px-0.5 py-1 text-sm font-sans text-[var(--text-primary)] leading-relaxed break-words"
               >
                 {@html renderMarkdown(streamingText)}
               </div>
@@ -2378,7 +1876,7 @@
     {#if activeError}
       <div
         role="alert"
-        class="rounded-xl border border-[color-mix(in_srgb,var(--accent-red)_45%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-red)_10%,transparent)] px-3.5 py-3 flex flex-col gap-2.5 shadow-lg select-text"
+        class="rounded-xl bg-[color-mix(in_srgb,var(--accent-red)_10%,transparent)] px-3.5 py-3 flex flex-col gap-2.5 shadow-lg select-text"
       >
         <div class="flex items-start justify-between gap-2.5">
           <div class="flex items-start gap-2 min-w-0">
@@ -2414,7 +1912,7 @@
         </div>
 
         {#if isAuthenticatingAcp && acpAuthProgress}
-          <div class="rounded-lg border border-[color-mix(in_srgb,var(--accent-blue)_45%,var(--border-color))] bg-[var(--bg-surface)] px-3 py-2 flex flex-col gap-2">
+          <div class="rounded-lg bg-[var(--bg-surface)] px-3 py-2 flex flex-col gap-2">
             <div class="flex items-center justify-between gap-2 text-xs text-[var(--text-primary)]">
               <div class="flex items-center gap-2 min-w-0">
                 <Loader2 class="w-3.5 h-3.5 text-[var(--accent-blue)] animate-spin shrink-0" />
@@ -2423,7 +1921,7 @@
               <button
                 type="button"
                 onclick={() => handleCancelAcpAuth(activeError.agentId)}
-                class="px-2 py-0.5 rounded text-[11px] font-medium border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--accent-red)] hover:bg-[color-mix(in_srgb,var(--accent-red)_12%,transparent)] shrink-0"
+                class="px-2 py-0.5 rounded text-[11px] font-medium bg-[var(--bg-primary)] text-[var(--accent-red)] hover:bg-[color-mix(in_srgb,var(--accent-red)_12%,transparent)] shrink-0"
               >
                 Batalkan
               </button>
@@ -2466,7 +1964,7 @@
               disabled={isAuthenticatingAcp}
               onclick={() => onOpenAiSettings(activeError?.agentId ? 'external-agents' : 'llm-providers')}
               class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-sans font-medium {canUseOAuthPersonal(activeError)
-                ? 'border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                ? ' bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
                 : 'bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90'} disabled:opacity-50 transition-colors"
             >
               <Settings class="w-3.5 h-3.5" />
@@ -2478,7 +1976,7 @@
               type="button"
               onclick={handleRetry}
               disabled={isBusy}
-              class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-sans font-medium border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50 transition-colors"
+              class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-sans font-medium bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50 transition-colors"
             >
               <RotateCcw class="w-3.5 h-3.5" />
               <span>Coba Lagi</span>
@@ -2493,7 +1991,7 @@
       <div
         role="alertdialog"
         aria-label="Permintaan Izin Agen Eksternal"
-        class="rounded-xl border border-[color-mix(in_srgb,var(--accent-yellow)_50%,var(--border-color))] bg-[var(--bg-secondary)] backdrop-blur-md p-3.5 shadow-2xl flex flex-col gap-2.5 select-text"
+        class="rounded-xl bg-[var(--bg-secondary)] backdrop-blur-md p-3.5 shadow-2xl flex flex-col gap-2.5 select-text"
       >
         <div class="flex items-start gap-2.5 min-w-0">
           <ShieldAlert class="w-4 h-4 text-[var(--accent-yellow)] shrink-0 mt-0.5" />
@@ -2530,7 +2028,7 @@
               onclick={() => handleRespondPermission('selected', opt.optionId)}
               class="px-3 py-1.5 rounded-lg text-xs font-sans font-medium transition-colors disabled:opacity-50 {isAllow
                 ? 'bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90'
-                : 'border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
+                : ' bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
             >
               {opt.name}
             </button>
@@ -2539,7 +2037,7 @@
             type="button"
             disabled={isRespondingPermission}
             onclick={() => handleRespondPermission('cancelled', null)}
-            class="px-3 py-1.5 rounded-lg text-xs font-sans font-medium border border-[color-mix(in_srgb,var(--accent-red)_45%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-red)_10%,transparent)] text-[var(--accent-red)] hover:bg-[color-mix(in_srgb,var(--accent-red)_20%,transparent)] disabled:opacity-50 transition-colors"
+            class="px-3 py-1.5 rounded-lg text-xs font-sans font-medium bg-[color-mix(in_srgb,var(--accent-red)_10%,transparent)] text-[var(--accent-red)] hover:bg-[color-mix(in_srgb,var(--accent-red)_20%,transparent)] disabled:opacity-50 transition-colors"
           >
             Batalkan
           </button>
@@ -2550,13 +2048,13 @@
     {#if pendingQuestion}
       <!-- Interactive Question / Probing Card -->
       <div
-        class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)] backdrop-blur-md p-4 shadow-2xl flex flex-col gap-3"
+        class="rounded-xl bg-[var(--bg-secondary)] backdrop-blur-md p-4 shadow-2xl flex flex-col gap-3"
       >
         <div class="flex flex-col gap-1.5 mb-0.5">
           {#if pendingQuestion.badge}
             <div class="flex items-center justify-between gap-2">
               <span
-                class="inline-flex items-center text-[11px] font-mono uppercase tracking-wider px-2.5 py-0.5 rounded bg-[var(--bg-surface)] text-[var(--accent-blue)] border border-[var(--border-color)]"
+                class="inline-flex items-center text-[11px] font-mono uppercase tracking-wider px-2.5 py-0.5 rounded bg-[var(--bg-surface)] text-[var(--accent-blue)]"
               >
                 {pendingQuestion.badge}
               </span>
@@ -2574,7 +2072,7 @@
                 type="button"
                 onclick={() => handleSelectOption(opt)}
                 disabled={isBusy}
-                class="group w-full text-left rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] hover:border-[var(--accent-blue)] px-3.5 py-2.5 transition-all flex items-center gap-3 focus:outline-none focus:border-[var(--accent-blue)] disabled:opacity-50"
+                class="group w-full text-left rounded-lg bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] px-3.5 py-2.5 transition-all flex items-center gap-3 focus:outline-none disabled:opacity-50"
               >
                 <span
                   class="w-6 h-6 rounded text-xs font-mono font-semibold flex items-center justify-center bg-[var(--bg-secondary)] text-[var(--text-secondary)] group-hover:bg-[var(--accent-blue)] group-hover:text-[#21252B] transition-colors shrink-0"
@@ -2599,7 +2097,7 @@
                 type="button"
                 onclick={handleSelectIDontKnow}
                 disabled={isBusy}
-                class="w-full text-left rounded-lg border border-dashed border-[var(--border-color)] bg-transparent hover:bg-[var(--bg-surface)] px-3.5 py-2.5 transition-colors flex items-center justify-between gap-2 text-sm font-sans text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-50"
+                class="w-full text-left rounded-lg bg-[var(--bg-surface)]/45 hover:bg-[var(--bg-surface)] px-3.5 py-2.5 transition-colors flex items-center justify-between gap-2 text-sm font-sans text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-50"
               >
                 <span>Saya belum tahu bagian ini</span>
                 {#if !isSidebarMode}
@@ -2613,7 +2111,7 @@
         {#if pendingQuestion.allowCustom}
           <form onsubmit={handleCustomAnswerSubmit} class="mt-0.5">
             <div
-              class="h-11 flex items-center rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] focus-within:border-[var(--accent-blue)] transition-colors {customAnswerInput.trim() ? 'pr-2' : ''}"
+              class="h-11 flex items-center rounded-lg bg-[var(--bg-primary)] transition-colors {customAnswerInput.trim() ? 'pr-2' : ''}"
             >
               <input
                 type="text"
@@ -2636,502 +2134,49 @@
           </form>
         {/if}
       </div>
-    {:else}
-      <!-- Bottom Input Bar with @ Mention & Slash Command Suggestions -->
-      <div class="relative flex flex-col gap-1.5">
-        {#if mentionSuggestions.length > 0}
-          <div
-            role="listbox"
-            aria-label="Referensi Konteks Workspace"
-            class="absolute left-0 right-0 bottom-full mb-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] py-1.5 shadow-2xl z-40 max-h-60 overflow-y-auto"
-          >
-            <div class="px-3 py-1 flex items-center justify-between gap-2 text-[10px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              <span class="inline-flex items-center gap-1.5">
-                <AtSign class="w-3 h-3 text-[var(--accent-blue)]" />
-                <span>Referensi Catatan, File &amp; Bidang</span>
-              </span>
-              <span class="font-mono font-normal normal-case">{mentionSuggestions.length} hasil</span>
-            </div>
-            {#each mentionSuggestions as item, idx (item.key)}
-              {@const isActiveMention = idx === Math.min(activeMentionIndex, mentionSuggestions.length - 1)}
-              <button
-                type="button"
-                role="option"
-                aria-selected={isActiveMention}
-                onclick={() => applyMentionSuggestion(item)}
-                onmouseenter={() => (activeMentionIndex = idx)}
-                class="w-full px-3 py-2 text-left flex items-center justify-between gap-2.5 transition-colors {isActiveMention
-                  ? 'bg-[var(--bg-hover)]'
-                  : 'hover:bg-[var(--bg-hover)]/70'}"
-              >
-                <div class="flex items-center gap-2 min-w-0">
-                  {#if item.type === 'field'}
-                    <Layers class="w-3.5 h-3.5 text-[var(--accent-purple)] shrink-0" />
-                  {:else if item.type === 'roadmap-node'}
-                    <MapPin class="w-3.5 h-3.5 text-[var(--accent-cyan)] shrink-0" />
-                  {:else}
-                    <FileText class="w-3.5 h-3.5 text-[var(--accent-blue)] shrink-0" />
-                  {/if}
-                  <div class="min-w-0">
-                    <div class="text-xs font-mono font-medium text-[var(--text-primary)] truncate">
-                      {item.label}
-                    </div>
-                    <div class="text-[10px] font-mono text-[var(--text-muted)] truncate">
-                      {item.subtitle}
-                    </div>
-                  </div>
-                </div>
-                <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--bg-secondary)] text-[var(--text-secondary)] shrink-0">
-                  {item.typeLabel}
-                </span>
-              </button>
-            {/each}
-          </div>
-        {:else if slashSuggestions.length > 0}
-          <div
-            role="listbox"
-            aria-label="Perintah Skill AI"
-            class="absolute left-0 right-0 bottom-full mb-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] py-1.5 shadow-2xl z-40 max-h-60 overflow-y-auto"
-          >
-            <div class="px-3 py-1 flex items-center justify-between gap-2 text-[10px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              <span>Perintah Skill AI</span>
-              <span class="font-mono font-normal normal-case">{slashSuggestions.length} skill</span>
-            </div>
-            {#each slashSuggestions as item, idx (item.cmd)}
-              {@const isActiveSlash = idx === Math.min(activeSlashIndex, slashSuggestions.length - 1)}
-              <button
-                type="button"
-                role="option"
-                aria-selected={isActiveSlash}
-                onclick={() => applySlashCommand(item.cmd)}
-                onmouseenter={() => (activeSlashIndex = idx)}
-                class="w-full px-3 py-2 text-left flex items-center gap-2 transition-colors {isActiveSlash
-                  ? 'bg-[var(--bg-hover)]'
-                  : 'hover:bg-[var(--bg-hover)]/70'}"
-              >
-                <svg
-                  xmlns="http://www.w3.org/2000/svg"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                  data-icon="file-text-sparkles"
-                  class="lucide lucide-file-text-sparkles w-3.5 h-3.5 text-[var(--accent-blue)] shrink-0"
-                >
-                  <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h6" />
-                  <path d="M14 2v4a2 2 0 0 0 2 2h4" />
-                  <path d="M15 2l5 5v4" />
-                  <path d="M10 9H8" />
-                  <path d="M14 13H8" />
-                  <path d="M11 17H8" />
-                  <path d="M18 14c.2 1.8.7 2.8 3 3-2.3.2-2.8 1.2-3 3-.2-1.8-.7-2.8-3-3 2.3-.2 2.8-1.2 3-3Z" />
-                </svg>
-                <span class="text-xs font-mono font-medium text-[var(--text-primary)] truncate">{item.label}</span>
-              </button>
-            {/each}
-          </div>
-        {/if}
-
-      <form onsubmit={handleFollowUpSubmit}>
-        <div
-          class="flex items-end gap-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)] backdrop-blur-md shadow-lg focus-within:border-[var(--accent-blue)] transition-colors pl-3.5 pr-2 py-2"
-        >
-          <textarea
-            bind:this={followUpInputEl}
-            rows={1}
-            bind:value={followUpInput}
-            oninput={handleFollowUpInput}
-            onclick={syncInputCursorPos}
-            onkeyup={syncInputCursorPos}
-            onfocus={syncInputCursorPos}
-            onkeydown={handleFollowUpKeydown}
-            disabled={isBusy}
-            placeholder={linkedTopicName
-              ? `Tanya tentang ${linkedTopicName}, ketik / untuk skill, atau @ untuk referensi...`
-              : activeThread?.proposedPlan
-                ? 'Tulis revisi rencana belajar atau konfirmasi...'
-                : 'Tanya AI, ketik / untuk skill, atau @ untuk referensi...'}
-            class="flex-1 min-w-0 w-full resize-none bg-transparent py-1 text-sm font-sans text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] leading-relaxed focus:outline-none max-h-40 overflow-y-auto [overflow-wrap:anywhere] break-words disabled:opacity-60"
-          ></textarea>
-          <div class="relative group/chat-action shrink-0 self-end flex items-center">
-            {#if isThinking}
-              <button
-                type="button"
-                disabled={isCancelingTurn}
-                onclick={handleCancelTurn}
-                data-testid="chat-stop-button"
-                aria-label={isCancelingTurn ? 'Menghentikan respons...' : 'Hentikan'}
-                title={isCancelingTurn ? 'Menghentikan respons...' : 'Hentikan'}
-                class="w-8 h-8 rounded-lg border-0 flex items-center justify-center bg-[color-mix(in_srgb,var(--accent-red)_16%,var(--bg-surface))] text-[var(--accent-red)] hover:bg-[color-mix(in_srgb,var(--accent-red)_26%,var(--bg-surface))] disabled:opacity-50 transition-colors cursor-pointer focus:outline-none"
-              >
-                <Square class="w-3.5 h-3.5 fill-current" />
-              </button>
-              <span
-                role="tooltip"
-                class="pointer-events-none opacity-0 group-hover/chat-action:opacity-100 group-focus-within/chat-action:opacity-100 transition-opacity duration-150 absolute bottom-full right-0 mb-2 px-2 py-1 rounded-md bg-[var(--bg-surface)] text-[var(--text-primary)] text-[11px] font-sans whitespace-nowrap shadow-lg z-50"
-              >
-                {isCancelingTurn ? 'Menghentikan respons...' : 'Hentikan'}
-              </span>
-            {:else}
-              {@const canSend = Boolean(followUpInput.trim()) && !isBusy}
-              <button
-                type="submit"
-                disabled={!canSend}
-                data-testid="chat-send-button"
-                aria-label="Kirim pesan"
-                title={isBusy ? 'Menunggu proses AI selesai...' : canSend ? 'Kirim pesan' : 'Ketik pesan untuk mengirim'}
-                class="w-8 h-8 rounded-lg border-0 flex items-center justify-center transition-all focus:outline-none {canSend
-                  ? 'bg-[var(--accent-blue)] text-[var(--bg-primary)] hover:opacity-90 cursor-pointer shadow-sm'
-                  : 'bg-[var(--bg-surface)] text-[var(--text-muted)] opacity-60 cursor-not-allowed'}"
-              >
-                <SendHorizontal class="w-4 h-4" />
-              </button>
-              <span
-                role="tooltip"
-                class="pointer-events-none opacity-0 group-hover/chat-action:opacity-100 group-focus-within/chat-action:opacity-100 transition-opacity duration-150 absolute bottom-full right-0 mb-2 px-2 py-1 rounded-md bg-[var(--bg-surface)] text-[var(--text-primary)] text-[11px] font-sans whitespace-nowrap shadow-lg z-50"
-              >
-                {isBusy ? 'Menunggu AI...' : canSend ? 'Kirim pesan (Enter)' : 'Ketik pesan'}
-              </span>
-            {/if}
-          </div>
-        </div>
-      </form>
-      </div>
     {/if}
 
-    <!-- Baris Bawah: Kiri = Agen Eksekutor & Context Window, Kanan = Model AI & Thinking Level -->
-    <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 px-1 text-xs font-mono text-[var(--text-secondary)]">
-      <!-- Kiri: Selector Agen + Indikator Context Window -->
-      <div class="flex items-center gap-2 min-w-0">
-      <!-- Selector Agen Eksternal / Bawaan -->
-      <!-- svelte-ignore a11y_no_static_element_interactions -->
-      <div
-        class="relative min-w-0"
-        onclick={(e) => e.stopPropagation()}
-      >
-        <button
-          type="button"
-          onclick={() => {
-            const nextOpen = !isExternalAgentDropdownOpen
-            isExternalAgentDropdownOpen = nextOpen
-            isModelDropdownOpen = false
-            isThinkingDropdownOpen = false
-            if (nextOpen) onRefreshModels()
-          }}
-          class="inline-flex items-center gap-1.5 px-2 py-1 rounded-md border-0 bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] {isSidebarMode ? 'max-w-[140px]' : 'max-w-[220px]'} transition-colors focus:outline-none {activeExternalAgent
-            ? 'text-[var(--text-primary)] font-medium'
-            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
-          title={activeExternalAgent
-            ? `Menggunakan agen eksternal: ${activeExternalAgent.name}`
-            : 'Menggunakan agen bawaan aplikasi'}
-        >
-          {#if activeExternalAgent}
-            <AcpAgentIcon agent={activeExternalAgent} sizeClass="w-3.5 h-3.5" fallbackClass="text-[var(--text-primary)]" />
-          {:else}
-            <Plug class="w-3 h-3 shrink-0" />
-          {/if}
-          <span class="truncate">
-            {activeExternalAgent ? activeExternalAgent.name : 'Agen Bawaan'}
-          </span>
-        </button>
-
-        {#if isExternalAgentDropdownOpen}
-          <div
-            class="absolute left-0 bottom-full mb-2 w-60 max-h-72 overflow-y-auto rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] py-1.5 shadow-2xl z-50"
-          >
-            <div class="px-3 py-1 text-[10px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              Agen Eksekutor
-            </div>
-            <button
-              type="button"
-              onclick={() => selectExternalAgent(null)}
-              class="w-full px-3 py-1.5 text-left text-xs font-mono flex items-center justify-between hover:bg-[var(--bg-hover)] transition-colors {!selectedExternalAgentId
-                ? 'text-[var(--accent-blue)] font-medium'
-                : 'text-[var(--text-primary)]'}"
-            >
-              <span class="truncate pr-2">Agen Bawaan (Internal)</span>
-              {#if !selectedExternalAgentId}
-                <Check class="w-3.5 h-3.5 text-[var(--accent-blue)] shrink-0" />
-              {/if}
-            </button>
-            {#if acpAgents.length > 0}
-              <div class="my-1 border-t border-[var(--border-color)]"></div>
-              <div class="px-3 py-1 text-[10px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                Agen Eksternal (ACP)
-              </div>
-              {#each acpAgents as agent (agent.id)}
-                <button
-                  type="button"
-                  onclick={() => selectExternalAgent(agent.id)}
-                  class="w-full px-3 py-1.5 text-left text-xs font-mono flex items-center justify-between gap-2 hover:bg-[var(--bg-hover)] transition-colors {selectedExternalAgentId ===
-                  agent.id
-                    ? 'text-[var(--accent-blue)] font-medium'
-                    : 'text-[var(--text-primary)]'}"
-                >
-                  <span class="inline-flex items-center gap-2 min-w-0">
-                    <AcpAgentIcon {agent} sizeClass="w-3.5 h-3.5" />
-                    <span class="truncate" title={agent.name}>{agent.name}</span>
-                  </span>
-                  {#if selectedExternalAgentId === agent.id}
-                    <Check class="w-3.5 h-3.5 text-[var(--accent-blue)] shrink-0" />
-                  {/if}
-                </button>
-              {/each}
-            {/if}
-            <div class="my-1 border-t border-[var(--border-color)]"></div>
-            <button
-              type="button"
-              onclick={() => {
-                isExternalAgentDropdownOpen = false
-                onOpenAcpRegistry()
-              }}
-              class="w-full px-3 py-1.5 text-left text-[11px] font-sans text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors flex items-center gap-1.5"
-            >
-              <Store class="w-3 h-3 shrink-0" />
-              <span>Jelajahi ACP Registry...</span>
-            </button>
-            <button
-              type="button"
-              onclick={() => {
-                isExternalAgentDropdownOpen = false
-                onOpenAiSettings('external-agents')
-              }}
-              class="w-full px-3 py-1.5 text-left text-[11px] font-sans text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors flex items-center gap-1.5"
-            >
-              <Settings class="w-3 h-3 shrink-0" />
-              <span>Kelola Agen Eksternal...</span>
-            </button>
-          </div>
-        {/if}
-      </div>
-
-        <!-- Indikator Context Window -->
-        <span
-          class="text-[11px] font-mono tabular-nums whitespace-nowrap shrink-0 select-none {contextWindowInfo.pctRaw >= 90
-            ? 'text-[var(--accent-red)]'
-            : contextWindowInfo.pctRaw >= 75
-              ? 'text-[var(--accent-yellow)]'
-              : 'text-[var(--text-muted)]'}"
-          title={`Penggunaan Context Window: ${contextWindowInfo.usedTokens.toLocaleString('id-ID')} / ${contextWindowInfo.maxTokens.toLocaleString('id-ID')} token`}
-        >
-          {contextWindowInfo.summary}
-        </span>
-      </div>
-
-      <!-- Kanan: Pilihan Model AI & Level Thinking -->
-      <div class="flex items-center gap-2 shrink-0">
-        <!-- Selector Model AI -->
-        <!-- svelte-ignore a11y_no_static_element_interactions -->
-        <div
-          class="relative"
-          onclick={(e) => e.stopPropagation()}
-        >
-          <button
-            type="button"
-            onclick={() => {
-              const nextOpen = !isModelDropdownOpen
-              isModelDropdownOpen = nextOpen
-              isThinkingDropdownOpen = false
-              isExternalAgentDropdownOpen = false
-              if (nextOpen) {
-                if (activeExternalAgent) {
-                  onFetchExternalAgentModels(activeExternalAgent.id, externalModelList.length === 0)
-                } else {
-                  onRefreshModels()
-                }
-              }
-            }}
-            class="inline-flex items-center gap-1.5 px-2 py-1 rounded-md border-0 bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] {isSidebarMode ? 'max-w-[140px]' : 'max-w-[220px]'} hover:text-[var(--text-primary)] transition-colors focus:outline-none"
-            title={getModelTriggerLabel(selectedModel)}
-          >
-            {#if activeExternalAgent && externalAgentModelsState?.loading}
-              <Loader2 class="w-3 h-3 animate-spin text-[var(--accent-blue)] shrink-0" />
-            {/if}
-            <span class="truncate">{getModelTriggerLabel(selectedModel)}</span>
-          </button>
-
-          {#if isModelDropdownOpen}
-            <div
-              class="absolute right-0 bottom-full mb-2 w-64 max-h-72 overflow-y-auto rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] py-1.5 shadow-2xl z-50"
-            >
-              {#if activeExternalAgent}
-                <div class="px-3 py-1 flex items-center justify-between gap-2">
-                  <div class="min-w-0 flex items-center gap-1.5">
-                    <span class="text-[10px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)] truncate">
-                      Model {activeExternalAgent.name}
-                    </span>
-                    {#if externalAgentModelsState?.tier?.name}
-                      <span class="text-[9px] font-mono px-1 py-0.5 rounded bg-[var(--accent-blue)]/12 text-[var(--accent-blue)] shrink-0">
-                        {externalAgentModelsState.tier.name}
-                      </span>
-                    {/if}
-                  </div>
-                  <button
-                    type="button"
-                    disabled={externalAgentModelsState?.loading}
-                    onclick={() => onFetchExternalAgentModels(activeExternalAgent.id, true)}
-                    title="Muat ulang daftar model dari akun"
-                    class="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-40 transition-colors shrink-0"
-                  >
-                    <RefreshCw class="w-3 h-3 {externalAgentModelsState?.loading ? 'animate-spin text-[var(--accent-blue)]' : ''}" />
-                  </button>
-                </div>
-
-                {#if externalAgentModelsState?.loading && externalModelList.length === 0}
-                  <div class="px-3 py-3 flex items-center gap-2 text-xs font-sans text-[var(--text-secondary)]">
-                    <Loader2 class="w-3.5 h-3.5 animate-spin text-[var(--accent-blue)] shrink-0" />
-                    <span>Mengambil model dari akun...</span>
-                  </div>
-                {:else if externalAgentModelsState?.requiresAuth}
-                  <div class="px-3 py-2.5 space-y-2">
-                    <p class="text-[11px] font-sans text-[var(--accent-yellow)] leading-relaxed">
-                      Login akun diperlukan untuk memuat model yang tersedia.
-                    </p>
-                    <button
-                      type="button"
-                      onclick={() => {
-                        isModelDropdownOpen = false
-                        if (activeExternalAgent.id === 'antigravity-acp' || activeExternalAgent.id === 'gemini') {
-                          handleAuthenticateAcpFromChat(activeExternalAgent.id, 'oauth-personal')
-                        } else {
-                          onOpenAiSettings('external-agents')
-                        }
-                      }}
-                      class="w-full px-2.5 py-1.5 rounded-lg text-[11px] font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 transition-opacity"
-                    >
-                      {activeExternalAgent.id === 'antigravity-acp' || activeExternalAgent.id === 'gemini'
-                        ? 'Login Google'
-                        : 'Buka Setelan Login'}
-                    </button>
-                  </div>
-                {:else if externalAgentModelsState?.error && externalModelList.length === 0}
-                  <div class="px-3 py-2.5 space-y-2">
-                    <p class="text-[11px] font-sans text-[var(--accent-red)] leading-relaxed">
-                      {externalAgentModelsState.error}
-                    </p>
-                    <button
-                      type="button"
-                      onclick={() => onFetchExternalAgentModels(activeExternalAgent.id, true)}
-                      class="w-full px-2.5 py-1 rounded-lg text-[11px] font-sans font-medium border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
-                    >
-                      Coba Lagi
-                    </button>
-                  </div>
-                {:else if externalModelList.length === 0}
-                  <div class="px-3 py-2 text-[11px] font-sans text-[var(--text-muted)]">
-                    Agen ini menggunakan model bawaannya sendiri.
-                  </div>
-                {:else}
-                  {#each externalModelList as extModel (extModel.id)}
-                    {@const isSel =
-                      effectiveExternalModelValue.toLowerCase() === extModel.id.toLowerCase() ||
-                      effectiveExternalModelValue.toLowerCase() === extModel.name.toLowerCase()}
-                    <button
-                      type="button"
-                      onclick={() => {
-                        onSelectExternalModel(activeExternalAgent.id, extModel.id)
-                        isModelDropdownOpen = false
-                      }}
-                      class="w-full px-3 py-1.5 text-left text-xs font-mono flex items-center justify-between gap-2 hover:bg-[var(--bg-hover)] transition-colors {isSel
-                        ? 'text-[var(--accent-blue)] font-medium'
-                        : 'text-[var(--text-primary)]'}"
-                    >
-                      <span class="truncate pr-2" title={`${extModel.name} (${extModel.id})`}>
-                        {extModel.name}
-                      </span>
-                      {#if isSel}
-                        <Check class="w-3.5 h-3.5 text-[var(--accent-blue)] shrink-0" />
-                      {/if}
-                    </button>
-                  {/each}
-                {/if}
-              {:else}
-                <div class="px-3 py-1 text-[10px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                  Pilih Model AI
-                </div>
-                {#each aiModels as modelName (modelName)}
-                  <button
-                    type="button"
-                    onclick={() => {
-                      selectedModel = modelName
-                      isModelDropdownOpen = false
-                      onAiDefaultsChanged(modelName, selectedThinking)
-                    }}
-                    class="w-full px-3 py-1.5 text-left text-xs font-mono flex items-center justify-between hover:bg-[var(--bg-hover)] transition-colors {selectedModel ===
-                    modelName
-                      ? 'text-[var(--accent-blue)] font-medium'
-                      : 'text-[var(--text-primary)]'}"
-                  >
-                    <span class="truncate pr-2" title={modelName}>{modelName}</span>
-                    {#if selectedModel === modelName}
-                      <Check class="w-3.5 h-3.5 text-[var(--accent-blue)] shrink-0" />
-                    {/if}
-                  </button>
-                {/each}
-              {/if}
-            </div>
-          {/if}
-        </div>
-
-        <!-- Selector Level Thinking -->
-        <!-- svelte-ignore a11y_no_static_element_interactions -->
-        {#if !activeExternalAgent || effectiveThinkingOptions.length > 0}
-          <div
-            class="relative ml-1.5"
-            onclick={(e) => e.stopPropagation()}
-          >
-            <button
-              type="button"
-              onclick={() => {
-                isThinkingDropdownOpen = !isThinkingDropdownOpen
-                isModelDropdownOpen = false
-                isExternalAgentDropdownOpen = false
-              }}
-              class="inline-flex items-center gap-1 px-2 py-1 rounded-md border-0 bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors focus:outline-none"
-            >
-              <span>{activeExternalAgent ? effectiveExternalThinkingValue : selectedThinking}</span>
-            </button>
-
-            {#if isThinkingDropdownOpen}
-              <div
-                class="absolute right-0 bottom-full mb-2 w-36 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] py-1.5 shadow-2xl z-50"
-              >
-                <div class="px-3 py-1 text-[10px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                  Thinking Level
-                </div>
-                {#each effectiveThinkingOptions as lvl (lvl)}
-                  {@const curThink = activeExternalAgent ? effectiveExternalThinkingValue : selectedThinking}
-                  <button
-                    type="button"
-                    onclick={() => {
-                      if (activeExternalAgent) {
-                        onSelectExternalThinking(activeExternalAgent.id, lvl)
-                      } else {
-                        selectedThinking = lvl
-                        onAiDefaultsChanged(selectedModel, lvl)
-                      }
-                      isThinkingDropdownOpen = false
-                    }}
-                    class="w-full px-3 py-1.5 text-left text-xs font-mono flex items-center justify-between hover:bg-[var(--bg-hover)] transition-colors {curThink ===
-                    lvl
-                      ? 'text-[var(--accent-blue)] font-medium'
-                      : 'text-[var(--text-primary)]'}"
-                  >
-                    <span>{lvl}</span>
-                    {#if curThink === lvl}
-                      <Check class="w-3.5 h-3.5 text-[var(--accent-blue)]" />
-                    {/if}
-                  </button>
-                {/each}
-              </div>
-            {/if}
-          </div>
-        {/if}
-      </div>
-    </div>
+    <AiChatComposer
+      bind:this={composerRef}
+      {workspacePath}
+      {fields}
+      {allNotes}
+      {roadmaps}
+      {fileTree}
+      {isSidebarMode}
+      showInputBox={!pendingQuestion}
+      {isBusy}
+      {isThinking}
+      {isCancelingTurn}
+      showContextWindow={true}
+      {contextWindowInfo}
+      bind:selectedModel
+      bind:selectedThinking
+      bind:selectedExternalAgentId
+      {aiModels}
+      {acpAgents}
+      {thinkingLevels}
+      {externalAgentModelsState}
+      {selectedExternalModel}
+      {selectedExternalThinking}
+      placeholder={linkedTopicName
+        ? `Tanya tentang ${linkedTopicName}, ketik / untuk skill, atau @ untuk referensi...`
+        : activeThread?.proposedPlan
+          ? 'Tulis revisi rencana belajar atau konfirmasi...'
+          : 'Tanya AI, ketik / untuk skill, atau @ untuk referensi...'}
+      onSubmit={handleComposerSubmit}
+      onCancelTurn={handleCancelTurn}
+      {onRefreshModels}
+      {onFetchExternalAgentModels}
+      {onSelectExternalModel}
+      {onSelectExternalThinking}
+      onSelectExternalAgent={(agentId) => selectExternalAgent(agentId)}
+      {onAiDefaultsChanged}
+      onAuthenticateAcp={(agentId, methodId) => handleAuthenticateAcpFromChat(agentId, methodId)}
+      {onOpenAiSettings}
+      {onOpenAcpRegistry}
+      onSkillsChanged={(skills) => (composerSkills = skills)}
+    />
   </div>
 </div>
 
@@ -3183,7 +2228,7 @@
     padding: 0.1rem 0.35rem;
     border-radius: 0.25rem;
     background: var(--bg-primary);
-    border: 1px solid var(--border-color);
+    border: none;
     color: var(--accent-blue);
   }
   .ai-markdown :global(pre:not(.wysiwyg-code-block pre)) {
@@ -3191,7 +2236,7 @@
     padding: 0.75rem;
     border-radius: 0.5rem;
     background: var(--bg-primary);
-    border: 1px solid var(--border-color);
+    border: none;
     overflow-x: auto;
   }
   .ai-markdown :global(pre:not(.wysiwyg-code-block pre) code) {
@@ -3227,13 +2272,17 @@
     padding: 0.05rem 0.3rem;
     border-radius: 0.25rem;
     background: var(--bg-primary);
-    border: 1px solid var(--border-color);
+    border: none;
     color: var(--accent-blue);
   }
   .ai-markdown-inline :global(a) {
     color: var(--accent-blue);
     text-decoration: underline;
     text-underline-offset: 2px;
+  }
+  .ai-markdown :global(.wysiwyg-code-block),
+  .ai-markdown :global(.wysiwyg-code-header) {
+    border: none !important;
   }
   .ai-markdown :global(.ai-math-block) {
     margin: 0.5rem 0;

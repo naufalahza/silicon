@@ -38,7 +38,6 @@
     Copy,
     FolderSync,
     Tag,
-    Sparkles,
     WandSparkles,
     Hash,
     Terminal,
@@ -85,7 +84,6 @@
   let frontmatter = $state({
     title: '',
     tags: [],
-    mastery: '',
     links: [],
     extraLines: []
   })
@@ -179,8 +177,6 @@
 
   let savedSelectionRange = null
   let autoSaveTimer = null
-
-  const MASTERY_CYCLE = ['BELUM DIUJI', 'PEMULA', 'MENENGAH', 'MAHIR']
 
   const SKILL_AGENT_OPTIONS = [
     { id: 'TEACHING_AGENT', label: 'Tutor AI' },
@@ -287,14 +283,6 @@
     }
   })
 
-  function getMasteryBadgeClass(mastery) {
-    const m = String(mastery || '').toUpperCase()
-    if (m === 'MAHIR') return 'bg-[var(--accent-green)]/15 text-[var(--accent-green)] border-[var(--accent-green)]/30'
-    if (m === 'MENENGAH') return 'bg-[var(--accent-yellow)]/15 text-[var(--accent-yellow)] border-[var(--accent-yellow)]/30'
-    if (m === 'PEMULA') return 'bg-[var(--accent-blue)]/15 text-[var(--accent-blue)] border-[var(--accent-blue)]/30'
-    return 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-color)]'
-  }
-
   function toggleSkillArrayValue(key, val) {
     if (skillMeta.isBuiltIn && editorMode === 'read') return
     const current = Array.isArray(skillMeta[key]) ? skillMeta[key] : []
@@ -361,7 +349,6 @@
       frontmatter = {
         title: sData.name || sId || 'Skill',
         tags: [],
-        mastery: '',
         links: [],
         extraLines: []
       }
@@ -582,7 +569,7 @@
   }
 
   // =========================================================================
-  // Metadata / Properti Handlers (Judul, Topik/Tags, Penguasaan)
+  // Metadata / Properti Handlers (Judul, Topik/Tags)
   // =========================================================================
   function isDefaultUntitledFile() {
     if (isSkillDoc) {
@@ -657,17 +644,6 @@
     frontmatter = {
       ...frontmatter,
       tags: frontmatter.tags.filter((t) => t !== tagToRemove)
-    }
-    markDirtyAndScheduleSave()
-  }
-
-  function cycleMastery() {
-    const current = String(frontmatter.mastery || 'BELUM DIUJI').toUpperCase()
-    const idx = MASTERY_CYCLE.indexOf(current)
-    const next = MASTERY_CYCLE[(idx + 1) % MASTERY_CYCLE.length]
-    frontmatter = {
-      ...frontmatter,
-      mastery: next
     }
     markDirtyAndScheduleSave()
   }
@@ -2757,36 +2733,6 @@
           </div>
         </div>
 
-        <!-- Baris Penguasaan Materi -->
-        <div class="flex items-center gap-4 text-xs">
-          <div class="w-28 shrink-0 flex items-center gap-1.5 text-[var(--text-muted)] font-sans">
-            <Sparkles class="w-3.5 h-3.5" />
-            <span>Penguasaan</span>
-          </div>
-
-          <div class="flex items-center gap-2">
-            {#if editorMode !== 'read'}
-              <button
-                type="button"
-                onclick={cycleMastery}
-                title="Klik untuk memperbarui tingkat penguasaan materi"
-                class="px-2 py-0.5 rounded-md text-[11px] font-mono font-medium border transition-colors {getMasteryBadgeClass(
-                  frontmatter.mastery || 'BELUM DIUJI'
-                )}"
-              >
-                {frontmatter.mastery || 'BELUM DIUJI'}
-              </button>
-            {:else}
-              <span
-                class="px-2 py-0.5 rounded-md text-[11px] font-mono font-medium border {getMasteryBadgeClass(
-                  frontmatter.mastery || 'BELUM DIUJI'
-                )}"
-              >
-                {frontmatter.mastery || 'BELUM DIUJI'}
-              </span>
-            {/if}
-          </div>
-        </div>
         {/if}
       </div>
 

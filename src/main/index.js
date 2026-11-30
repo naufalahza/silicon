@@ -604,7 +604,6 @@ async function readWorkspaceFileTree(workspacePath, currentDir = workspacePath) 
  */
 function parseMarkdownNoteMetadata(rawContent, fallbackTitle, fallbackField) {
   let title = fallbackTitle
-  let mastery = 'MAHIR'
   const tags = []
   const links = []
   let body = rawContent
@@ -617,11 +616,6 @@ function parseMarkdownNoteMetadata(rawContent, fallbackTitle, fallbackField) {
     const titleMatch = fmBlock.match(/^title:\s*["']?(.+?)["']?\s*$/m)
     if (titleMatch && titleMatch[1]) {
       title = titleMatch[1].trim()
-    }
-
-    const masteryMatch = fmBlock.match(/^(?:mastery|penguasaan):\s*["']?(.+?)["']?\s*$/im)
-    if (masteryMatch && masteryMatch[1]) {
-      mastery = masteryMatch[1].trim().toUpperCase()
     }
 
     const lines = fmBlock.split(/\r?\n/)
@@ -660,7 +654,6 @@ function parseMarkdownNoteMetadata(rawContent, fallbackTitle, fallbackField) {
 
   return {
     title,
-    mastery,
     tags: tags.length > 0 ? tags : resolvedField ? [resolvedField] : [],
     field: resolvedField,
     links,
@@ -711,7 +704,6 @@ async function buildWorkspaceGraphData(workspacePath) {
           relativePath: relPath,
           field: parsed.field,
           tags: parsed.tags,
-          mastery: parsed.mastery,
           rawLinks: parsed.links,
           excerpt: parsed.excerpt
         })
@@ -1443,7 +1435,6 @@ app.whenReady().then(() => {
     title,
     field = null,
     tags = [],
-    mastery = 'PEMULA',
     links = [],
     summary = '',
     body = null,
@@ -1455,7 +1446,6 @@ app.whenReady().then(() => {
       title,
       field,
       tags,
-      mastery,
       links,
       summary,
       body,

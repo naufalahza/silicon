@@ -79,7 +79,6 @@ export function parseNoteDocument(rawMarkdown = '', fallbackTitle = 'Tanpa Judul
   const frontmatter = {
     title: fallbackTitle,
     tags: [],
-    mastery: '',
     links: [],
     extraLines: []
   }
@@ -107,7 +106,6 @@ export function parseNoteDocument(rawMarkdown = '', fallbackTitle = 'Tanpa Judul
 
       const masteryMatch = line.match(/^(?:mastery|penguasaan):\s*(.+?)\s*$/i)
       if (masteryMatch) {
-        frontmatter.mastery = unquoteYaml(masteryMatch[1]).toUpperCase()
         activeListKey = null
         continue
       }
@@ -176,7 +174,6 @@ export function serializeNoteDocument(frontmatter, body = '') {
   const tags = Array.isArray(frontmatter?.tags)
     ? [...new Set(frontmatter.tags.map((t) => String(t || '').trim()).filter(Boolean))]
     : []
-  const mastery = String(frontmatter?.mastery || '').trim().toUpperCase()
   const links = Array.isArray(frontmatter?.links)
     ? [...new Set(frontmatter.links.map((l) => String(l || '').trim()).filter(Boolean))]
     : []
@@ -189,9 +186,6 @@ export function serializeNoteDocument(frontmatter, body = '') {
     fmParts.push(`tags:\n${tags.map((t) => `  - ${escapeYamlScalar(t)}`).join('\n')}`)
   } else {
     fmParts.push('tags: []')
-  }
-  if (mastery) {
-    fmParts.push(`mastery: ${mastery}`)
   }
   if (links.length > 0) {
     fmParts.push(`links:\n${links.map((l) => `  - ${escapeYamlScalar(l)}`).join('\n')}`)

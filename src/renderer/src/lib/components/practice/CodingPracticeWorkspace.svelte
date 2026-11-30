@@ -38,7 +38,7 @@
     renderPracticeMarkdown,
     renderInlineMarkdown
   } from './practiceUtils.js'
-  import CodeMirrorEditor from '../CodeMirrorEditor.svelte'
+  import MonacoEditor from '../MonacoEditor.svelte'
   import { formatCodeSnippet } from '$lib/code/codeFormatter.js'
 
   let {
@@ -47,6 +47,7 @@
     selectedModel = null,
     selectedThinking = 'Medium',
     selectedExternalAgentId = undefined,
+    editorSettings = null,
     onBack = () => {},
     onItemUpdated = () => {},
     onOpenSettings = () => {},
@@ -1391,11 +1392,12 @@
         </div>
       {/if}
 
-      <!-- Area Code Editor (CodeMirror 6 Zed-style) -->
+      <!-- Area Code Editor (Monaco Editor) -->
       <div class="flex-1 min-h-[140px] overflow-hidden bg-[var(--bg-primary)] relative">
-        <CodeMirrorEditor
+        <MonacoEditor
           value={code}
           {language}
+          {editorSettings}
           placeholder={`// Tulis solusi ${language} kamu di sini...`}
           readOnly={isBugGateActive || isRunning || isSubmitting || isSwitchingLanguage}
           onChange={handleCodeChange}

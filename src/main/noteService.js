@@ -36,7 +36,6 @@ export function serializeInitialNoteMarkdown({
   title,
   field = null,
   tags = [],
-  mastery = 'PEMULA',
   links = [],
   summary = '',
   body = null
@@ -70,8 +69,7 @@ export function serializeInitialNoteMarkdown({
       ? `links:\n${links.map((l) => `  - ${escapeYamlScalar(l)}`).join('\n')}\n`
       : ''
 
-  const masteryYaml = mastery ? `mastery: ${String(mastery).toUpperCase()}\n` : ''
-  const frontmatter = `---\ntitle: ${escapeYamlScalar(cleanTitle)}\n${tagsYaml}${masteryYaml}${linksYaml}---`
+  const frontmatter = `---\ntitle: ${escapeYamlScalar(cleanTitle)}\n${tagsYaml}${linksYaml}---`
 
   if (body !== null && body !== undefined) {
     const trimmedBody = String(body).replace(/^\n+/, '')
@@ -172,7 +170,6 @@ export async function createNoteFile({
   title,
   field = null,
   tags = [],
-  mastery = 'PEMULA',
   links = [],
   summary = '',
   body = null,
@@ -216,7 +213,6 @@ export async function createNoteFile({
     title: effectiveTitle,
     field: cleanField,
     tags,
-    mastery,
     links,
     summary,
     body
