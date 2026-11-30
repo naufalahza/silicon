@@ -15,7 +15,12 @@ import {
   normalizeAnswer,
   normalizeQuestionTree,
   flattenAnswerTargets,
-  updateQuestionTreeAnswers
+  updateQuestionTreeAnswers,
+  normalizeCodingLanguageLabel,
+  normalizeCodingMode,
+  normalizeCodingLanguageMode,
+  normalizeAllowedLanguages,
+  normalizeBugIdentification
 } from './practiceParser.js'
 
 const MAX_OUTPUT_BYTES = 256 * 1024
@@ -87,6 +92,162 @@ const LANGUAGE_CONFIG = {
 function getLangMeta(language = 'Python') {
   const key = String(language || 'Python').trim().toLowerCase()
   return LANGUAGE_CONFIG[key] || LANGUAGE_CONFIG.python
+}
+
+const FILE_NAME_TO_LANGUAGE = {
+  'solution.py': 'Python',
+  'solution.js': 'JavaScript',
+  'solution.ts': 'TypeScript',
+  'solution.cpp': 'C++',
+  'solution.c': 'C',
+  'main.go': 'Go',
+  'Main.java': 'Java',
+  'main.rs': 'Rust'
+}
+
+export function buildDefaultStarterTemplate(language = 'Python', title = 'Solusi') {
+  const label = normalizeCodingLanguageLabel(language, 'Python')
+  const safeTitle = String(title || 'Solusi').replace(/[\r\n]+/g, ' ').trim()
+  if (label === 'Python') {
+    return [
+      'import sys',
+      '',
+      '',
+      'def solve() -> None:',
+      `    """${safeTitle} — Baca input dari stdin dan cetak hasil ke stdout."""`,
+      '    data = sys.stdin.read().strip()',
+      '    if not data:',
+      '        return',
+      '    # TODO: Implementasikan solusi kamu di sini',
+      '    pass',
+      '',
+      '',
+      'if __name__ == "__main__":',
+      '    solve()',
+      ''
+    ].join('\n')
+  }
+  if (label === 'JavaScript') {
+    return [
+      "'use strict'",
+      '',
+      "const fs = require('fs')",
+      '',
+      'function solve(input) {',
+      `  // ${safeTitle} — Implementasikan solusi kamu di sini`,
+      '}',
+      '',
+      "const rawInput = fs.readFileSync(0, 'utf8').trim()",
+      'if (rawInput.length > 0) {',
+      '  solve(rawInput)',
+      '}',
+      ''
+    ].join('\n')
+  }
+  if (label === 'TypeScript') {
+    return [
+      "import * as fs from 'node:fs'",
+      '',
+      'function solve(input: string): void {',
+      `  // ${safeTitle} — Implementasikan solusi kamu di sini`,
+      '}',
+      '',
+      "const rawInput: string = fs.readFileSync(0, 'utf8').trim()",
+      'if (rawInput.length > 0) {',
+      '  solve(rawInput)',
+      '}',
+      ''
+    ].join('\n')
+  }
+  if (label === 'C++') {
+    return [
+      '#include <bits/stdc++.h>',
+      'using namespace std;',
+      '',
+      'int main() {',
+      '    ios::sync_with_stdio(false);',
+      '    cin.tie(nullptr);',
+      '',
+      `    // ${safeTitle} — Implementasikan solusi kamu di sini`,
+      '    return 0;',
+      '}',
+      ''
+    ].join('\n')
+  }
+  if (label === 'C') {
+    return [
+      '#include <stdio.h>',
+      '#include <stdlib.h>',
+      '',
+      'int main(void) {',
+      `    /* ${safeTitle} — Implementasikan solusi kamu di sini */`,
+      '    return 0;',
+      '}',
+      ''
+    ].join('\n')
+  }
+  if (label === 'Go') {
+    return [
+      'package main',
+      '',
+      'import (',
+      '\t"bufio"',
+      '\t"fmt"',
+      '\t"os"',
+      ')',
+      '',
+      'func main() {',
+      '\treader := bufio.NewReader(os.Stdin)',
+      '\t_ = reader',
+      '\t_ = fmt.Println',
+      `\t// ${safeTitle} — Implementasikan solusi kamu di sini`,
+      '}',
+      ''
+    ].join('\n')
+  }
+  if (label === 'Java') {
+    return [
+      'import java.io.*;',
+      'import java.util.*;',
+      '',
+      'public class Main {',
+      '    public static void main(String[] args) throws Exception {',
+      '        BufferedReader br = new BufferedReader(new InputStreamReader(System.in));',
+      `        // ${safeTitle} — Implementasikan solusi kamu di sini`,
+      '    }',
+      '}',
+      ''
+    ].join('\n')
+  }
+  if (label === 'Rust') {
+    return [
+      'use std::io::{self, Read};',
+      '',
+      'fn main() {',
+      '    let mut input = String::new();',
+      '    io::stdin().read_to_string(&mut input).unwrap();',
+      `    // ${safeTitle} — Implementasikan solusi kamu di sini`,
+      '}',
+      ''
+    ].join('\n')
+  }
+  return `// ${safeTitle}\n`
+}
+
+async function listSavedCodingLanguages(solutionDir) {
+  if (!solutionDir || !existsSync(solutionDir)) return []
+  try {
+    const entries = await fs.readdir(solutionDir, { withFileTypes: true })
+    const langs = []
+    for (const entry of entries) {
+      if (!entry.isFile()) continue
+      const mapped = FILE_NAME_TO_LANGUAGE[entry.name]
+      if (mapped && !langs.includes(mapped)) langs.push(mapped)
+    }
+    return langs
+  } catch {
+    return []
+  }
 }
 
 function sanitizeSlug(raw = 'latihan') {
@@ -494,12 +655,17 @@ export async function listPracticeItems(workspacePath) {
             const parsed = parseCodingPracticeDocument(raw, fallbackTitle)
             const testCases = parsed.spec?.testCases || []
             const lastRun = parsed.spec?.lastRun || null
+            const bugId = parsed.spec?.bugIdentification || null
             item = {
               id: relPath,
               path: filePath,
               relativePath: relPath,
               fileName: basename(filePath),
               category: 'coding',
+              codingMode: parsed.spec?.codingMode || 'implementation',
+              languageMode: parsed.spec?.languageMode || 'restricted',
+              allowedLanguages: parsed.spec?.allowedLanguages || [],
+              bugIdentified: Boolean(!bugId?.enabled || bugId?.unlocked),
               title: parsed.meta.title || fallbackTitle,
               field: parsed.meta.field || 'Umum',
               subtopic: parsed.meta.subtopic || '',
@@ -585,13 +751,19 @@ export async function readPracticeItem(workspacePath, filePath) {
 
   if (isCodingPath) {
     const parsed = parseCodingPracticeDocument(raw, fallbackTitle)
-    let studentCode = parsed.spec.starterCode || ''
+    const activeLang = parsed.meta.language || parsed.spec?.language || 'Python'
+    let studentCode =
+      parsed.spec?.starterCodeByLanguage?.[activeLang] ||
+      parsed.spec?.starterCode ||
+      buildDefaultStarterTemplate(activeLang, parsed.meta.title || fallbackTitle)
     let solutionAbsPath = null
+    let solutionDirPath = null
 
     if (parsed.meta.solution_file) {
       try {
         const candidate = assertInsideWorkspace(workspacePath, join(workspacePath, parsed.meta.solution_file))
         solutionAbsPath = candidate
+        solutionDirPath = dirname(candidate)
         if (existsSync(candidate)) {
           studentCode = await fs.readFile(candidate, 'utf-8')
         }
@@ -599,6 +771,12 @@ export async function readPracticeItem(workspacePath, filePath) {
         solutionAbsPath = null
       }
     }
+
+    if (!solutionDirPath) {
+      const slug = sanitizeFolderSlug(basename(safePath, '.md'))
+      solutionDirPath = join(workspacePath, 'practice', 'coding', '_solutions', slug)
+    }
+    const savedLanguages = await listSavedCodingLanguages(solutionDirPath)
 
     return {
       id: relPath,
@@ -610,7 +788,8 @@ export async function readPracticeItem(workspacePath, filePath) {
       descriptionMarkdown: parsed.descriptionMarkdown,
       spec: parsed.spec,
       studentCode,
-      solutionPath: solutionAbsPath
+      solutionPath: solutionAbsPath,
+      savedLanguages
     }
   }
 
@@ -853,7 +1032,7 @@ Pastikan setiap leaf sub-soal memiliki "answer" yang valid (dan jika "multiple_c
 }
 
 // =============================================================================
-// 3. AI GENERATION: LATIHAN CODING (CODING AGENT) — TIDAK DIUBAH
+// 3. AI GENERATION: LATIHAN CODING (IMPLEMENTASI & DEBUGGING + RESTRIKSI BAHASA)
 // =============================================================================
 
 export async function generateCodingPractice({
@@ -861,6 +1040,9 @@ export async function generateCodingPractice({
   field = '',
   subtopic = '',
   selectedNotePaths = [],
+  codingMode = 'implementation',
+  languageMode = '',
+  allowedLanguages = [],
   language = 'Python',
   goal = '',
   extraInstructions = '',
@@ -873,7 +1055,23 @@ export async function generateCodingPractice({
     throw new Error('Workspace aktif belum dipilih.')
   }
 
+  const cleanCodingMode = normalizeCodingMode(codingMode)
+  const cleanLangMode = normalizeCodingLanguageMode(
+    languageMode || (cleanCodingMode === 'debugging' ? 'restricted' : 'free'),
+    cleanCodingMode,
+    allowedLanguages
+  )
   const langMeta = getLangMeta(language)
+  const cleanAllowed =
+    cleanLangMode === 'free'
+      ? []
+      : normalizeAllowedLanguages(allowedLanguages, langMeta.label)
+  const effectiveLangLabel =
+    cleanLangMode === 'restricted' && cleanAllowed.length > 0 && !cleanAllowed.includes(langMeta.label)
+      ? cleanAllowed[0]
+      : langMeta.label
+  const effectiveLangMeta = getLangMeta(effectiveLangLabel)
+
   const cleanDiff = clampAiPracticeDifficulty(difficulty, 3)
   const { resolvedPaths, contextText } = await loadSelectedNotesContext(
     workspacePath,
@@ -881,20 +1079,55 @@ export async function generateCodingPractice({
   )
   const skillsText = await loadActiveSkillsText(workspacePath)
 
-  const systemPrompt = `Kamu adalah Mentor & Perancang Soal Pemrograman (Coding) untuk Aplikasi Pembelajaran Software Engineering.
+  const isDebugging = cleanCodingMode === 'debugging'
+  const languageDirective = isDebugging
+    ? `Mode Debugging menggunakan kode bermasalah pada bahasa ${effectiveLangMeta.label} (bahasa dibatasi).`
+    : cleanLangMode === 'free'
+      ? `Bahasa pemrograman BEBAS (language-agnostic). Deskripsi masalah HARUS fokus pada algoritma, struktur data, atau desain yang dapat dikerjakan dengan bahasa apa pun. Sediakan starterCode awal dalam bahasa ${effectiveLangMeta.label} sebagai default.`
+      : `Bahasa pemrograman DIBATASI pada: ${cleanAllowed.join(', ')} (bahasa aktif awal: ${effectiveLangMeta.label}). Sesuaikan soal agar relevan menguji pemahaman pada bahasa tersebut.`
+
+  const systemPrompt = isDebugging
+    ? `Kamu adalah Mentor & Perancang Tantangan Debugging Software Engineering.
+Gunakan Bahasa Indonesia yang jelas, presisi, dan profesional.
+Aturan Penting:
+1. Rancang tantangan Debugging berbasis Standard Input (stdin) dan Standard Output (stdout) dalam bahasa ${effectiveLangMeta.label}.
+2. starterCode WAJIB berupa implementasi yang hampir lengkap namun mengandung 1-2 bug realistis dan non-trivial sehingga minimal sebagian test case GAGAL sampai bug diperbaiki.
+3. JANGAN membocorkan letak atau perbaikan bug pada descriptionMarkdown maupun komentar kode!
+4. Sertakan objek bugIdentification untuk Tahap 1 agar pelajar HARUS mengidentifikasi akar penyebab bug sebelum editor terbuka untuk mengedit kode. Tipe bisa "markdown_text", "short_text", atau "multiple_choice" (WAJIB tepat 5 opsi A-E bila pilihan ganda).
+5. Pastikan seluruh test case memiliki input dan expectedOutput 100% akurat sesuai perilaku program yang BENAR setelah bug diperbaiki.
+6. Keluarkan HANYA satu objek JSON valid tanpa teks tambahan di luar JSON.${skillsText}`
+    : `Kamu adalah Mentor & Perancang Tantangan Implementasi Kode (Algoritma, Struktur Data, & Rekayasa Perangkat Lunak).
 Gunakan Bahasa Indonesia yang jelas, presisi, dan profesional.
 Aturan Penting:
 1. Rancang tantangan pemrograman berbasis Standard Input (stdin) dan Standard Output (stdout) agar solusi dapat dieksekusi langsung dan diverifikasi secara otomatis dengan test case deterministik!
-2. Starter code harus berupa kerangka bersih dalam bahasa ${langMeta.label} yang sudah membaca input atau menyiapkan fungsi utama tanpa membocorkan solusi akhir.
-3. Pastikan seluruh test case memiliki "input" dan "expectedOutput" yang 100% akurat dan terverifikasi secara matematis/logis.
-4. Keluarkan HANYA satu objek JSON valid tanpa teks tambahan di luar JSON.${skillsText}`
+2. ${languageDirective}
+3. starterCode harus berupa kerangka kode bersih dalam bahasa ${effectiveLangMeta.label} yang membaca input atau menyiapkan fungsi utama tanpa membocorkan solusi akhir.
+4. Pastikan seluruh test case memiliki "input" dan "expectedOutput" yang 100% akurat dan terverifikasi secara matematis/logis.
+5. Keluarkan HANYA satu objek JSON valid tanpa teks tambahan di luar JSON.${skillsText}`
+
+  const bugIdSchemaSnippet = isDebugging
+    ? `,
+  "bugIdentification": {
+    "type": "markdown_text | multiple_choice | short_text",
+    "prompt": "Pertanyaan tahap 1 untuk mengidentifikasi akar penyebab bug pada kode sebelum mengedit (mendukung Markdown & $LaTeX$)",
+    "options": {
+      "A": "Opsional — wajib tepat 5 opsi A-E HANYA jika type = multiple_choice",
+      "B": "...",
+      "C": "...",
+      "D": "...",
+      "E": "..."
+    },
+    "hint": "Petunjuk singkat tanpa membocorkan bug secara langsung"
+  }`
+    : ''
 
   const userPrompt = `Buat satu soal Latihan Coding dengan spesifikasi berikut:
+- Mode Latihan Coding: ${isDebugging ? 'Debugging (Identifikasi Masalah & Perbaikan Bug)' : 'Implementasi (Melengkapi Kerangka Kode untuk Algoritma / Struktur Data / Desain)'}
 - Bidang/Topik: ${field || 'Struktur Data dan Algoritma'}
 ${subtopic ? `- Subtopik Fokus: ${subtopic}` : ''}
-- Bahasa Pemrograman: ${langMeta.label}
+- Kebijakan Bahasa: ${cleanLangMode === 'free' ? `Bahasa Bebas (default awal: ${effectiveLangMeta.label})` : `Bahasa Dibatasi (${cleanAllowed.join(', ')})`}
 - Tingkat Kesulitan: ${getDifficultyDescription(cleanDiff)}
-- Tujuan Pemahaman: ${goal || 'Melatih implementasi algoritma dan rekayasa kode yang bersih.'}
+- Tujuan Pemahaman: ${goal || (isDebugging ? 'Melatih diagnosis bug, membaca kode secara kritis, dan melakukan perbaikan bersih.' : 'Melatih implementasi algoritma, struktur data, dan rekayasa kode yang bersih.')}
 ${extraInstructions ? `- Instruksi Tambahan: ${extraInstructions}` : ''}
 
 ${
@@ -907,41 +1140,23 @@ Kembalikan HANYA JSON valid dengan struktur tepat berikut:
 {
   "title": "Judul tantangan coding yang ringkas dan jelas",
   "field": "${field || 'Struktur Data dan Algoritma'}",
-  "descriptionMarkdown": "Deskripsi lengkap masalah dalam Markdown (meliputi Latar Belakang/Masalah, Format Input, Format Output, Batasan/Constraints, serta 2 Contoh Input/Output beserta penjelasannya). Boleh menggunakan rumus $...$ langsung tanpa membungkusnya dalam backtick atau blok kode.",
-  "starterCode": "Kode kerangka awal siap jalan dalam bahasa ${langMeta.label} yang membaca stdin dan mencetak ke stdout (belum berisi solusi akhir)",
+  "codingMode": "${cleanCodingMode}",
+  "languageMode": "${cleanLangMode}",
+  "descriptionMarkdown": "Deskripsi lengkap masalah dalam Markdown (Latar Belakang/Spesifikasi Perilaku yang Diharapkan, Format Input, Format Output, Batasan/Constraints, serta 2 Contoh I/O beserta penjelasannya). Boleh memakai $...$ langsung tanpa backtick.",
+  "starterCode": "${isDebugging ? `Kode bermasalah (buggy code) dalam bahasa ${effectiveLangMeta.label} yang membaca stdin dan mencetak ke stdout serta memiliki bug tersembunyi` : `Kode kerangka awal siap jalan dalam bahasa ${effectiveLangMeta.label} yang membaca stdin dan mencetak ke stdout (tanpa solusi akhir)`}"${bugIdSchemaSnippet},
   "hints": [
-    "Petunjuk 1 untuk membantu pendekatan awal tanpa membocorkan kode",
-    "Petunjuk 2 terkait struktur data atau kompleksitas optimal"
+    "Petunjuk 1 tanpa membocorkan solusi penuh",
+    "Petunjuk 2 terkait edge case atau analisis logika"
   ],
   "testCases": [
-    {
-      "description": "Kasus dasar contoh 1",
-      "input": "input stdin mentah",
-      "expectedOutput": "output stdout persis yang diharapkan",
-      "isHidden": false
-    },
-    {
-      "description": "Kasus dasar contoh 2",
-      "input": "input stdin mentah",
-      "expectedOutput": "output stdout persis yang diharapkan",
-      "isHidden": false
-    },
-    {
-      "description": "Kasus tepi (edge case)",
-      "input": "input edge case",
-      "expectedOutput": "output edge case",
-      "isHidden": true
-    },
-    {
-      "description": "Kasus ukuran lebih besar / kompleks",
-      "input": "input kompleks",
-      "expectedOutput": "output kompleks",
-      "isHidden": true
-    }
+    { "description": "Kasus dasar contoh 1", "input": "input stdin", "expectedOutput": "output persis", "isHidden": false },
+    { "description": "Kasus dasar contoh 2", "input": "input stdin", "expectedOutput": "output persis", "isHidden": false },
+    { "description": "Kasus tepi (edge case)", "input": "input edge case", "expectedOutput": "output edge case", "isHidden": true },
+    { "description": "Kasus ukuran lebih besar / kompleks", "input": "input kompleks", "expectedOutput": "output kompleks", "isHidden": true }
   ]
 }
 
-Pastikan minimal ada 4 testCases (2 visible dengan isHidden: false, dan 2 hidden dengan isHidden: true).`
+Pastikan minimal ada 4 testCases (2 visible isHidden: false, dan 2 hidden isHidden: true).`
 
   const aiRes = await runStructuredAiCompletion({
     workspacePath,
@@ -973,8 +1188,10 @@ Pastikan minimal ada 4 testCases (2 visible dengan isHidden: false, dan 2 hidden
 
   const solutionDir = join(codingDir, '_solutions', slug)
   await fs.mkdir(solutionDir, { recursive: true })
-  const solutionFilePath = join(solutionDir, langMeta.fileName)
-  const starterCode = String(parsed.starterCode || '').trim()
+  const solutionFilePath = join(solutionDir, effectiveLangMeta.fileName)
+  const starterCode =
+    String(parsed.starterCode || '').trim() ||
+    buildDefaultStarterTemplate(effectiveLangMeta.label, title).trim()
   await fs.writeFile(solutionFilePath, starterCode ? `${starterCode}\n` : '', 'utf-8')
   const solutionRelPath = relative(workspacePath, solutionFilePath).replace(/\\/g, '/')
 
@@ -990,13 +1207,37 @@ Pastikan minimal ada 4 testCases (2 visible dengan isHidden: false, dan 2 hidden
     ? parsed.hints.map((h) => String(h || '').trim()).filter(Boolean)
     : []
 
+  const bugIdentification = isDebugging
+    ? normalizeBugIdentification(
+        {
+          ...(parsed.bugIdentification || parsed.bug_identification || {}),
+          status: 'unanswered',
+          selected: null,
+          studentAnswer: '',
+          explanation: '',
+          unlocked: false
+        },
+        'debugging'
+      )
+    : null
+
+  const starterCodeByLanguage = {
+    ...(parsed.starterCodeByLanguage && typeof parsed.starterCodeByLanguage === 'object'
+      ? parsed.starterCodeByLanguage
+      : {}),
+    [effectiveLangMeta.label]: starterCode
+  }
+
   const markdown = serializeCodingPracticeDocument({
     meta: {
       title,
       type: 'coding',
+      coding_mode: cleanCodingMode,
+      language_mode: cleanLangMode,
+      allowed_languages: cleanAllowed,
       field: resolvedField,
       subtopic: subtopic || '',
-      language: langMeta.label,
+      language: effectiveLangMeta.label,
       difficulty: cleanDiff,
       status: 'unanswered',
       goal: goal || '',
@@ -1007,8 +1248,13 @@ Pastikan minimal ada 4 testCases (2 visible dengan isHidden: false, dan 2 hidden
     },
     descriptionMarkdown: String(parsed.descriptionMarkdown).trim(),
     spec: {
-      language: langMeta.label,
+      codingMode: cleanCodingMode,
+      languageMode: cleanLangMode,
+      allowedLanguages: cleanAllowed,
+      language: effectiveLangMeta.label,
       starterCode,
+      starterCodeByLanguage,
+      bugIdentification,
       testCases,
       hints,
       lastRun: null,
@@ -1047,9 +1293,14 @@ export async function createPracticeFromStructuredData({
   intro = '',
   questions = [],
   // Format Latihan Coding
+  codingMode = 'implementation',
+  languageMode = '',
+  allowedLanguages = [],
   language = 'Python',
   descriptionMarkdown = '',
   starterCode = '',
+  starterCodeByLanguage = null,
+  bugIdentification = null,
   hints = [],
   testCases = []
 }) {
@@ -1072,7 +1323,23 @@ export async function createPracticeFromStructuredData({
     if (!cleanDesc || rawTests.length === 0) {
       throw new Error('Latihan coding wajib menyertakan deskripsi masalah dan minimal satu test case.')
     }
-    const langMeta = getLangMeta(language)
+    const cleanCodingMode = normalizeCodingMode(codingMode)
+    const cleanLangMode = normalizeCodingLanguageMode(
+      languageMode || (cleanCodingMode === 'debugging' ? 'restricted' : 'restricted'),
+      cleanCodingMode,
+      allowedLanguages
+    )
+    const initialLangMeta = getLangMeta(language)
+    const cleanAllowed =
+      cleanLangMode === 'free'
+        ? []
+        : normalizeAllowedLanguages(allowedLanguages, initialLangMeta.label)
+    const effectiveLang =
+      cleanLangMode === 'restricted' && cleanAllowed.length > 0 && !cleanAllowed.includes(initialLangMeta.label)
+        ? cleanAllowed[0]
+        : initialLangMeta.label
+    const langMeta = getLangMeta(effectiveLang)
+
     const resolvedTitle = String(title || `Latihan Coding ${cleanSubtopic || resolvedField}`).trim()
     const codingDir = join(workspacePath, 'practice', 'coding')
     const filePath = await resolveUniqueMdPath(codingDir, resolvedTitle)
@@ -1081,7 +1348,9 @@ export async function createPracticeFromStructuredData({
     const solutionDir = join(codingDir, '_solutions', slug)
     await fs.mkdir(solutionDir, { recursive: true })
     const solutionFilePath = join(solutionDir, langMeta.fileName)
-    const cleanStarter = String(starterCode || '').trim()
+    const cleanStarter =
+      String(starterCode || '').trim() ||
+      buildDefaultStarterTemplate(langMeta.label, resolvedTitle).trim()
     await fs.writeFile(solutionFilePath, cleanStarter ? `${cleanStarter}\n` : '', 'utf-8')
     const solutionRelPath = relative(workspacePath, solutionFilePath).replace(/\\/g, '/')
 
@@ -1096,10 +1365,33 @@ export async function createPracticeFromStructuredData({
       ? hints.map((h) => String(h || '').trim()).filter(Boolean)
       : []
 
+    const normalizedBugId =
+      cleanCodingMode === 'debugging'
+        ? normalizeBugIdentification(
+            {
+              ...(bugIdentification || {}),
+              status: 'unanswered',
+              selected: null,
+              studentAnswer: '',
+              explanation: '',
+              unlocked: bugIdentification?.enabled === false
+            },
+            'debugging'
+          )
+        : null
+
+    const normalizedStarterMap = {
+      ...(starterCodeByLanguage && typeof starterCodeByLanguage === 'object' ? starterCodeByLanguage : {}),
+      [langMeta.label]: cleanStarter
+    }
+
     const markdown = serializeCodingPracticeDocument({
       meta: {
         title: resolvedTitle,
         type: 'coding',
+        coding_mode: cleanCodingMode,
+        language_mode: cleanLangMode,
+        allowed_languages: cleanAllowed,
         field: resolvedField,
         subtopic: cleanSubtopic,
         language: langMeta.label,
@@ -1113,8 +1405,13 @@ export async function createPracticeFromStructuredData({
       },
       descriptionMarkdown: cleanDesc,
       spec: {
+        codingMode: cleanCodingMode,
+        languageMode: cleanLangMode,
+        allowedLanguages: cleanAllowed,
         language: langMeta.label,
         starterCode: cleanStarter,
+        starterCodeByLanguage: normalizedStarterMap,
+        bugIdentification: normalizedBugId,
         testCases: normalizedTests,
         hints: normalizedHints,
         lastRun: null,
@@ -1189,6 +1486,9 @@ export async function importPracticeFromFiles({
   workspacePath,
   filePaths = [],
   targetCategory = 'questions', // 'questions' | 'coding'
+  codingMode = 'implementation',
+  languageMode = 'restricted',
+  allowedLanguages = [],
   field = '',
   language = 'Python',
   difficulty = 3,
@@ -1268,6 +1568,9 @@ export async function importPracticeFromFiles({
     return await generateCodingPractice({
       workspacePath,
       field: field || 'Software Engineering',
+      codingMode,
+      languageMode,
+      allowedLanguages,
       language,
       difficulty: safeAiDifficulty,
       goal: `Konversi dan adaptasi soal latihan coding dari file impor "${firstFileTitle}".`,
@@ -1590,44 +1893,57 @@ export async function resetQuestionAnswer({ workspacePath, filePath, targetId = 
 }
 
 // =============================================================================
-// 6. SANDBOXED TERMINAL RUNNER & CODING EVALUATION (CODING AGENT) — TIDAK DIUBAH
+// 6. SANDBOXED TERMINAL RUNNER, LANGUAGE SWITCH, DEBUGGING STAGE 1 & CODING REVIEW
 // =============================================================================
 
-async function ensureSolutionFile(workspacePath, doc, codeOverride = null) {
-  const langMeta = getLangMeta(doc.meta.language || doc.spec?.language || 'Python')
+async function ensureSolutionFile(workspacePath, doc, codeOverride = null, languageOverride = null) {
+  const activeLang = normalizeCodingLanguageLabel(
+    languageOverride || doc.meta.language || doc.spec?.language || 'Python',
+    'Python'
+  )
+  const langMeta = getLangMeta(activeLang)
   const codingDir = join(workspacePath, 'practice', 'coding')
   const slug = sanitizeFolderSlug(basename(doc.path, '.md'))
-  let solutionAbs
 
+  let solutionDir = join(codingDir, '_solutions', slug)
   if (doc.meta.solution_file) {
-    solutionAbs = assertInsideWorkspace(workspacePath, join(workspacePath, doc.meta.solution_file))
-  } else {
-    solutionAbs = join(codingDir, '_solutions', slug, langMeta.fileName)
+    try {
+      const existingAbs = assertInsideWorkspace(workspacePath, join(workspacePath, doc.meta.solution_file))
+      solutionDir = dirname(existingAbs)
+    } catch {
+      solutionDir = join(codingDir, '_solutions', slug)
+    }
   }
 
-  await fs.mkdir(dirname(solutionAbs), { recursive: true })
+  const solutionAbs = assertInsideWorkspace(workspacePath, join(solutionDir, langMeta.fileName))
+  await fs.mkdir(solutionDir, { recursive: true })
+
   if (codeOverride !== null && codeOverride !== undefined) {
     await fs.writeFile(solutionAbs, String(codeOverride), 'utf-8')
   } else if (!existsSync(solutionAbs)) {
-    await fs.writeFile(solutionAbs, String(doc.spec?.starterCode || ''), 'utf-8')
+    const initialCode =
+      doc.spec?.starterCodeByLanguage?.[langMeta.label] ||
+      (langMeta.label === (doc.spec?.language || doc.meta?.language) ? doc.spec?.starterCode : '') ||
+      buildDefaultStarterTemplate(langMeta.label, doc.meta?.title || 'Solusi')
+    await fs.writeFile(solutionAbs, String(initialCode), 'utf-8')
   }
 
   return {
     solutionAbs,
-    solutionDir: dirname(solutionAbs),
+    solutionDir,
     solutionRel: relative(workspacePath, solutionAbs).replace(/\\/g, '/'),
     langMeta
   }
 }
 
-export async function saveCodingDraft({ workspacePath, filePath, code = '' }) {
+export async function saveCodingDraft({ workspacePath, filePath, code = '', language = null }) {
   const doc = await readPracticeItem(workspacePath, filePath)
   if (!doc || doc.category !== 'coding') {
     throw new Error('Dokumen latihan coding tidak ditemukan.')
   }
-  const { solutionRel } = await ensureSolutionFile(workspacePath, doc, code)
+  const { solutionRel } = await ensureSolutionFile(workspacePath, doc, code, language)
 
-  if (!doc.meta.solution_file) {
+  if (!doc.meta.solution_file || doc.meta.solution_file !== solutionRel) {
     const updatedMd = serializeCodingPracticeDocument({
       meta: { ...doc.meta, solution_file: solutionRel },
       descriptionMarkdown: doc.descriptionMarkdown,
@@ -1637,6 +1953,215 @@ export async function saveCodingDraft({ workspacePath, filePath, code = '' }) {
   }
 
   return { ok: true, solutionFile: solutionRel }
+}
+
+export async function switchCodingLanguage({
+  workspacePath,
+  filePath,
+  targetLanguage,
+  currentCode = null
+}) {
+  const doc = await readPracticeItem(workspacePath, filePath)
+  if (!doc || doc.category !== 'coding') {
+    throw new Error('Dokumen latihan coding tidak ditemukan.')
+  }
+
+  const nextLang = normalizeCodingLanguageLabel(targetLanguage, '')
+  if (!nextLang) {
+    throw new Error(`Bahasa pemrograman "${targetLanguage}" tidak dikenali.`)
+  }
+
+  const langMode = doc.spec?.languageMode || 'restricted'
+  const allowed = Array.isArray(doc.spec?.allowedLanguages) ? doc.spec.allowedLanguages : []
+  if (langMode === 'restricted' && !allowed.includes(nextLang)) {
+    throw new Error(
+      `Soal ini membatasi bahasa pemrograman hanya pada: ${allowed.join(', ') || doc.meta.language}.`
+    )
+  }
+
+  const prevLang = doc.meta.language || doc.spec?.language || 'Python'
+  if (currentCode !== null && currentCode !== undefined) {
+    await ensureSolutionFile(workspacePath, doc, currentCode, prevLang)
+  }
+
+  const nextStarterMap = { ...(doc.spec?.starterCodeByLanguage || {}) }
+  if (!nextStarterMap[nextLang]) {
+    nextStarterMap[nextLang] = buildDefaultStarterTemplate(nextLang, doc.meta.title || 'Solusi')
+  }
+
+  const { solutionRel } = await ensureSolutionFile(
+    workspacePath,
+    {
+      ...doc,
+      spec: {
+        ...doc.spec,
+        starterCodeByLanguage: nextStarterMap
+      }
+    },
+    null,
+    nextLang
+  )
+
+  const updatedMd = serializeCodingPracticeDocument({
+    meta: {
+      ...doc.meta,
+      language: nextLang,
+      solution_file: solutionRel
+    },
+    descriptionMarkdown: doc.descriptionMarkdown,
+    spec: {
+      ...doc.spec,
+      language: nextLang,
+      starterCode: nextStarterMap[nextLang],
+      starterCodeByLanguage: nextStarterMap
+    }
+  })
+
+  await fs.writeFile(doc.path, updatedMd, 'utf-8')
+  const updatedItem = await readPracticeItem(workspacePath, doc.path)
+  const list = await listPracticeItems(workspacePath)
+
+  return { ok: true, item: updatedItem, list }
+}
+
+export async function evaluateDebuggingIdentification({
+  workspacePath,
+  filePath,
+  selected = null,
+  answer = '',
+  model = null,
+  thinkingLevel = 'Medium',
+  externalAgentId = undefined
+}) {
+  const doc = await readPracticeItem(workspacePath, filePath)
+  if (!doc || doc.category !== 'coding') {
+    throw new Error('Dokumen latihan coding tidak ditemukan.')
+  }
+  if (doc.spec?.codingMode !== 'debugging' || !doc.spec?.bugIdentification) {
+    throw new Error('Latihan ini bukan mode Debugging dengan tahap identifikasi bug.')
+  }
+
+  const bugId = doc.spec.bugIdentification
+  const isMc = bugId.type === 'multiple_choice'
+  const cleanSelected = isMc ? String(selected || '').trim().toUpperCase() : null
+  const cleanAnswer = String(answer ?? '').trim()
+
+  if (isMc && !cleanSelected) {
+    throw new Error('Pilih salah satu opsi identifikasi masalah terlebih dahulu.')
+  }
+  if (!isMc && !cleanAnswer) {
+    throw new Error('Tuliskan hasil identifikasi masalah terlebih dahulu sebelum mengirim.')
+  }
+
+  const systemPrompt = `Kamu adalah Mentor Debugging Software Engineering yang teliti, adil, dan edukatif.
+Tugasmu adalah mengevaluasi apakah pelajar telah berhasil mengidentifikasi akar penyebab bug (root cause) pada kode bermasalah pada Tahap 1 sebelum pelajar diizinkan mengedit kode.
+Aturan Evaluasi:
+1. Nilai apakah identifikasi pelajar secara substansial mengarah ke akar masalah/bug nyata pada kode bermasalah (terima variasi istilah yang setara selama pemahaman tepat).
+2. Jika BENAR (isCorrect: true): berikan apresiasi singkat, jelaskan ringkas mengapa analisisnya tepat, dan persilakan pelajar memperbaiki kode di editor.
+3. Jika BELUM TEPAT (isCorrect: false): jelaskan mengapa diagnosisnya kurang tepat dan berikan arahan terarah agar pelajar menelaah ulang kode — JANGAN membocorkan solusi kode lengkapnya.
+4. Gunakan Bahasa Indonesia yang jelas. Boleh memakai Markdown dan $...$ langsung tanpa backtick.
+5. Keluarkan HANYA satu objek JSON valid.`
+
+  const optionsText = isMc
+    ? `\nOpsi Pilihan Ganda:\n${Object.entries(bugId.options || {})
+        .map(([k, v]) => `${k}. ${v}`)
+        .join('\n')}`
+    : ''
+
+  const studentResponseText = isMc
+    ? `Pilihan pelajar: ${cleanSelected} — "${bugId.options?.[cleanSelected] || ''}"`
+    : `Jawaban pelajar:\n${cleanAnswer}`
+
+  const visibleTestsText = (doc.spec?.testCases || [])
+    .slice(0, 4)
+    .map(
+      (tc, idx) =>
+        `Kasus ${idx + 1} (${tc.description || 'Uji'}): input=${JSON.stringify(tc.input)} -> expected=${JSON.stringify(tc.expectedOutput)}`
+    )
+    .join('\n')
+
+  const userPrompt = `Evaluasi identifikasi bug tahap 1 untuk tantangan Debugging berikut:
+
+Judul: ${doc.meta.title}
+Bidang: ${doc.meta.field}
+Bahasa: ${doc.meta.language}
+
+Deskripsi Masalah:
+${doc.descriptionMarkdown}
+
+Kode Bermasalah Awal:
+\`\`\`${String(doc.meta.language || '').toLowerCase()}
+${String(doc.spec?.starterCode || '')}
+\`\`\`
+
+Test Case Acuan:
+${visibleTestsText}
+
+Pertanyaan Identifikasi Bug:
+${bugId.prompt}${optionsText}
+
+${studentResponseText}
+
+Kembalikan HANYA JSON valid dengan struktur tepat:
+{
+  "isCorrect": true,
+  "explanation": "Penjelasan umpan balik yang konstruktif (mendukung Markdown & $...$ langsung)"
+}`
+
+  const aiRes = await runStructuredAiCompletion({
+    workspacePath,
+    model,
+    thinkingLevel,
+    externalAgentId,
+    systemPrompt,
+    userPrompt
+  })
+
+  const parsed = extractJsonFromAiText(aiRes.text)
+  if (!parsed || typeof parsed.isCorrect !== 'boolean') {
+    throw new AiServiceError(
+      'AI mengembalikan format evaluasi identifikasi bug yang tidak valid. Silakan coba kirim ulang.',
+      { code: 'INVALID_AI_OUTPUT', provider: aiRes.provider }
+    )
+  }
+
+  const isCorrect = Boolean(parsed.isCorrect)
+  const explanation = String(parsed.explanation || '').trim()
+  const updatedBugId = {
+    ...bugId,
+    status: isCorrect ? 'correct' : 'incorrect',
+    selected: isMc ? cleanSelected : null,
+    studentAnswer: isMc ? bugId.options?.[cleanSelected] || cleanSelected : cleanAnswer,
+    explanation,
+    unlocked: isCorrect,
+    evaluatedAt: new Date().toISOString()
+  }
+
+  const nextStatus = doc.meta.status === 'solved' ? 'solved' : 'attempted'
+  const updatedMd = serializeCodingPracticeDocument({
+    meta: {
+      ...doc.meta,
+      status: nextStatus
+    },
+    descriptionMarkdown: doc.descriptionMarkdown,
+    spec: {
+      ...doc.spec,
+      bugIdentification: updatedBugId
+    }
+  })
+
+  await fs.writeFile(doc.path, updatedMd, 'utf-8')
+  const updatedItem = await readPracticeItem(workspacePath, doc.path)
+  const list = await listPracticeItems(workspacePath)
+
+  return {
+    ok: true,
+    isCorrect,
+    unlocked: isCorrect,
+    explanation,
+    item: updatedItem,
+    list
+  }
 }
 
 function spawnSandboxedCommand(cmd, args, { cwd, stdinText = '', timeoutMs = RUN_TIMEOUT_MS }) {
@@ -2045,6 +2570,14 @@ export async function submitCodingSolution({
     throw new Error('Dokumen latihan coding tidak ditemukan.')
   }
 
+  const isDebugging = doc.spec?.codingMode === 'debugging'
+  const bugId = doc.spec?.bugIdentification
+  if (isDebugging && bugId?.enabled && !bugId?.unlocked) {
+    throw new Error(
+      'Selesaikan Tahap 1 (Identifikasi Masalah) terlebih dahulu sebelum mengirim perbaikan kode.'
+    )
+  }
+
   const { solutionRel } = await ensureSolutionFile(workspacePath, doc, code)
   const runResult = await runCodingTests({
     workspacePath,
@@ -2053,7 +2586,15 @@ export async function submitCodingSolution({
     includeHidden: true
   })
 
-  const systemPrompt = `Kamu adalah Mentor Coding & Reviewer Kode Software Engineering.
+  const systemPrompt = isDebugging
+    ? `Kamu adalah Mentor Debugging & Reviewer Kode Software Engineering.
+Tugasmu:
+1. Tinjau kode perbaikan pelajar dibandingkan kode bermasalah awal, hasil eksekusi test case (termasuk kasus tersembunyi), kompleksitas waktu & ruang, serta kebersihan perbaikan bug.
+2. Pastikan akar penyebab bug benar-benar diperbaiki dengan bersih (bukan hardcode atau tambal sulam rapuh).
+3. Jika solusi belum lulus semua test case atau masih ada celah, JANGAN langsung menuliskan kode solusi lengkap — berikan panduan terarah agar pelajar bisa memperbaikinya sendiri.
+4. Gunakan Bahasa Indonesia yang jelas dan konstruktif.
+5. Kembalikan HANYA satu objek JSON valid.`
+    : `Kamu adalah Mentor Coding & Reviewer Kode Software Engineering.
 Tugasmu:
 1. Tinjau solusi kode pelajar berdasarkan deskripsi masalah, hasil eksekusi test case (termasuk kasus tersembunyi), kompleksitas waktu & ruang, serta kualitas rekayasa kode.
 2. Jika solusi belum lulus semua test case atau memiliki celah logika, JANGAN langsung menuliskan kode solusi lengkap — berikan analisis bug dan panduan perbaikan agar pelajar dapat menyelesaikannya sendiri.
@@ -2076,15 +2617,24 @@ Tugasmu:
       )}`
     : `Eksekusi lokal tidak selesai (${runResult.compileError ? 'Galat Kompilasi' : 'Runtime tidak tersedia'}): ${runResult.error}`
 
+  const debuggingDiffContext = isDebugging
+    ? `\nKode Bermasalah Awal (Sebelum Diperbaiki):
+\`\`\`${String(doc.meta.language || '').toLowerCase()}
+${String(doc.spec?.starterCode || '')}
+\`\`\`
+Identifikasi Bug Pelajar (Tahap 1): ${bugId?.studentAnswer || '(sudah diverifikasi)'}\n`
+    : ''
+
   const userPrompt = `Tinjau solusi kode pelajar untuk latihan berikut:
 
 Judul: ${doc.meta.title}
+Mode: ${isDebugging ? 'Debugging (Perbaikan Bug)' : 'Implementasi Solusi'}
 Bidang: ${doc.meta.field}
 Bahasa: ${doc.meta.language}
 Tingkat Kesulitan: ${doc.meta.difficulty}/10
 
 Deskripsi Soal:
-${doc.descriptionMarkdown}
+${doc.descriptionMarkdown}${debuggingDiffContext}
 
 Kode Pelajar:
 \`\`\`${String(doc.meta.language || '').toLowerCase()}

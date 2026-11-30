@@ -2198,7 +2198,7 @@
                       </div>
                       <div class="mt-0.5 flex items-center gap-1.5 flex-wrap text-[10px] font-mono text-[var(--text-secondary)]">
                         <span>{msg.createdPractice.category === 'coding'
-                          ? `Coding (${msg.createdPractice.language || 'Python'})`
+                          ? `Coding · ${msg.createdPractice.codingMode === 'debugging' ? 'Debugging' : 'Implementasi'} · ${msg.createdPractice.languageMode === 'free' ? 'Bahasa Bebas' : (msg.createdPractice.language || 'Python')}`
                           : msg.createdPractice.subQuestionCount > 0
                             ? `Teks Panjang · ${msg.createdPractice.totalParts || msg.createdPractice.subQuestionCount} Bagian`
                             : msg.createdPractice.style === 'long_form'

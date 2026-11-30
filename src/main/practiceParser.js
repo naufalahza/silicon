@@ -8,7 +8,9 @@
  * - Tetap kompatibel membaca berkas latihan format lama (multi-blok / `answers: [...]`)
  *
  * Latihan Coding:
- * - Mendukung blok spesifikasi coding `~~~coding-spec` (tidak diubah).
+ * - Mendukung mode `implementation` (Implementasi Solusi) & `debugging` (Identifikasi & Perbaikan Bug)
+ * - Mendukung restriksi bahasa (`restricted`) maupun bahasa bebas (`free`)
+ * - Mendukung blok spesifikasi coding `~~~coding-spec` beserta gerbang identifikasi bug (`bugIdentification`)
  */
 
 function unquoteYaml(val) {
@@ -788,6 +790,134 @@ export function updateQuestionTreeAnswers(question, updater) {
 }
 
 // =============================================================================
+// NORMALISASI LATIHAN CODING (MODE, RESTRIKSI BAHASA, & IDENTIFIKASI BUG)
+// =============================================================================
+
+const CANONICAL_CODING_LANGUAGES = {
+  python: 'Python',
+  py: 'Python',
+  python3: 'Python',
+  javascript: 'JavaScript',
+  js: 'JavaScript',
+  typescript: 'TypeScript',
+  ts: 'TypeScript',
+  'c++': 'C++',
+  cpp: 'C++',
+  c: 'C',
+  go: 'Go',
+  golang: 'Go',
+  java: 'Java',
+  rust: 'Rust',
+  rs: 'Rust'
+}
+
+export function normalizeCodingLanguageLabel(rawLang, fallback = 'Python') {
+  const key = String(rawLang || '').trim().toLowerCase()
+  return CANONICAL_CODING_LANGUAGES[key] || fallback
+}
+
+export function normalizeCodingMode(rawMode) {
+  const key = String(rawMode || '').trim().toLowerCase()
+  if (['debugging', 'debug', 'bugfix', 'bug_fix', 'bug-fix', 'perbaikan_bug'].includes(key)) {
+    return 'debugging'
+  }
+  return 'implementation'
+}
+
+export function normalizeCodingLanguageMode(rawMode, codingMode = 'implementation', allowedLanguages = []) {
+  const key = String(rawMode || '').trim().toLowerCase()
+  if (['free', 'bebas', 'any', 'unrestricted', 'flexible'].includes(key)) {
+    // Debugging membawa kode bermasalah pada bahasa tertentu kecuali secara eksplisit diberi template multi-bahasa
+    return codingMode === 'debugging' ? 'restricted' : 'free'
+  }
+  if (['restricted', 'terbatas', 'dibatasi', 'locked', 'fixed', 'specific'].includes(key)) {
+    return 'restricted'
+  }
+  if (codingMode === 'debugging') return 'restricted'
+  if (Array.isArray(allowedLanguages) && allowedLanguages.length > 0) return 'restricted'
+  return 'restricted'
+}
+
+export function normalizeAllowedLanguages(rawList, fallbackLang = 'Python') {
+  const arr = Array.isArray(rawList) ? rawList : []
+  const out = []
+  const seen = new Set()
+  for (const item of arr) {
+    const label = normalizeCodingLanguageLabel(item, '')
+    if (label && !seen.has(label)) {
+      seen.add(label)
+      out.push(label)
+    }
+  }
+  if (out.length === 0 && fallbackLang) {
+    out.push(normalizeCodingLanguageLabel(fallbackLang, 'Python'))
+  }
+  return out
+}
+
+export function normalizeBugIdentification(rawBugId, codingMode = 'implementation') {
+  if (codingMode !== 'debugging') return null
+  if (!rawBugId || typeof rawBugId !== 'object') {
+    return {
+      enabled: true,
+      type: 'markdown_text',
+      prompt: 'Identifikasi akar penyebab bug pada kode di sebelah kanan dan jelaskan mengapa kode tersebut gagal memenuhi spesifikasi.',
+      options: {},
+      hint: 'Amati alur logika, kondisi batas, dan hasil eksekusi test case sebelum mulai mengedit kode.',
+      status: 'unanswered',
+      selected: null,
+      studentAnswer: '',
+      explanation: '',
+      unlocked: false,
+      evaluatedAt: ''
+    }
+  }
+
+  const enabled = rawBugId.enabled !== false
+  const rawType = String(rawBugId.type || 'markdown_text').trim().toLowerCase()
+  const type = rawType === 'multiple_choice' || rawType === 'mc' || rawType === 'mcq'
+    ? 'multiple_choice'
+    : rawType === 'short_text' || rawType === 'short'
+      ? 'short_text'
+      : 'markdown_text'
+
+  const options = type === 'multiple_choice'
+    ? normalizeMultipleChoiceOptionsMap(rawBugId.options)
+    : {}
+  const effectiveType = type === 'multiple_choice' && Object.keys(options).length >= 2
+    ? 'multiple_choice'
+    : type === 'multiple_choice'
+      ? 'markdown_text'
+      : type
+
+  const status = normalizeAnswerStatus(rawBugId.status)
+  const rawSelected = rawBugId.selected === null || rawBugId.selected === undefined
+    ? null
+    : String(rawBugId.selected).trim().toUpperCase()
+  const selected = effectiveType === 'multiple_choice' && rawSelected && rawSelected !== 'IDONTKNOW'
+    ? rawSelected
+    : null
+  const studentAnswer = String(rawBugId.studentAnswer ?? rawBugId.student_answer ?? rawBugId.value ?? '').replace(/\r\n/g, '\n')
+  const unlocked = !enabled || Boolean(rawBugId.unlocked) || status === 'correct'
+
+  return {
+    enabled,
+    type: effectiveType,
+    prompt:
+      String(rawBugId.prompt || '').replace(/\r\n/g, '\n').trim() ||
+      'Identifikasi akar penyebab bug pada kode di sebelah kanan dan jelaskan mengapa kode tersebut gagal memenuhi spesifikasi.',
+    options: effectiveType === 'multiple_choice' ? options : {},
+    hint: String(rawBugId.hint || '').trim(),
+    status,
+    selected,
+    studentAnswer,
+    explanation: String(rawBugId.explanation || '').trim(),
+    unlocked,
+    evaluatedAt: String(rawBugId.evaluatedAt || rawBugId.evaluated_at || '').trim()
+  }
+}
+
+// =============================================================================
 // FRONTMATTER PARSER & SERIALIZER
 // =============================================================================
 
@@ -797,6 +927,9 @@ export function parsePracticeFrontmatter(rawMarkdown = '', fallbackTitle = 'Lati
     title: fallbackTitle,
     type: 'questions', // 'questions' | 'coding'
     style: '', // 'to_the_point' | 'long_form'
+    coding_mode: '', // 'implementation' | 'debugging'
+    language_mode: '', // 'restricted' | 'free'
+    allowed_languages: [],
     field: '',
     subtopic: '',
     language: '',
@@ -828,6 +961,8 @@ export function parsePracticeFrontmatter(rawMarkdown = '', fallbackTitle = 'Lati
         const val = unquoteYaml(listItemMatch[1])
         if (val !== null && activeListKey === 'source_notes') {
           meta.source_notes.push(String(val))
+        } else if (val !== null && activeListKey === 'allowed_languages') {
+          meta.allowed_languages.push(String(val))
         }
         continue
       }
@@ -838,6 +973,12 @@ export function parsePracticeFrontmatter(rawMarkdown = '', fallbackTitle = 'Lati
         const rawItems = inlineArrayMatch[2].trim()
         if (key === 'source_notes' && rawItems) {
           meta.source_notes = rawItems
+            .split(',')
+            .map((s) => unquoteYaml(s))
+            .filter((v) => v !== null && String(v).trim() !== '')
+            .map(String)
+        } else if (key === 'allowed_languages' && rawItems) {
+          meta.allowed_languages = rawItems
             .split(',')
             .map((s) => unquoteYaml(s))
             .filter((v) => v !== null && String(v).trim() !== '')
@@ -863,6 +1004,8 @@ export function parsePracticeFrontmatter(rawMarkdown = '', fallbackTitle = 'Lati
         if (key === 'title' && val) meta.title = String(val)
         else if (key === 'type' && val) meta.type = String(val)
         else if (key === 'style' && val) meta.style = String(val)
+        else if ((key === 'coding_mode' || key === 'codingmode') && val) meta.coding_mode = String(val)
+        else if ((key === 'language_mode' || key === 'languagemode') && val) meta.language_mode = String(val)
         else if ((key === 'field' || key === 'bidang' || key === 'topic') && val !== null) {
           meta.field = String(val)
         } else if (key === 'subtopic' && val !== null) meta.subtopic = String(val)
@@ -893,6 +1036,16 @@ export function serializePracticeFrontmatter(meta = {}) {
   lines.push(`type: ${escapeYamlScalar(meta.type || 'questions')}`)
   if (meta.style && meta.type !== 'coding') {
     lines.push(`style: ${escapeYamlScalar(meta.style)}`)
+  }
+  if (meta.type === 'coding') {
+    if (meta.coding_mode) lines.push(`coding_mode: ${escapeYamlScalar(meta.coding_mode)}`)
+    if (meta.language_mode) lines.push(`language_mode: ${escapeYamlScalar(meta.language_mode)}`)
+    if (Array.isArray(meta.allowed_languages) && meta.allowed_languages.length > 0) {
+      lines.push('allowed_languages:')
+      for (const lang of meta.allowed_languages) {
+        lines.push(`  - ${escapeYamlScalar(lang)}`)
+      }
+    }
   }
   if (meta.field) lines.push(`field: ${escapeYamlScalar(meta.field)}`)
   if (meta.subtopic) lines.push(`subtopic: ${escapeYamlScalar(meta.subtopic)}`)
@@ -1202,8 +1355,25 @@ export function serializeQuestionPracticeDocument({ meta = {}, question = {} }) 
 }
 
 // =============================================================================
-// CODING PRACTICE PARSER & SERIALIZER (TIDAK DIUBAH)
+// CODING PRACTICE PARSER & SERIALIZER (REWORKED: IMPLEMENTATION & DEBUGGING)
 // =============================================================================
+
+function normalizeStarterCodeByLanguage(rawMap, activeLang, fallbackStarterCode = '') {
+  const map = {}
+  if (rawMap && typeof rawMap === 'object' && !Array.isArray(rawMap)) {
+    for (const [k, v] of Object.entries(rawMap)) {
+      const label = normalizeCodingLanguageLabel(k, '')
+      if (label && typeof v === 'string') {
+        map[label] = v
+      }
+    }
+  }
+  const cleanActive = normalizeCodingLanguageLabel(activeLang, 'Python')
+  if (fallbackStarterCode && !map[cleanActive]) {
+    map[cleanActive] = String(fallbackStarterCode)
+  }
+  return map
+}
 
 /**
  * Mem-parsing dokumen Latihan Coding (`practice/coding/*.md`) dengan blok `~~~coding-spec`
@@ -1215,15 +1385,7 @@ export function parseCodingPracticeDocument(rawMarkdown = '', fallbackTitle = 'L
   const specRegex = /(?:^|\n)(~{3,}|`{3,})coding-spec[ \t]*\n([\s\S]*?)\n\1(?=\n|$)/
   const specMatch = normalizedBody.match(specRegex)
 
-  let spec = {
-    language: meta.language || 'Python',
-    starterCode: '',
-    testCases: [],
-    hints: [],
-    lastRun: null,
-    lastReview: null
-  }
-
+  let parsedSpec = null
   let descriptionMarkdown = normalizedBody.trim()
 
   if (specMatch) {
@@ -1235,33 +1397,81 @@ export function parseCodingPracticeDocument(rawMarkdown = '', fallbackTitle = 'L
     try {
       const parsed = JSON.parse(specMatch[2].trim())
       if (parsed && typeof parsed === 'object') {
-        spec = {
-          language: String(parsed.language || meta.language || 'Python'),
-          starterCode: String(parsed.starterCode || ''),
-          testCases: Array.isArray(parsed.testCases)
-            ? parsed.testCases.map((tc, idx) => ({
-                id: String(tc.id || `tc_${idx + 1}`),
-                description: String(tc.description || `Kasus Uji ${idx + 1}`),
-                input: String(tc.input ?? ''),
-                expectedOutput: String(tc.expectedOutput ?? ''),
-                isHidden: Boolean(tc.isHidden)
-              }))
-            : [],
-          hints: Array.isArray(parsed.hints) ? parsed.hints.map((h) => String(h || '')).filter(Boolean) : [],
-          lastRun: parsed.lastRun || null,
-          lastReview: parsed.lastReview || null
-        }
+        parsedSpec = parsed
       }
     } catch {
-      // Biarkan spec default jika blok JSON rusak
+      parsedSpec = null
     }
+  }
+
+  const activeLanguage = normalizeCodingLanguageLabel(
+    parsedSpec?.language || meta.language || 'Python',
+    'Python'
+  )
+  const codingMode = normalizeCodingMode(
+    parsedSpec?.codingMode || parsedSpec?.coding_mode || meta.coding_mode || 'implementation'
+  )
+  const rawAllowed = Array.isArray(parsedSpec?.allowedLanguages)
+    ? parsedSpec.allowedLanguages
+    : Array.isArray(parsedSpec?.allowed_languages)
+      ? parsedSpec.allowed_languages
+      : meta.allowed_languages
+  const languageMode = normalizeCodingLanguageMode(
+    parsedSpec?.languageMode || parsedSpec?.language_mode || meta.language_mode,
+    codingMode,
+    rawAllowed
+  )
+  const allowedLanguages =
+    languageMode === 'free' ? [] : normalizeAllowedLanguages(rawAllowed, activeLanguage)
+  const resolvedActiveLanguage =
+    languageMode === 'restricted' && allowedLanguages.length > 0 && !allowedLanguages.includes(activeLanguage)
+      ? allowedLanguages[0]
+      : activeLanguage
+
+  const starterCode = String(parsedSpec?.starterCode || '')
+  const starterCodeByLanguage = normalizeStarterCodeByLanguage(
+    parsedSpec?.starterCodeByLanguage || parsedSpec?.starter_code_by_language,
+    resolvedActiveLanguage,
+    starterCode
+  )
+
+  const bugIdentification = normalizeBugIdentification(
+    parsedSpec?.bugIdentification || parsedSpec?.bug_identification,
+    codingMode
+  )
+
+  const spec = {
+    codingMode,
+    languageMode,
+    allowedLanguages,
+    language: resolvedActiveLanguage,
+    starterCode: starterCode || starterCodeByLanguage[resolvedActiveLanguage] || '',
+    starterCodeByLanguage,
+    bugIdentification,
+    testCases: Array.isArray(parsedSpec?.testCases)
+      ? parsedSpec.testCases.map((tc, idx) => ({
+          id: String(tc.id || `tc_${idx + 1}`),
+          description: String(tc.description || `Kasus Uji ${idx + 1}`),
+          input: String(tc.input ?? ''),
+          expectedOutput: String(tc.expectedOutput ?? ''),
+          isHidden: Boolean(tc.isHidden)
+        }))
+      : [],
+    hints: Array.isArray(parsedSpec?.hints)
+      ? parsedSpec.hints.map((h) => String(h || '')).filter(Boolean)
+      : [],
+    lastRun: parsedSpec?.lastRun || null,
+    lastReview: parsedSpec?.lastReview || null
   }
 
   return {
     meta: {
       ...meta,
       type: 'coding',
-      language: meta.language || spec.language || 'Python'
+      coding_mode: codingMode,
+      language_mode: languageMode,
+      allowed_languages: allowedLanguages,
+      language: resolvedActiveLanguage
     },
     descriptionMarkdown,
     spec
@@ -1272,15 +1482,53 @@ export function parseCodingPracticeDocument(rawMarkdown = '', fallbackTitle = 'L
  * Menserialisasi dokumen Latihan Coding (`practice/coding/*.md`)
  */
 export function serializeCodingPracticeDocument({ meta = {}, descriptionMarkdown = '', spec = {} }) {
+  const codingMode = normalizeCodingMode(spec.codingMode || meta.coding_mode || 'implementation')
+  const rawAllowed = Array.isArray(spec.allowedLanguages)
+    ? spec.allowedLanguages
+    : Array.isArray(meta.allowed_languages)
+      ? meta.allowed_languages
+      : []
+  const languageMode = normalizeCodingLanguageMode(
+    spec.languageMode || meta.language_mode,
+    codingMode,
+    rawAllowed
+  )
+  const activeLanguage = normalizeCodingLanguageLabel(
+    spec.language || meta.language || 'Python',
+    'Python'
+  )
+  const allowedLanguages =
+    languageMode === 'free' ? [] : normalizeAllowedLanguages(rawAllowed, activeLanguage)
+  const resolvedLanguage =
+    languageMode === 'restricted' && allowedLanguages.length > 0 && !allowedLanguages.includes(activeLanguage)
+      ? allowedLanguages[0]
+      : activeLanguage
+
+  const starterCode = String(spec.starterCode || '')
+  const starterCodeByLanguage = normalizeStarterCodeByLanguage(
+    spec.starterCodeByLanguage,
+    resolvedLanguage,
+    starterCode
+  )
+  const bugIdentification = normalizeBugIdentification(spec.bugIdentification, codingMode)
+
   const fm = serializePracticeFrontmatter({
     ...meta,
     type: 'coding',
-    language: meta.language || spec.language || 'Python'
+    coding_mode: codingMode,
+    language_mode: languageMode,
+    allowed_languages: allowedLanguages,
+    language: resolvedLanguage
   })
 
   const cleanSpec = {
-    language: spec.language || meta.language || 'Python',
-    starterCode: String(spec.starterCode || ''),
+    codingMode,
+    languageMode,
+    allowedLanguages,
+    language: resolvedLanguage,
+    starterCode: starterCode || starterCodeByLanguage[resolvedLanguage] || '',
+    starterCodeByLanguage,
+    bugIdentification,
     testCases: Array.isArray(spec.testCases) ? spec.testCases : [],
     hints: Array.isArray(spec.hints) ? spec.hints : [],
     lastRun: spec.lastRun || null,

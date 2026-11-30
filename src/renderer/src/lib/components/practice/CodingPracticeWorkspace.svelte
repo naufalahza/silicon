@@ -1,4 +1,5 @@
 <script>
+  import { onMount } from 'svelte'
   import {
     ArrowLeft,
     Play,
@@ -20,16 +21,23 @@
     Clock,
     Cpu,
     Lock,
+    Unlock,
+    Globe,
+    Bug,
     Eye,
-    EyeOff
+    EyeOff,
+    Check
   } from 'lucide-svelte'
   import {
+    CODING_LANGUAGES,
+    getCodingModeMeta,
+    getLanguageModeMeta,
     getDifficultyMeta,
     getFieldBadgeStyle,
     getStatusMeta,
-    renderPracticeMarkdown
+    renderPracticeMarkdown,
+    renderInlineMarkdown
   } from './practiceUtils.js'
-  import { getCompactInlineMathHover } from '$lib/stores/mathPreferences.svelte.js'
   import CodeMirrorEditor from '../CodeMirrorEditor.svelte'
   import { formatCodeSnippet } from '$lib/code/codeFormatter.js'
 
@@ -47,6 +55,7 @@
 
   let code = $state('')
   let loadedFileId = $state('')
+  let loadedLangKey = $state('')
   let saveState = $state('saved') // 'saved' | 'dirty' | 'saving'
   let leftTab = $state('description') // 'description' | 'hints' | 'review'
   let consoleTab = $state('tests') // 'tests' | 'custom' | 'raw'
@@ -59,19 +68,65 @@
   let isRunning = $state(false)
   let isSubmitting = $state(false)
   let isFormatting = $state(false)
+  let isSwitchingLanguage = $state(false)
   let activeRunResult = $state(null)
   let activeReview = $state(null)
   let lastAiError = $state(null)
 
-  // Split pane resize state
+  // State Tahap 1 Debugging (Identifikasi Masalah)
+  let bugSelectedOption = $state(null)
+  let bugAnswerText = $state('')
+  let bugPreviewMode = $state('write') // 'write' | 'preview'
+  let isEvaluatingBug = $state(false)
+  let bugEvalError = $state(null)
+  let bugCardEl = $state(null)
+
+  // Split pane resize state (horizontal kiri/kanan)
   let leftWidthPct = $state(44)
   let isResizingSplit = $state(false)
   let splitContainerEl = $state(null)
 
+  // Console resize state (vertikal editor/konsol kanan bawah) — default dinaikkan agar lega
+  let rightPaneEl = $state(null)
+  let consoleHeightPx = $state(325)
+  let isResizingConsole = $state(false)
+  let hasUserResizedConsole = false
+
   let saveTimer = null
 
   const spec = $derived(item?.spec || {})
+  const codingMode = $derived(spec?.codingMode || item?.meta?.coding_mode || 'implementation')
+  const isDebugging = $derived(codingMode === 'debugging')
+  const codingModeMeta = $derived(getCodingModeMeta(codingMode))
+
   const language = $derived(item?.meta?.language || spec?.language || 'Python')
+  const languageMode = $derived(spec?.languageMode || item?.meta?.language_mode || 'restricted')
+  const allowedLanguages = $derived(
+    Array.isArray(spec?.allowedLanguages) && spec.allowedLanguages.length > 0
+      ? spec.allowedLanguages
+      : Array.isArray(item?.meta?.allowed_languages) && item.meta.allowed_languages.length > 0
+        ? item.meta.allowed_languages
+        : [language]
+  )
+  const languageModeMeta = $derived(getLanguageModeMeta(languageMode, allowedLanguages, language))
+  const selectableLanguages = $derived(
+    languageMode === 'free' ? CODING_LANGUAGES : allowedLanguages
+  )
+  const canSwitchLanguage = $derived(
+    !isDebugging && (languageMode === 'free' || selectableLanguages.length > 1)
+  )
+  const savedLanguages = $derived(Array.isArray(item?.savedLanguages) ? item.savedLanguages : [])
+
+  const bugIdentification = $derived(isDebugging ? spec?.bugIdentification || null : null)
+  const isBugGateActive = $derived(
+    Boolean(isDebugging && bugIdentification?.enabled && !bugIdentification?.unlocked)
+  )
+  const bugOptionEntries = $derived.by(() => {
+    const opts = bugIdentification?.options
+    if (!opts || typeof opts !== 'object') return []
+    return Object.entries(opts).filter(([, val]) => String(val ?? '').trim() !== '')
+  })
+
   const difficultyMeta = $derived(getDifficultyMeta(item?.meta?.difficulty || 2))
   const statusMeta = $derived(getStatusMeta(item?.meta?.status || 'unanswered'))
   const fieldStyle = $derived(getFieldBadgeStyle(item?.meta?.field || 'Umum'))
@@ -87,11 +142,24 @@
     return `solution (${language})`
   })
 
-  // Inisialisasi kode & state saat membuka file latihan coding baru
+  // Sesuaikan tinggi awal konsol secara proporsional (sekitar 40% tinggi panel kanan, min 280px, max 390px)
+  onMount(() => {
+    if (rightPaneEl && !hasUserResizedConsole) {
+      const h = rightPaneEl.getBoundingClientRect().height
+      if (h > 420) {
+        consoleHeightPx = Math.round(Math.min(390, Math.max(280, h * 0.40)))
+      }
+    }
+  })
+
+  // Inisialisasi kode & state saat membuka file latihan coding baru atau berpindah bahasa
   $effect(() => {
     const id = item?.id || item?.path || ''
+    const langKey = `${id}::${item?.meta?.language || item?.spec?.language || 'Python'}`
+
     if (id && id !== loadedFileId) {
       loadedFileId = id
+      loadedLangKey = langKey
       code = item?.studentCode ?? item?.spec?.starterCode ?? ''
       saveState = 'saved'
       activeRunResult = item?.spec?.lastRun || null
@@ -100,8 +168,20 @@
       customRunResult = null
       revealedHints = {}
       selectedCaseIdx = 0
+      leftTab = 'description'
+
       const firstVisible = (item?.spec?.testCases || []).find((tc) => !tc.isHidden)
       customInput = firstVisible?.input ?? ''
+
+      const bugId = item?.spec?.bugIdentification || null
+      bugSelectedOption = bugId?.selected || null
+      bugAnswerText = bugId?.type !== 'multiple_choice' ? bugId?.studentAnswer || '' : ''
+      bugPreviewMode = 'write'
+      bugEvalError = null
+    } else if (id && langKey !== loadedLangKey) {
+      loadedLangKey = langKey
+      code = item?.studentCode ?? item?.spec?.starterCode ?? ''
+      saveState = 'saved'
     } else if (item?.spec?.lastRun && !activeRunResult) {
       activeRunResult = item.spec.lastRun
     }
@@ -122,7 +202,8 @@
       await window.api.practice.saveCodingDraft({
         workspacePath,
         filePath: item.path,
-        code: codeToSave
+        code: codeToSave,
+        language
       })
       saveState = 'saved'
     } catch {
@@ -131,17 +212,135 @@
   }
 
   function handleCodeChange(nextCode) {
+    if (isBugGateActive) return
     code = nextCode
     scheduleSaveDraft(nextCode)
   }
 
   function handleSaveDraftNow() {
+    if (isBugGateActive) return
     if (saveTimer) clearTimeout(saveTimer)
     persistDraft(code)
   }
 
+  async function handleSwitchLanguage(nextLang) {
+    if (
+      !nextLang ||
+      nextLang === language ||
+      isSwitchingLanguage ||
+      isRunning ||
+      isSubmitting ||
+      !window.api?.practice?.switchCodingLanguage ||
+      !item?.path
+    ) {
+      return
+    }
+
+    if (saveTimer) clearTimeout(saveTimer)
+    isSwitchingLanguage = true
+    try {
+      const res = await window.api.practice.switchCodingLanguage({
+        workspacePath,
+        filePath: item.path,
+        targetLanguage: nextLang,
+        currentCode: code
+      })
+      if (!res?.ok) {
+        onNotify({
+          type: 'error',
+          message: res?.error?.message || `Gagal mengganti bahasa ke ${nextLang}.`
+        })
+        return
+      }
+      if (res.item) {
+        loadedLangKey = `${res.item.id || res.item.path}::${res.item.meta?.language || nextLang}`
+        code = res.item.studentCode ?? res.item.spec?.starterCode ?? ''
+        saveState = 'saved'
+        onItemUpdated(res.item, res.list || null)
+        onNotify({
+          type: 'info',
+          message: `Bahasa pemrograman dialihkan ke ${nextLang}. Draft bahasa sebelumnya tetap tersimpan.`
+        })
+      }
+    } catch (err) {
+      onNotify({
+        type: 'error',
+        message: err?.message || `Gagal mengganti bahasa ke ${nextLang}.`
+      })
+    } finally {
+      isSwitchingLanguage = false
+    }
+  }
+
+  async function handleEvaluateBugIdentification() {
+    if (
+      isEvaluatingBug ||
+      !window.api?.practice?.evaluateBugIdentification ||
+      !item?.path ||
+      !bugIdentification
+    ) {
+      return
+    }
+
+    const isMc = bugIdentification.type === 'multiple_choice'
+    if (isMc && !bugSelectedOption) {
+      onNotify({ type: 'warning', message: 'Pilih salah satu opsi identifikasi bug terlebih dahulu.' })
+      return
+    }
+    if (!isMc && !String(bugAnswerText || '').trim()) {
+      onNotify({ type: 'warning', message: 'Tuliskan analisis akar masalah terlebih dahulu.' })
+      return
+    }
+
+    isEvaluatingBug = true
+    bugEvalError = null
+
+    try {
+      const res = await window.api.practice.evaluateBugIdentification({
+        workspacePath,
+        filePath: item.path,
+        selected: isMc ? bugSelectedOption : null,
+        answer: isMc ? '' : bugAnswerText,
+        model: selectedModel,
+        thinkingLevel: selectedThinking,
+        externalAgentId: selectedExternalAgentId
+      })
+
+      if (!res?.ok) {
+        bugEvalError = res?.error || {
+          message: 'Gagal mengevaluasi identifikasi bug. Periksa konfigurasi AI Anda.'
+        }
+        return
+      }
+
+      if (res.item) {
+        onItemUpdated(res.item, res.list || null)
+      }
+
+      if (res.unlocked) {
+        onNotify({
+          type: 'success',
+          message: 'Identifikasi bug tepat! Editor kode kini terbuka untuk kamu perbaiki.'
+        })
+      }
+    } catch (err) {
+      bugEvalError = {
+        message: err?.message || 'Terjadi kesalahan saat mengevaluasi identifikasi bug.'
+      }
+    } finally {
+      isEvaluatingBug = false
+    }
+  }
+
+  function scrollToBugIdentification() {
+    leftTab = 'description'
+    requestAnimationFrame(() => {
+      bugCardEl?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    })
+  }
+
   async function handleFormatCode() {
-    if (isFormatting || isRunning || isSubmitting) return
+    if (isBugGateActive || isFormatting || isRunning || isSubmitting) return
     if (!String(code || '').trim()) {
       onNotify({ type: 'info', message: 'Editor kode masih kosong.' })
       return
@@ -174,10 +373,16 @@
   }
 
   function handleResetStarterCode() {
-    const starter = spec?.starterCode || ''
+    if (isBugGateActive) return
+    const starter = spec?.starterCodeByLanguage?.[language] ?? spec?.starterCode ?? ''
     code = starter
     scheduleSaveDraft(starter)
-    onNotify({ type: 'info', message: 'Kode dikembalikan ke kerangka awal.' })
+    onNotify({
+      type: 'info',
+      message: isDebugging
+        ? 'Kode dikembalikan ke versi bermasalah awal.'
+        : 'Kode dikembalikan ke kerangka awal.'
+    })
   }
 
   async function handleRunVisibleTests() {
@@ -243,6 +448,14 @@
   }
 
   async function handleSubmitSolution() {
+    if (isBugGateActive) {
+      scrollToBugIdentification()
+      onNotify({
+        type: 'warning',
+        message: 'Selesaikan Tahap 1 (Identifikasi Masalah) terlebih dahulu sebelum mengirim perbaikan kode.'
+      })
+      return
+    }
     if (isRunning || isSubmitting || !window.api?.practice?.submitCoding || !item?.path) return
     if (saveTimer) clearTimeout(saveTimer)
     isSubmitting = true
@@ -313,105 +526,199 @@
     window.addEventListener('mouseup', onUp)
   }
 
+  function startConsoleResize(e) {
+    e.preventDefault()
+    if (!rightPaneEl) return
+    if (!consoleExpanded) {
+      consoleExpanded = true
+    }
+    isResizingConsole = true
+    hasUserResizedConsole = true
+    const startY = e.clientY
+    const startHeight = consoleHeightPx
+
+    const onMove = (moveEvent) => {
+      if (!rightPaneEl) return
+      const rect = rightPaneEl.getBoundingClientRect()
+      const maxH = Math.max(220, rect.height - 150)
+      const minH = 140
+      const deltaY = startY - moveEvent.clientY
+      consoleHeightPx = Math.round(Math.min(maxH, Math.max(minH, startHeight + deltaY)))
+    }
+
+    const onUp = () => {
+      isResizingConsole = false
+      window.removeEventListener('mousemove', onMove)
+      window.removeEventListener('mouseup', onUp)
+    }
+
+    window.addEventListener('mousemove', onMove)
+    window.addEventListener('mouseup', onUp)
+  }
+
+  function resetConsoleHeight() {
+    if (!consoleExpanded) {
+      consoleExpanded = true
+    }
+    if (rightPaneEl) {
+      const h = rightPaneEl.getBoundingClientRect().height
+      consoleHeightPx = Math.round(Math.min(390, Math.max(280, h * 0.40)))
+    } else {
+      consoleHeightPx = 325
+    }
+  }
+
   function toggleHint(idx) {
     revealedHints = { ...revealedHints, [idx]: !revealedHints[idx] }
   }
 </script>
 
-<div class="h-full flex flex-col bg-[var(--bg-primary)] overflow-hidden">
-  <!-- Header Bar Latihan Coding -->
+<div
+  class="h-full flex flex-col bg-[var(--bg-primary)] overflow-hidden {isResizingConsole
+    ? 'select-none cursor-row-resize'
+    : ''}"
+>
+  <!-- Header Bar Latihan Coding (Breadcrumb Katalog rapi di atas judul, selaras dengan Latihan Soal) -->
   <header
-    class="shrink-0 px-4 py-2.5 border-b border-[var(--border-color)] bg-[var(--bg-secondary)] flex flex-wrap items-center justify-between gap-3"
+    class="shrink-0 px-5 py-3 border-b border-[var(--border-color)] bg-[var(--bg-secondary)]"
   >
-    <div class="flex items-center gap-2.5 min-w-0">
-      <button
-        type="button"
-        onclick={onBack}
-        class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors shrink-0"
-      >
-        <ArrowLeft class="w-3.5 h-3.5" />
-        <span>Katalog</span>
-      </button>
-
-      <div class="min-w-0 flex items-center gap-2 flex-wrap">
-        <h1 class="text-sm font-semibold text-[var(--text-primary)] truncate max-w-[320px]">
-          {item?.meta?.title || 'Latihan Coding'}
-        </h1>
-        <span
-          class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-mono font-medium border"
-          style="background-color: color-mix(in srgb, var(--accent-cyan) 14%, transparent); color: var(--accent-cyan); border-color: color-mix(in srgb, var(--accent-cyan) 32%, transparent);"
-        >
-          <Code2 class="w-3 h-3" />
-          {language}
-        </span>
-        {#if item?.meta?.field}
-          <span
-            class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium border"
-            style={fieldStyle}
+    <div class="flex flex-wrap items-end justify-between gap-4">
+      <div class="min-w-0 flex-1">
+        <!-- Baris 1: Tombol Kembali ke Katalog & Breadcrumb Mode -->
+        <div class="flex items-center gap-2 text-xs font-mono text-[var(--text-muted)]">
+          <button
+            type="button"
+            onclick={onBack}
+            class="inline-flex items-center gap-1.5 text-xs font-mono text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
           >
-            {item.meta.field}
+            <ArrowLeft class="w-3.5 h-3.5" />
+            <span>Katalog</span>
+          </button>
+          <span class="opacity-45">/</span>
+          <span class="text-[11px] font-sans text-[var(--text-muted)]">
+            Latihan Coding · {codingModeMeta.label}
           </span>
-        {/if}
-        <span
-          class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium border"
-          style={difficultyMeta.badgeStyle}
-        >
-          Kesulitan {difficultyMeta.level}/{difficultyMeta.level > 5 ? 10 : 5}
-        </span>
-        <span
-          class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium border {statusMeta.badgeClass}"
-        >
-          {statusMeta.label}
-        </span>
+        </div>
+
+        <!-- Baris 2: Judul & Metadata Ringkas -->
+        <div class="mt-1.5 flex flex-wrap items-center gap-2 min-w-0">
+          <h1 class="text-base font-semibold text-[var(--text-primary)] truncate max-w-[440px]">
+            {item?.meta?.title || 'Latihan Coding'}
+          </h1>
+
+          <span
+            class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border"
+            style={codingModeMeta.badgeStyle}
+            title={codingModeMeta.description}
+          >
+            {#if isDebugging}
+              <Bug class="w-3 h-3" />
+            {:else}
+              <Code2 class="w-3 h-3" />
+            {/if}
+            <span>{codingModeMeta.label}</span>
+          </span>
+
+          <span
+            class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border"
+            style={languageModeMeta.badgeStyle}
+            title={languageModeMeta.description}
+          >
+            {#if languageModeMeta.isFree}
+              <Globe class="w-3 h-3" />
+              <span>Bahasa Bebas</span>
+            {:else}
+              <Lock class="w-3 h-3" />
+              <span>{languageModeMeta.shortLabel}</span>
+            {/if}
+          </span>
+
+          {#if item?.meta?.field}
+            <span
+              class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium border"
+              style={fieldStyle}
+            >
+              {item.meta.field}
+            </span>
+          {/if}
+
+          <span
+            class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border"
+            style={difficultyMeta.badgeStyle}
+            title={`${difficultyMeta.label} (Level ${difficultyMeta.level})`}
+          >
+            <span class="font-mono font-semibold">Level {difficultyMeta.level}/{difficultyMeta.level > 5 ? 10 : 5}</span>
+          </span>
+
+          <span
+            class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium border {statusMeta.badgeClass}"
+          >
+            {statusMeta.label}
+          </span>
+        </div>
       </div>
-    </div>
 
-    <div class="flex items-center gap-2 shrink-0">
-      <button
-        type="button"
-        onclick={handleResetStarterCode}
-        disabled={isRunning || isSubmitting}
-        title="Kembalikan kode ke kerangka awal"
-        class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors disabled:opacity-45"
-      >
-        <RotateCcw class="w-3.5 h-3.5" />
-        <span>Reset</span>
-      </button>
+      <!-- Tombol Aksi Utama (Kanan) -->
+      <div class="flex items-center gap-2 shrink-0 pb-0.5">
+        <button
+          type="button"
+          onclick={handleResetStarterCode}
+          disabled={isRunning || isSubmitting || isBugGateActive}
+          title={isBugGateActive
+            ? 'Editor terkunci hingga identifikasi bug selesai'
+            : isDebugging
+              ? 'Kembalikan kode ke versi bermasalah awal'
+              : 'Kembalikan kode ke kerangka awal'}
+          class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors disabled:opacity-45"
+        >
+          <RotateCcw class="w-3.5 h-3.5" />
+          <span>Reset</span>
+        </button>
 
-      <button
-        type="button"
-        onclick={handleRunVisibleTests}
-        disabled={isRunning || isSubmitting}
-        title="Jalankan test case contoh (Ctrl+Enter)"
-        class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-[var(--accent-green)]/40 bg-[var(--accent-green)]/14 text-[var(--accent-green)] hover:bg-[var(--accent-green)]/22 transition-colors disabled:opacity-45"
-      >
-        {#if isRunning}
-          <Loader2 class="w-3.5 h-3.5 animate-spin" />
-          <span>Menjalankan...</span>
-        {:else}
-          <Play class="w-3.5 h-3.5" />
-          <span>Jalankan</span>
-        {/if}
-      </button>
+        <button
+          type="button"
+          onclick={handleRunVisibleTests}
+          disabled={isRunning || isSubmitting}
+          title="Jalankan test case contoh (Ctrl+Enter)"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-[var(--accent-green)]/40 bg-[var(--accent-green)]/14 text-[var(--accent-green)] hover:bg-[var(--accent-green)]/22 transition-colors disabled:opacity-45"
+        >
+          {#if isRunning}
+            <Loader2 class="w-3.5 h-3.5 animate-spin" />
+            <span>Menjalankan...</span>
+          {:else}
+            <Play class="w-3.5 h-3.5" />
+            <span>Jalankan</span>
+          {/if}
+        </button>
 
-      <button
-        type="button"
-        onclick={handleSubmitSolution}
-        disabled={isRunning || isSubmitting}
-        class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-[var(--accent-blue)] text-[#1E222A] hover:brightness-110 transition-all disabled:opacity-45"
-      >
-        {#if isSubmitting}
-          <Loader2 class="w-3.5 h-3.5 animate-spin" />
-          <span>Mengevaluasi...</span>
-        {:else}
-          <Send class="w-3.5 h-3.5" />
-          <span>Kirim &amp; Review AI</span>
-        {/if}
-      </button>
+        <button
+          type="button"
+          onclick={handleSubmitSolution}
+          disabled={isRunning || isSubmitting}
+          title={isBugGateActive
+            ? 'Selesaikan Tahap 1 (Identifikasi Masalah) terlebih dahulu'
+            : 'Uji seluruh kasus uji dan dapatkan review kode AI'}
+          class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all disabled:opacity-45
+            {isBugGateActive
+              ? 'bg-[var(--bg-surface)] border border-[var(--border-color)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+              : 'bg-[var(--accent-blue)] text-[#1E222A] hover:brightness-110'}"
+        >
+          {#if isSubmitting}
+            <Loader2 class="w-3.5 h-3.5 animate-spin" />
+            <span>Mengevaluasi...</span>
+          {:else if isBugGateActive}
+            <Lock class="w-3.5 h-3.5" />
+            <span>Identifikasi Dulu</span>
+          {:else}
+            <Send class="w-3.5 h-3.5" />
+            <span>Kirim &amp; Review AI</span>
+          {/if}
+        </button>
+      </div>
     </div>
   </header>
 
-  <!-- Area Split Pane (Kiri: Deskripsi/Petunjuk/Review | Kanan: Editor + Konsol) -->
+  <!-- Area Split Pane (Kiri: Deskripsi / Identifikasi Bug / Petunjuk / Review | Kanan: Editor + Konsol Resizable) -->
   <div
     bind:this={splitContainerEl}
     class="flex-1 min-h-0 flex overflow-hidden {isResizingSplit ? 'select-none cursor-col-resize' : ''}"
@@ -423,57 +730,79 @@
     >
       <!-- Tabs Panel Kiri -->
       <div
-        class="shrink-0 flex items-center gap-1 px-3 py-2 border-b border-[var(--border-subtle)] bg-[var(--bg-secondary)]/60"
+        class="shrink-0 flex items-center justify-between gap-2 px-3 py-2 border-b border-[var(--border-subtle)] bg-[var(--bg-secondary)]/60"
       >
-        <button
-          type="button"
-          onclick={() => (leftTab = 'description')}
-          class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors
-            {leftTab === 'description'
-              ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-color)]'
-              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
-        >
-          <FileText class="w-3.5 h-3.5" />
-          <span>Deskripsi</span>
-        </button>
+        <div class="flex items-center gap-1">
+          <button
+            type="button"
+            onclick={() => (leftTab = 'description')}
+            class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors
+              {leftTab === 'description'
+                ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-color)]'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
+          >
+            <FileText class="w-3.5 h-3.5" />
+            <span>Deskripsi</span>
+          </button>
 
-        <button
-          type="button"
-          onclick={() => (leftTab = 'hints')}
-          class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors
-            {leftTab === 'hints'
-              ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-color)]'
-              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
-        >
-          <Lightbulb class="w-3.5 h-3.5" />
-          <span>Petunjuk</span>
-          {#if hints.length > 0}
-            <span class="text-[10px] font-mono px-1.5 rounded bg-[var(--bg-primary)] text-[var(--text-muted)]">
-              {hints.length}
-            </span>
-          {/if}
-        </button>
+          <button
+            type="button"
+            onclick={() => (leftTab = 'hints')}
+            class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors
+              {leftTab === 'hints'
+                ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-color)]'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
+          >
+            <Lightbulb class="w-3.5 h-3.5" />
+            <span>Petunjuk</span>
+            {#if hints.length > 0}
+              <span class="text-[10px] font-mono px-1.5 rounded bg-[var(--bg-primary)] text-[var(--text-muted)]">
+                {hints.length}
+              </span>
+            {/if}
+          </button>
 
-        <button
-          type="button"
-          onclick={() => (leftTab = 'review')}
-          class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors
-            {leftTab === 'review'
-              ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-color)]'
-              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
-        >
-          <Sparkles class="w-3.5 h-3.5" />
-          <span>Review AI</span>
-          {#if activeReview}
-            <span
-              class={`w-2 h-2 rounded-full ${
-                activeReview.verdict === 'accepted' ? 'bg-[var(--accent-green)]' : 'bg-[var(--accent-yellow)]'
-              }`}
-            ></span>
-          {:else if lastAiError}
-            <span class="w-2 h-2 rounded-full bg-[var(--accent-red)]"></span>
-          {/if}
-        </button>
+          <button
+            type="button"
+            onclick={() => (leftTab = 'review')}
+            class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors
+              {leftTab === 'review'
+                ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-color)]'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
+          >
+            <Sparkles class="w-3.5 h-3.5" />
+            <span>Review AI</span>
+            {#if activeReview}
+              <span
+                class={`w-2 h-2 rounded-full ${
+                  activeReview.verdict === 'accepted' ? 'bg-[var(--accent-green)]' : 'bg-[var(--accent-yellow)]'
+                }`}
+              ></span>
+            {:else if lastAiError}
+              <span class="w-2 h-2 rounded-full bg-[var(--accent-red)]"></span>
+            {/if}
+          </button>
+        </div>
+
+        <!-- Indikator 2 Tahap khusus Mode Debugging -->
+        {#if isDebugging && bugIdentification?.enabled}
+          <button
+            type="button"
+            onclick={scrollToBugIdentification}
+            class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[11px] font-medium border transition-colors"
+            style={isBugGateActive
+              ? 'background-color: color-mix(in srgb, var(--accent-yellow) 12%, transparent); color: var(--accent-yellow); border-color: color-mix(in srgb, var(--accent-yellow) 34%, transparent);'
+              : 'background-color: color-mix(in srgb, var(--accent-green) 12%, transparent); color: var(--accent-green); border-color: color-mix(in srgb, var(--accent-green) 32%, transparent);'}
+          >
+            {#if isBugGateActive}
+              <Lock class="w-3 h-3" />
+              <span>Tahap 1/2: Identifikasi</span>
+            {:else}
+              <Unlock class="w-3 h-3" />
+              <span>Tahap 2/2: Perbaikan</span>
+            {/if}
+          </button>
+        {/if}
       </div>
 
       <!-- Konten Panel Kiri -->
@@ -482,6 +811,243 @@
           <div class="note-wysiwyg-prose text-[13.5px] leading-relaxed text-[var(--text-primary)]">
             {@html renderPracticeMarkdown(item?.descriptionMarkdown || '')}
           </div>
+
+          <!-- Kartu Tahap 1: Identifikasi Masalah (khusus Mode Debugging) -->
+          {#if isDebugging && bugIdentification?.enabled}
+            {@const isBugCorrect = bugIdentification.status === 'correct' || bugIdentification.unlocked}
+            {@const isBugIncorrect = bugIdentification.status === 'incorrect' && !bugIdentification.unlocked}
+            <div
+              bind:this={bugCardEl}
+              class="rounded-xl border p-4 space-y-3.5 transition-colors"
+              style={isBugCorrect
+                ? 'background-color: color-mix(in srgb, var(--accent-green) 7%, var(--bg-secondary)); border-color: color-mix(in srgb, var(--accent-green) 36%, transparent);'
+                : 'background-color: color-mix(in srgb, var(--accent-yellow) 6%, var(--bg-secondary)); border-color: color-mix(in srgb, var(--accent-yellow) 36%, transparent);'}
+            >
+              <div class="flex items-start justify-between gap-2">
+                <div class="flex items-center gap-2">
+                  <span
+                    class="w-6 h-6 rounded-lg flex items-center justify-center shrink-0 border"
+                    style={isBugCorrect
+                      ? 'background-color: color-mix(in srgb, var(--accent-green) 16%, transparent); color: var(--accent-green); border-color: color-mix(in srgb, var(--accent-green) 36%, transparent);'
+                      : 'background-color: color-mix(in srgb, var(--accent-yellow) 16%, transparent); color: var(--accent-yellow); border-color: color-mix(in srgb, var(--accent-yellow) 36%, transparent);'}
+                  >
+                    {#if isBugCorrect}
+                      <Unlock class="w-3.5 h-3.5" />
+                    {:else}
+                      <Bug class="w-3.5 h-3.5" />
+                    {/if}
+                  </span>
+                  <div>
+                    <div class="text-xs font-semibold text-[var(--text-primary)]">
+                      Tahap 1 · Identifikasi Masalah
+                    </div>
+                    <div class="text-[11px] text-[var(--text-muted)]">
+                      {isBugCorrect
+                        ? 'Akar masalah terverifikasi — editor kode kini terbuka untuk Tahap 2.'
+                        : 'Identifikasi penyebab bug pada kode di sebelah kanan untuk membuka editor.'}
+                    </div>
+                  </div>
+                </div>
+
+                {#if isBugCorrect}
+                  <span
+                    class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-medium border shrink-0"
+                    style="background-color: color-mix(in srgb, var(--accent-green) 14%, transparent); color: var(--accent-green); border-color: color-mix(in srgb, var(--accent-green) 34%, transparent);"
+                  >
+                    <Check class="w-3 h-3" />
+                    <span>Terbuka</span>
+                  </span>
+                {:else}
+                  <span
+                    class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-medium border shrink-0"
+                    style="background-color: color-mix(in srgb, var(--accent-yellow) 14%, transparent); color: var(--accent-yellow); border-color: color-mix(in srgb, var(--accent-yellow) 34%, transparent);"
+                  >
+                    <Lock class="w-3 h-3" />
+                    <span>Wajib</span>
+                  </span>
+                {/if}
+              </div>
+
+              <div class="note-wysiwyg-prose text-[13px] leading-relaxed text-[var(--text-primary)]">
+                {@html renderPracticeMarkdown(bugIdentification.prompt || '')}
+              </div>
+
+              {#if bugIdentification.hint && !isBugCorrect}
+                <div class="text-[11.5px] text-[var(--text-muted)] flex items-start gap-1.5">
+                  <Lightbulb class="w-3.5 h-3.5 text-[var(--accent-yellow)] shrink-0 mt-0.5" />
+                  <span>{bugIdentification.hint}</span>
+                </div>
+              {/if}
+
+              <!-- Input Identifikasi Bug sesuai tipe -->
+              {#if bugIdentification.type === 'multiple_choice' && bugOptionEntries.length > 0}
+                <div class="space-y-2">
+                  {#each bugOptionEntries as [optKey, optText] (optKey)}
+                    {@const isSelected = bugSelectedOption === optKey}
+                    <button
+                      type="button"
+                      disabled={isBugCorrect || isEvaluatingBug}
+                      onclick={() => {
+                        bugSelectedOption = optKey
+                        bugEvalError = null
+                      }}
+                      class="w-full text-left flex items-start gap-2.5 px-3 py-2.5 rounded-lg border text-xs transition-colors disabled:cursor-default
+                        {isSelected && isBugCorrect
+                          ? 'border-[var(--accent-green)] bg-[var(--accent-green)]/12 text-[var(--text-primary)]'
+                          : isSelected && isBugIncorrect
+                            ? 'border-[var(--accent-red)] bg-[var(--accent-red)]/12 text-[var(--text-primary)]'
+                            : isSelected
+                              ? 'border-[var(--accent-blue)] bg-[var(--accent-blue)]/12 text-[var(--text-primary)]'
+                              : 'border-[var(--border-color)] bg-[var(--bg-primary)]/75 text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
+                    >
+                      <span
+                        class="w-5 h-5 rounded-md flex items-center justify-center font-mono text-[11px] font-semibold shrink-0 border
+                          {isSelected && isBugCorrect
+                            ? 'bg-[var(--accent-green)] text-[#1E222A] border-[var(--accent-green)]'
+                            : isSelected && isBugIncorrect
+                              ? 'bg-[var(--accent-red)] text-[#1E222A] border-[var(--accent-red)]'
+                              : isSelected
+                                ? 'bg-[var(--accent-blue)] text-[#1E222A] border-[var(--accent-blue)]'
+                                : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-color)]'}"
+                      >
+                        {optKey}
+                      </span>
+                      <div class="flex-1 min-w-0 leading-relaxed note-wysiwyg-prose text-[12.5px]">
+                        {@html renderInlineMarkdown(optText)}
+                      </div>
+                    </button>
+                  {/each}
+                </div>
+              {:else if bugIdentification.type === 'short_text'}
+                <input
+                  type="text"
+                  bind:value={bugAnswerText}
+                  disabled={isBugCorrect || isEvaluatingBug}
+                  placeholder="Tuliskan letak & penyebab bug secara ringkas..."
+                  onkeydown={(e) => {
+                    if (e.key === 'Enter' && !isBugCorrect) handleEvaluateBugIdentification()
+                  }}
+                  class="w-full px-3 py-2 rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)] disabled:opacity-75"
+                />
+              {:else}
+                <!-- markdown_text -->
+                <div class="space-y-2">
+                  {#if !isBugCorrect}
+                    <div class="flex items-center justify-end">
+                      <div class="inline-flex items-center rounded-md border border-[var(--border-color)] bg-[var(--bg-primary)] p-0.5 text-[11px]">
+                        <button
+                          type="button"
+                          onclick={() => (bugPreviewMode = 'write')}
+                          class="px-2 py-0.5 rounded transition-colors {bugPreviewMode === 'write'
+                            ? 'bg-[var(--bg-surface)] text-[var(--text-primary)]'
+                            : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'}"
+                        >
+                          Tulis
+                        </button>
+                        <button
+                          type="button"
+                          onclick={() => (bugPreviewMode = 'preview')}
+                          class="px-2 py-0.5 rounded transition-colors {bugPreviewMode === 'preview'
+                            ? 'bg-[var(--bg-surface)] text-[var(--text-primary)]'
+                            : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'}"
+                        >
+                          Pratinjau
+                        </button>
+                      </div>
+                    </div>
+                  {/if}
+
+                  {#if isBugCorrect || bugPreviewMode === 'preview'}
+                    <div class="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-primary)]/80 p-3 min-h-[72px] note-wysiwyg-prose text-[12.5px] text-[var(--text-primary)]">
+                      {#if String(bugAnswerText || bugIdentification.studentAnswer || '').trim()}
+                        {@html renderPracticeMarkdown(bugAnswerText || bugIdentification.studentAnswer || '')}
+                      {:else}
+                        <span class="text-[var(--text-muted)] italic">Belum ada jawaban untuk dipratinjau.</span>
+                      {/if}
+                    </div>
+                  {:else}
+                    <textarea
+                      bind:value={bugAnswerText}
+                      rows="4"
+                      disabled={isEvaluatingBug}
+                      placeholder="Jelaskan baris/bagian kode mana yang bermasalah dan mengapa menyebabkan hasil salah (mendukung Markdown & $LaTeX$)..."
+                      class="w-full resize-y px-3 py-2 rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-xs leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)]"
+                    ></textarea>
+                  {/if}
+                </div>
+              {/if}
+
+              <!-- Error AI Transparan -->
+              {#if bugEvalError}
+                <div
+                  class="rounded-lg border p-3 flex items-start gap-2.5 text-xs"
+                  style="background-color: color-mix(in srgb, var(--accent-red) 11%, var(--bg-primary)); border-color: color-mix(in srgb, var(--accent-red) 34%, transparent);"
+                >
+                  <AlertTriangle class="w-4 h-4 text-[var(--accent-red)] shrink-0 mt-0.5" />
+                  <div class="flex-1 min-w-0 space-y-1.5">
+                    <div class="font-semibold text-[var(--accent-red)]">Evaluasi AI Gagal</div>
+                    <p class="text-[var(--text-primary)] leading-relaxed">{bugEvalError.message}</p>
+                    {#if bugEvalError.needsSettings}
+                      <button
+                        type="button"
+                        onclick={() => onOpenSettings('llm-providers')}
+                        class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-[var(--bg-surface)] border border-[var(--border-color)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                      >
+                        <Settings class="w-3.5 h-3.5" />
+                        <span>Buka Setelan AI</span>
+                      </button>
+                    {/if}
+                  </div>
+                </div>
+              {/if}
+
+              <!-- Umpan Balik Evaluasi Identifikasi -->
+              {#if bugIdentification.explanation}
+                <div
+                  class="rounded-lg border p-3 space-y-1.5 text-xs"
+                  style={isBugCorrect
+                    ? 'background-color: color-mix(in srgb, var(--accent-green) 10%, var(--bg-primary)); border-color: color-mix(in srgb, var(--accent-green) 32%, transparent);'
+                    : 'background-color: color-mix(in srgb, var(--accent-red) 9%, var(--bg-primary)); border-color: color-mix(in srgb, var(--accent-red) 32%, transparent);'}
+                >
+                  <div
+                    class="flex items-center gap-1.5 font-semibold"
+                    style={`color: ${isBugCorrect ? 'var(--accent-green)' : 'var(--accent-red)'};`}
+                  >
+                    {#if isBugCorrect}
+                      <CheckCircle2 class="w-3.5 h-3.5" />
+                      <span>Identifikasi Tepat — Editor Terbuka</span>
+                    {:else}
+                      <XCircle class="w-3.5 h-3.5" />
+                      <span>Belum Tepat — Telaah Ulang &amp; Coba Lagi</span>
+                    {/if}
+                  </div>
+                  <div class="note-wysiwyg-prose text-[12.5px] leading-relaxed text-[var(--text-primary)]">
+                    {@html renderPracticeMarkdown(bugIdentification.explanation)}
+                  </div>
+                </div>
+              {/if}
+
+              <!-- Tombol Kirim Identifikasi -->
+              {#if !isBugCorrect}
+                <div class="flex items-center justify-end pt-0.5">
+                  <button
+                    type="button"
+                    onclick={handleEvaluateBugIdentification}
+                    disabled={isEvaluatingBug}
+                    class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-[var(--accent-yellow)] text-[#1E222A] hover:brightness-110 transition-all disabled:opacity-45"
+                  >
+                    {#if isEvaluatingBug}
+                      <Loader2 class="w-3.5 h-3.5 animate-spin" />
+                      <span>Memeriksa Analisis...</span>
+                    {:else}
+                      <Unlock class="w-3.5 h-3.5" />
+                      <span>{isBugIncorrect ? 'Kirim Ulang Identifikasi' : 'Verifikasi & Buka Editor'}</span>
+                    {/if}
+                  </button>
+                </div>
+              {/if}
+            </div>
+          {/if}
 
           {#if visibleTestCases.length > 0}
             <div class="space-y-3 pt-2 border-t border-[var(--border-subtle)]">
@@ -537,7 +1103,7 @@
           {:else}
             <div class="space-y-3">
               <p class="text-xs text-[var(--text-secondary)] leading-relaxed">
-                Buka petunjuk satu per satu apabila kamu membutuhkan arahan pendekatan algoritma tanpa membocorkan solusi penuh.
+                Buka petunjuk satu per satu apabila kamu membutuhkan arahan pendekatan tanpa membocorkan solusi penuh.
               </p>
               {#each hints as hintText, idx (idx)}
                 {@const isOpen = Boolean(revealedHints[idx])}
@@ -705,7 +1271,7 @@
       </div>
     </section>
 
-    <!-- Resize Sash -->
+    <!-- Resize Sash Horizontal (Kiri / Kanan) -->
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
     <div
       role="separator"
@@ -715,22 +1281,61 @@
       class="w-1 shrink-0 cursor-col-resize bg-transparent hover:bg-[var(--accent-blue)]/50 transition-colors"
     ></div>
 
-    <!-- Panel Kanan: Code Editor + Konsol Test Case -->
-    <section class="flex-1 min-w-[320px] h-full flex flex-col bg-[var(--bg-primary)] overflow-hidden">
+    <!-- Panel Kanan: Code Editor + Resizable Konsol Test Case -->
+    <section
+      bind:this={rightPaneEl}
+      class="flex-1 min-w-[320px] h-full flex flex-col bg-[var(--bg-primary)] overflow-hidden"
+    >
       <!-- Editor Toolbar -->
       <div
         class="shrink-0 flex items-center justify-between gap-2 px-3.5 py-2 border-b border-[var(--border-subtle)] bg-[var(--bg-secondary)]/60"
       >
-        <div class="flex items-center gap-2 text-xs font-mono text-[var(--text-primary)] min-w-0">
-          <Code2 class="w-3.5 h-3.5 text-[var(--accent-cyan)] shrink-0" />
-          <span class="truncate">{solutionFileName}</span>
+        <div class="flex items-center gap-2.5 text-xs min-w-0">
+          {#if canSwitchLanguage}
+            <div class="inline-flex items-center gap-1.5">
+              <Globe class="w-3.5 h-3.5 text-[var(--accent-green)] shrink-0" />
+              <select
+                value={language}
+                disabled={isSwitchingLanguage || isRunning || isSubmitting}
+                onchange={(e) => handleSwitchLanguage(e.currentTarget.value)}
+                title={languageMode === 'free'
+                  ? 'Bahasa bebas — pilih bahasa pemrograman apa pun'
+                  : `Pilih bahasa yang diizinkan (${selectableLanguages.join(', ')})`}
+                class="px-2 py-0.5 rounded-md border border-[var(--border-color)] bg-[var(--bg-surface)] text-xs font-mono font-medium text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)] cursor-pointer disabled:opacity-50"
+              >
+                {#each selectableLanguages as langOpt (langOpt)}
+                  <option value={langOpt}>
+                    {langOpt}{savedLanguages.includes(langOpt) && langOpt !== language ? ' •' : ''}
+                  </option>
+                {/each}
+              </select>
+              {#if isSwitchingLanguage}
+                <Loader2 class="w-3 h-3 animate-spin text-[var(--accent-blue)]" />
+              {/if}
+            </div>
+            <span class="text-[var(--text-muted)] font-mono text-[11px] truncate hidden sm:inline">
+              {solutionFileName}
+            </span>
+          {:else}
+            <div class="inline-flex items-center gap-1.5 font-mono text-[var(--text-primary)] min-w-0">
+              <Code2 class="w-3.5 h-3.5 text-[var(--accent-cyan)] shrink-0" />
+              <span class="truncate">{solutionFileName}</span>
+            </div>
+            <span
+              class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10.5px] font-sans border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)] shrink-0"
+              title={`Bahasa pemrograman dikunci pada ${language}`}
+            >
+              <Lock class="w-2.5 h-2.5" />
+              <span>{language}</span>
+            </span>
+          {/if}
         </div>
 
         <div class="flex items-center gap-2.5 text-[11px] text-[var(--text-muted)] shrink-0">
           <button
             type="button"
             onclick={handleFormatCode}
-            disabled={isFormatting || isRunning || isSubmitting}
+            disabled={isBugGateActive || isFormatting || isRunning || isSubmitting}
             title="Rapikan format kode (Shift+Alt+F)"
             class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-sans font-medium border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors disabled:opacity-45"
           >
@@ -743,26 +1348,56 @@
             {/if}
           </button>
 
-          <span class="hidden lg:inline">Shift+Alt+F: Rapikan · Ctrl+Enter: Jalankan</span>
-          <span
-            class={saveState === 'saved'
-              ? 'text-[var(--accent-green)]'
-              : saveState === 'saving'
-                ? 'text-[var(--accent-blue)]'
-                : 'text-[var(--accent-yellow)]'}
-          >
-            {saveState === 'saved' ? 'Tersimpan' : saveState === 'saving' ? 'Menyimpan...' : 'Perubahan belum disimpan'}
-          </span>
+          <span class="hidden xl:inline">Shift+Alt+F: Rapikan · Ctrl+Enter: Jalankan</span>
+          {#if isBugGateActive}
+            <span class="inline-flex items-center gap-1 text-[var(--accent-yellow)]">
+              <Lock class="w-3 h-3" />
+              <span>Mode Baca</span>
+            </span>
+          {:else}
+            <span
+              class={saveState === 'saved'
+                ? 'text-[var(--accent-green)]'
+                : saveState === 'saving'
+                  ? 'text-[var(--accent-blue)]'
+                  : 'text-[var(--accent-yellow)]'}
+            >
+              {saveState === 'saved' ? 'Tersimpan' : saveState === 'saving' ? 'Menyimpan...' : 'Belum disimpan'}
+            </span>
+          {/if}
         </div>
       </div>
 
-      <!-- Area Code Editor (CodeMirror 6 dengan Syntax Highlighting Atom One) -->
-      <div class="flex-1 min-h-[180px] overflow-hidden bg-[var(--bg-primary)] relative">
+      <!-- Strip Status Tahap 1 Debugging di atas Editor (non-intrusif, kode tetap mudah dibaca) -->
+      {#if isBugGateActive}
+        <div
+          class="shrink-0 px-3.5 py-2 border-b flex items-center justify-between gap-3 text-xs"
+          style="background-color: color-mix(in srgb, var(--accent-yellow) 10%, var(--bg-secondary)); border-color: color-mix(in srgb, var(--accent-yellow) 28%, transparent);"
+        >
+          <div class="flex items-center gap-2 min-w-0 text-[var(--text-primary)]">
+            <Lock class="w-3.5 h-3.5 text-[var(--accent-yellow)] shrink-0" />
+            <span class="truncate">
+              <strong class="font-medium text-[var(--accent-yellow)]">Tahap 1:</strong>
+              Telaah kode &amp; selesaikan identifikasi bug di panel kiri untuk membuka editor. Kamu tetap bisa klik <strong>Jalankan</strong> untuk melihat kegagalan test case.
+            </span>
+          </div>
+          <button
+            type="button"
+            onclick={scrollToBugIdentification}
+            class="shrink-0 px-2.5 py-1 rounded-md text-[11px] font-medium border border-[var(--accent-yellow)]/40 bg-[var(--accent-yellow)]/15 text-[var(--accent-yellow)] hover:bg-[var(--accent-yellow)]/25 transition-colors"
+          >
+            Ke Identifikasi
+          </button>
+        </div>
+      {/if}
+
+      <!-- Area Code Editor (CodeMirror 6 Zed-style) -->
+      <div class="flex-1 min-h-[140px] overflow-hidden bg-[var(--bg-primary)] relative">
         <CodeMirrorEditor
           value={code}
           {language}
           placeholder={`// Tulis solusi ${language} kamu di sini...`}
-          readOnly={isRunning || isSubmitting}
+          readOnly={isBugGateActive || isRunning || isSubmitting || isSwitchingLanguage}
           onChange={handleCodeChange}
           onRunShortcut={handleRunVisibleTests}
           onSaveShortcut={handleSaveDraftNow}
@@ -770,10 +1405,30 @@
         />
       </div>
 
-      <!-- Drawer Konsol & Test Case -->
+      <!-- Resize Sash Vertikal (Editor / Panel Test Case & Output) -->
+      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
       <div
-        class="shrink-0 border-t border-[var(--border-color)] bg-[var(--bg-secondary)] flex flex-col transition-all"
-        style={consoleExpanded ? 'height: 255px;' : 'height: 38px;'}
+        role="separator"
+        aria-orientation="horizontal"
+        aria-label="Ubah tinggi panel test case dan output"
+        tabindex="-1"
+        onmousedown={startConsoleResize}
+        ondblclick={resetConsoleHeight}
+        title="Seret ke atas/bawah untuk mengubah tinggi panel output (klik ganda untuk reset)"
+        class="group relative h-2 shrink-0 cursor-row-resize bg-[var(--bg-secondary)] border-t border-[var(--border-color)] flex items-center justify-center select-none hover:border-[var(--accent-blue)]/60 transition-colors"
+      >
+        <div
+          class="w-10 h-0.5 rounded-full transition-colors
+            {isResizingConsole
+              ? 'bg-[var(--accent-blue)]'
+              : 'bg-[var(--text-muted)]/35 group-hover:bg-[var(--accent-blue)]/80'}"
+        ></div>
+      </div>
+
+      <!-- Drawer Konsol & Test Case (Resizable & Posisi Lebih Nyaman) -->
+      <div
+        class="shrink-0 bg-[var(--bg-secondary)] flex flex-col {isResizingConsole ? '' : 'transition-[height] duration-150'}"
+        style={consoleExpanded ? `height: ${consoleHeightPx}px;` : 'height: 38px;'}
       >
         <!-- Header Tabs Konsol -->
         <div
@@ -860,7 +1515,9 @@
               {#if !activeRunResult}
                 <div class="h-full flex flex-col items-center justify-center text-center gap-1.5 text-xs text-[var(--text-muted)]">
                   <Terminal class="w-5 h-5 opacity-60" />
-                  <p>Klik <span class="text-[var(--text-primary)] font-medium">Jalankan</span> untuk menguji solusi terhadap contoh test case lokal.</p>
+                  <p>
+                    Klik <span class="text-[var(--text-primary)] font-medium">Jalankan</span> untuk menguji kode terhadap contoh test case lokal.
+                  </p>
                 </div>
               {:else if !activeRunResult.ok}
                 <div
@@ -938,7 +1595,7 @@
                           <Lock class="w-4 h-4 shrink-0 text-[var(--text-muted)]" />
                           <span>
                             Ini adalah kasus uji tersembunyi untuk memvalidasi ketangguhan solusi terhadap edge case.
-                            {activeCase.passed ? 'Solusimu berhasil melewati kasus ini.' : 'Periksa kembali edge case atau batas input pada algoritma kamu.'}
+                            {activeCase.passed ? 'Solusimu berhasil melewati kasus ini.' : 'Periksa kembali edge case atau batas input pada kode kamu.'}
                           </span>
                         </div>
                         {#if activeCase.stderr}

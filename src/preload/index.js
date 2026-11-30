@@ -97,6 +97,8 @@ const api = {
     evaluateQuestion: (payload) => ipcRenderer.invoke('practice:evaluate-question', payload),
     resetQuestion: (payload) => ipcRenderer.invoke('practice:reset-question', payload),
     saveCodingDraft: (payload) => ipcRenderer.invoke('practice:save-coding-draft', payload),
+    switchCodingLanguage: (payload) => ipcRenderer.invoke('practice:switch-coding-language', payload),
+    evaluateBugIdentification: (payload) => ipcRenderer.invoke('practice:evaluate-bug-identification', payload),
     runCodingTests: (payload) => ipcRenderer.invoke('practice:run-coding-tests', payload),
     submitCoding: (payload) => ipcRenderer.invoke('practice:submit-coding', payload)
   },

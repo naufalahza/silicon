@@ -84,6 +84,8 @@ import {
   evaluateQuestionAnswer,
   resetQuestionAnswer,
   saveCodingDraft,
+  switchCodingLanguage,
+  evaluateDebuggingIdentification,
   runCodingTests,
   submitCodingSolution
 } from './practiceService.js'
@@ -508,7 +510,7 @@ async function scaffoldWorkspaceStructure(workspacePath, options = {}) {
   if (!existsSync(createSoalSkillPath)) {
     await fs.writeFile(
       createSoalSkillPath,
-      `---\nname: create-soal\ndescription: Merancang dan menyimpan latihan soal tunggal (langsung to-the-point atau teks panjang dengan sub-soal berlapis) maupun latihan coding secara interaktif dengan tingkat kesulitan AI antara level 1 hingga 5.\nenabled: true\nagents:\n  - EVALUATION_AGENT\n  - CODING_AGENT\ntools:\n  - read_file\n  - write_file\n  - web_search\n---\n\n# Skill /create-soal\n1. Identifikasi topik/materi yang diminta pelajar dari prompt /create-soal.\n2. Sebelum membuat file latihan, WAJIB tanyakan informasi relevan yang belum disebutkan pelajar menggunakan kartu pertanyaan interaktif (satu pertanyaan per giliran), mencakup:\n   - Gaya/jenis latihan: Soal Langsung (to-the-point), Soal Teks Panjang / Bertingkat (dengan satu atau beberapa lapis sub-soal), atau Latihan Coding (+ bahasa pemrograman bila coding).\n   - Tipe jawaban (untuk Latihan Soal): Pilihan Ganda (tepat 5 opsi A-E), Isian Bilangan, Isian Singkat, Teks Markdown, atau Campuran (untuk soal bersub-soal).\n   - Tingkat kesulitan (WAJIB hanya level 1 sampai 5 — AI DILARANG membuat kesulitan di atas level 5).\n3. Jika pelajar sudah menyebutkan sebagian detail pada prompt awalnya, cukup tanyakan detail penting yang masih kurang.\n4. Untuk soal pilihan ganda, WAJIB susun tepat 5 opsi jawaban (A, B, C, D, E). Tidak ada opsi "Saya tidak tau".\n5. Setelah informasi lengkap, susun satu latihan soal berkualitas setara perguruan tinggi (mendukung Markdown & LaTeX) dengan kesulitan STRICT 1 hingga 5 lalu simpan ke halaman Latihan menggunakan alat pembuatan latihan.\n`,
+      `---\nname: create-soal\ndescription: Merancang dan menyimpan latihan soal tunggal (langsung to-the-point atau teks panjang dengan sub-soal berlapis) maupun latihan coding secara interaktif dengan tingkat kesulitan AI antara level 1 hingga 5.\nenabled: true\nagents:\n  - EVALUATION_AGENT\n  - CODING_AGENT\ntools:\n  - read_file\n  - write_file\n  - web_search\n---\n\n# Skill /create-soal\n1. Identifikasi topik/materi yang diminta pelajar dari prompt /create-soal.\n2. Sebelum membuat file latihan, WAJIB tanyakan informasi relevan yang belum disebutkan pelajar menggunakan kartu pertanyaan interaktif (satu pertanyaan per giliran), mencakup:\n   - Gaya/jenis latihan: Soal Langsung (to-the-point), Soal Teks Panjang / Bertingkat (sub-soal berlapis), atau Latihan Coding (pilih mode: Implementasi Solusi atau Debugging, serta kebijakan bahasa: Bebas atau Dibatasi ke bahasa tertentu).\n   - Tipe jawaban (untuk Latihan Soal): Pilihan Ganda (tepat 5 opsi A-E), Isian Bilangan, Isian Singkat, Teks Markdown, atau Campuran (untuk soal bersub-soal).\n   - Tingkat kesulitan (WAJIB hanya level 1 sampai 5 — AI DILARANG membuat kesulitan di atas level 5).\n3. Jika pelajar sudah menyebutkan sebagian detail pada prompt awalnya, cukup tanyakan detail penting yang masih kurang.\n4. Untuk soal pilihan ganda, WAJIB susun tepat 5 opsi jawaban (A, B, C, D, E). Tidak ada opsi "Saya tidak tau".\n5. Setelah informasi lengkap, susun satu latihan soal berkualitas setara perguruan tinggi (mendukung Markdown & LaTeX) dengan kesulitan STRICT 1 hingga 5 lalu simpan ke halaman Latihan menggunakan alat pembuatan latihan.\n`,
       'utf-8'
     )
   }
@@ -2277,6 +2279,33 @@ app.whenReady().then(() => {
       ...(payload || {}),
       workspacePath: wsPath
     })
+  })
+
+  ipcMain.handle('practice:switch-coding-language', async (_event, payload) => {
+    const wsPath = payload?.workspacePath || activeWorkspaceContext.path
+    try {
+      const res = await switchCodingLanguage({
+        ...(payload || {}),
+        workspacePath: wsPath
+      })
+      const fileTree = await readWorkspaceFileTree(wsPath)
+      return { ok: true, ...res, fileTree }
+    } catch (err) {
+      return { ok: false, error: serializePracticeError(err) }
+    }
+  })
+
+  ipcMain.handle('practice:evaluate-bug-identification', async (_event, payload) => {
+    const wsPath = payload?.workspacePath || activeWorkspaceContext.path
+    try {
+      const res = await evaluateDebuggingIdentification({
+        ...(payload || {}),
+        workspacePath: wsPath
+      })
+      return { ok: true, ...res }
+    } catch (err) {
+      return { ok: false, error: serializePracticeError(err) }
+    }
   })
 
   ipcMain.handle('practice:run-coding-tests', async (_event, payload) => {

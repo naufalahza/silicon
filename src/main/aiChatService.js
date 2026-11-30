@@ -1107,17 +1107,60 @@ const AI_TOOLS = [
             required: ['prompt']
           }
         },
+        coding_mode: {
+          type: 'string',
+          enum: ['implementation', 'debugging'],
+          description: 'Khusus category="coding": "implementation" (Implementasi Solusi: melengkapi kode template untuk algoritma, struktur data, atau desain + test case) atau "debugging" (Debugging: kode bermasalah yang harus diidentifikasi akar bug-nya pada tahap 1 baru diperbaiki pada tahap 2).'
+        },
+        language_mode: {
+          type: 'string',
+          enum: ['restricted', 'free'],
+          description: 'Khusus category="coding": "free" (membebaskan bahasa pemrograman, cocok untuk algoritma/struktur data agnostik bahasa) atau "restricted" (membatasi ke bahasa tertentu, cocok untuk latihan bahasa spesifik & wajib untuk Debugging).'
+        },
+        allowed_languages: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Opsional untuk category="coding" saat language_mode="restricted": daftar bahasa yang diizinkan (misal ["Python"] atau ["C++", "Rust"]).'
+        },
         language: {
           type: 'string',
-          description: 'Wajib untuk category="coding": bahasa pemrograman (Python, JavaScript, TypeScript, C++, C, Go, Java, Rust).'
+          description: 'Wajib untuk category="coding": bahasa pemrograman aktif awal (Python, JavaScript, TypeScript, C++, C, Go, Java, Rust).'
         },
         description_markdown: {
           type: 'string',
-          description: 'Wajib untuk category="coding": deskripsi masalah lengkap dalam Markdown (Latar Belakang, Format Input, Format Output, Batasan, dan 2 Contoh I/O).'
+          description: 'Wajib untuk category="coding": deskripsi masalah lengkap dalam Markdown (Latar Belakang/Spesifikasi, Format Input, Format Output, Batasan, dan 2 Contoh I/O).'
         },
         starter_code: {
           type: 'string',
-          description: 'Wajib untuk category="coding": kerangka kode awal tanpa membocorkan solusi.'
+          description: 'Wajib untuk category="coding": kerangka kode awal (untuk mode implementation, tanpa solusi) ATAU kode bermasalah yang mengandung 1-2 bug tersembunyi (untuk mode debugging).'
+        },
+        bug_identification: {
+          type: 'object',
+          description: 'WAJIB untuk category="coding" saat coding_mode="debugging": pertanyaan tahap 1 untuk mengidentifikasi akar penyebab bug sebelum editor terbuka untuk mengedit kode.',
+          properties: {
+            type: {
+              type: 'string',
+              enum: ['markdown_text', 'multiple_choice', 'short_text'],
+              description: 'Tipe jawaban identifikasi bug.'
+            },
+            prompt: {
+              type: 'string',
+              description: 'Pertanyaan identifikasi akar bug pada kode (mendukung Markdown & $LaTeX$).'
+            },
+            options: {
+              type: 'object',
+              description: 'WAJIB tepat 5 opsi A-E jika type="multiple_choice".',
+              properties: {
+                A: { type: 'string' },
+                B: { type: 'string' },
+                C: { type: 'string' },
+                D: { type: 'string' },
+                E: { type: 'string' }
+              }
+            },
+            hint: { type: 'string' }
+          },
+          required: ['prompt']
         },
         hints: {
           type: 'array',
@@ -2107,7 +2150,9 @@ Ikuti alur interaktif berikut secara ketat:
    - **Jenis & Gaya Latihan**:
      * Latihan Soal Langsung (*to-the-point*, 1 pertanyaan tajam tanpa sub-soal)
      * Latihan Soal Teks Panjang / Bertingkat (*long-form*, paragraf konteks + sub-soal berlapis seperti a, b, c dan opsional i, ii)
-     * Latihan Coding (\`coding\` — jika coding, tanyakan bahasa pemrograman bila belum disebutkan)
+     * Latihan Coding (\`coding\`):
+       - Mode Coding: **Implementasi** (\`implementation\` — melengkapi kerangka kode untuk algoritma/struktur data/desain + test case) atau **Debugging** (\`debugging\` — mengidentifikasi akar bug pada Tahap 1 sebelum editor terbuka untuk memperbaiki kode)
+       - Kebijakan Bahasa: **Bebas** (\`free\`, cocok untuk uji algoritma/struktur data agnostik bahasa) atau **Dibatasi** (\`restricted\`, cocok jika melatih bahasa pemrograman tertentu & otomatis untuk Debugging)
    - **Tipe Jawaban** (khusus Latihan Soal — pilih salah satu atau campuran untuk soal bersub-soal):
      1. **Pilihan Ganda** (\`multiple_choice\`): WAJIB tepat **5 opsi jawaban (A, B, C, D, E)**
      2. **Isian Bilangan** (\`numeric\`): jawaban berupa bilangan (bulat/desimal)
@@ -3412,9 +3457,16 @@ async function executeInteractiveToolCall({
         question: args?.question || null,
         intro: args?.intro || '',
         questions: Array.isArray(args?.questions) ? args.questions : [],
+        codingMode: args?.coding_mode || args?.codingMode || 'implementation',
+        languageMode: args?.language_mode || args?.languageMode || '',
+        allowedLanguages: Array.isArray(args?.allowed_languages || args?.allowedLanguages)
+          ? args?.allowed_languages || args?.allowedLanguages
+          : [],
         language: args?.language || 'Python',
         descriptionMarkdown: args?.description_markdown || args?.descriptionMarkdown || '',
         starterCode: args?.starter_code || args?.starterCode || '',
+        starterCodeByLanguage: args?.starter_code_by_language || args?.starterCodeByLanguage || null,
+        bugIdentification: args?.bug_identification || args?.bugIdentification || null,
         hints: Array.isArray(args?.hints) ? args.hints : [],
         testCases: Array.isArray(args?.test_cases || args?.testCases)
           ? args?.test_cases || args?.testCases
@@ -3431,6 +3483,9 @@ async function executeInteractiveToolCall({
             field: createdItem.meta?.field || args?.field || '',
             subtopic: createdItem.meta?.subtopic || args?.subtopic || '',
             difficulty: clampedDifficulty,
+            codingMode: createdItem.spec?.codingMode || args?.coding_mode || 'implementation',
+            languageMode: createdItem.spec?.languageMode || args?.language_mode || 'restricted',
+            allowedLanguages: createdItem.spec?.allowedLanguages || [],
             language: createdItem.meta?.language || args?.language || '',
             subQuestionCount: createdItem.stats?.subQuestionCount || 0,
             totalParts:
@@ -3821,7 +3876,7 @@ async function buildAcpSystemPrompt(workspacePath, thread) {
 
   const modeSpecificBlock = isCreateSoalMode
     ? `
-- Mode Skill /create-soal aktif: WAJIB klarifikasi detail yang belum lengkap (gaya soal: Langsung to-the-point / Teks Panjang bersub-soal / Coding, tipe jawaban: Pilihan Ganda 5 opsi A-E / Isian Bilangan / Isian Singkat / Teks Markdown / Campuran, serta tingkat kesulitan 1-5 SAJA) menggunakan \`ask_user_question\` (\`kind: "clarification"\`, satu pertanyaan per giliran) sebelum memanggil \`create_practice_soal\`.
+- Mode Skill /create-soal aktif: WAJIB klarifikasi detail yang belum lengkap (gaya soal: Langsung to-the-point / Teks Panjang bersub-soal / Coding [mode Implementasi atau Debugging + bahasa Bebas atau Dibatasi], tipe jawaban untuk Latihan Soal: Pilihan Ganda 5 opsi A-E / Isian Bilangan / Isian Singkat / Teks Markdown / Campuran, serta tingkat kesulitan 1-5 SAJA) menggunakan \`ask_user_question\` (\`kind: "clarification"\`, satu pertanyaan per giliran) sebelum memanggil \`create_practice_soal\`.
 - AI DILARANG KERAS membuat latihan dengan tingkat kesulitan di atas 5 (STRICT 1 sampai 5 saja).
 - Setelah memanggil \`ask_user_question\`, tulis maksimal satu kalimat pengantar singkat dan akhiri giliranmu agar kartu interaktif di UI tampil.`
     : isCreateFieldMode

@@ -27,6 +27,8 @@
 
   let selectedFiles = $state([]) // [{ path, name }]
   let targetCategory = $state('questions') // 'questions' | 'coding'
+  let codingMode = $state('implementation') // 'implementation' | 'debugging'
+  let languageMode = $state('restricted') // 'restricted' | 'free'
   let field = $state('')
   let language = $state('Python')
   let difficulty = $state(3)
@@ -41,6 +43,8 @@
     if (open) {
       selectedFiles = []
       targetCategory = 'questions'
+      codingMode = 'implementation'
+      languageMode = 'restricted'
       field = initialField || fields[0]?.name || ''
       language = 'Python'
       difficulty = 3
@@ -112,6 +116,13 @@
         workspacePath,
         filePaths: selectedFiles.map((f) => f.path),
         targetCategory,
+        codingMode: targetCategory === 'coding' ? codingMode : 'implementation',
+        languageMode:
+          targetCategory === 'coding'
+            ? codingMode === 'debugging'
+              ? 'restricted'
+              : languageMode
+            : 'restricted',
         field: field.trim() || 'Software Engineering',
         language,
         difficulty: Math.min(5, Math.max(1, Math.round(Number(difficulty) || 3))),
@@ -285,11 +296,63 @@
           </div>
         </div>
 
+        {#if targetCategory === 'coding'}
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div class="space-y-1.5">
+              <div class="text-xs font-medium text-[var(--text-secondary)]">Mode Latihan Coding</div>
+              <div class="grid grid-cols-2 gap-1.5">
+                {#each [
+                  { id: 'implementation', label: 'Implementasi' },
+                  { id: 'debugging', label: 'Debugging' }
+                ] as modeOpt (modeOpt.id)}
+                  <button
+                    type="button"
+                    onclick={() => {
+                      codingMode = modeOpt.id
+                      if (modeOpt.id === 'debugging') languageMode = 'restricted'
+                    }}
+                    class="px-2 py-1.5 rounded-lg text-xs font-medium border transition-colors
+                      {codingMode === modeOpt.id
+                        ? 'border-[var(--accent-blue)] bg-[var(--accent-blue)]/15 text-[var(--accent-blue)]'
+                        : 'border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
+                  >
+                    {modeOpt.label}
+                  </button>
+                {/each}
+              </div>
+            </div>
+
+            <div class="space-y-1.5">
+              <div class="text-xs font-medium text-[var(--text-secondary)]">Kebijakan Bahasa</div>
+              <div class="grid grid-cols-2 gap-1.5">
+                {#each [
+                  { id: 'restricted', label: 'Dibatasi' },
+                  { id: 'free', label: 'Bebas' }
+                ] as lmOpt (lmOpt.id)}
+                  <button
+                    type="button"
+                    disabled={codingMode === 'debugging' && lmOpt.id === 'free'}
+                    onclick={() => (languageMode = lmOpt.id)}
+                    class="px-2 py-1.5 rounded-lg text-xs font-medium border transition-colors disabled:opacity-40
+                      {(codingMode === 'debugging' ? 'restricted' : languageMode) === lmOpt.id
+                        ? 'border-[var(--accent-blue)] bg-[var(--accent-blue)]/15 text-[var(--accent-blue)]'
+                        : 'border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
+                  >
+                    {lmOpt.label}
+                  </button>
+                {/each}
+              </div>
+            </div>
+          </div>
+        {/if}
+
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {#if targetCategory === 'coding'}
             <div class="space-y-1.5">
               <label for="import-lang-select" class="block text-xs font-medium text-[var(--text-secondary)]">
-                Bahasa Pemrograman
+                {languageMode === 'free' && codingMode !== 'debugging'
+                  ? 'Bahasa Awal (Default)'
+                  : 'Bahasa Pemrograman'}
               </label>
               <select
                 id="import-lang-select"

@@ -208,9 +208,63 @@ export function getQuestionStyleMeta(style) {
 /**
  * Memformat deskripsi ringkas latihan soal pada tabel katalog / kartu chat
  */
+export function getCodingModeMeta(codingMode = 'implementation') {
+  const key = String(codingMode || 'implementation').trim().toLowerCase()
+  if (key === 'debugging') {
+    return {
+      key: 'debugging',
+      label: 'Debugging',
+      fullLabel: 'Debugging · Identifikasi & Perbaikan',
+      description: 'Identifikasi akar penyebab bug pada kode lalu perbaiki hingga semua test case lulus.',
+      badgeStyle:
+        'background-color: color-mix(in srgb, var(--accent-red) 13%, transparent); color: var(--accent-red); border-color: color-mix(in srgb, var(--accent-red) 32%, transparent);'
+    }
+  }
+  return {
+    key: 'implementation',
+    label: 'Implementasi',
+    fullLabel: 'Implementasi Solusi',
+    description: 'Lengkapi kerangka kode untuk menyelesaikan permasalahan algoritma, struktur data, atau desain.',
+    badgeStyle:
+      'background-color: color-mix(in srgb, var(--accent-blue) 13%, transparent); color: var(--accent-blue); border-color: color-mix(in srgb, var(--accent-blue) 30%, transparent);'
+  }
+}
+
+export function getLanguageModeMeta(languageMode = 'restricted', allowedLanguages = [], activeLanguage = 'Python') {
+  const isFree = String(languageMode || '').trim().toLowerCase() === 'free'
+  if (isFree) {
+    return {
+      key: 'free',
+      isFree: true,
+      label: 'Bahasa Bebas',
+      shortLabel: 'Bebas',
+      description: 'Bebas memilih bahasa pemrograman apa pun yang didukung.',
+      badgeStyle:
+        'background-color: color-mix(in srgb, var(--accent-green) 12%, transparent); color: var(--accent-green); border-color: color-mix(in srgb, var(--accent-green) 30%, transparent);'
+    }
+  }
+  const allowed = Array.isArray(allowedLanguages) && allowedLanguages.length > 0
+    ? allowedLanguages
+    : [activeLanguage || 'Python']
+  return {
+    key: 'restricted',
+    isFree: false,
+    label: allowed.length > 1 ? `Dibatasi (${allowed.length} bahasa)` : 'Bahasa Dibatasi',
+    shortLabel: allowed.length > 1 ? allowed.join(' / ') : allowed[0],
+    description:
+      allowed.length > 1
+        ? `Bahasa dibatasi pada: ${allowed.join(', ')}.`
+        : `Bahasa pemrograman dikunci khusus untuk ${allowed[0]}.`,
+    badgeStyle:
+      'background-color: color-mix(in srgb, var(--accent-cyan) 12%, transparent); color: var(--accent-cyan); border-color: color-mix(in srgb, var(--accent-cyan) 30%, transparent);'
+  }
+}
+
 export function formatPracticeSubtitle(item = {}) {
   if (item.category === 'coding') {
-    return `${item.totalParts || 0} test case`
+    const modeMeta = getCodingModeMeta(item.codingMode)
+    const tcCount = Number(item.totalParts || 0)
+    return tcCount > 0 ? `${modeMeta.label} · ${tcCount} test case` : modeMeta.label
   }
   const styleLabel = item.style === 'long_form' ? 'Teks Panjang' : 'Langsung'
   const totalParts = Number(item.totalParts || 0)

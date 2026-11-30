@@ -18,7 +18,9 @@
     RotateCcw,
     ArrowUp,
     ArrowDown,
-    Sparkles
+    Sparkles,
+    Globe,
+    Lock
   } from 'lucide-svelte'
   import QuestionPracticeSolver from './QuestionPracticeSolver.svelte'
   import CodingPracticeWorkspace from './CodingPracticeWorkspace.svelte'
@@ -304,7 +306,18 @@
     } else if (rule.field === 'field') {
       match = String(item.field || '').toLowerCase() === String(rule.value).toLowerCase()
     } else if (rule.field === 'language') {
-      match = String(item.language || '').toLowerCase() === String(rule.value).toLowerCase()
+      const targetVal = String(rule.value || '').toLowerCase()
+      if (targetVal === 'free') {
+        match = item.category === 'coding' && item.languageMode === 'free'
+      } else {
+        const allowed = Array.isArray(item.allowedLanguages)
+          ? item.allowedLanguages.map((l) => String(l || '').toLowerCase())
+          : []
+        match =
+          (item.category === 'coding' && item.languageMode === 'free') ||
+          String(item.language || '').toLowerCase() === targetVal ||
+          allowed.includes(targetVal)
+      }
     } else if (rule.field === 'difficulty') {
       const d = Number(item.difficulty || 2)
       match = d === Number(rule.value)
@@ -320,7 +333,7 @@
       if (activeCategory !== 'all' && item.category !== activeCategory) return false
 
       if (q) {
-        const hay = `${item.title || ''} ${item.field || ''} ${item.subtopic || ''} ${item.language || ''}`.toLowerCase()
+        const hay = `${item.title || ''} ${item.field || ''} ${item.subtopic || ''} ${item.language || ''} ${item.category === 'coding' ? (item.codingMode === 'debugging' ? 'debugging' : 'implementasi') : ''} ${item.languageMode === 'free' ? 'bebas' : ''} ${(item.allowedLanguages || []).join(' ')}`.toLowerCase()
         if (!hay.includes(q)) return false
       }
 
@@ -433,7 +446,8 @@
       '4': 'Level 4 (Menantang)',
       '5': 'Level 5 (Sulit)',
       questions: 'Latihan Soal',
-      coding: 'Latihan Coding'
+      coding: 'Latihan Coding',
+      free: 'Bahasa Bebas'
     }
     const op = rule.operator === 'is_not' ? '≠' : '='
     return `${fieldLabels[rule.field] || rule.field} ${op} ${valLabels[rule.value] || rule.value}`
@@ -821,6 +835,7 @@
                             <option value="questions">Latihan Soal</option>
                             <option value="coding">Latihan Coding</option>
                           {:else if rule.field === 'language'}
+                            <option value="free">Bahasa Bebas</option>
                             {#each CODING_LANGUAGES as lang (lang)}
                               <option value={lang}>{lang}</option>
                             {/each}
@@ -891,7 +906,7 @@
         </div>
       </header>
 
-      <!-- Tabel Katalog Latihan (Rata Kiri ala LeetCode / IDE) -->
+      <!-- Tabel Katalog Latihan (Rata Kiri ala IDE) -->
       <div class="flex-1 overflow-y-auto px-6 py-4">
         <div class="max-w-6xl mx-auto">
           {#if isLoadingList}
@@ -1034,13 +1049,27 @@
 
                         <!-- Bahasa Pemrograman -->
                         <td class="py-3 px-3 align-middle">
-                          {#if item.language}
+                          {#if item.category === 'coding' && item.languageMode === 'free'}
+                            <span
+                              class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium border"
+                              style="background-color: color-mix(in srgb, var(--accent-green) 12%, transparent); color: var(--accent-green); border-color: color-mix(in srgb, var(--accent-green) 28%, transparent);"
+                              title="Bebas memilih bahasa pemrograman apa pun"
+                            >
+                              <Globe class="w-3 h-3" />
+                              <span>Bebas</span>
+                            </span>
+                          {:else if item.language}
                             <span
                               class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-mono border"
                               style="background-color: color-mix(in srgb, var(--accent-cyan) 12%, transparent); color: var(--accent-cyan); border-color: color-mix(in srgb, var(--accent-cyan) 28%, transparent);"
+                              title={item.category === 'coding' ? `Bahasa dibatasi: ${(item.allowedLanguages?.length ? item.allowedLanguages : [item.language]).join(', ')}` : item.language}
                             >
-                              <Code2 class="w-3 h-3" />
-                              {item.language}
+                              {#if item.category === 'coding'}
+                                <Lock class="w-3 h-3" />
+                              {:else}
+                                <Code2 class="w-3 h-3" />
+                              {/if}
+                              {item.allowedLanguages?.length > 1 ? item.allowedLanguages.join(' / ') : item.language}
                             </span>
                           {:else}
                             <span class="text-[var(--text-muted)]">—</span>
