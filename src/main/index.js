@@ -27,6 +27,7 @@ import {
   listWorkspaceThreads,
   deleteWorkspaceThread,
   sendChatMessage,
+  cancelActiveChatTurn,
   answerPendingQuestion,
   confirmAndLinkTopicFromThread,
   recordPermissionDecision,
@@ -1701,6 +1702,25 @@ app.whenReady().then(() => {
         }
       }
     })
+  })
+
+  ipcMain.handle('ai:cancel-turn', async (_event, payload) => {
+    const { workspacePath, threadId, agentId } = payload || {}
+    const results = []
+    if (threadId) {
+      results.push(cancelActiveChatTurn(workspacePath, threadId))
+    }
+    if (agentId) {
+      try {
+        results.push(await cancelActiveAcpTurn(agentId, workspacePath, threadId))
+      } catch {
+        // ignore ACP cancellation errors
+      }
+    }
+    return {
+      ok: results.some((r) => r?.ok || r?.cancelled),
+      results
+    }
   })
 
   ipcMain.handle('ai:confirm-topic-plan', async (_event, payload) => {

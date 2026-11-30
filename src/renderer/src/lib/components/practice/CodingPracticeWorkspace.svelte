@@ -8,6 +8,7 @@
     FileText,
     Lightbulb,
     Sparkles,
+    WandSparkles,
     CheckCircle2,
     XCircle,
     AlertTriangle,
@@ -29,6 +30,8 @@
     renderPracticeMarkdown
   } from './practiceUtils.js'
   import { getCompactInlineMathHover } from '$lib/stores/mathPreferences.svelte.js'
+  import CodeMirrorEditor from '../CodeMirrorEditor.svelte'
+  import { formatCodeSnippet } from '$lib/code/codeFormatter.js'
 
   let {
     item,
@@ -55,6 +58,7 @@
 
   let isRunning = $state(false)
   let isSubmitting = $state(false)
+  let isFormatting = $state(false)
   let activeRunResult = $state(null)
   let activeReview = $state(null)
   let lastAiError = $state(null)
@@ -63,8 +67,6 @@
   let leftWidthPct = $state(44)
   let isResizingSplit = $state(false)
   let splitContainerEl = $state(null)
-  let editorTextareaEl = $state(null)
-  let gutterEl = $state(null)
 
   let saveTimer = null
 
@@ -84,8 +86,6 @@
     }
     return `solution (${language})`
   })
-
-  const lineCount = $derived(Math.max(1, String(code || '').split('\n').length))
 
   // Inisialisasi kode & state saat membuka file latihan coding baru
   $effect(() => {
@@ -130,40 +130,46 @@
     }
   }
 
-  function handleCodeInput(e) {
-    code = e.currentTarget.value
-    scheduleSaveDraft(code)
+  function handleCodeChange(nextCode) {
+    code = nextCode
+    scheduleSaveDraft(nextCode)
   }
 
-  function handleEditorScroll() {
-    if (gutterEl && editorTextareaEl) {
-      gutterEl.scrollTop = editorTextareaEl.scrollTop
-    }
+  function handleSaveDraftNow() {
+    if (saveTimer) clearTimeout(saveTimer)
+    persistDraft(code)
   }
 
-  function handleEditorKeydown(e) {
-    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-      e.preventDefault()
-      handleRunVisibleTests()
+  async function handleFormatCode() {
+    if (isFormatting || isRunning || isSubmitting) return
+    if (!String(code || '').trim()) {
+      onNotify({ type: 'info', message: 'Editor kode masih kosong.' })
       return
     }
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-      e.preventDefault()
-      if (saveTimer) clearTimeout(saveTimer)
-      persistDraft(code)
-      return
-    }
-    if (e.key === 'Tab') {
-      e.preventDefault()
-      const el = e.currentTarget
-      const start = el.selectionStart
-      const end = el.selectionEnd
-      const indent = language.toLowerCase() === 'python' ? '    ' : '  '
-      code = code.slice(0, start) + indent + code.slice(end)
-      scheduleSaveDraft(code)
-      requestAnimationFrame(() => {
-        el.selectionStart = el.selectionEnd = start + indent.length
+    isFormatting = true
+    try {
+      const res = await formatCodeSnippet(code, language)
+      if (!res.ok) {
+        onNotify({
+          type: 'warning',
+          message: res.error || `Gagal merapikan sintaks ${language}.`
+        })
+        return
+      }
+      if (res.changed) {
+        code = res.formatted
+        scheduleSaveDraft(res.formatted)
+        onNotify({ type: 'info', message: 'Kode berhasil dirapikan.' })
+      } else {
+        onNotify({ type: 'info', message: 'Format kode sudah rapi.' })
+      }
+    } catch (err) {
+      onNotify({
+        type: 'warning',
+        message: err?.message || 'Gagal menjalankan formatter kode.'
       })
+    } finally {
+      isFormatting = false
     }
   }
 
@@ -715,13 +721,29 @@
       <div
         class="shrink-0 flex items-center justify-between gap-2 px-3.5 py-2 border-b border-[var(--border-subtle)] bg-[var(--bg-secondary)]/60"
       >
-        <div class="flex items-center gap-2 text-xs font-mono text-[var(--text-primary)]">
-          <Code2 class="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
-          <span>{solutionFileName}</span>
+        <div class="flex items-center gap-2 text-xs font-mono text-[var(--text-primary)] min-w-0">
+          <Code2 class="w-3.5 h-3.5 text-[var(--accent-cyan)] shrink-0" />
+          <span class="truncate">{solutionFileName}</span>
         </div>
 
-        <div class="flex items-center gap-3 text-[11px] text-[var(--text-muted)]">
-          <span>Ctrl+Enter: Jalankan</span>
+        <div class="flex items-center gap-2.5 text-[11px] text-[var(--text-muted)] shrink-0">
+          <button
+            type="button"
+            onclick={handleFormatCode}
+            disabled={isFormatting || isRunning || isSubmitting}
+            title="Rapikan format kode (Shift+Alt+F)"
+            class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-sans font-medium border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors disabled:opacity-45"
+          >
+            {#if isFormatting}
+              <Loader2 class="w-3 h-3 animate-spin" />
+              <span>Merapikan...</span>
+            {:else}
+              <WandSparkles class="w-3 h-3 text-[var(--accent-purple)]" />
+              <span>Rapikan</span>
+            {/if}
+          </button>
+
+          <span class="hidden lg:inline">Shift+Alt+F: Rapikan · Ctrl+Enter: Jalankan</span>
           <span
             class={saveState === 'saved'
               ? 'text-[var(--accent-green)]'
@@ -734,30 +756,18 @@
         </div>
       </div>
 
-      <!-- Area Code Editor dengan Gutter Nomor Baris -->
-      <div class="flex-1 min-h-[180px] flex overflow-hidden bg-[var(--bg-primary)] relative">
-        <div
-          bind:this={gutterEl}
-          aria-hidden="true"
-          class="w-12 shrink-0 py-3 pr-2.5 text-right font-mono text-[12.5px] leading-[1.6] text-[var(--text-muted)] bg-[var(--bg-secondary)]/40 border-r border-[var(--border-subtle)] select-none overflow-hidden"
-        >
-          {#each Array(lineCount) as _, i (i)}
-            <div>{i + 1}</div>
-          {/each}
-        </div>
-
-        <textarea
-          bind:this={editorTextareaEl}
+      <!-- Area Code Editor (CodeMirror 6 dengan Syntax Highlighting Atom One) -->
+      <div class="flex-1 min-h-[180px] overflow-hidden bg-[var(--bg-primary)] relative">
+        <CodeMirrorEditor
           value={code}
-          oninput={handleCodeInput}
-          onscroll={handleEditorScroll}
-          onkeydown={handleEditorKeydown}
-          spellcheck="false"
-          autocomplete="off"
-          autocapitalize="off"
+          {language}
           placeholder={`// Tulis solusi ${language} kamu di sini...`}
-          class="flex-1 w-full h-full resize-none bg-transparent px-4 py-3 font-mono text-[13px] leading-[1.6] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none overflow-auto whitespace-pre"
-        ></textarea>
+          readOnly={isRunning || isSubmitting}
+          onChange={handleCodeChange}
+          onRunShortcut={handleRunVisibleTests}
+          onSaveShortcut={handleSaveDraftNow}
+          onFormatShortcut={handleFormatCode}
+        />
       </div>
 
       <!-- Drawer Konsol & Test Case -->

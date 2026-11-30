@@ -108,6 +108,7 @@ const api = {
     getThread: (payload) => ipcRenderer.invoke('ai:get-thread', payload),
     deleteThread: (payload) => ipcRenderer.invoke('ai:delete-thread', payload),
     sendMessage: (payload) => ipcRenderer.invoke('ai:send-message', payload),
+    cancelTurn: (payload) => ipcRenderer.invoke('ai:cancel-turn', payload),
     answerQuestion: (payload) => ipcRenderer.invoke('ai:answer-question', payload),
     confirmTopicPlan: (payload) => ipcRenderer.invoke('ai:confirm-topic-plan', payload),
     onProgress: (callback) => {

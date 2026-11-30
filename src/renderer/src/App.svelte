@@ -135,6 +135,21 @@
     }
   }
 
+  function handleGlobalClick(e) {
+    const target = e.target
+    if (!(target instanceof HTMLElement)) return
+    const copyBtn = target.closest('[data-action="copy-code"]')
+    if (copyBtn) {
+      const codeBlock = copyBtn.closest('.wysiwyg-code-block')
+      const codeText = codeBlock?.querySelector('pre code')?.textContent || ''
+      navigator.clipboard?.writeText(codeText)
+      copyBtn.textContent = 'Tersalin'
+      setTimeout(() => {
+        if (copyBtn.isConnected) copyBtn.textContent = 'Salin'
+      }, 1300)
+    }
+  }
+
   function showNotification(title, subtitle) {
     activeNotification = { title, subtitle }
     setTimeout(() => {
@@ -333,7 +348,7 @@
   })
 </script>
 
-<svelte:window onkeydown={handleGlobalKeydown} />
+<svelte:window onkeydown={handleGlobalKeydown} onclick={handleGlobalClick} />
 
 <div class="h-screen w-screen flex flex-col bg-[var(--bg-primary)] text-[var(--text-primary)] font-sans select-none">
   <!-- Top Window Bar: Flush to top-right corner (Fitts's Law overshoot friendly) -->

@@ -39,6 +39,7 @@
     FolderSync,
     Tag,
     Sparkles,
+    WandSparkles,
     Hash,
     Terminal,
     AlignLeft,
@@ -60,6 +61,8 @@
   } from '$lib/markdown/noteSerializer.js'
   import { renderEnhancedKatexHtml } from '$lib/markdown/mathUtils.js'
   import { getCompactInlineMathHover } from '$lib/stores/mathPreferences.svelte.js'
+  import { highlightCodeHtml } from '$lib/code/codeHighlight.js'
+  import { formatCodeSnippet, formatMarkdownCodeBlocks } from '$lib/code/codeFormatter.js'
 
   let {
     note,
@@ -1703,6 +1706,16 @@
 
     // Interaksi di dalam Blok Kode
     if (isSelectionInsideCodeBlock()) {
+      if (e.shiftKey && e.altKey && e.key.toLowerCase() === 'f') {
+        e.preventDefault()
+        const sel = window.getSelection()
+        const codeBlock = sel?.anchorNode?.parentElement?.closest?.('.wysiwyg-code-block')
+        if (codeBlock) {
+          const btn = codeBlock.querySelector('[data-action="format-code"]')
+          handleFormatCodeBlock(codeBlock, btn)
+        }
+        return
+      }
       if (e.key === 'Tab') {
         e.preventDefault()
         document.execCommand('insertText', false, '  ')
@@ -1983,6 +1996,77 @@
     handleSelectionCheck()
   }
 
+  function refreshCodeBlockHighlighting(codeBlock, langOverride = null) {
+    if (!codeBlock) return
+    const select = codeBlock.querySelector('.wysiwyg-code-lang-select')
+    const lang = langOverride || select?.value || codeBlock.getAttribute('data-lang') || 'plaintext'
+    const codeEl = codeBlock.querySelector('pre code')
+    if (!codeEl) return
+    const raw = (codeEl.textContent || '').replace(/\r\n/g, '\n')
+    const { html, language } = highlightCodeHtml(raw, lang)
+    codeEl.className = `hljs language-${language}`
+    codeEl.innerHTML = html
+  }
+
+  async function handleFormatCodeBlock(codeBlock, formatBtn = null) {
+    if (!codeBlock) return
+    const select = codeBlock.querySelector('.wysiwyg-code-lang-select')
+    const lang = select?.value || codeBlock.getAttribute('data-lang') || 'plaintext'
+    const codeEl = codeBlock.querySelector('pre code')
+    if (!codeEl) return
+    const raw = (codeEl.textContent || '').replace(/\r\n/g, '\n')
+    if (!raw.trim()) return
+
+    if (formatBtn) formatBtn.disabled = true
+    try {
+      const res = await formatCodeSnippet(raw, lang)
+      if (!res.ok) {
+        onNotify('Gagal merapikan kode', res.error || 'Periksa kembali sintaks kode pada blok ini.')
+        return
+      }
+      const { html, language } = highlightCodeHtml(res.formatted, lang)
+      codeEl.className = `hljs language-${language}`
+      codeEl.innerHTML = html
+      if (res.changed) {
+        syncMarkdownFromDom()
+      }
+      if (formatBtn) {
+        formatBtn.textContent = res.changed ? 'Dirapikan' : 'Sudah Rapi'
+        setTimeout(() => {
+          if (formatBtn.isConnected) formatBtn.textContent = 'Rapikan'
+        }, 1300)
+      }
+    } finally {
+      if (formatBtn) formatBtn.disabled = false
+    }
+  }
+
+  async function handleFormatSourceCodeBlocks() {
+    const res = await formatMarkdownCodeBlocks(markdownBody)
+    if (res.formattedBlockCount > 0) {
+      markdownBody = res.formatted
+      await tick()
+      resizeSourceTextarea()
+      markDirtyAndScheduleSave()
+      onNotify('Kode dirapikan', `${res.formattedBlockCount} blok kode telah diformat.`)
+    } else if (res.errors && res.errors.length > 0) {
+      onNotify('Sebagian kode gagal diformat', res.errors[0])
+    } else {
+      onNotify('Format kode sudah rapi', 'Tidak ada perubahan format pada blok kode Markdown.')
+    }
+  }
+
+  function handleEditorFocusOut(e) {
+    if (editorMode !== 'visual') return
+    const target = e.target
+    if (!(target instanceof HTMLElement)) return
+    const codeEl = target.closest('.wysiwyg-code-block pre code')
+    if (codeEl) {
+      const codeBlock = codeEl.closest('.wysiwyg-code-block')
+      if (codeBlock) refreshCodeBlockHighlighting(codeBlock)
+    }
+  }
+
   function handleEditorClick(e) {
     const target = e.target
     if (!target || !(target instanceof HTMLElement)) return
@@ -1997,16 +2081,26 @@
       return
     }
 
-    // 2. Klik Copy Code pada Blok Kode
+    // 2a. Klik Rapikan Kode pada Blok Kode
+    const formatBtn = target.closest('[data-action="format-code"]')
+    if (formatBtn) {
+      e.preventDefault()
+      e.stopPropagation()
+      const codeBlock = formatBtn.closest('.wysiwyg-code-block')
+      handleFormatCodeBlock(codeBlock, formatBtn)
+      return
+    }
+
+    // 2b. Klik Copy Code pada Blok Kode
     const copyBtn = target.closest('[data-action="copy-code"]')
     if (copyBtn) {
+      e.stopPropagation()
       const codeBlock = copyBtn.closest('.wysiwyg-code-block')
       const codeText = codeBlock?.querySelector('pre code')?.textContent || ''
       navigator.clipboard?.writeText(codeText)
-      const prev = copyBtn.textContent
       copyBtn.textContent = 'Tersalin'
       setTimeout(() => {
-        copyBtn.textContent = prev || 'Salin'
+        if (copyBtn.isConnected) copyBtn.textContent = 'Salin'
       }, 1300)
       return
     }
@@ -2062,6 +2156,7 @@
       const codeBlock = target.closest('.wysiwyg-code-block')
       if (codeBlock) {
         codeBlock.setAttribute('data-lang', target.value)
+        refreshCodeBlockHighlighting(codeBlock, target.value)
         syncMarkdownFromDom()
       }
     }
@@ -2106,12 +2201,13 @@
 
     const copyBtn = target.closest('[data-action="copy-code"]')
     if (copyBtn) {
+      e.stopPropagation()
       const codeBlock = copyBtn.closest('.wysiwyg-code-block')
       const codeText = codeBlock?.querySelector('pre code')?.textContent || ''
       navigator.clipboard?.writeText(codeText)
       copyBtn.textContent = 'Tersalin'
       setTimeout(() => {
-        copyBtn.textContent = 'Salin'
+        if (copyBtn.isConnected) copyBtn.textContent = 'Salin'
       }, 1300)
       return
     }
@@ -2185,6 +2281,11 @@
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
       e.preventDefault()
       persistNote(false)
+      return
+    }
+    if (e.shiftKey && e.altKey && e.key.toLowerCase() === 'f') {
+      e.preventDefault()
+      handleFormatSourceCodeBlocks()
     }
   }
 
@@ -2302,6 +2403,18 @@
           <span>Baca</span>
         </button>
       </div>
+
+      {#if editorMode === 'source'}
+        <button
+          type="button"
+          onclick={handleFormatSourceCodeBlocks}
+          title="Rapikan semua blok kode dalam Markdown (Shift+Alt+F)"
+          class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-sans font-medium border border-[var(--border-color)] bg-[var(--bg-secondary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+        >
+          <WandSparkles class="w-3 h-3 text-[var(--accent-purple)]" />
+          <span>Rapikan Kode</span>
+        </button>
+      {/if}
 
       <!-- Save Button -->
       <button
@@ -2695,6 +2808,7 @@
           onpaste={handleEditorPaste}
           onclick={handleEditorClick}
           onchange={handleEditorChange}
+          onfocusout={handleEditorFocusOut}
           onmouseup={handleSelectionCheck}
           onkeyup={handleSelectionCheck}
           oncontextmenu={handleEditorContextMenu}

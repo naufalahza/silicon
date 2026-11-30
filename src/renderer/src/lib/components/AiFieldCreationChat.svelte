@@ -7,6 +7,7 @@
     applyMathPlaceholders
   } from '../markdown/mathUtils.js'
   import { getCompactInlineMathHover } from '$lib/stores/mathPreferences.svelte.js'
+  import { buildHighlightedCodeBlockHtml } from '$lib/code/codeHighlight.js'
   import {
     Sparkles,
     Brain,
@@ -37,7 +38,8 @@
     ClipboardCheck,
     FileText,
     MapPin,
-    AtSign
+    AtSign,
+    SendHorizontal
   } from 'lucide-svelte'
   import AcpAgentIcon from './AcpAgentIcon.svelte'
 
@@ -46,6 +48,18 @@
     linkify: true,
     breaks: true
   })
+
+  md.renderer.rules.fence = (tokens, idx) => {
+    const token = tokens[idx]
+    const info = token.info ? token.info.trim().split(/\s+/)[0] : 'plaintext'
+    const code = token.content.replace(/\n$/, '')
+    return buildHighlightedCodeBlockHtml(info || 'plaintext', code, false) + '\n'
+  }
+
+  md.renderer.rules.code_block = (tokens, idx) => {
+    const code = tokens[idx].content.replace(/\n$/, '')
+    return buildHighlightedCodeBlockHtml('plaintext', code, false) + '\n'
+  }
 
   // Pastikan tautan eksternal terbuka dengan target _blank agar ditangani shell.openExternal
   const defaultLinkOpen =
@@ -163,7 +177,7 @@
   let activeSlashIndex = $state(0)
   let activeMentionIndex = $state(0)
   let inputCursorPos = $state(0)
-  let attachedMentions = $state([])
+  let draftMentionPool = $state([])
   let mentionDismissedAt = $state(-1)
   let workspaceSkills = $state([])
   let hasLoadedWorkspaceSkills = $state(false)
@@ -334,14 +348,128 @@
     return items
   })
 
+  function buildMentionPool(extraCandidates = []) {
+    const pool = []
+    const seenKeys = new Set()
+    const seenLabels = new Set()
+    for (const cand of [
+      ...(Array.isArray(extraCandidates) ? extraCandidates : []),
+      ...draftMentionPool,
+      ...allMentionCandidates
+    ]) {
+      const label = String(cand?.label || '').trim()
+      if (!label) continue
+      const key = String(
+        cand?.key || `${cand?.type || 'file'}:${cand?.path || cand?.fieldName || label}`
+      ).toLowerCase()
+      const labelLower = label.toLowerCase()
+      if (!seenKeys.has(key) || !seenLabels.has(labelLower)) {
+        seenKeys.add(key)
+        seenLabels.add(labelLower)
+        pool.push({ ...cand, label, key })
+      }
+    }
+    pool.sort((a, b) => b.label.length - a.label.length)
+    return pool
+  }
+
+  function findInlineMentionMatches(text, extraCandidates = []) {
+    const raw = String(text || '')
+    if (!raw.includes('@')) return []
+    const pool = buildMentionPool(extraCandidates)
+    const matches = []
+    let i = 0
+    while (i < raw.length) {
+      if (raw[i] === '@' && (i === 0 || /\s|[(\[{'"`]/.test(raw[i - 1]))) {
+        const rest = raw.slice(i + 1)
+        let matched = null
+        for (const cand of pool) {
+          if (rest.slice(0, cand.label.length).toLowerCase() === cand.label.toLowerCase()) {
+            const nextCh = rest[cand.label.length]
+            if (nextCh === undefined || /[\s,.;:!?()\]}"'`]/.test(nextCh)) {
+              matched = cand
+              break
+            }
+          }
+        }
+        if (matched) {
+          matches.push({ start: i, end: i + 1 + matched.label.length, mention: matched })
+          i += 1 + matched.label.length
+          continue
+        }
+      }
+      i += 1
+    }
+    return matches
+  }
+
+  function extractInlineMentions(text) {
+    const matches = findInlineMentionMatches(text)
+    const seen = new Set()
+    const out = []
+    for (const m of matches) {
+      const cand = m.mention
+      const dedupeKey = `${cand.type}:${(cand.path || cand.fieldName || cand.label || '').toLowerCase()}`
+      if (seen.has(dedupeKey)) continue
+      seen.add(dedupeKey)
+      out.push(cand)
+    }
+    return out
+  }
+
+  function tokenizeMessageWithMentions(text, explicitMentions = []) {
+    const raw = String(text || '')
+    const matches = findInlineMentionMatches(raw, explicitMentions)
+    const matchedKeys = new Set(
+      matches.map((m) =>
+        `${m.mention.type}:${(m.mention.path || m.mention.fieldName || m.mention.label || '').toLowerCase()}`
+      )
+    )
+    const missingExplicit = (Array.isArray(explicitMentions) ? explicitMentions : []).filter((m) => {
+      if (!m?.label) return false
+      const k = `${m.type || 'file'}:${(m.path || m.fieldName || m.label || '').toLowerCase()}`
+      return !matchedKeys.has(k)
+    })
+
+    const segments = []
+    for (let idx = 0; idx < missingExplicit.length; idx++) {
+      segments.push({ kind: 'mention', value: `@${missingExplicit[idx].label}`, mention: missingExplicit[idx] })
+      segments.push({ kind: 'text', value: ' ' })
+    }
+
+    let cursor = 0
+    for (const match of matches) {
+      if (match.start > cursor) {
+        segments.push({ kind: 'text', value: raw.slice(cursor, match.start) })
+      }
+      segments.push({ kind: 'mention', value: raw.slice(match.start, match.end), mention: match.mention })
+      cursor = match.end
+    }
+    if (cursor < raw.length) {
+      segments.push({ kind: 'text', value: raw.slice(cursor) })
+    }
+    return segments
+  }
+
   let mentionQueryState = $derived.by(() => {
     const text = String(followUpInput || '')
     const pos = Math.min(text.length, Math.max(0, Number(inputCursorPos) || text.length))
     const before = text.slice(0, pos)
-    const match = before.match(/(?:^|\s)@([^\r\n@]{0,48})$/)
+    const match = before.match(/(?:^|\s)@([^\r\n@]{0,64})$/)
     if (!match) return null
     const atIndex = before.lastIndexOf('@')
     if (atIndex < 0 || atIndex === mentionDismissedAt) return null
+    const afterAt = before.slice(atIndex + 1)
+    const sortedDraftPool = [...draftMentionPool].sort((a, b) => b.label.length - a.label.length)
+    for (const picked of sortedDraftPool) {
+      if (
+        afterAt.slice(0, picked.label.length).toLowerCase() === picked.label.toLowerCase() &&
+        afterAt.length > picked.label.length &&
+        /[\s,.;:!?()\]}"'`]/.test(afterAt[picked.label.length])
+      ) {
+        return null
+      }
+    }
     return {
       start: atIndex,
       end: pos,
@@ -352,8 +480,8 @@
   let mentionSuggestions = $derived.by(() => {
     if (!mentionQueryState) return []
     const q = mentionQueryState.query
-    const attachedKeys = new Set(attachedMentions.map((m) => m.key))
-    const pool = allMentionCandidates.filter((item) => !attachedKeys.has(item.key))
+    const usedKeys = new Set(extractInlineMentions(followUpInput).map((m) => m.key))
+    const pool = allMentionCandidates.filter((item) => !usedKeys.has(item.key))
     if (!q) return pool.slice(0, 16)
     return pool
       .filter((item) => item.searchText.includes(q))
@@ -382,6 +510,18 @@
       })
   })
 
+  function resizeFollowUpTextarea() {
+    if (!followUpInputEl) return
+    followUpInputEl.style.height = 'auto'
+    const nextHeight = Math.min(160, Math.max(32, followUpInputEl.scrollHeight || 32))
+    followUpInputEl.style.height = `${nextHeight}px`
+  }
+
+  $effect(() => {
+    followUpInput
+    tick().then(resizeFollowUpTextarea)
+  })
+
   function syncInputCursorPos() {
     if (typeof followUpInputEl?.selectionStart === 'number') {
       inputCursorPos = followUpInputEl.selectionStart
@@ -393,6 +533,11 @@
     }
   }
 
+  function handleFollowUpInput() {
+    syncInputCursorPos()
+    resizeFollowUpTextarea()
+  }
+
   function applySlashCommand(cmd) {
     followUpInput = `${cmd} `
     activeSlashIndex = 0
@@ -400,25 +545,22 @@
     tick().then(() => {
       followUpInputEl?.focus?.()
       followUpInputEl?.setSelectionRange?.(followUpInput.length, followUpInput.length)
+      resizeFollowUpTextarea()
     })
   }
 
   function applyMentionSuggestion(item) {
     if (!item || !mentionQueryState) return
-    if (!attachedMentions.some((m) => m.key === item.key)) {
-      attachedMentions = [...attachedMentions, item]
+    if (!draftMentionPool.some((m) => m.key === item.key)) {
+      draftMentionPool = [...draftMentionPool, item]
     }
     const text = String(followUpInput || '')
     const beforeAt = text.slice(0, mentionQueryState.start)
     const afterCursor = text.slice(mentionQueryState.end)
-    let nextText = beforeAt + afterCursor
-    let nextCursor = beforeAt.length
-    if (beforeAt.endsWith(' ') && afterCursor.startsWith(' ')) {
-      nextText = beforeAt + afterCursor.slice(1)
-    } else if (!beforeAt && afterCursor.startsWith(' ')) {
-      nextText = afterCursor.slice(1)
-      nextCursor = 0
-    }
+    const token = `@${item.label}`
+    const trailing = /^\s/.test(afterCursor) ? '' : ' '
+    const nextText = `${beforeAt}${token}${trailing}${afterCursor}`
+    const nextCursor = beforeAt.length + token.length + 1
     followUpInput = nextText
     inputCursorPos = nextCursor
     activeMentionIndex = 0
@@ -426,11 +568,8 @@
     tick().then(() => {
       followUpInputEl?.focus?.()
       followUpInputEl?.setSelectionRange?.(nextCursor, nextCursor)
+      resizeFollowUpTextarea()
     })
-  }
-
-  function removeAttachedMention(key) {
-    attachedMentions = attachedMentions.filter((m) => m.key !== key)
   }
 
   function handleFollowUpKeydown(e) {
@@ -458,25 +597,38 @@
       }
     }
 
-    if (slashSuggestions.length === 0) return
-    if (e.key === 'ArrowDown') {
-      e.preventDefault()
-      activeSlashIndex = (activeSlashIndex + 1) % slashSuggestions.length
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault()
-      activeSlashIndex = (activeSlashIndex - 1 + slashSuggestions.length) % slashSuggestions.length
-    } else if (e.key === 'Tab') {
-      e.preventDefault()
-      const picked = slashSuggestions[activeSlashIndex] || slashSuggestions[0]
-      if (picked) applySlashCommand(picked.cmd)
-    } else if (e.key === 'Enter' && !e.shiftKey) {
-      const trimmed = followUpInput.trim().toLowerCase()
-      const exactMatch = slashSuggestions.find((c) => c.cmd === trimmed)
-      if (!exactMatch && slashSuggestions.length > 0) {
+    if (slashSuggestions.length > 0) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault()
+        activeSlashIndex = (activeSlashIndex + 1) % slashSuggestions.length
+        return
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault()
+        activeSlashIndex = (activeSlashIndex - 1 + slashSuggestions.length) % slashSuggestions.length
+        return
+      }
+      if (e.key === 'Tab') {
         e.preventDefault()
         const picked = slashSuggestions[activeSlashIndex] || slashSuggestions[0]
         if (picked) applySlashCommand(picked.cmd)
+        return
       }
+      if (e.key === 'Enter' && !e.shiftKey) {
+        const trimmed = followUpInput.trim().toLowerCase()
+        const exactMatch = slashSuggestions.find((c) => c.cmd === trimmed)
+        if (!exactMatch) {
+          e.preventDefault()
+          const picked = slashSuggestions[activeSlashIndex] || slashSuggestions[0]
+          if (picked) applySlashCommand(picked.cmd)
+          return
+        }
+      }
+    }
+
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault()
+      handleFollowUpSubmit()
     }
   }
   let isModelDropdownOpen = $state(false)
@@ -848,7 +1000,7 @@
     optimisticPermissionResults = []
     customAnswerInput = ''
     followUpInput = ''
-    attachedMentions = []
+    draftMentionPool = []
     mentionDismissedAt = -1
     inputCursorPos = 0
     isLinkedFromCreation = false
@@ -908,7 +1060,7 @@
     optimisticPermissionResults = []
     customAnswerInput = ''
     followUpInput = ''
-    attachedMentions = []
+    draftMentionPool = []
     mentionDismissedAt = -1
     inputCursorPos = 0
     isLinkedFromCreation = false
@@ -975,7 +1127,7 @@
     optimisticPermissionResults = []
     customAnswerInput = ''
     followUpInput = ''
-    attachedMentions = []
+    draftMentionPool = []
     mentionDismissedAt = -1
     isLoadingThread = true
 
@@ -1021,7 +1173,7 @@
     optimisticPermissionResults = []
     customAnswerInput = ''
     followUpInput = ''
-    attachedMentions = []
+    draftMentionPool = []
     mentionDismissedAt = -1
     isLoadingThread = true
 
@@ -1193,27 +1345,27 @@
   async function handleFollowUpSubmit(e) {
     e?.preventDefault()
     const clean = followUpInput.trim()
-    const mentionsSnapshot = attachedMentions.map((m) => ({
+    const mentionsSnapshot = extractInlineMentions(clean).map((m) => ({
       type: m.type,
       label: m.label,
       ...(m.path ? { path: m.path } : {}),
       ...(m.fieldName ? { fieldName: m.fieldName } : {}),
       ...(m.nodeTitle ? { nodeTitle: m.nodeTitle } : {})
     }))
-    if ((!clean && mentionsSnapshot.length === 0) || isBusy) return
-    const effectiveText = clean || 'Jelaskan konteks dari referensi yang dilampirkan.'
+    if (!clean || isBusy) return
 
     followUpInput = ''
-    attachedMentions = []
+    draftMentionPool = []
     mentionDismissedAt = -1
     inputCursorPos = 0
+    tick().then(resizeFollowUpTextarea)
 
     if (!activeThread) {
-      await createAndDispatchThread(effectiveText, 'general', mentionsSnapshot)
+      await createAndDispatchThread(clean, 'general', mentionsSnapshot)
       return
     }
 
-    await dispatchUserMessage(effectiveText, mentionsSnapshot)
+    await dispatchUserMessage(clean, mentionsSnapshot)
   }
 
   async function handleConfirmTopicPlan(fieldNameOverride = '') {
@@ -1298,15 +1450,25 @@
     }
   }
 
-  async function handleCancelAcpTurn() {
-    if (!isThinking || !activeThread?.id || !activeAcpAgentId || isCancelingTurn) return
+  async function handleCancelTurn() {
+    if (!isThinking || isCancelingTurn) return
+    const threadId = activeThread?.id || null
+    if (!threadId) return
     isCancelingTurn = true
     try {
-      await window.api?.acp?.cancelTurn({
-        agentId: activeAcpAgentId,
-        workspacePath,
-        threadId: activeThread.id
-      })
+      if (window.api?.ai?.cancelTurn) {
+        await window.api.ai.cancelTurn({
+          workspacePath,
+          threadId,
+          agentId: activeAcpAgentId || null
+        })
+      } else if (activeAcpAgentId) {
+        await window.api?.acp?.cancelTurn({
+          agentId: activeAcpAgentId,
+          workspacePath,
+          threadId
+        })
+      }
     } catch {
       // Abaikan jika sesi sudah berakhir
     }
@@ -1759,6 +1921,14 @@
           </div>
         {/snippet}
 
+        {#snippet inlineUserText(rawText, rawMentions)}
+          {@const segments = tokenizeMessageWithMentions(rawText, rawMentions)}
+          {#each segments as seg, segIdx (segIdx)}{#if seg.kind === 'mention'}<span
+                class="inline-flex items-center gap-1 px-1.5 py-0.5 mx-0.5 rounded-md bg-[color-mix(in_srgb,var(--accent-blue)_14%,transparent)] text-[var(--accent-blue)] text-[12px] font-mono align-baseline"
+                title={seg.mention.path || seg.mention.fieldName || seg.mention.label}
+              >{#if seg.mention.type === 'field'}<Layers class="w-3 h-3 shrink-0" />{:else if seg.mention.type === 'roadmap-node'}<MapPin class="w-3 h-3 shrink-0" />{:else}<FileText class="w-3 h-3 shrink-0" />{/if}<span>{seg.value}</span></span>{:else}{seg.value}{/if}{/each}
+        {/snippet}
+
         {#each messages as msg (msg.id)}
           {#if msg.role === 'probing_result' && msg.probingResult}
             {@render probingResultCard(msg.probingResult)}
@@ -1767,37 +1937,16 @@
           {:else if msg.role === 'permission_result' && msg.permissionResult}
             {@render permissionResultCard(msg.permissionResult)}
           {:else if msg.role === 'user'}
-            <!-- User Prompt Bubble -->
+            <!-- User Prompt Bubble dengan referensi @ inline -->
             <div class="flex flex-col items-end">
               {#if msg.badge}
                 <span class="text-[10px] font-mono text-[var(--text-muted)] mb-1 px-1">
                   {msg.badge}
                 </span>
               {/if}
-              {#if Array.isArray(msg.mentions) && msg.mentions.length > 0}
-                <div class="{isSidebarMode ? 'max-w-[92%]' : 'max-w-[82%]'} flex flex-wrap justify-end gap-1.5 mb-1.5">
-                  {#each msg.mentions as m, mIdx (`${m.type}-${m.path || m.fieldName || m.label}-${mIdx}`)}
-                    <span
-                      class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-[color-mix(in_srgb,var(--accent-blue)_35%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-blue)_10%,var(--bg-surface))] text-[11px] font-mono text-[var(--accent-blue)] max-w-full"
-                      title={m.path || m.fieldName || m.label}
-                    >
-                      {#if m.type === 'field'}
-                        <Layers class="w-3 h-3 shrink-0" />
-                      {:else if m.type === 'roadmap-node'}
-                        <MapPin class="w-3 h-3 shrink-0" />
-                      {:else}
-                        <FileText class="w-3 h-3 shrink-0" />
-                      {/if}
-                      <span class="truncate">@{m.label}</span>
-                    </span>
-                  {/each}
-                </div>
-              {/if}
               <div
-                class="{isSidebarMode ? 'max-w-[92%]' : 'max-w-[82%] min-w-[180px]'} rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] px-4 py-3 text-sm font-mono text-[var(--text-primary)] shadow-sm leading-relaxed whitespace-pre-wrap break-words"
-              >
-                {msg.text}
-              </div>
+                class="{isSidebarMode ? 'max-w-[92%]' : 'max-w-[82%] min-w-[180px]'} rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] px-4 py-3 text-sm font-mono text-[var(--text-primary)] shadow-sm leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] break-words"
+              >{@render inlineUserText(msg.text, msg.mentions)}</div>
             </div>
           {:else}
             <!-- AI Assistant Response & Unified Proses Berpikir (Alat + Penalaran) -->
@@ -2088,7 +2237,7 @@
           {@render permissionResultCard(perm)}
         {/each}
 
-        <!-- Optimistic User Message -->
+        <!-- Optimistic User Message dengan referensi @ inline -->
         {#if optimisticUserMsg}
           <div class="flex flex-col items-end">
             {#if optimisticUserMsg.badge}
@@ -2096,30 +2245,9 @@
                 {optimisticUserMsg.badge}
               </span>
             {/if}
-            {#if Array.isArray(optimisticUserMsg.mentions) && optimisticUserMsg.mentions.length > 0}
-              <div class="{isSidebarMode ? 'max-w-[92%]' : 'max-w-[82%]'} flex flex-wrap justify-end gap-1.5 mb-1.5">
-                {#each optimisticUserMsg.mentions as m, mIdx (`${m.type}-${m.path || m.fieldName || m.label}-${mIdx}`)}
-                  <span
-                    class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-[color-mix(in_srgb,var(--accent-blue)_35%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-blue)_10%,var(--bg-surface))] text-[11px] font-mono text-[var(--accent-blue)] max-w-full"
-                    title={m.path || m.fieldName || m.label}
-                  >
-                    {#if m.type === 'field'}
-                      <Layers class="w-3 h-3 shrink-0" />
-                    {:else if m.type === 'roadmap-node'}
-                      <MapPin class="w-3 h-3 shrink-0" />
-                    {:else}
-                      <FileText class="w-3 h-3 shrink-0" />
-                    {/if}
-                    <span class="truncate">@{m.label}</span>
-                  </span>
-                {/each}
-              </div>
-            {/if}
             <div
-              class="{isSidebarMode ? 'max-w-[92%]' : 'max-w-[82%] min-w-[180px]'} rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] px-4 py-3 text-sm font-mono text-[var(--text-primary)] shadow-sm leading-relaxed whitespace-pre-wrap break-words"
-            >
-              {optimisticUserMsg.text}
-            </div>
+              class="{isSidebarMode ? 'max-w-[92%]' : 'max-w-[82%] min-w-[180px]'} rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] px-4 py-3 text-sm font-mono text-[var(--text-primary)] shadow-sm leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] break-words"
+            >{@render inlineUserText(optimisticUserMsg.text, optimisticUserMsg.mentions)}</div>
           </div>
         {/if}
 
@@ -2140,17 +2268,7 @@
                   {/if}
                 </div>
 
-                {#if activeAcpAgentId}
-                  <button
-                    type="button"
-                    disabled={isCancelingTurn}
-                    onclick={handleCancelAcpTurn}
-                    class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-sans font-medium border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--accent-red)] hover:bg-[color-mix(in_srgb,var(--accent-red)_12%,transparent)] disabled:opacity-50 transition-colors shrink-0"
-                  >
-                    <Square class="w-2.5 h-2.5 fill-current" />
-                    <span>{isCancelingTurn ? 'Menghentikan...' : 'Hentikan'}</span>
-                  </button>
-                {/if}
+
               </div>
 
               <div class="px-3.5 py-2.5 flex flex-col gap-2 max-h-72 overflow-y-auto">
@@ -2587,59 +2705,45 @@
                 aria-selected={isActiveSlash}
                 onclick={() => applySlashCommand(item.cmd)}
                 onmouseenter={() => (activeSlashIndex = idx)}
-                class="w-full px-3 py-2 text-left flex flex-col gap-0.5 transition-colors {isActiveSlash
+                class="w-full px-3 py-2 text-left flex items-center gap-2 transition-colors {isActiveSlash
                   ? 'bg-[var(--bg-hover)]'
                   : 'hover:bg-[var(--bg-hover)]/70'}"
               >
-                <div class="flex items-center justify-between gap-2">
-                  <span class="text-xs font-mono font-semibold text-[var(--accent-blue)]">{item.label}</span>
-                  <span class="text-[10px] font-mono text-[var(--text-muted)] truncate">{item.usage}</span>
-                </div>
-                <span class="text-[11px] font-sans text-[var(--text-secondary)] leading-snug">
-                  {item.description}
-                </span>
-              </button>
-            {/each}
-          </div>
-        {/if}
-
-        {#if attachedMentions.length > 0}
-          <div class="flex flex-wrap items-center gap-1.5 px-1">
-            {#each attachedMentions as item (item.key)}
-              <span
-                class="inline-flex items-center gap-1.5 pl-2 pr-1 py-0.5 rounded-md border border-[color-mix(in_srgb,var(--accent-blue)_35%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-blue)_10%,var(--bg-surface))] text-[11px] font-mono text-[var(--accent-blue)] max-w-[220px]"
-                title={item.subtitle}
-              >
-                {#if item.type === 'field'}
-                  <Layers class="w-3 h-3 shrink-0" />
-                {:else if item.type === 'roadmap-node'}
-                  <MapPin class="w-3 h-3 shrink-0" />
-                {:else}
-                  <FileText class="w-3 h-3 shrink-0" />
-                {/if}
-                <span class="truncate">@{item.label}</span>
-                <button
-                  type="button"
-                  onclick={() => removeAttachedMention(item.key)}
-                  class="p-0.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
-                  aria-label={`Hapus referensi ${item.label}`}
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                  data-icon="file-text-sparkles"
+                  class="lucide lucide-file-text-sparkles w-3.5 h-3.5 text-[var(--accent-blue)] shrink-0"
                 >
-                  <X class="w-3 h-3" />
-                </button>
-              </span>
+                  <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h6" />
+                  <path d="M14 2v4a2 2 0 0 0 2 2h4" />
+                  <path d="M15 2l5 5v4" />
+                  <path d="M10 9H8" />
+                  <path d="M14 13H8" />
+                  <path d="M11 17H8" />
+                  <path d="M18 14c.2 1.8.7 2.8 3 3-2.3.2-2.8 1.2-3 3-.2-1.8-.7-2.8-3-3 2.3-.2 2.8-1.2 3-3Z" />
+                </svg>
+                <span class="text-xs font-mono font-medium text-[var(--text-primary)] truncate">{item.label}</span>
+              </button>
             {/each}
           </div>
         {/if}
 
       <form onsubmit={handleFollowUpSubmit}>
         <div
-          class="h-12 flex items-center rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)] backdrop-blur-md shadow-lg focus-within:border-[var(--accent-blue)] transition-colors {followUpInput.trim() || attachedMentions.length > 0 ? 'pr-2' : ''}"
+          class="flex items-end gap-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)] backdrop-blur-md shadow-lg focus-within:border-[var(--accent-blue)] transition-colors pl-3.5 pr-2 py-2"
         >
-          <input
+          <textarea
             bind:this={followUpInputEl}
-            type="text"
+            rows={1}
             bind:value={followUpInput}
-            oninput={syncInputCursorPos}
+            oninput={handleFollowUpInput}
             onclick={syncInputCursorPos}
             onkeyup={syncInputCursorPos}
             onfocus={syncInputCursorPos}
@@ -2650,18 +2754,49 @@
               : activeThread?.proposedPlan
                 ? 'Tulis revisi rencana belajar atau konfirmasi...'
                 : 'Tanya AI, ketik / untuk skill, atau @ untuk referensi...'}
-            class="flex-1 min-w-0 h-full bg-transparent pl-4 {followUpInput.trim() || attachedMentions.length > 0 ? 'pr-2' : 'pr-4'} text-sm font-sans text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none"
-          />
-          {#if followUpInput.trim() || attachedMentions.length > 0}
-            <button
-              type="submit"
-              disabled={isBusy}
-              class="inline-flex items-center gap-1 px-2.5 h-7 rounded-md text-xs font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 disabled:opacity-50 transition-opacity shrink-0"
-            >
-              <span>Kirim</span>
-              <ArrowUpRight class="w-3.5 h-3.5" />
-            </button>
-          {/if}
+            class="flex-1 min-w-0 w-full resize-none bg-transparent py-1 text-sm font-sans text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] leading-relaxed focus:outline-none max-h-40 overflow-y-auto [overflow-wrap:anywhere] break-words disabled:opacity-60"
+          ></textarea>
+          <div class="relative group/chat-action shrink-0 self-end flex items-center">
+            {#if isThinking}
+              <button
+                type="button"
+                disabled={isCancelingTurn}
+                onclick={handleCancelTurn}
+                data-testid="chat-stop-button"
+                aria-label={isCancelingTurn ? 'Menghentikan respons...' : 'Hentikan'}
+                title={isCancelingTurn ? 'Menghentikan respons...' : 'Hentikan'}
+                class="w-8 h-8 rounded-lg border-0 flex items-center justify-center bg-[color-mix(in_srgb,var(--accent-red)_16%,var(--bg-surface))] text-[var(--accent-red)] hover:bg-[color-mix(in_srgb,var(--accent-red)_26%,var(--bg-surface))] disabled:opacity-50 transition-colors cursor-pointer focus:outline-none"
+              >
+                <Square class="w-3.5 h-3.5 fill-current" />
+              </button>
+              <span
+                role="tooltip"
+                class="pointer-events-none opacity-0 group-hover/chat-action:opacity-100 group-focus-within/chat-action:opacity-100 transition-opacity duration-150 absolute bottom-full right-0 mb-2 px-2 py-1 rounded-md bg-[var(--bg-surface)] text-[var(--text-primary)] text-[11px] font-sans whitespace-nowrap shadow-lg z-50"
+              >
+                {isCancelingTurn ? 'Menghentikan respons...' : 'Hentikan'}
+              </span>
+            {:else}
+              {@const canSend = Boolean(followUpInput.trim()) && !isBusy}
+              <button
+                type="submit"
+                disabled={!canSend}
+                data-testid="chat-send-button"
+                aria-label="Kirim pesan"
+                title={isBusy ? 'Menunggu proses AI selesai...' : canSend ? 'Kirim pesan' : 'Ketik pesan untuk mengirim'}
+                class="w-8 h-8 rounded-lg border-0 flex items-center justify-center transition-all focus:outline-none {canSend
+                  ? 'bg-[var(--accent-blue)] text-[var(--bg-primary)] hover:opacity-90 cursor-pointer shadow-sm'
+                  : 'bg-[var(--bg-surface)] text-[var(--text-muted)] opacity-60 cursor-not-allowed'}"
+              >
+                <SendHorizontal class="w-4 h-4" />
+              </button>
+              <span
+                role="tooltip"
+                class="pointer-events-none opacity-0 group-hover/chat-action:opacity-100 group-focus-within/chat-action:opacity-100 transition-opacity duration-150 absolute bottom-full right-0 mb-2 px-2 py-1 rounded-md bg-[var(--bg-surface)] text-[var(--text-primary)] text-[11px] font-sans whitespace-nowrap shadow-lg z-50"
+              >
+                {isBusy ? 'Menunggu AI...' : canSend ? 'Kirim pesan (Enter)' : 'Ketik pesan'}
+              </span>
+            {/if}
+          </div>
         </div>
       </form>
       </div>
@@ -3042,7 +3177,7 @@
     font-style: italic;
     color: var(--accent-blue);
   }
-  .ai-markdown :global(code) {
+  .ai-markdown :global(code:not(pre code)) {
     font-family: var(--font-mono);
     font-size: 0.92em;
     padding: 0.1rem 0.35rem;
@@ -3051,7 +3186,7 @@
     border: 1px solid var(--border-color);
     color: var(--accent-blue);
   }
-  .ai-markdown :global(pre) {
+  .ai-markdown :global(pre:not(.wysiwyg-code-block pre)) {
     margin: 0.5rem 0;
     padding: 0.75rem;
     border-radius: 0.5rem;
@@ -3059,7 +3194,7 @@
     border: 1px solid var(--border-color);
     overflow-x: auto;
   }
-  .ai-markdown :global(pre code) {
+  .ai-markdown :global(pre:not(.wysiwyg-code-block pre) code) {
     padding: 0;
     border: none;
     background: transparent;

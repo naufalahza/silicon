@@ -18,6 +18,58 @@ import {
 import { loadAllWorkspaceRoadmaps } from './roadmapService.js'
 
 const MAX_TOOL_ITERATIONS = 8
+const ACTIVE_CHAT_TURNS = new Map()
+
+function createTurnCancelledError() {
+  return new AiServiceError('Respons AI dihentikan oleh pengguna.', {
+    code: 'TURN_CANCELLED',
+    provider: '',
+    isRateLimit: false,
+    needsSettings: false
+  })
+}
+
+function registerChatTurnToken(threadId) {
+  const cleanThreadId = String(threadId || '').trim()
+  if (!cleanThreadId) {
+    return { threadId: '', controller: new AbortController() }
+  }
+  const prevActiveTurn = ACTIVE_CHAT_TURNS.get(cleanThreadId)
+  if (prevActiveTurn) {
+    try {
+      prevActiveTurn.controller.abort()
+    } catch {
+      // ignore abort error
+    }
+  }
+  const token = { threadId: cleanThreadId, controller: new AbortController() }
+  ACTIVE_CHAT_TURNS.set(cleanThreadId, token)
+  return token
+}
+
+function releaseChatTurnToken(token) {
+  if (!token?.threadId) return
+  if (ACTIVE_CHAT_TURNS.get(token.threadId) === token) {
+    ACTIVE_CHAT_TURNS.delete(token.threadId)
+  }
+}
+
+export function cancelActiveChatTurn(workspacePath, threadId) {
+  const cleanThreadId = String(threadId || (!threadId && workspacePath ? workspacePath : '')).trim()
+  if (!cleanThreadId) {
+    return { ok: false, cancelled: false }
+  }
+  const entry = ACTIVE_CHAT_TURNS.get(cleanThreadId)
+  if (!entry) {
+    return { ok: false, cancelled: false, threadId: cleanThreadId }
+  }
+  try {
+    entry.controller.abort()
+  } catch {
+    // ignore abort error
+  }
+  return { ok: true, cancelled: true, threadId: cleanThreadId }
+}
 
 export class AiServiceError extends Error {
   constructor(message, { code = 'AI_ERROR', provider = '', isRateLimit = false, needsSettings = false } = {}) {
@@ -2475,7 +2527,8 @@ async function callGoogleGemini({
   temperature = 0.45,
   systemPrompt,
   llmHistory,
-  tools = AI_TOOLS
+  tools = AI_TOOLS,
+  signal
 }) {
   const contents = []
   let i = 0
@@ -2575,7 +2628,8 @@ async function callGoogleGemini({
       'Content-Type': 'application/json',
       'x-goog-api-key': apiKey
     },
-    body: JSON.stringify(body)
+    body: JSON.stringify(body),
+    ...(signal ? { signal } : {})
   })
 
   if (!res.ok) {
@@ -2641,7 +2695,7 @@ async function callGoogleGemini({
   }
 }
 
-async function callAnthropic({ apiKey, apiModel, supportsAdaptiveEffort = true, thinkingLevel, temperature = 0.45, systemPrompt, llmHistory, tools = AI_TOOLS }) {
+async function callAnthropic({ apiKey, apiModel, supportsAdaptiveEffort = true, thinkingLevel, temperature = 0.45, systemPrompt, llmHistory, tools = AI_TOOLS, signal }) {
   const messages = []
   let i = 0
   while (i < llmHistory.length) {
@@ -2719,7 +2773,8 @@ async function callAnthropic({ apiKey, apiModel, supportsAdaptiveEffort = true, 
       'x-api-key': apiKey,
       'anthropic-version': '2023-06-01'
     },
-    body: JSON.stringify(body)
+    body: JSON.stringify(body),
+    ...(signal ? { signal } : {})
   })
 
   if (!res.ok) {
@@ -2769,7 +2824,7 @@ async function callAnthropic({ apiKey, apiModel, supportsAdaptiveEffort = true, 
   }
 }
 
-async function callOpenAICompatible({ endpoint, apiKey = '', apiModel, providerLabel, temperature = 0.45, systemPrompt, llmHistory, tools = AI_TOOLS }) {
+async function callOpenAICompatible({ endpoint, apiKey = '', apiModel, providerLabel, temperature = 0.45, systemPrompt, llmHistory, tools = AI_TOOLS, signal }) {
   const messages = [{ role: 'system', content: systemPrompt }]
 
   for (const msg of llmHistory) {
@@ -2830,7 +2885,8 @@ async function callOpenAICompatible({ endpoint, apiKey = '', apiModel, providerL
   const res = await fetch(endpoint, {
     method: 'POST',
     headers,
-    body: JSON.stringify(body)
+    body: JSON.stringify(body),
+    ...(signal ? { signal } : {})
   })
 
   if (!res.ok) {
@@ -2886,7 +2942,7 @@ async function callOpenAICompatible({ endpoint, apiKey = '', apiModel, providerL
   }
 }
 
-async function callOllama({ baseUrl, apiModel, temperature = 0.45, systemPrompt, llmHistory, tools = AI_TOOLS }) {
+async function callOllama({ baseUrl, apiModel, temperature = 0.45, systemPrompt, llmHistory, tools = AI_TOOLS, signal }) {
   const messages = [{ role: 'system', content: systemPrompt }]
 
   for (const msg of llmHistory) {
@@ -2917,6 +2973,7 @@ async function callOllama({ baseUrl, apiModel, temperature = 0.45, systemPrompt,
   const res = await fetch(`${baseUrl}/api/chat`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
+    ...(signal ? { signal } : {}),
     body: JSON.stringify({
       model: apiModel,
       stream: false,
@@ -2986,7 +3043,8 @@ async function callOllama({ baseUrl, apiModel, temperature = 0.45, systemPrompt,
   }
 }
 
-async function invokeProviderModel({ modelDisplayName, thinkingLevel, temperature = 0.45, systemPrompt, llmHistory, tools = AI_TOOLS }) {
+async function invokeProviderModel({ modelDisplayName, thinkingLevel, temperature = 0.45, systemPrompt, llmHistory, tools = AI_TOOLS, signal }) {
+  if (signal?.aborted) throw createTurnCancelledError()
   const appSettings = await readAppSettings()
   const resolved = await resolveProviderConfig(modelDisplayName, appSettings)
 
@@ -3014,7 +3072,8 @@ async function invokeProviderModel({ modelDisplayName, thinkingLevel, temperatur
           temperature,
           systemPrompt,
           llmHistory,
-          tools
+          tools,
+          signal
         })
       }
       if (resolved.providerId === 'anthropic') {
@@ -3026,7 +3085,8 @@ async function invokeProviderModel({ modelDisplayName, thinkingLevel, temperatur
           temperature,
           systemPrompt,
           llmHistory,
-          tools
+          tools,
+          signal
         })
       }
       return await callOpenAICompatible({
@@ -3037,9 +3097,13 @@ async function invokeProviderModel({ modelDisplayName, thinkingLevel, temperatur
         temperature,
         systemPrompt,
         llmHistory,
-        tools
+        tools,
+        signal
       })
     } catch (err) {
+      if (signal?.aborted || err?.name === 'AbortError' || err?.code === 'ABORT_ERR') {
+        throw createTurnCancelledError()
+      }
       if (err instanceof AiServiceError) throw err
       throw new AiServiceError(
         `Tidak dapat terhubung ke layanan ${resolved.providerLabel}. Periksa koneksi internet Anda lalu coba kembali.`,
@@ -3057,7 +3121,8 @@ async function invokeProviderModel({ modelDisplayName, thinkingLevel, temperatur
         temperature,
         systemPrompt,
         llmHistory,
-        tools
+        tools,
+        signal
       })
     }
     return await callOpenAICompatible({
@@ -3068,9 +3133,13 @@ async function invokeProviderModel({ modelDisplayName, thinkingLevel, temperatur
       temperature,
       systemPrompt,
       llmHistory,
-      tools
+      tools,
+      signal
     })
   } catch (err) {
+    if (signal?.aborted || err?.name === 'AbortError' || err?.code === 'ABORT_ERR') {
+      throw createTurnCancelledError()
+    }
     if (err instanceof AiServiceError) throw err
     throw new AiServiceError(
       `Tidak dapat menjangkau server lokal ${resolved.providerLabel} di ${resolved.baseUrl}. Pastikan server lokal berjalan dan alamat endpoint sudah benar di Setelan AI.`,
@@ -3451,7 +3520,8 @@ async function runAgentLoop({
   model,
   thinkingLevel,
   workspaceCallbacks,
-  onProgress = () => {}
+  onProgress = () => {},
+  turnToken: externalTurnToken = null
 }) {
   if (model && !String(model).toLowerCase().startsWith('acp:')) {
     thread.model = model
@@ -3459,8 +3529,13 @@ async function runAgentLoop({
   thread.model = thread.model || 'Gemini 3.8 Flash'
   thread.thinkingLevel = thinkingLevel || thread.thinkingLevel || 'Medium'
 
-  let activeSkillMeta = await resolveActiveSkillMeta(workspacePath, thread)
-  let systemPrompt = await buildSystemPrompt(workspacePath, thread)
+  const ownsToken = !externalTurnToken
+  const turnToken = externalTurnToken || registerChatTurnToken(thread.id)
+  const abortController = turnToken.controller
+  if (abortController.signal.aborted) {
+    if (ownsToken) releaseChatTurnToken(turnToken)
+    throw createTurnCancelledError()
+  }
   let lastUsage = null
   const turnSteps = []
   const turnState = {
@@ -3517,7 +3592,16 @@ async function runAgentLoop({
     emitProgress()
   }
 
+  try {
+    let activeSkillMeta = await resolveActiveSkillMeta(workspacePath, thread)
+    let systemPrompt = await buildSystemPrompt(workspacePath, thread)
+    if (abortController.signal.aborted) {
+      throw createTurnCancelledError()
+    }
   for (let iter = 0; iter < MAX_TOOL_ITERATIONS; iter++) {
+    if (abortController.signal.aborted) {
+      throw createTurnCancelledError()
+    }
     if (turnState.refreshSystemPrompt) {
       turnState.refreshSystemPrompt = false
       activeSkillMeta = await resolveActiveSkillMeta(workspacePath, thread)
@@ -3536,8 +3620,12 @@ async function runAgentLoop({
       temperature: resolveEffectiveTemperature(thread),
       systemPrompt,
       llmHistory: thread.llmHistory,
-      tools: getActiveToolsForThread(thread, activeSkillMeta)
+      tools: getActiveToolsForThread(thread, activeSkillMeta),
+      signal: abortController.signal
     })
+    if (abortController.signal.aborted) {
+      throw createTurnCancelledError()
+    }
 
     if (response.usage) {
       lastUsage = response.usage
@@ -3578,6 +3666,9 @@ async function runAgentLoop({
     const immediateCalls = response.toolCalls.filter((tc) => tc.name !== 'ask_user_question')
 
     for (const tc of immediateCalls) {
+      if (abortController.signal.aborted) {
+        throw createTurnCancelledError()
+      }
       const toolResult = await executeInteractiveToolCall({
         toolName: tc.name,
         toolCallId: tc.id,
@@ -3690,6 +3781,11 @@ async function runAgentLoop({
     linkedTopic: turnState.createdTopicName || thread.topicName || null,
     practiceUpdated: Boolean(turnState.createdPractice),
     createdPractice: turnState.createdPractice || null
+  }
+  } finally {
+    if (ownsToken) {
+      releaseChatTurnToken(turnToken)
+    }
   }
 }
 
@@ -3877,9 +3973,11 @@ async function executeExternalAcpTurn({
       ? 'Berikut rancangan rencana pembelajaran yang telah disusun:'
       : turnState.pendingQuestion
         ? ''
-        : acpRes.stopReason
-          ? `Sesi selesai (${acpRes.stopReason}).`
-          : '')
+        : acpRes.stopReason === 'cancelled'
+          ? 'Respons AI dihentikan oleh pengguna.'
+          : acpRes.stopReason
+            ? `Sesi selesai (${acpRes.stopReason}).`
+            : '')
 
   const uiSteps = (acpRes.steps || []).filter(
     (s) => (s.type !== 'status' && s.type !== 'thinking-status') || s.status === 'error'
@@ -4195,6 +4293,7 @@ export async function sendChatMessage({
     thread.acpAgentId = null
   }
 
+  const turnToken = registerChatTurnToken(thread.id)
   try {
     return await runAgentLoop({
       workspacePath,
@@ -4202,7 +4301,8 @@ export async function sendChatMessage({
       model,
       thinkingLevel,
       workspaceCallbacks,
-      onProgress
+      onProgress,
+      turnToken
     })
   } catch (err) {
     const aiErr =
@@ -4214,6 +4314,20 @@ export async function sendChatMessage({
     const targetUiLen = isRetrySameUserMsg ? prevUiLen : prevUiLen + 1
     if (thread.uiMessages.length > targetUiLen) {
       thread.uiMessages = thread.uiMessages.slice(0, targetUiLen)
+    }
+    if (aiErr.code === 'TURN_CANCELLED') {
+      thread.uiMessages.push({
+        id: generateId('msg'),
+        role: 'assistant',
+        steps: [],
+        text: 'Respons AI dihentikan oleh pengguna.'
+      })
+      await writeThread(workspacePath, thread)
+      return {
+        ok: true,
+        cancelled: true,
+        thread
+      }
     }
     await writeThread(workspacePath, thread)
 
@@ -4233,6 +4347,8 @@ export async function sendChatMessage({
         }
       }
     }
+  } finally {
+    releaseChatTurnToken(turnToken)
   }
 }
 
@@ -4421,6 +4537,7 @@ export async function answerPendingQuestion({
     thread.acpAgentId = null
   }
 
+  const turnToken = registerChatTurnToken(thread.id)
   try {
     return await runAgentLoop({
       workspacePath,
@@ -4428,7 +4545,8 @@ export async function answerPendingQuestion({
       model,
       thinkingLevel,
       workspaceCallbacks,
-      onProgress
+      onProgress,
+      turnToken
     })
   } catch (err) {
     const aiErr =
@@ -4440,6 +4558,13 @@ export async function answerPendingQuestion({
     thread.llmHistory = thread.llmHistory.slice(0, prevLlmLen)
     thread.uiMessages = thread.uiMessages.slice(0, prevUiLen)
     await writeThread(workspacePath, thread)
+    if (aiErr.code === 'TURN_CANCELLED') {
+      return {
+        ok: true,
+        cancelled: true,
+        thread
+      }
+    }
 
     return {
       ok: false,
@@ -4458,6 +4583,8 @@ export async function answerPendingQuestion({
         }
       }
     }
+  } finally {
+    releaseChatTurnToken(turnToken)
   }
 }
 

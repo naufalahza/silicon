@@ -369,16 +369,18 @@ body {
   margin: 1.5rem 0;
 }
 
-/* Interactive Code Block Widget */
-.note-wysiwyg-prose .wysiwyg-code-block {
-  margin: 1rem 0;
+/* Interactive Code Block Widget (Global untuk Catatan, Latihan, Chat AI, dan Roadmap) */
+.wysiwyg-code-block {
+  margin: 0.85rem 0;
   border-radius: 10px;
   border: 1px solid var(--border-color);
   background-color: var(--bg-secondary);
   overflow: hidden;
+  user-select: text;
+  -webkit-user-select: text;
 }
 
-.note-wysiwyg-prose .wysiwyg-code-header {
+.wysiwyg-code-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -388,7 +390,7 @@ body {
   user-select: none;
 }
 
-.note-wysiwyg-prose .wysiwyg-code-lang-select {
+.wysiwyg-code-lang-select {
   font-family: var(--font-mono);
   font-size: 11px;
   color: var(--text-secondary);
@@ -400,30 +402,31 @@ body {
   border-radius: 4px;
 }
 
-.note-wysiwyg-prose .wysiwyg-code-lang-select:hover {
+.wysiwyg-code-lang-select:hover {
   color: var(--text-primary);
   background-color: var(--bg-hover);
 }
 
-.note-wysiwyg-prose .wysiwyg-code-lang-select option {
+.wysiwyg-code-lang-select option {
   background-color: var(--bg-secondary);
   color: var(--text-primary);
 }
 
-.note-wysiwyg-prose .wysiwyg-code-lang-label {
+.wysiwyg-code-lang-label {
   font-family: var(--font-mono);
   font-size: 11px;
   color: var(--text-secondary);
 }
 
-.note-wysiwyg-prose .wysiwyg-code-actions {
+.wysiwyg-code-actions {
   display: flex;
   align-items: center;
   gap: 0.35rem;
 }
 
-.note-wysiwyg-prose .wysiwyg-code-copy,
-.note-wysiwyg-prose .wysiwyg-code-delete {
+.wysiwyg-code-format,
+.wysiwyg-code-copy,
+.wysiwyg-code-delete {
   font-family: var(--font-sans);
   font-size: 11px;
   color: var(--text-secondary);
@@ -435,18 +438,29 @@ body {
   transition: all 120ms ease;
 }
 
-.note-wysiwyg-prose .wysiwyg-code-copy:hover {
+.wysiwyg-code-format:hover:not(:disabled) {
+  color: var(--accent-purple);
+  background-color: color-mix(in srgb, var(--accent-purple) 12%, transparent);
+  border-color: color-mix(in srgb, var(--accent-purple) 30%, transparent);
+}
+
+.wysiwyg-code-format:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+
+.wysiwyg-code-copy:hover {
   color: var(--text-primary);
   background-color: var(--bg-hover);
   border-color: var(--border-color);
 }
 
-.note-wysiwyg-prose .wysiwyg-code-delete:hover {
+.wysiwyg-code-delete:hover {
   color: var(--accent-red);
   background-color: color-mix(in srgb, var(--accent-red) 14%, transparent);
 }
 
-.note-wysiwyg-prose .wysiwyg-code-block pre {
+.wysiwyg-code-block pre {
   margin: 0;
   padding: 0.85rem 1rem;
   overflow-x: auto;
@@ -454,14 +468,111 @@ body {
   font-size: 13px;
   line-height: 1.6;
   color: var(--text-primary);
+  background: transparent;
+  border: none;
 }
 
-.note-wysiwyg-prose .wysiwyg-code-block pre code {
+.wysiwyg-code-block pre code {
   display: block;
   outline: none;
   white-space: pre;
   font-family: inherit;
+  font-size: inherit;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
   min-height: 1.4em;
+}
+
+/* Syntax Highlighting Token (Atom One Dark & Light via CSS Variables) */
+.hljs {
+  color: var(--text-primary);
+  background: transparent;
+}
+
+.hljs-comment,
+.hljs-quote {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.hljs-doctag,
+.hljs-keyword,
+.hljs-formula {
+  color: var(--accent-purple);
+}
+
+.hljs-section,
+.hljs-name,
+.hljs-selector-tag,
+.hljs-deletion,
+.hljs-subst {
+  color: var(--accent-red);
+}
+
+.hljs-literal {
+  color: var(--accent-cyan);
+}
+
+.hljs-string,
+.hljs-regexp,
+.hljs-addition,
+.hljs-attribute,
+.hljs-meta .hljs-string {
+  color: var(--accent-green);
+}
+
+.hljs-attr,
+.hljs-variable,
+.hljs-template-variable,
+.hljs-type,
+.hljs-selector-class,
+.hljs-selector-attr,
+.hljs-selector-pseudo,
+.hljs-number {
+  color: var(--accent-yellow);
+}
+
+.hljs-symbol,
+.hljs-bullet,
+.hljs-link,
+.hljs-meta,
+.hljs-selector-id,
+.hljs-title {
+  color: var(--accent-blue);
+}
+
+.hljs-built_in,
+.hljs-title.class_,
+.hljs-class .hljs-title {
+  color: var(--accent-yellow);
+}
+
+.hljs-title.function_,
+.hljs-function .hljs-title {
+  color: var(--accent-blue);
+}
+
+.hljs-params {
+  color: var(--text-primary);
+}
+
+.hljs-operator,
+.hljs-punctuation {
+  color: var(--text-secondary);
+}
+
+.hljs-emphasis {
+  font-style: italic;
+}
+
+.hljs-strong {
+  font-weight: 600;
+}
+
+.hljs-link {
+  text-decoration: underline;
 }
 
 /* Tables */

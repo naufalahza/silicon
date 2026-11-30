@@ -4,6 +4,11 @@ import {
   extractMarkdownMath,
   applyMathPlaceholders
 } from './mathUtils.js'
+import {
+  CODE_LANGUAGES,
+  buildHighlightedCodeBlockHtml,
+  escapeHtml as escapeCodeHtml
+} from '$lib/code/codeHighlight.js'
 
 const MAX_READ_HTML_CACHE_ENTRIES = 400
 const readHtmlCache = new Map()
@@ -20,24 +25,7 @@ function setReadHtmlCache(key, value) {
   readHtmlCache.set(key, value)
 }
 
-export const CODE_LANGUAGES = [
-  'plaintext',
-  'javascript',
-  'typescript',
-  'python',
-  'go',
-  'cpp',
-  'c',
-  'rust',
-  'java',
-  'sql',
-  'bash',
-  'json',
-  'yaml',
-  'html',
-  'css',
-  'pseudocode'
-]
+export { CODE_LANGUAGES }
 
 export const NOTE_TEMPLATES = [
   {
@@ -63,12 +51,7 @@ export const NOTE_TEMPLATES = [
 ]
 
 function escapeHtml(str) {
-  return String(str ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;')
+  return escapeCodeHtml(str)
 }
 
 function unquoteYaml(val) {
@@ -238,19 +221,7 @@ export function renderKatexHtml(latex, displayMode = false, options = {}) {
 }
 
 export function buildCodeBlockHtml(lang = 'plaintext', code = '', editable = true) {
-  const cleanLang = String(lang || 'plaintext').trim().toLowerCase() || 'plaintext'
-  const optionsHtml = CODE_LANGUAGES.map(
-    (l) => `<option value="${l}"${l === cleanLang ? ' selected' : ''}>${l}</option>`
-  ).join('')
-  const extraOption = CODE_LANGUAGES.includes(cleanLang)
-    ? ''
-    : `<option value="${escapeHtml(cleanLang)}" selected>${escapeHtml(cleanLang)}</option>`
-
-  if (!editable) {
-    return `<div class="wysiwyg-code-block" data-lang="${escapeHtml(cleanLang)}"><div class="wysiwyg-code-header"><span class="wysiwyg-code-lang-label">${escapeHtml(cleanLang)}</span><button type="button" class="wysiwyg-code-copy" data-action="copy-code">Salin</button></div><pre><code>${escapeHtml(code)}</code></pre></div>`
-  }
-
-  return `<div class="wysiwyg-code-block" data-lang="${escapeHtml(cleanLang)}"><div class="wysiwyg-code-header" contenteditable="false"><select class="wysiwyg-code-lang-select" aria-label="Bahasa kode">${extraOption}${optionsHtml}</select><div class="wysiwyg-code-actions"><button type="button" class="wysiwyg-code-copy" data-action="copy-code">Salin</button><button type="button" class="wysiwyg-code-delete" data-action="delete-code" title="Hapus blok kode">×</button></div></div><pre><code contenteditable="true" spellcheck="false">${escapeHtml(code)}</code></pre></div>`
+  return buildHighlightedCodeBlockHtml(lang, code, editable)
 }
 
 export function buildMathBlockHtml(latex = '', editable = true, includeMathml = true) {

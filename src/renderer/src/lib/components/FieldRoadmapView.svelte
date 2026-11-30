@@ -31,6 +31,7 @@
     applyMathPlaceholders
   } from '../markdown/mathUtils.js'
   import { getCompactInlineMathHover } from '$lib/stores/mathPreferences.svelte.js'
+  import { buildHighlightedCodeBlockHtml } from '$lib/code/codeHighlight.js'
   import RoadmapFlowNode from './RoadmapFlowNode.svelte'
   import RoadmapGroupNode from './RoadmapGroupNode.svelte'
   import RoadmapEditorInspector from './RoadmapEditorInspector.svelte'
@@ -46,6 +47,18 @@
     linkify: true,
     breaks: true
   })
+
+  descMd.renderer.rules.fence = (tokens, idx) => {
+    const token = tokens[idx]
+    const info = token.info ? token.info.trim().split(/\s+/)[0] : 'plaintext'
+    const code = token.content.replace(/\n$/, '')
+    return buildHighlightedCodeBlockHtml(info || 'plaintext', code, false) + '\n'
+  }
+
+  descMd.renderer.rules.code_block = (tokens, idx) => {
+    const code = tokens[idx].content.replace(/\n$/, '')
+    return buildHighlightedCodeBlockHtml('plaintext', code, false) + '\n'
+  }
 
   const defaultDescLinkOpen =
     descMd.renderer.rules.link_open ||
@@ -3382,7 +3395,7 @@
     list-style: decimal;
   }
 
-  .roadmap-node-desc :global(code) {
+  .roadmap-node-desc :global(code:not(pre code)) {
     font-family: var(--font-mono);
     font-size: 0.9em;
     padding: 0.05rem 0.28rem;
@@ -3392,7 +3405,7 @@
     color: var(--accent-blue);
   }
 
-  .roadmap-node-desc :global(pre) {
+  .roadmap-node-desc :global(pre:not(.wysiwyg-code-block pre)) {
     margin: 0.4rem 0;
     padding: 0.5rem 0.65rem;
     border-radius: 0.45rem;
@@ -3401,7 +3414,7 @@
     overflow-x: auto;
   }
 
-  .roadmap-node-desc :global(pre code) {
+  .roadmap-node-desc :global(pre:not(.wysiwyg-code-block pre) code) {
     padding: 0;
     border: none;
     background: transparent;
