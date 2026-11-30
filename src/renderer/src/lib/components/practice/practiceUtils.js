@@ -57,7 +57,7 @@ export const DIFFICULTY_META = {
   5: {
     level: 5,
     mode: 'normal',
-    label: 'Kompleksitas Tinggi',
+    label: 'Persiapan Ujian Sarjana',
     shortLabel: 'Sulit',
     colorHex: '#E06C75',
     badgeStyle:
@@ -102,7 +102,7 @@ export const DIFFICULTY_META = {
   10: {
     level: 10,
     mode: 'masokis',
-    label: 'Ekstrem / Riset',
+    label: 'Olimpiade Internasional',
     shortLabel: 'Masokis V',
     colorHex: '#DC2626',
     badgeStyle:
@@ -148,6 +148,204 @@ export function getCategoryMeta(category) {
     return { key: 'coding', label: 'Latihan Coding', shortLabel: 'Coding' }
   }
   return { key: 'questions', label: 'Latihan Soal', shortLabel: 'Soal' }
+}
+
+export function getAnswerTypeMeta(type) {
+  const t = String(type || '').trim().toLowerCase()
+  if (t === 'multiple_choice') {
+    return {
+      key: 'multiple_choice',
+      label: 'Pilihan Ganda',
+      shortLabel: 'Pilihan Ganda',
+      badgeStyle:
+        'background-color: color-mix(in srgb, var(--accent-blue) 12%, transparent); color: var(--accent-blue); border-color: color-mix(in srgb, var(--accent-blue) 28%, transparent);'
+    }
+  }
+  if (t === 'numeric') {
+    return {
+      key: 'numeric',
+      label: 'Isian Bilangan',
+      shortLabel: 'Bilangan',
+      badgeStyle:
+        'background-color: color-mix(in srgb, var(--accent-cyan) 12%, transparent); color: var(--accent-cyan); border-color: color-mix(in srgb, var(--accent-cyan) 28%, transparent);'
+    }
+  }
+  if (t === 'short_text') {
+    return {
+      key: 'short_text',
+      label: 'Isian Singkat',
+      shortLabel: 'Singkat',
+      badgeStyle:
+        'background-color: color-mix(in srgb, var(--accent-yellow) 12%, transparent); color: var(--accent-yellow); border-color: color-mix(in srgb, var(--accent-yellow) 28%, transparent);'
+    }
+  }
+  return {
+    key: 'markdown_text',
+    label: 'Teks Markdown',
+    shortLabel: 'Markdown',
+    badgeStyle:
+      'background-color: color-mix(in srgb, var(--accent-purple) 13%, transparent); color: var(--accent-purple); border-color: color-mix(in srgb, var(--accent-purple) 30%, transparent);'
+  }
+}
+
+export function getQuestionStyleMeta(style) {
+  if (style === 'long_form') {
+    return {
+      key: 'long_form',
+      label: 'Teks Panjang',
+      badgeStyle:
+        'background-color: color-mix(in srgb, var(--accent-purple) 12%, transparent); color: var(--accent-purple); border-color: color-mix(in srgb, var(--accent-purple) 28%, transparent);'
+    }
+  }
+  return {
+    key: 'to_the_point',
+    label: 'Langsung',
+    badgeStyle:
+      'background-color: color-mix(in srgb, var(--accent-cyan) 12%, transparent); color: var(--accent-cyan); border-color: color-mix(in srgb, var(--accent-cyan) 28%, transparent);'
+  }
+}
+
+/**
+ * Memformat deskripsi ringkas latihan soal pada tabel katalog / kartu chat
+ */
+export function formatPracticeSubtitle(item = {}) {
+  if (item.category === 'coding') {
+    return `${item.totalParts || 0} test case`
+  }
+  const styleLabel = item.style === 'long_form' ? 'Teks Panjang' : 'Langsung'
+  const totalParts = Number(item.totalParts || 0)
+  const subCount = Number(item.subQuestionCount || 0)
+  const maxDepth = Number(item.maxDepth || 0)
+  const types = Array.isArray(item.answerTypes) ? item.answerTypes : []
+
+  if (subCount > 0) {
+    const depthSuffix = maxDepth > 1 ? ` · ${maxDepth} lapis` : ''
+    const partsText = totalParts > 0 ? `${totalParts} bagian` : `${subCount} sub-soal`
+    return `${styleLabel} · ${partsText}${depthSuffix}`
+  }
+
+  if (types.length === 1) {
+    return `${styleLabel} · ${getAnswerTypeMeta(types[0]).label}`
+  }
+  return styleLabel
+}
+
+/**
+ * Validasi input bilangan pelajar di frontend (angka bulat/desimal `.` atau `,`, negatif, notasi ilmiah, pecahan `a/b`)
+ */
+export function isValidNumericInput(rawVal) {
+  const trimmed = String(rawVal ?? '').trim()
+  if (!trimmed) return false
+  const normalized = trimmed.includes(',') && !trimmed.includes('.')
+    ? trimmed.replace(/,/g, '.')
+    : trimmed.replace(/\s+/g, '')
+
+  const fracMatch = normalized.match(/^([+-]?\d+(?:\.\d+)?)\/([+-]?\d+(?:\.\d+)?)$/)
+  if (fracMatch) {
+    const num = Number(fracMatch[1])
+    const den = Number(fracMatch[2])
+    return Number.isFinite(num) && Number.isFinite(den) && den !== 0
+  }
+
+  if (/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(normalized)) {
+    return Number.isFinite(Number(normalized))
+  }
+  return false
+}
+
+/**
+ * Meratakan seluruh target jawaban dari pohon soal tunggal (depth-first pre-order)
+ */
+export function flattenQuestionAnswerTargets(question = {}) {
+  const targets = []
+  if (!question || typeof question !== 'object') return targets
+
+  if (question.answer) {
+    targets.push({
+      targetId: 'root',
+      label: '',
+      fullLabel: 'Utama',
+      depth: 0,
+      prompt: String(question.prompt || '').trim(),
+      answer: question.answer
+    })
+  }
+
+  function walk(nodes, depth, prefixLabels) {
+    for (const node of Array.isArray(nodes) ? nodes : []) {
+      const nextLabels = [...prefixLabels, node.label || '']
+      const fullLabel = nextLabels.filter(Boolean).join('.')
+      if (node.answer) {
+        targets.push({
+          targetId: node.id,
+          label: node.label || '',
+          fullLabel,
+          depth,
+          prompt: String(node.prompt || '').trim(),
+          answer: node.answer
+        })
+      }
+      if (Array.isArray(node.sub_questions) && node.sub_questions.length > 0) {
+        walk(node.sub_questions, depth + 1, nextLabels)
+      }
+    }
+  }
+
+  walk(question.sub_questions || [], 1, [])
+  return targets
+}
+
+/**
+ * Meratakan semua node sub-soal (termasuk branch/induk & leaf) untuk panel struktur navigasi
+ */
+export function flattenSubQuestionOutline(question = {}) {
+  const nodesOut = []
+  if (!question || typeof question !== 'object') return nodesOut
+
+  function computeNodeStatus(node) {
+    const statuses = []
+    const collect = (n) => {
+      if (n.answer) statuses.push(n.answer.status || 'unanswered')
+      for (const ch of Array.isArray(n.sub_questions) ? n.sub_questions : []) {
+        collect(ch)
+      }
+    }
+    collect(node)
+    if (statuses.length === 0) return 'unanswered'
+    if (statuses.every((s) => s === 'correct')) return 'correct'
+    if (statuses.some((s) => s === 'incorrect')) return 'incorrect'
+    if (statuses.some((s) => s === 'correct')) return 'partial'
+    return 'unanswered'
+  }
+
+  function walk(nodes, depth, prefixLabels) {
+    for (const node of Array.isArray(nodes) ? nodes : []) {
+      const nextLabels = [...prefixLabels, node.label || '']
+      const fullLabel = nextLabels.filter(Boolean).join('.')
+      const plainPreview = String(node.prompt || '')
+        .replace(/\$+/g, '')
+        .replace(/[*_`#>]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+      nodesOut.push({
+        id: node.id,
+        label: node.label || '',
+        fullLabel,
+        depth,
+        hasAnswer: Boolean(node.answer),
+        answerType: node.answer?.type || null,
+        hasChildren: Array.isArray(node.sub_questions) && node.sub_questions.length > 0,
+        status: computeNodeStatus(node),
+        preview: plainPreview.slice(0, 56)
+      })
+      if (Array.isArray(node.sub_questions) && node.sub_questions.length > 0) {
+        walk(node.sub_questions, depth + 1, nextLabels)
+      }
+    }
+  }
+
+  walk(question.sub_questions || [], 1, [])
+  return nodesOut
 }
 
 const FIELD_PALETTE = [

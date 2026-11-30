@@ -895,18 +895,18 @@ const AI_TOOLS = [
   {
     name: 'create_practice_soal',
     description:
-      'Menyimpan paket latihan soal (pilihan ganda, isian numerik, campuran) atau latihan coding ke halaman Latihan workspace setelah seluruh informasi relevan (bentuk soal, tingkat kesulitan 1-5, jumlah/fokus) diklarifikasi dari pelajar. Tingkat kesulitan WAJIB berada di rentang 1 hingga 5 (AI DILARANG membuat kesulitan di atas 5).',
+      'Menyimpan SATU latihan soal (soal langsung to-the-point atau soal teks panjang yang dapat memiliki beberapa lapis sub-soal dengan 4 tipe jawaban: Pilihan Ganda 5 opsi A-E, Isian Bilangan, Isian Singkat, atau Teks Markdown) atau latihan coding ke halaman Latihan workspace setelah detail relevan diklarifikasi dari pelajar. Tingkat kesulitan WAJIB berada di rentang 1 hingga 5 (AI DILARANG membuat kesulitan di atas 5).',
     parameters: {
       type: 'object',
       properties: {
         category: {
           type: 'string',
           enum: ['questions', 'coding'],
-          description: 'Kategori latihan: "questions" untuk pilihan ganda/numerik/campuran, atau "coding" untuk soal pemrograman.'
+          description: 'Kategori latihan: "questions" untuk latihan soal (langsung atau teks panjang bersub-soal), atau "coding" untuk soal pemrograman.'
         },
         title: {
           type: 'string',
-          description: 'Judul paket latihan yang ringkas, spesifik, dan jelas.'
+          description: 'Judul soal latihan yang ringkas, spesifik, dan jelas.'
         },
         field: {
           type: 'string',
@@ -918,7 +918,7 @@ const AI_TOOLS = [
         },
         difficulty: {
           type: 'integer',
-          description: 'Tingkat kesulitan STRICT antara 1 sampai 5 saja (1=Pengenalan Dasar, 2=Pemahaman Konsep, 3=Aplikasi Standar, 4=Analisis Mendalam, 5=Kompleksitas Tinggi). DILARANG melebihi 5.'
+          description: 'Tingkat kesulitan STRICT antara 1 sampai 5 saja (1=Pengenalan Dasar, 2=Pemahaman Konsep, 3=Aplikasi Standar, 4=Analisis Mendalam, 5=Persiapan Ujian Sarjana). DILARANG melebihi 5.'
         },
         goal: {
           type: 'string',
@@ -929,62 +929,130 @@ const AI_TOOLS = [
           items: { type: 'string' },
           description: 'Opsional: path relatif catatan workspace yang dijadikan acuan.'
         },
-        intro: {
+        style: {
           type: 'string',
-          description: 'Opsional untuk category="questions": pengantar singkat konteks latihan.'
+          enum: ['to_the_point', 'long_form'],
+          description: 'Untuk category="questions": "to_the_point" (soal langsung tanpa sub-soal) atau "long_form" (soal teks panjang dengan 1 atau beberapa lapis sub-soal).'
         },
-        questions: {
+        prompt: {
+          type: 'string',
+          description: 'Wajib untuk category="questions": pernyataan soal utama atau paragraf konteks masalah (mendukung Markdown & rumus LaTeX $...$ langsung tanpa backtick).'
+        },
+        answer: {
+          type: 'object',
+          description: 'Untuk soal langsung (to_the_point tanpa sub_questions): spesifikasi jawaban utama.',
+          properties: {
+            type: {
+              type: 'string',
+              enum: ['multiple_choice', 'numeric', 'short_text', 'markdown_text']
+            },
+            options: {
+              type: 'object',
+              description: 'Wajib untuk multiple_choice: TEPAT 5 opsi jawaban (A, B, C, D, E) tanpa membocorkan kunci.',
+              properties: {
+                A: { type: 'string' },
+                B: { type: 'string' },
+                C: { type: 'string' },
+                D: { type: 'string' },
+                E: { type: 'string' }
+              }
+            },
+            hint: {
+              type: 'string',
+              description: 'Petunjuk format/satuan jawaban (wajib untuk numeric, opsional untuk short_text dan markdown_text).'
+            }
+          },
+          required: ['type']
+        },
+        sub_questions: {
           type: 'array',
-          description: 'Wajib untuk category="questions": daftar butir soal (tidak membocorkan kunci jawaban di prompt/options).',
+          description: 'Untuk soal teks panjang / bertingkat (long_form): daftar sub-soal (mis. a, b, c). Setiap sub-soal memiliki "answer" ATAU "sub_questions" lapis berikutnya (mis. i, ii) secara rekursif.',
           items: {
             type: 'object',
             properties: {
-              difficulty: {
-                type: 'integer',
-                description: 'Kesulitan butir soal STRICT 1 sampai 5.'
+              label: { type: 'string', description: 'Label sub-soal lapis 1 (mis. "a", "b", "c").' },
+              prompt: { type: 'string', description: 'Pertanyaan atau konteks sub-soal (Markdown & LaTeX $...$).' },
+              answer: {
+                type: 'object',
+                properties: {
+                  type: { type: 'string', enum: ['multiple_choice', 'numeric', 'short_text', 'markdown_text'] },
+                  options: {
+                    type: 'object',
+                    description: 'Wajib untuk multiple_choice: TEPAT 5 opsi jawaban (A, B, C, D, E).',
+                    properties: {
+                      A: { type: 'string' },
+                      B: { type: 'string' },
+                      C: { type: 'string' },
+                      D: { type: 'string' },
+                      E: { type: 'string' }
+                    }
+                  },
+                  hint: { type: 'string' }
+                },
+                required: ['type']
               },
-              field: { type: 'string' },
-              prompt: {
-                type: 'string',
-                description: 'Pertanyaan lengkap (mendukung Markdown dan rumus LaTeX $...$ langsung tanpa backtick).'
-              },
-              answers: {
+              sub_questions: {
                 type: 'array',
+                description: 'Opsional: sub-sub-soal lapis ke-2 (mis. "i", "ii", "iii").',
                 items: {
                   type: 'object',
                   properties: {
-                    type: {
-                      type: 'string',
-                      enum: ['multiple_choice', 'numeric']
-                    },
-                    options: {
+                    label: { type: 'string' },
+                    prompt: { type: 'string' },
+                    answer: {
                       type: 'object',
-                      description:
-                        'Wajib untuk multiple_choice: objek opsi jawaban dengan default 5 opsi (A, B, C, D, E), namun AI bebas membuat jumlah opsi berapa saja (minimal 2, mis. A-C, A-F, A-H, dst.) sesuai kebutuhan soal atau permintaan pelajar.',
                       properties: {
-                        A: { type: 'string' },
-                        B: { type: 'string' },
-                        C: { type: 'string' },
-                        D: { type: 'string' },
-                        E: { type: 'string' },
-                        F: { type: 'string' },
-                        G: { type: 'string' },
-                        H: { type: 'string' },
-                        I: { type: 'string' },
-                        J: { type: 'string' }
+                        type: { type: 'string', enum: ['multiple_choice', 'numeric', 'short_text', 'markdown_text'] },
+                        options: {
+                          type: 'object',
+                          properties: {
+                            A: { type: 'string' },
+                            B: { type: 'string' },
+                            C: { type: 'string' },
+                            D: { type: 'string' },
+                            E: { type: 'string' }
+                          }
+                        },
+                        hint: { type: 'string' }
                       },
-                      additionalProperties: { type: 'string' }
+                      required: ['type']
                     },
-                    hint: {
-                      type: 'string',
-                      description: 'Wajib untuk numeric: petunjuk satuan/format jawaban angka.'
+                    sub_questions: {
+                      type: 'array',
+                      description: 'Opsional: sub-soal lapis ke-3 (mis. "1", "2").',
+                      items: {
+                        type: 'object',
+                        properties: {
+                          label: { type: 'string' },
+                          prompt: { type: 'string' },
+                          answer: {
+                            type: 'object',
+                            properties: {
+                              type: { type: 'string', enum: ['multiple_choice', 'numeric', 'short_text', 'markdown_text'] },
+                              options: {
+                                type: 'object',
+                                properties: {
+                                  A: { type: 'string' },
+                                  B: { type: 'string' },
+                                  C: { type: 'string' },
+                                  D: { type: 'string' },
+                                  E: { type: 'string' }
+                                }
+                              },
+                              hint: { type: 'string' }
+                            },
+                            required: ['type']
+                          }
+                        },
+                        required: ['prompt']
+                      }
                     }
                   },
-                  required: ['type']
+                  required: ['prompt']
                 }
               }
             },
-            required: ['prompt', 'answers']
+            required: ['prompt']
           }
         },
         language: {
@@ -1523,7 +1591,7 @@ function getFriendlyStepLabel(toolName, args = {}) {
     case 'create_practice_soal':
       return args?.title
         ? `Menyimpan latihan "${args.title}" ke halaman Latihan...`
-        : 'Menyusun dan menyimpan paket latihan...'
+        : 'Menyusun dan menyimpan latihan soal...'
     case 'propose_topic_plan':
       return args?.field_name
         ? `Menyusun rencana pembelajaran untuk ${args.field_name}...`
@@ -1980,23 +2048,30 @@ export async function buildSystemPrompt(workspacePath, thread) {
   const probingDirective =
     isCreateFieldMode && !thread?.proposedPlan ? buildProbingRandomizationDirective(thread) : ''
 
-  const createSoalContext = `Skill **/create-soal** sedang AKTIF. Tugasmu adalah merancang dan menyimpan paket latihan soal atau latihan coding berkualitas setara perguruan tinggi untuk pelajar${isTopicLinked ? ` (terkait bidang "${thread.topicName}")` : ''}.
+  const createSoalContext = `Skill **/create-soal** sedang AKTIF. Tugasmu adalah merancang dan menyimpan SATU latihan soal (soal langsung *to-the-point* atau soal teks panjang yang dapat memiliki beberapa lapis sub-soal seperti soal ujian/buku teks perguruan tinggi) atau latihan coding berkualitas tinggi untuk pelajar${isTopicLinked ? ` (terkait bidang "${thread.topicName}")` : ''}.
 Ikuti alur interaktif berikut secara ketat:
 1. Identifikasi topik/materi yang diminta pelajar dari prompt \`/create-soal\`. Jika pelajar merujuk catatan tertentu, kamu boleh memeriksanya dengan \`read_workspace_files\`.
 2. **WAJIB KUMPULKAN INFORMASI RELEVAN SEBELUM MEMBUAT SOAL**: Periksa detail penting apa saja yang BELUM disebutkan pelajar:
-   - **Bentuk / Format Latihan**: Pilihan Ganda (\`multiple_choice\`), Isian Numerik (\`numeric\`), Campuran Pilihan Ganda & Numerik (\`mixed\`), atau Latihan Coding (\`coding\` — jika coding, tanyakan juga bahasa pemrograman bila belum disebutkan).
+   - **Jenis & Gaya Latihan**:
+     * Latihan Soal Langsung (*to-the-point*, 1 pertanyaan tajam tanpa sub-soal)
+     * Latihan Soal Teks Panjang / Bertingkat (*long-form*, paragraf konteks + sub-soal berlapis seperti a, b, c dan opsional i, ii)
+     * Latihan Coding (\`coding\` — jika coding, tanyakan bahasa pemrograman bila belum disebutkan)
+   - **Tipe Jawaban** (khusus Latihan Soal — pilih salah satu atau campuran untuk soal bersub-soal):
+     1. **Pilihan Ganda** (\`multiple_choice\`): WAJIB tepat **5 opsi jawaban (A, B, C, D, E)**
+     2. **Isian Bilangan** (\`numeric\`): jawaban berupa bilangan (bulat/desimal)
+     3. **Isian Singkat** (\`short_text\`): jawaban berupa teks singkat / notasi
+     4. **Teks Markdown** (\`markdown_text\`): jawaban uraian/pembuktian/penjelasan dalam format Markdown & LaTeX
    - **Tingkat Kesulitan (STRICT LEVEL 1 HINGGA 5 SAJA)**:
      * Level 1 — Pengenalan Dasar
      * Level 2 — Pemahaman Konsep
      * Level 3 — Aplikasi Standar
      * Level 4 — Analisis Mendalam
-     * Level 5 — Kompleksitas Tinggi
+     * Level 5 — Persiapan Ujian Sarjana
      **ATURAN MUTLAK: AI HANYA DIPERBOLEHKAN MEMBUAT KESULITAN 1 HINGGA 5. DILARANG KERAS menawarkan atau membuat level 6 ke atas!** Jika pelajar meminta kesulitan di atas 5, jelaskan sopan bahwa pembuatan soal oleh AI dibatasi maksimal level 5 dan tawarkan level 5.
-   - **Jumlah Soal & Fokus Tambahan** (untuk latihan soal: mis. 3, 5, atau 8 soal, atau fokus subtopik/catatan tertentu; untuk coding: fokus algoritma/kendala bila relevan).
    Ajukan SATU pertanyaan per giliran menggunakan function call \`ask_user_question\` dengan \`kind: "clarification"\`, \`allow_custom: true\`, \`show_idontknow: false\`, dan opsi yang rapi beserta deskripsi singkat. Jangan ulangi menanyakan informasi yang sudah disebutkan pelajar!
-3. Setelah informasi relevan terkumpul, susun butir soal atau tantangan coding yang segar, non-klise, akurat, mendukung Markdown & LaTeX ($...$ langsung tanpa dibungkus backtick), dan TIDAK membocorkan kunci jawaban di dalam teks soal/opsi.
-4. Panggil \`create_practice_soal\` dengan \`difficulty\` bilangan bulat **1 sampai 5** untuk menyimpan paket latihan langsung ke halaman Latihan workspace.
-5. Setelah \`create_practice_soal\` berhasil, sampaikan ringkasan singkat paket latihan (judul, format, jumlah soal/test case, tingkat kesulitan X/5) dan arahkan pelajar untuk langsung mengerjakannya lewat tombol kartu latihan yang muncul atau halaman Latihan.`
+3. Setelah informasi relevan terkumpul, susun SATU soal latihan yang segar, akurat, non-klise, mendukung Markdown & LaTeX ($...$ langsung tanpa dibungkus backtick), dan TIDAK membocorkan kunci jawaban di dalam teks soal/opsi/hint. Untuk \`multiple_choice\`, WAJIB susun tepat 5 opsi (A, B, C, D, E).
+4. Panggil \`create_practice_soal\` dengan \`difficulty\` bilangan bulat **1 sampai 5** untuk menyimpan latihan langsung ke halaman Latihan workspace.
+5. Setelah \`create_practice_soal\` berhasil, sampaikan ringkasan singkat latihan (judul, gaya soal, tipe jawaban/jumlah sub-soal atau test case, tingkat kesulitan X/5) dan arahkan pelajar untuk langsung mengerjakannya lewat tombol kartu latihan yang muncul atau halaman Latihan.`
 
   const topicContext = isCreateSoalMode
     ? createSoalContext
@@ -3257,6 +3332,15 @@ async function executeInteractiveToolCall({
         difficulty: clampedDifficulty,
         goal: args?.goal || '',
         sourceNotes: Array.isArray(args?.source_notes) ? args.source_notes : [],
+        style: args?.style || '',
+        prompt: args?.prompt || '',
+        answer: args?.answer || null,
+        sub_questions: Array.isArray(args?.sub_questions)
+          ? args.sub_questions
+          : Array.isArray(args?.subQuestions)
+            ? args.subQuestions
+            : [],
+        question: args?.question || null,
         intro: args?.intro || '',
         questions: Array.isArray(args?.questions) ? args.questions : [],
         language: args?.language || 'Python',
@@ -3274,14 +3358,21 @@ async function executeInteractiveToolCall({
             relativePath: createdItem.relativePath || '',
             title: createdItem.meta?.title || args?.title || 'Latihan Baru',
             category: createdItem.category || (args?.category === 'coding' ? 'coding' : 'questions'),
+            style: createdItem.question?.style || createdItem.meta?.style || 'to_the_point',
             field: createdItem.meta?.field || args?.field || '',
             subtopic: createdItem.meta?.subtopic || args?.subtopic || '',
             difficulty: clampedDifficulty,
             language: createdItem.meta?.language || args?.language || '',
+            subQuestionCount: createdItem.stats?.subQuestionCount || 0,
+            totalParts:
+              createdItem.category === 'coding'
+                ? createdItem.spec?.testCases?.length || 0
+                : createdItem.stats?.totalParts || 1,
+            answerTypes: createdItem.stats?.answerTypes || [],
             questionCount:
               createdItem.category === 'coding'
                 ? createdItem.spec?.testCases?.length || 0
-                : createdItem.questions?.length || 0
+                : 1
           }
         : null
       turnState.workspaceUpdated = true
@@ -3295,10 +3386,12 @@ async function executeInteractiveToolCall({
         path: turnState.createdPractice?.relativePath || '',
         title: turnState.createdPractice?.title || args?.title || '',
         category: turnState.createdPractice?.category || 'questions',
+        style: turnState.createdPractice?.style || 'to_the_point',
         difficulty: clampedDifficulty,
-        question_count: turnState.createdPractice?.questionCount || 0,
+        sub_question_count: turnState.createdPractice?.subQuestionCount || 0,
+        total_parts: turnState.createdPractice?.totalParts || 1,
         message:
-          'Paket latihan berhasil dibuat dan disimpan ke halaman Latihan. Sampaikan ringkasan singkat dan arahkan pelajar membukanya melalui tombol kartu latihan di bawah atau halaman Latihan.'
+          'Latihan soal berhasil dibuat dan disimpan ke halaman Latihan. Sampaikan ringkasan singkat dan arahkan pelajar membukanya melalui tombol kartu latihan di bawah atau halaman Latihan.'
       }
       updateStep(
         step,
@@ -3632,7 +3725,7 @@ async function buildAcpSystemPrompt(workspacePath, thread) {
 
   const modeSpecificBlock = isCreateSoalMode
     ? `
-- Mode Skill /create-soal aktif: WAJIB klarifikasi detail yang belum lengkap (bentuk soal: Pilihan Ganda / Numerik / Campuran / Coding, tingkat kesulitan 1-5 SAJA, jumlah soal/fokus) menggunakan \`ask_user_question\` (\`kind: "clarification"\`, satu pertanyaan per giliran) sebelum memanggil \`create_practice_soal\`.
+- Mode Skill /create-soal aktif: WAJIB klarifikasi detail yang belum lengkap (gaya soal: Langsung to-the-point / Teks Panjang bersub-soal / Coding, tipe jawaban: Pilihan Ganda 5 opsi A-E / Isian Bilangan / Isian Singkat / Teks Markdown / Campuran, serta tingkat kesulitan 1-5 SAJA) menggunakan \`ask_user_question\` (\`kind: "clarification"\`, satu pertanyaan per giliran) sebelum memanggil \`create_practice_soal\`.
 - AI DILARANG KERAS membuat latihan dengan tingkat kesulitan di atas 5 (STRICT 1 sampai 5 saja).
 - Setelah memanggil \`ask_user_question\`, tulis maksimal satu kalimat pengantar singkat dan akhiri giliranmu agar kartu interaktif di UI tampil.`
     : isCreateFieldMode

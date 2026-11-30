@@ -1565,7 +1565,7 @@
                     Latihan
                   </h2>
                   <p class="text-xs text-[var(--text-muted)] mt-0.5">
-                    Atur tata letak panel navigasi nomor soal saat mengerjakan paket latihan.
+                    Atur tata letak panel navigasi struktur sub-soal saat mengerjakan latihan soal bertingkat.
                   </p>
                 </div>
                 <div
@@ -1577,10 +1577,10 @@
                         for="practice-nav-pos-combobox"
                         class="text-xs font-medium text-[var(--text-primary)]"
                       >
-                        Posisi Navigasi Soal
+                        Posisi Navigasi Sub-Soal
                       </label>
                       <p class="text-[11px] text-[var(--text-muted)] mt-0.5 leading-relaxed">
-                        Pilih sisi tampilan panel kisi navigasi nomor soal di samping daftar soal.
+                        Pilih sisi tampilan panel struktur sub-soal di samping lembar latihan soal bertingkat.
                       </p>
                     </div>
                     <div class="sm:col-span-1 flex sm:justify-end">

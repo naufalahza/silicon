@@ -2,6 +2,7 @@ import { join, resolve, relative, basename, extname, dirname } from 'path'
 import fs from 'fs/promises'
 import { existsSync } from 'fs'
 import { spawn } from 'child_process'
+import vm from 'vm'
 import { listWorkspaceSkills } from './settingsService.js'
 import { runStructuredAiCompletion, AiServiceError } from './aiChatService.js'
 import {
@@ -10,7 +11,11 @@ import {
   parseQuestionPracticeDocument,
   serializeQuestionPracticeDocument,
   parseCodingPracticeDocument,
-  serializeCodingPracticeDocument
+  serializeCodingPracticeDocument,
+  normalizeAnswer,
+  normalizeQuestionTree,
+  flattenAnswerTargets,
+  updateQuestionTreeAnswers
 } from './practiceParser.js'
 
 const MAX_OUTPUT_BYTES = 256 * 1024
@@ -28,54 +33,6 @@ function setPracticeSummaryCache(filePath, entry) {
   practiceSummaryCache.set(filePath, entry)
 }
 
-function indexToOptionKey(idx) {
-  let n = Number(idx)
-  if (!Number.isFinite(n) || n < 0) return 'A'
-  let key = ''
-  do {
-    key = String.fromCharCode(65 + (n % 26)) + key
-    n = Math.floor(n / 26) - 1
-  } while (n >= 0)
-  return key
-}
-
-function normalizeMultipleChoiceOptions(rawOpts) {
-  const options = {}
-  const assignOpt = (rawKey, rawVal, fallbackIdx) => {
-    const text = String(rawVal ?? '').trim()
-    if (!text) return
-    let key = String(rawKey || indexToOptionKey(fallbackIdx)).trim()
-    if (/^[a-z]+$/.test(key)) key = key.toUpperCase()
-    if (!key) key = indexToOptionKey(fallbackIdx)
-    let nextIdx = fallbackIdx
-    while (options[key] !== undefined) {
-      nextIdx += 1
-      key = indexToOptionKey(nextIdx)
-    }
-    options[key] = text
-  }
-
-  if (Array.isArray(rawOpts)) {
-    rawOpts.forEach((item, idx) => {
-      if (item && typeof item === 'object') {
-        assignOpt(item.key || item.code || item.id, item.title ?? item.label ?? item.text ?? item.value, idx)
-      } else if (typeof item === 'string') {
-        assignOpt(indexToOptionKey(idx), item, idx)
-      }
-    })
-  } else if (rawOpts && typeof rawOpts === 'object') {
-    let idx = 0
-    for (const [k, v] of Object.entries(rawOpts)) {
-      if (v && typeof v === 'object') {
-        assignOpt(v.key || k, v.title ?? v.label ?? v.text ?? v.value, idx)
-      } else {
-        assignOpt(k, v, idx)
-      }
-      idx += 1
-    }
-  }
-  return options
-}
 const RUN_TIMEOUT_MS = 8000
 const COMPILE_TIMEOUT_MS = 15000
 
@@ -183,14 +140,12 @@ function extractJsonFromAiText(rawText) {
   const text = String(rawText || '').trim()
   if (!text) return null
 
-  // 1. Coba parse langsung
   try {
     return JSON.parse(text)
   } catch {
     // Lanjut ke ekstraksi fence / kurung kurawal
   }
 
-  // 2. Coba ekstrak dari blok ```json ... ``` atau ~~~json ... ~~~
   const fenceRegex = /(?:```|~~~)(?:json)?\s*\n([\s\S]*?)\n(?:```|~~~)/gi
   let match
   while ((match = fenceRegex.exec(text)) !== null) {
@@ -201,7 +156,6 @@ function extractJsonFromAiText(rawText) {
     }
   }
 
-  // 3. Coba cari objek JSON terluar { ... }
   const firstBrace = text.indexOf('{')
   const lastBrace = text.lastIndexOf('}')
   if (firstBrace !== -1 && lastBrace > firstBrace) {
@@ -213,6 +167,75 @@ function extractJsonFromAiText(rawText) {
   }
 
   return null
+}
+
+/**
+ * Mem-parsing input bilangan pelajar (mendukung angka desimal `.` atau `,`, negatif, notasi ilmiah, serta pecahan sederhana seperti `3/2`)
+ */
+export function parseStudentNumericInput(rawVal) {
+  if (rawVal === null || rawVal === undefined) {
+    return { valid: false, numericValue: null, displayValue: '' }
+  }
+  const trimmed = String(rawVal).trim()
+  if (!trimmed) {
+    return { valid: false, numericValue: null, displayValue: '' }
+  }
+
+  // Ganti koma desimal tunggal menjadi titik bila tidak ada titik
+  const normalized = trimmed.includes(',') && !trimmed.includes('.')
+    ? trimmed.replace(/,/g, '.')
+    : trimmed.replace(/\s+/g, '')
+
+  // Cek pecahan sederhana a/b
+  const fracMatch = normalized.match(/^([+-]?\d+(?:\.\d+)?)\/([+-]?\d+(?:\.\d+)?)$/)
+  if (fracMatch) {
+    const num = Number(fracMatch[1])
+    const den = Number(fracMatch[2])
+    if (Number.isFinite(num) && Number.isFinite(den) && den !== 0) {
+      return { valid: true, numericValue: num / den, displayValue: trimmed }
+    }
+  }
+
+  if (/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(normalized)) {
+    const num = Number(normalized)
+    if (Number.isFinite(num)) {
+      return { valid: true, numericValue: num, displayValue: trimmed }
+    }
+  }
+
+  return { valid: false, numericValue: null, displayValue: trimmed }
+}
+
+/**
+ * Mengeksekusi script komputasi numerik ringan dari AI secara terisolasi di sandbox `node:vm`
+ * tanpa akses ke `process`, `fs`, `require`, maupun jaringan.
+ */
+export function runNumericComputationScript(rawScript) {
+  const code = String(rawScript || '').trim()
+  if (!code || code.length > 4000) return null
+  // Tolak konstruksi berbahaya secara defensif
+  if (/\b(require|import|process|globalThis|global|Function|eval|fetch|Buffer|child_process)\b/.test(code)) {
+    return null
+  }
+
+  try {
+    const sandbox = vm.createContext(
+      Object.freeze({
+        Math,
+        Number,
+        parseInt,
+        parseFloat,
+        isFinite,
+        isNaN
+      })
+    )
+    const wrapped = /\breturn\b/.test(code) ? `(() => {\n${code}\n})()` : code
+    const result = vm.runInContext(wrapped, sandbox, { timeout: 500 })
+    const num = Number(result)
+    return Number.isFinite(num) ? num : null
+  } catch {
+    return null
+  }
 }
 
 async function loadSelectedNotesContext(workspacePath, selectedNotePaths = []) {
@@ -265,13 +288,153 @@ export function clampAiPracticeDifficulty(difficulty, fallback = 3) {
 function getDifficultyDescription(difficulty) {
   const d = clampAiPracticeDifficulty(difficulty, 2)
   const map = {
-    1: 'Level 1/5 (Pengenalan Dasar): Definisi fundamental, konsep inti, dan identifikasi langsung.',
-    2: 'Level 2/5 (Pemahaman Konsep): Penerapan dasar, perbandingan sederhana, dan penalaran langsung.',
-    3: 'Level 3/5 (Aplikasi Standar): Studi skenario teknik standar, analisis algoritma/desain menengah.',
-    4: 'Level 4/5 (Analisis Mendalam): Trade-off arsitektur, edge case, dan debugging non-trivial.',
-    5: 'Level 5/5 (Kompleksitas Tinggi): Kombinasi beberapa konsep teknik, analisis kritis, dan perhitungan presisi.'
+    1: 'Level 1/5 (Pengenalan Dasar): Definisi fundamental, konsep inti, dan identifikasi atau hitungan elementer langsung.',
+    2: 'Level 2/5 (Pemahaman Konsep): Penerapan dasar, perbandingan konsep, dan penalaran langsung.',
+    3: 'Level 3/5 (Aplikasi Standar): Studi skenario teknik standar, penurunan/perhitungan menengah, dan analisis algoritma/desain.',
+    4: 'Level 4/5 (Analisis Mendalam): Trade-off arsitektur, pembuktian/analisis formal, edge case, dan penalaran multi-tahap.',
+    5: 'Level 5/5 (Persiapan Ujian Sarjana): Kompleksitas sedikit di atas ujian perguruan tinggi sarjana, kombinasi beberapa konsep, analisis kritis, dan perhitungan presisi.'
   }
   return map[d] || map[2]
+}
+
+/**
+ * Membersihkan state jawaban pada pohon soal baru (memastikan semua jawaban `unanswered` dan opsi pilihan ganda valid)
+ */
+function sanitizeNewQuestionAnswers(questionTree) {
+  const cleanAnswerForNew = (ans) => {
+    if (!ans) return null
+    const norm = normalizeAnswer(ans)
+    if (!norm) return null
+    if (norm.type === 'multiple_choice') {
+      if (Object.keys(norm.options || {}).length < 2) return null
+      return {
+        type: 'multiple_choice',
+        status: 'unanswered',
+        selected: null,
+        options: norm.options,
+        explanation: ''
+      }
+    }
+    if (norm.type === 'numeric') {
+      return {
+        type: 'numeric',
+        status: 'unanswered',
+        hint: norm.hint || 'Masukkan jawaban berupa bilangan',
+        value: null,
+        explanation: ''
+      }
+    }
+    if (norm.type === 'short_text') {
+      return {
+        type: 'short_text',
+        status: 'unanswered',
+        hint: norm.hint || '',
+        value: '',
+        explanation: ''
+      }
+    }
+    return {
+      type: 'markdown_text',
+      status: 'unanswered',
+      hint: norm.hint || '',
+      value: '',
+      explanation: ''
+    }
+  }
+
+  function cleanSubList(subs) {
+    const out = []
+    for (const node of Array.isArray(subs) ? subs : []) {
+      const cleanedAns = cleanAnswerForNew(node.answer)
+      const cleanedChildren = cleanSubList(node.sub_questions)
+      if (!cleanedAns && cleanedChildren.length === 0) continue
+      out.push({
+        ...node,
+        answer: cleanedAns,
+        sub_questions: cleanedChildren
+      })
+    }
+    return out
+  }
+
+  return {
+    ...questionTree,
+    answer: cleanAnswerForNew(questionTree.answer),
+    sub_questions: cleanSubList(questionTree.sub_questions)
+  }
+}
+
+/**
+ * Mengonversi payload AI/tool (format baru soal tunggal/bertingkat maupun toleransi format lama)
+ * menjadi pohon soal tunggal tervalidasi.
+ */
+function buildQuestionTreeFromAiPayload(rawPayload = {}, { fallbackField = 'Software Engineering', fallbackDifficulty = 3 } = {}) {
+  if (!rawPayload || typeof rawPayload !== 'object') return null
+
+  let candidate = null
+
+  // Format baru: payload langsung memiliki `question` objek atau langsung `prompt` + (`answer` / `sub_questions`)
+  if (rawPayload.question && typeof rawPayload.question === 'object' && !Array.isArray(rawPayload.question)) {
+    candidate = {
+      difficulty: clampAiPracticeDifficulty(rawPayload.question.difficulty ?? rawPayload.difficulty, fallbackDifficulty),
+      field: String(rawPayload.question.field || rawPayload.field || fallbackField).trim(),
+      style: rawPayload.question.style || rawPayload.style || '',
+      prompt: rawPayload.question.prompt || rawPayload.prompt || '',
+      answer: rawPayload.question.answer || null,
+      sub_questions: rawPayload.question.sub_questions || rawPayload.question.subQuestions || []
+    }
+  } else if (
+    rawPayload.prompt ||
+    rawPayload.answer ||
+    (Array.isArray(rawPayload.sub_questions) && rawPayload.sub_questions.length > 0) ||
+    (Array.isArray(rawPayload.subQuestions) && rawPayload.subQuestions.length > 0)
+  ) {
+    candidate = {
+      difficulty: clampAiPracticeDifficulty(rawPayload.difficulty, fallbackDifficulty),
+      field: String(rawPayload.field || fallbackField).trim(),
+      style: rawPayload.style || '',
+      prompt: rawPayload.prompt || rawPayload.intro || '',
+      answer: rawPayload.answer || null,
+      sub_questions: rawPayload.sub_questions || rawPayload.subQuestions || []
+    }
+  } else if (Array.isArray(rawPayload.questions) && rawPayload.questions.length > 0) {
+    // Toleransi jika model LLM mengirim array `questions`:
+    if (rawPayload.questions.length === 1) {
+      const only = rawPayload.questions[0]
+      candidate = {
+        difficulty: clampAiPracticeDifficulty(only.difficulty ?? rawPayload.difficulty, fallbackDifficulty),
+        field: String(only.field || rawPayload.field || fallbackField).trim(),
+        style: only.style || rawPayload.style || '',
+        prompt: [rawPayload.intro, only.prompt].filter((s) => String(s || '').trim()).join('\n\n'),
+        answer: only.answer || null,
+        answers: only.answers,
+        sub_questions: only.sub_questions || only.subQuestions || []
+      }
+    } else {
+      candidate = {
+        difficulty: clampAiPracticeDifficulty(rawPayload.difficulty, fallbackDifficulty),
+        field: String(rawPayload.field || fallbackField).trim(),
+        style: 'long_form',
+        prompt: String(rawPayload.intro || rawPayload.title || '').trim(),
+        answer: null,
+        sub_questions: rawPayload.questions.map((q) => ({
+          prompt: q.prompt || '',
+          answer: q.answer || null,
+          answers: q.answers,
+          sub_questions: q.sub_questions || q.subQuestions || []
+        }))
+      }
+    }
+  }
+
+  if (!candidate) return null
+
+  const normalized = normalizeQuestionTree(candidate, fallbackField, fallbackDifficulty)
+  const sanitized = sanitizeNewQuestionAnswers(normalized)
+  const targets = flattenAnswerTargets(sanitized)
+  if (targets.length === 0) return null
+
+  return sanitized
 }
 
 // =============================================================================
@@ -363,11 +526,16 @@ export async function listPracticeItems(workspacePath) {
               field: parsed.meta.field || 'Umum',
               subtopic: parsed.meta.subtopic || '',
               language: parsed.meta.language || '',
+              style: parsed.style || 'to_the_point',
               difficulty: parsed.meta.difficulty || 2,
               status: parsed.meta.status || 'unanswered',
               score: parsed.meta.score,
-              questionCount: parsed.stats.questionCount,
+              questionCount: 1,
+              subQuestionCount: parsed.stats.subQuestionCount || 0,
+              maxDepth: parsed.stats.maxDepth || 0,
+              answerTypes: parsed.stats.answerTypes || [],
               solvedParts: parsed.stats.correctParts,
+              answeredParts: parsed.stats.answeredParts,
               totalParts: parsed.stats.totalParts,
               sourceNotes: parsed.meta.source_notes || [],
               createdAt: parsed.meta.created_at || stat.birthtime.toISOString(),
@@ -455,8 +623,7 @@ export async function readPracticeItem(workspacePath, filePath) {
     fileName: basename(safePath),
     category: 'questions',
     meta: parsed.meta,
-    introMarkdown: parsed.introMarkdown,
-    questions: parsed.questions,
+    question: parsed.question,
     stats: parsed.stats
   }
 }
@@ -467,7 +634,6 @@ export async function deletePracticeItem(workspacePath, filePath) {
     throw new Error('File latihan tidak ditemukan.')
   }
 
-  // Jika coding dan punya folder solusi di _solutions, bersihkan juga dengan aman
   try {
     const raw = await fs.readFile(safePath, 'utf-8')
     const { meta } = parsePracticeFrontmatter(raw)
@@ -484,24 +650,24 @@ export async function deletePracticeItem(workspacePath, filePath) {
   }
 
   await fs.unlink(safePath)
+  practiceSummaryCache.delete(safePath)
   return { deletedPath: safePath }
 }
 
 // =============================================================================
-// 2. AI GENERATION: LATIHAN SOAL (EVALUATION AGENT)
+// 2. AI GENERATION: LATIHAN SOAL TUNGGAL / BERTINGKAT (EVALUATION AGENT)
 // =============================================================================
 
 export async function generateQuestionPractice({
   workspacePath,
-  mode = 'questions',
   field = '',
   subtopic = '',
   selectedNotePaths = [],
   goal = '',
   extraInstructions = '',
   difficulty = 2,
-  questionCount = 5,
-  answerFormat = 'mixed', // 'mixed' | 'multiple_choice' | 'numeric'
+  style = 'auto', // 'auto' | 'to_the_point' | 'long_form'
+  answerFormat = 'mixed', // 'mixed' | 'multiple_choice' | 'numeric' | 'short_text' | 'markdown_text'
   model = null,
   thinkingLevel = 'Medium',
   externalAgentId = undefined
@@ -510,9 +676,7 @@ export async function generateQuestionPractice({
     throw new Error('Workspace aktif belum dipilih.')
   }
 
-  const cleanMode = 'questions'
   const cleanDiff = clampAiPracticeDifficulty(difficulty, 2)
-  const cleanCount = Math.min(10, Math.max(1, Number(questionCount) || 5))
 
   const { resolvedPaths, contextText } = await loadSelectedNotesContext(
     workspacePath,
@@ -520,29 +684,50 @@ export async function generateQuestionPractice({
   )
   const skillsText = await loadActiveSkillsText(workspacePath)
 
-  const formatInstruction =
-    answerFormat === 'multiple_choice'
-      ? 'Semua jawaban bertipe "multiple_choice". Gunakan default 5 opsi (A, B, C, D, E), namun Anda boleh membuat jumlah opsi berapa saja (minimal 2 opsi, misalnya 3, 4, 5, 6, dst.) apabila lebih sesuai dengan pertanyaan atau diminta pelajar.'
-      : answerFormat === 'numeric'
-        ? 'Semua jawaban bertipe "numeric" yang menuntut perhitungan angka/matematika/kompleksitas teknik dengan petunjuk satuan/format yang jelas di field "hint".'
-        : 'Kombinasikan tipe "multiple_choice" (default 5 opsi A, B, C, D, E, atau jumlah opsi berapa saja minimal 2 bila lebih sesuai) dan "numeric" (soal perhitungan teknik/matematika dengan "hint" satuan) secara proporsional sesuai materi.'
+  const styleInstruction =
+    style === 'to_the_point'
+      ? 'Susun sebagai SATU soal langsung (to-the-point) yang ringkas, jelas, tajam, dan langsung memiliki 1 komponen jawaban (`answer`) tanpa `sub_questions`.'
+      : style === 'long_form'
+        ? 'Susun sebagai SATU soal teks panjang (long-form) bergaya ujian/buku teks perguruan tinggi (seperti soal CLRS/MIT) dengan paragraf konteks utama di `prompt` dan beberapa sub-soal terstruktur di `sub_questions` (dapat memiliki 1 atau 2 lapis sub-soal jika konsepnya bertingkat).'
+        : 'Pilih secara cerdas antara SATU soal langsung (`style: "to_the_point"` tanpa `sub_questions`) ATAU SATU soal teks panjang bertingkat (`style: "long_form"` dengan 1 atau beberapa lapis `sub_questions`) sesuai karakter materi atau dokumen sumber.'
+
+  const formatMap = {
+    multiple_choice:
+      'Gunakan tipe jawaban `"multiple_choice"` dengan TEPAT 5 opsi jawaban (`A`, `B`, `C`, `D`, `E`) yang masuk akal dan tidak membocorkan kunci jawaban.',
+    numeric:
+      'Gunakan tipe jawaban `"numeric"` berupa bilangan bulat/desimal dengan petunjuk satuan/format yang jelas di `"hint"`.',
+    short_text:
+      'Gunakan tipe jawaban `"short_text"` berupa teks singkat (istilah, notasi kompleksitas, ekspresi singkat) dengan petunjuk format singkat di `"hint"`.',
+    markdown_text:
+      'Gunakan tipe jawaban `"markdown_text"` berupa uraian/pembuktian/analisis dalam format Markdown (+ rumus LaTeX bila relevan) dengan panduan singkat di `"hint"`.',
+    mixed:
+      'Pilih tipe jawaban paling tepat di antara 4 tipe: `"multiple_choice"` (WAJIB tepat 5 opsi A, B, C, D, E), `"numeric"` (bilangan), `"short_text"` (teks singkat), atau `"markdown_text"` (uraian/pembuktian Markdown). Untuk soal bertingkat, kombinasikan tipe jawaban yang paling sesuai untuk tiap sub-soal.'
+  }
+  const formatInstruction = formatMap[answerFormat] || formatMap.mixed
 
   const systemPrompt = `Kamu adalah Evaluator & Perancang Soal Ahli untuk Aplikasi Pembelajaran Software Engineering tingkat perguruan tinggi.
 Gunakan Bahasa Indonesia yang jelas, presisi, dan akademis.
 Aturan Mutlak:
-1. Soal WAJIB relevan dengan bidang ilmu yang diminta dan penerapannya dalam Software Engineering. Tolak konten di luar konteks pembelajaran ilmu komputer / teknik / sains pendukung.
-2. Jangan pernah menyebutkan kode spesifikasi internal atau nama file tersembunyi.
-3. Mendukung penuh Markdown, rumus matematika LaTeX ($...$ inline dan $$...$$ blok), serta kode dengan backtick di dalam "prompt" dan "options". Untuk pecahan singkat di dalam teks/opsi inline, utamakan notasi garis miring ($dy/dx$, $a/b$) agar mudah dibaca, dan gunakan $$...$$ untuk persamaan bertingkat kompleks. DILARANG membungkus ekspresi/notasi LaTeX ($...$ atau $$...$$) di dalam inline code backtick (\`...\`) maupun blok kode (\`\`\`...\`\`\`) karena akan tampil mentah; tulis $...$ langsung di teks biasa dan gunakan backtick HANYA untuk kode program.
-4. Keluarkan HANYA satu objek JSON valid tanpa teks pengantar atau penutup lain.${skillsText}`
+1. Kamu merancang SATU Latihan Soal tunggal per permintaan (bukan paket banyak soal terpisah). Soal tersebut bisa langsung *to-the-point* atau teks panjang dengan 1 atau beberapa lapis sub-soal yang saling berkaitan secara mendalam.
+2. Soal WAJIB relevan dengan bidang ilmu yang diminta dan penerapannya dalam Software Engineering / ilmu komputer / matematika pendukung.
+3. Hanya gunakan 4 tipe jawaban resmi:
+   - "multiple_choice": WAJIB memiliki TEPAT 5 opsi jawaban (A, B, C, D, E).
+   - "numeric": jawaban berupa bilangan (bulat atau desimal, jelas satuannya di "hint").
+   - "short_text": jawaban berupa teks singkat.
+   - "markdown_text": jawaban berupa teks panjang/pembuktian/penjelasan dalam format Markdown.
+4. DILARANG membocorkan kunci jawaban di dalam teks prompt, opsi, maupun hint.
+5. Mendukung penuh Markdown, rumus matematika LaTeX ($...$ inline dan $$...$$ blok), serta blok kode. DILARANG membungkus rumus LaTeX ($...$ atau $$...$$) di dalam inline code backtick (\`...\`) maupun blok kode (\`\`\`...\`\`\`); tulis $...$ langsung di teks biasa dan gunakan backtick HANYA untuk kode program.
+6. Jangan pernah menyebut kode spesifikasi internal atau nama file tersembunyi.
+7. Keluarkan HANYA satu objek JSON valid tanpa teks pengantar atau penutup lain.${skillsText}`
 
-  const userPrompt = `Buat paket Latihan Soal dengan spesifikasi berikut:
+  const userPrompt = `Buat SATU Latihan Soal dengan spesifikasi berikut:
 - Bidang/Topik: ${field || 'Software Engineering'}
 ${subtopic ? `- Subtopik Fokus: ${subtopic}` : ''}
 - Tingkat Kesulitan: ${getDifficultyDescription(cleanDiff)}
-- Jumlah Soal: ${cleanCount}
-- Tujuan Pemahaman: ${goal || 'Menguji pemahaman konsep inti dan penerapannya.'}
+- Gaya Soal: ${styleInstruction}
+- Tipe Jawaban: ${formatInstruction}
+- Tujuan Pemahaman: ${goal || 'Menguji pemahaman konsep inti, analisis, dan penerapannya.'}
 ${extraInstructions ? `- Instruksi Tambahan: ${extraInstructions}` : ''}
-- Format Jawaban: ${formatInstruction}
 
 ${
   contextText
@@ -551,24 +736,61 @@ ${
 }
 
 Kembalikan HANYA JSON valid dengan struktur tepat berikut:
+
+Jika soal LANGSUNG (to_the_point, tanpa sub-soal):
 {
-  "title": "Judul paket latihan yang spesifik dan jelas",
+  "title": "Judul soal yang ringkas, spesifik, dan jelas",
   "field": "${field || 'Software Engineering'}",
-  "intro": "Pengantar singkat konteks latihan (boleh kosong jika tidak diperlukan)",
-  "questions": [
+  "style": "to_the_point",
+  "difficulty": ${cleanDiff},
+  "prompt": "Pernyataan soal langsung (mendukung Markdown & $...$ langsung tanpa backtick)",
+  "answer": {
+    "type": "numeric | multiple_choice | short_text | markdown_text",
+    "hint": "Petunjuk singkat (untuk numeric / short_text / markdown_text)",
+    "options": {
+      "A": "Opsi A (hanya jika multiple_choice)",
+      "B": "Opsi B",
+      "C": "Opsi C",
+      "D": "Opsi D",
+      "E": "Opsi E"
+    }
+  }
+}
+
+Jika soal TEKS PANJANG / BERTINGKAT (long_form, dengan 1 atau beberapa lapis sub-soal):
+{
+  "title": "Judul soal yang ringkas, spesifik, dan jelas",
+  "field": "${field || 'Software Engineering'}",
+  "style": "long_form",
+  "difficulty": ${cleanDiff},
+  "prompt": "Paragraf konteks/pernyataan masalah utama (mendukung Markdown & $...$)",
+  "sub_questions": [
     {
-      "difficulty": ${cleanDiff},
-      "field": "${field || 'Software Engineering'}",
-      "prompt": "Teks pertanyaan lengkap (mendukung **Markdown**, rumus $...$ langsung tanpa backtick, dan blok kode terpisah untuk kode program)",
-      "answers": [
+      "label": "a",
+      "prompt": "Pertanyaan sub-soal a",
+      "answer": {
+        "type": "markdown_text",
+        "hint": "Petunjuk singkat"
+      }
+    },
+    {
+      "label": "b",
+      "prompt": "Konteks sub-soal b (bisa memiliki sub_questions lapis kedua seperti i, ii jika relevan)",
+      "sub_questions": [
         {
-          "type": "multiple_choice",
-          "options": {
-            "A": "Opsi A",
-            "B": "Opsi B",
-            "C": "Opsi C",
-            "D": "Opsi D",
-            "E": "Opsi E"
+          "label": "i",
+          "prompt": "Pertanyaan sub-sub-soal i",
+          "answer": {
+            "type": "numeric",
+            "hint": "Masukkan bilangan bulat"
+          }
+        },
+        {
+          "label": "ii",
+          "prompt": "Pertanyaan sub-sub-soal ii",
+          "answer": {
+            "type": "multiple_choice",
+            "options": { "A": "...", "B": "...", "C": "...", "D": "...", "E": "..." }
           }
         }
       ]
@@ -576,13 +798,7 @@ Kembalikan HANYA JSON valid dengan struktur tepat berikut:
   ]
 }
 
-Untuk jawaban bertipe "numeric", gunakan format item di dalam "answers":
-{
-  "type": "numeric",
-  "hint": "Petunjuk format atau satuan jawaban, misal: Isi bilangan bulat dalam satuan byte (contoh: 64)"
-}
-
-Pastikan setiap soal memiliki minimal 1 item di "answers", tidak membocorkan kunci jawaban di dalam prompt/options, dan siap dikerjakan pelajar.`
+Pastikan setiap leaf sub-soal memiliki "answer" yang valid (dan jika "multiple_choice", wajib tepat 5 opsi A–E).`
 
   const aiRes = await runStructuredAiCompletion({
     workspacePath,
@@ -594,68 +810,28 @@ Pastikan setiap soal memiliki minimal 1 item di "answers", tidak membocorkan kun
   })
 
   const parsed = extractJsonFromAiText(aiRes.text)
-  if (!parsed || !Array.isArray(parsed.questions) || parsed.questions.length === 0) {
+  const resolvedField = String(parsed?.field || field || 'Software Engineering').trim()
+  const questionTree = buildQuestionTreeFromAiPayload(parsed, {
+    fallbackField: resolvedField,
+    fallbackDifficulty: cleanDiff
+  })
+
+  if (!questionTree) {
     throw new AiServiceError(
       'AI mengembalikan format soal yang tidak valid. Silakan coba buat ulang latihan atau ganti model AI.',
       { code: 'INVALID_AI_OUTPUT', provider: aiRes.provider }
     )
   }
 
-  const normalizedQuestions = parsed.questions
-    .filter((q) => q && String(q.prompt || '').trim())
-    .map((q) => {
-      const qDiff = Number(q.difficulty)
-      const rawAnswers = Array.isArray(q.answers) && q.answers.length > 0 ? q.answers : []
-      const answers = rawAnswers
-        .map((ans) => {
-          if (ans?.type === 'numeric') {
-            return {
-              type: 'numeric',
-              status: 'unanswered',
-              hint: String(ans.hint || 'Masukkan jawaban angka'),
-              value: null,
-              explanation: ''
-            }
-          }
-          const options = normalizeMultipleChoiceOptions(ans?.options)
-          if (Object.keys(options).length < 2) return null
-          return {
-            type: 'multiple_choice',
-            status: 'unanswered',
-            selected: null,
-            options,
-            explanation: ''
-          }
-        })
-        .filter(Boolean)
-
-      if (answers.length === 0) return null
-      return {
-        difficulty: Number.isFinite(qDiff) ? clampAiPracticeDifficulty(qDiff, cleanDiff) : cleanDiff,
-        field: String(q.field || parsed.field || field || 'Software Engineering').trim(),
-        prompt: String(q.prompt).trim(),
-        answers
-      }
-    })
-    .filter(Boolean)
-
-  if (normalizedQuestions.length === 0) {
-    throw new AiServiceError(
-      'Tidak ada butir soal valid yang berhasil disusun oleh AI. Silakan coba kembali.',
-      { code: 'EMPTY_QUESTIONS', provider: aiRes.provider }
-    )
-  }
-
-  const resolvedField = String(parsed.field || field || 'Software Engineering').trim()
-  const title = String(parsed.title || `Latihan Soal ${subtopic || resolvedField}`).trim()
-
+  const title = String(parsed?.title || `Latihan Soal ${subtopic || resolvedField}`).trim()
   const targetDir = join(workspacePath, 'practice', 'questions')
   const filePath = await resolveUniqueMdPath(targetDir, title)
 
   const markdown = serializeQuestionPracticeDocument({
     meta: {
       title,
-      type: cleanMode,
+      type: 'questions',
+      style: questionTree.style,
       field: resolvedField,
       subtopic: subtopic || '',
       language: '',
@@ -666,8 +842,7 @@ Pastikan setiap soal memiliki minimal 1 item di "answers", tidak membocorkan kun
       created_at: new Date().toISOString(),
       last_submitted_at: ''
     },
-    introMarkdown: String(parsed.intro || '').trim(),
-    questions: normalizedQuestions
+    question: questionTree
   })
 
   await fs.writeFile(filePath, markdown, 'utf-8')
@@ -678,7 +853,7 @@ Pastikan setiap soal memiliki minimal 1 item di "answers", tidak membocorkan kun
 }
 
 // =============================================================================
-// 3. AI GENERATION: LATIHAN CODING (CODING AGENT)
+// 3. AI GENERATION: LATIHAN CODING (CODING AGENT) — TIDAK DIUBAH
 // =============================================================================
 
 export async function generateCodingPractice({
@@ -796,7 +971,6 @@ Pastikan minimal ada 4 testCases (2 visible dengan isHidden: false, dan 2 hidden
   const filePath = await resolveUniqueMdPath(codingDir, title)
   const slug = sanitizeFolderSlug(basename(filePath, '.md'))
 
-  // Buat file solusi sandbox di practice/coding/_solutions/<slug>/<fileName>
   const solutionDir = join(codingDir, '_solutions', slug)
   await fs.mkdir(solutionDir, { recursive: true })
   const solutionFilePath = join(solutionDir, langMeta.fileName)
@@ -862,8 +1036,17 @@ export async function createPracticeFromStructuredData({
   difficulty = 3,
   goal = '',
   sourceNotes = [],
+  // Format baru Latihan Soal (soal tunggal / bertingkat)
+  style = '',
+  prompt = '',
+  answer = null,
+  subQuestions = [],
+  sub_questions = [],
+  question = null,
+  // Toleransi payload lama
   intro = '',
   questions = [],
+  // Format Latihan Coding
   language = 'Python',
   descriptionMarkdown = '',
   starterCode = '',
@@ -945,47 +1128,29 @@ export async function createPracticeFromStructuredData({
     return { item, list }
   }
 
-  const rawQuestions = Array.isArray(questions) ? questions : []
-  const normalizedQuestions = rawQuestions
-    .filter((q) => q && String(q.prompt || '').trim())
-    .map((q) => {
-      const qDiff = clampAiPracticeDifficulty(q.difficulty, cleanDiff)
-      const rawAnswers = Array.isArray(q.answers) && q.answers.length > 0 ? q.answers : []
-      const answers = rawAnswers
-        .map((ans) => {
-          if (ans?.type === 'numeric') {
-            return {
-              type: 'numeric',
-              status: 'unanswered',
-              hint: String(ans.hint || 'Masukkan jawaban angka'),
-              value: null,
-              explanation: ''
-            }
-          }
-          const options = normalizeMultipleChoiceOptions(ans?.options)
-          if (Object.keys(options).length < 2) return null
-          return {
-            type: 'multiple_choice',
-            status: 'unanswered',
-            selected: null,
-            options,
-            explanation: ''
-          }
-        })
-        .filter(Boolean)
+  const questionTree = buildQuestionTreeFromAiPayload(
+    {
+      title,
+      field: resolvedField,
+      difficulty: cleanDiff,
+      style,
+      prompt,
+      answer,
+      sub_questions: Array.isArray(sub_questions) && sub_questions.length > 0 ? sub_questions : subQuestions,
+      question,
+      intro,
+      questions
+    },
+    {
+      fallbackField: resolvedField,
+      fallbackDifficulty: cleanDiff
+    }
+  )
 
-      if (answers.length === 0) return null
-      return {
-        difficulty: qDiff,
-        field: String(q.field || resolvedField).trim(),
-        prompt: String(q.prompt).trim(),
-        answers
-      }
-    })
-    .filter(Boolean)
-
-  if (normalizedQuestions.length === 0) {
-    throw new Error('Minimal satu butir soal valid (pilihan ganda atau numerik) diperlukan untuk menyimpan latihan.')
+  if (!questionTree) {
+    throw new Error(
+      'Struktur soal belum valid. Sertakan pertanyaan serta minimal satu komponen jawaban (Pilihan Ganda 5 opsi, Isian Bilangan, Isian Singkat, atau Teks Markdown) di tingkat utama maupun sub-soal.'
+    )
   }
 
   const resolvedTitle = String(title || `Latihan Soal ${cleanSubtopic || resolvedField}`).trim()
@@ -996,6 +1161,7 @@ export async function createPracticeFromStructuredData({
     meta: {
       title: resolvedTitle,
       type: 'questions',
+      style: questionTree.style,
       field: resolvedField,
       subtopic: cleanSubtopic,
       language: '',
@@ -1006,8 +1172,7 @@ export async function createPracticeFromStructuredData({
       created_at: new Date().toISOString(),
       last_submitted_at: ''
     },
-    introMarkdown: String(intro || '').trim(),
-    questions: normalizedQuestions
+    question: questionTree
   })
 
   await fs.writeFile(filePath, markdown, 'utf-8')
@@ -1049,11 +1214,9 @@ export async function importPracticeFromFiles({
     const baseName = basename(fp, ext)
     if (readParts.length === 0) firstFileTitle = baseName
 
-    // Baca file teks/markdown/kode/json
     const buf = await fs.readFile(fp)
     const rawText = buf.toString('utf-8')
 
-    // Jika file tunggal berupa .md yang sudah berformat ~~~question dan tidak ada konteks konversi khusus
     if (
       filePaths.length === 1 &&
       targetCategory !== 'coding' &&
@@ -1068,24 +1231,23 @@ export async function importPracticeFromFiles({
     readParts.push(`### File: ${basename(fp)}\n${rawText.slice(0, 9000)}`)
   }
 
-  // Jalur 1: Impor langsung file .md yang sudah mengandung blok ~~~question
+  // Jalur 1: Impor langsung file .md yang sudah mengandung blok ~~~question (kesulitan 1-10 dari file manusia dipertahankan)
   if (directQuestionMarkdown) {
     const parsed = parseQuestionPracticeDocument(directQuestionMarkdown, firstFileTitle)
-    if (parsed.questions.length > 0) {
-      const cleanCat = 'questions'
-      const targetDir = join(workspacePath, 'practice', cleanCat)
+    if (parsed.stats.totalParts > 0) {
+      const targetDir = join(workspacePath, 'practice', 'questions')
       const destPath = await resolveUniqueMdPath(targetDir, parsed.meta.title || firstFileTitle)
       const serialized = serializeQuestionPracticeDocument({
         meta: {
           ...parsed.meta,
           title: parsed.meta.title || firstFileTitle,
-          type: cleanCat,
+          type: 'questions',
+          style: parsed.question.style,
           field: parsed.meta.field || field || 'Umum',
           difficulty: parsed.meta.difficulty || difficulty || 2,
           created_at: parsed.meta.created_at || new Date().toISOString()
         },
-        introMarkdown: parsed.introMarkdown,
-        questions: parsed.questions
+        question: parsed.question
       })
       await fs.writeFile(destPath, serialized, 'utf-8')
       const item = await readPracticeItem(workspacePath, destPath)
@@ -1118,13 +1280,12 @@ export async function importPracticeFromFiles({
 
   return await generateQuestionPractice({
     workspacePath,
-    mode: 'questions',
     field: field || 'Software Engineering',
     difficulty: safeAiDifficulty,
-    questionCount: 5,
+    style: 'auto',
     answerFormat: 'mixed',
-    goal: `Ekstrak, konversi, dan susun latihan soal akurat dari file impor "${firstFileTitle}".`,
-    extraInstructions: `${extraContext ? `${extraContext}\n\n` : ''}Gunakan isi file berikut untuk membuat/mengimpor soal:\n\n${combinedSource}`,
+    goal: `Ekstrak, konversi, dan susun satu soal latihan akurat dari file impor "${firstFileTitle}".`,
+    extraInstructions: `${extraContext ? `${extraContext}\n\n` : ''}Gunakan isi file berikut untuk membuat/mengimpor soal (pertahankan struktur teks panjang dan lapisan sub-soal apabila sumbernya bertingkat, atau buat soal langsung to-the-point jika sumbernya pertanyaan tunggal):\n\n${combinedSource}`,
     model,
     thinkingLevel,
     externalAgentId
@@ -1132,77 +1293,123 @@ export async function importPracticeFromFiles({
 }
 
 // =============================================================================
-// 5. AI EVALUATION: CEK JAWABAN LATIHAN SOAL (EVALUATION AGENT)
+// 5. AI EVALUATION: CEK JAWABAN LATIHAN SOAL (EVALUATION AGENT + NUMERIC VM)
 // =============================================================================
 
 export async function evaluateQuestionAnswer({
   workspacePath,
   filePath,
-  questionIndex,
-  submittedAnswers = [],
+  submissions = [],
   model = null,
   thinkingLevel = 'Medium',
   externalAgentId = undefined
 }) {
   const doc = await readPracticeItem(workspacePath, filePath)
-  if (!doc || doc.category === 'coding') {
+  if (!doc || doc.category === 'coding' || !doc.question) {
     throw new Error('Dokumen latihan soal tidak ditemukan.')
   }
 
-  const qIdx = Number(questionIndex)
-  if (!Number.isInteger(qIdx) || qIdx < 0 || qIdx >= doc.questions.length) {
-    throw new Error('Nomor soal tidak valid.')
+  const allTargets = flattenAnswerTargets(doc.question)
+  if (allTargets.length === 0) {
+    throw new Error('Soal ini belum memiliki bagian jawaban yang dapat dievaluasi.')
   }
 
-  const targetQuestion = doc.questions[qIdx]
-  const answersDef = Array.isArray(targetQuestion.answers) ? targetQuestion.answers : []
-  if (answersDef.length === 0) {
-    throw new Error('Soal tidak memiliki bagian jawaban.')
+  // Normalisasi input submissions (mendukung array [{ targetId, ... }] atau map { [targetId]: {...} })
+  const submissionMap = new Map()
+  if (Array.isArray(submissions)) {
+    for (const sub of submissions) {
+      if (sub && sub.targetId) {
+        submissionMap.set(String(sub.targetId), sub)
+      }
+    }
+  } else if (submissions && typeof submissions === 'object') {
+    for (const [tid, sub] of Object.entries(submissions)) {
+      if (tid && sub && typeof sub === 'object') {
+        submissionMap.set(String(tid), { targetId: String(tid), ...sub })
+      }
+    }
+  }
+
+  const targetsToEvaluate = allTargets.filter((t) => submissionMap.has(t.targetId))
+  if (targetsToEvaluate.length === 0) {
+    throw new Error('Tidak ada jawaban yang dikirim untuk dievaluasi.')
   }
 
   const { contextText } = await loadSelectedNotesContext(workspacePath, doc.meta.source_notes || [])
 
-  // Susun payload evaluasi per bagian jawaban
-  const partsSummary = answersDef.map((ans, idx) => {
-    const sub = submittedAnswers[idx] || {}
-    if (ans.type === 'numeric') {
-      const isIdk = Boolean(sub.idontknow) || sub.value === 'idontknow'
+  // Susun ringkasan jawaban yang akan dikirim ke AI Evaluator
+  const evalPayloadItems = targetsToEvaluate.map((t) => {
+    const sub = submissionMap.get(t.targetId) || {}
+    const base = {
+      targetId: t.targetId,
+      label: t.fullLabel || 'Jawaban Utama',
+      type: t.answer.type,
+      subPrompt: t.targetId === 'root' ? '' : t.prompt,
+      ancestorContexts: t.contextChain
+        .filter((c) => c.label !== 'Soal Utama')
+        .map((c) => ({ label: c.label, prompt: c.prompt }))
+    }
+
+    if (t.answer.type === 'multiple_choice') {
+      const sel = String(sub.selected || '').trim().toUpperCase()
       return {
-        partIndex: idx,
-        type: 'numeric',
-        hint: ans.hint || '',
-        studentAnswer: isIdk ? 'idontknow' : sub.value
+        ...base,
+        options: t.answer.options || {},
+        studentSelected: sel,
+        studentSelectedText: sel && t.answer.options?.[sel] ? t.answer.options[sel] : ''
       }
     }
-    const sel = sub.selected ? String(sub.selected).trim() : 'idontknow'
+
+    if (t.answer.type === 'numeric') {
+      const parsedNum = parseStudentNumericInput(sub.value)
+      return {
+        ...base,
+        hint: t.answer.hint || '',
+        studentRawInput: parsedNum.displayValue,
+        studentNumericValue: parsedNum.numericValue
+      }
+    }
+
+    if (t.answer.type === 'short_text') {
+      return {
+        ...base,
+        hint: t.answer.hint || '',
+        studentText: String(sub.value ?? '').trim()
+      }
+    }
+
+    // markdown_text
     return {
-      partIndex: idx,
-      type: 'multiple_choice',
-      options: ans.options || {},
-      studentSelected: sel,
-      studentSelectedText: sel !== 'idontknow' && ans.options?.[sel] ? ans.options[sel] : 'Saya tidak tau'
+      ...base,
+      hint: t.answer.hint || '',
+      studentMarkdown: String(sub.value ?? '').trim()
     }
   })
 
-  const systemPrompt = `Kamu adalah Evaluator Akademik Software Engineering yang sangat teliti dan akurat.
+  const systemPrompt = `Kamu adalah Evaluator Akademik Software Engineering yang sangat teliti, adil, dan akurat.
 Tugasmu:
-1. Periksa kebenaran setiap bagian jawaban pelajar secara objektif dan mendalam (tanpa mengandalkan kunci jawaban statis).
-2. Jika pelajar memilih "idontknow" ("Saya tidak tau"), tetapkan status "idontknow" dan berikan penjelasan pedagogis yang runtut mengenai konsep & jawaban yang tepat.
-3. Untuk soal "numeric", periksa ketepatan nilai matematis/teknis (terima selisih pembulatan kecil wajar jika desimal, misal toleransi 0.01 kecuali diminta bilangan bulat persis).
-4. Berikan "explanation" dalam Bahasa Indonesia yang jelas, mendukung Markdown dan rumus LaTeX ($...$ inline / $$...$$ blok; gunakan notasi garis miring seperti $dy/dx$ untuk pecahan singkat inline). JANGAN membungkus $...$ di dalam backtick atau blok kode; tulis rumus langsung di teks biasa.
+1. Periksa kebenaran setiap target jawaban pelajar secara objektif dan mendalam (tanpa bergantung pada kunci jawaban statis).
+2. Status evaluasi HANYA boleh "correct" atau "incorrect".
+3. Aturan evaluasi per tipe jawaban:
+   - "multiple_choice": periksa ketepatan opsi yang dipilih (A–E). Jelaskan mengapa opsi yang benar tepat serta evaluasi pilihan pelajar.
+   - "numeric": periksa ketepatan nilai matematis/teknis. WAJIB sertakan field "computationJs" berisi ekspresi atau blok kode JavaScript murni yang singkat (hanya menggunakan operasi matematika/Math) yang menghitung nilai eksak yang diharapkan agar sistem dapat memverifikasi komputasi secara deterministik, serta "expectedValue" (angka) dan "tolerance" (misal 1e-6 untuk hasil eksak/bulat atau 0.01 jika ada pembulatan desimal wajar).
+   - "short_text": evaluasi kesetaraan makna/notasi teknis secara semantik (toleransi perbedaan kapitalisasi, spasi, atau notasi setara seperti $\\Theta(\\lg n)$ / Theta(log n) bila secara matematis setara dan sesuai konteks soal).
+   - "markdown_text": evaluasi ketepatan substansi, alur logika, pembuktian matematis, atau analisis desain pada jawaban Markdown pelajar. Tetapkan "correct" bila argumen/langkah utama benar dan memadai; tetapkan "incorrect" bila keliru secara konsep atau melewatkan inti pembuktian, lalu berikan umpan balik konstruktif dan solusi idealnya.
+4. Berikan "explanation" dalam Bahasa Indonesia yang jelas, mendalam, mendukung Markdown dan rumus LaTeX ($...$ inline / $$...$$ blok). DILARANG membungkus $...$ di dalam inline code backtick maupun blok kode; tulis rumus langsung di teks biasa.
 5. Jangan pernah menyebut metadata internal aplikasi.
 6. Kembalikan HANYA satu objek JSON valid.`
 
-  const userPrompt = `Evaluasi jawaban pelajar untuk soal berikut:
+  const userPrompt = `Evaluasi jawaban pelajar untuk latihan soal berikut:
 
-Bidang: ${targetQuestion.field || doc.meta.field || 'Software Engineering'}
-Tingkat Kesulitan: ${targetQuestion.difficulty || doc.meta.difficulty || 2}/5
-${doc.introMarkdown ? `\nKonteks Utama:\n${doc.introMarkdown}\n` : ''}
-Pertanyaan:
-${targetQuestion.prompt}
+Judul Soal: ${doc.meta.title}
+Bidang: ${doc.question.field || doc.meta.field || 'Software Engineering'}
+Tingkat Kesulitan: ${doc.question.difficulty || doc.meta.difficulty || 2}/10
 
-Bagian Jawaban & Input Pelajar:
-${JSON.stringify(partsSummary, null, 2)}
+Pernyataan Soal Utama:
+${doc.question.prompt || '(Lihat pernyataan tiap sub-soal di bawah)'}
+
+Daftar Target Jawaban yang Dikirim Pelajar:
+${JSON.stringify(evalPayloadItems, null, 2)}
 
 ${contextText ? `\nCatatan Acuan Pelajar:\n${contextText.slice(0, 4500)}\n` : ''}
 
@@ -1210,8 +1417,11 @@ Kembalikan HANYA JSON valid dengan format berikut:
 {
   "results": [
     {
-      "partIndex": 0,
-      "status": "correct | incorrect | idontknow",
+      "targetId": "id target persis seperti pada input",
+      "status": "correct | incorrect",
+      "expectedValue": 6,
+      "tolerance": 0.01,
+      "computationJs": "opsional khusus numeric: ekspresi/script JS murni yang menghasilkan angka jawaban benar, mis. 'const x = 4; return 3 * Math.sqrt(x);'",
       "explanation": "Penjelasan mendalam mengenai jawaban yang tepat dan analisis jawaban pelajar (mendukung Markdown & $...$ tanpa dibungkus backtick)"
     }
   ]
@@ -1234,43 +1444,98 @@ Kembalikan HANYA JSON valid dengan format berikut:
     )
   }
 
-  // Perbarui state blok soal dengan hasil evaluasi AI
-  const updatedQuestions = doc.questions.map((q, idx) => {
-    if (idx !== qIdx) return q
-    const nextAnswers = (q.answers || []).map((ans, aIdx) => {
-      const sub = submittedAnswers[aIdx] || {}
-      const evalRes = parsed.results.find((r) => Number(r.partIndex) === aIdx) || parsed.results[aIdx]
-      const rawStatus = String(evalRes?.status || 'incorrect').toLowerCase()
-      const validStatus = ['correct', 'incorrect', 'idontknow'].includes(rawStatus)
-        ? rawStatus
-        : 'incorrect'
-      const explanation = String(evalRes?.explanation || '').trim()
+  // Indeks hasil evaluasi per targetId
+  const resultByTarget = new Map()
+  for (const r of parsed.results) {
+    if (r && r.targetId) {
+      resultByTarget.set(String(r.targetId), r)
+    }
+  }
+  // Fallback posisi jika AI tidak menyalin targetId dengan tepat namun jumlahnya cocok
+  if (resultByTarget.size === 0 && parsed.results.length === targetsToEvaluate.length) {
+    targetsToEvaluate.forEach((t, idx) => {
+      resultByTarget.set(t.targetId, parsed.results[idx])
+    })
+  }
 
-      if (ans.type === 'numeric') {
-        const isIdk = Boolean(sub.idontknow) || sub.value === 'idontknow'
-        const numVal = !isIdk && sub.value !== '' && sub.value !== null && sub.value !== undefined
-          ? Number(sub.value)
-          : null
-        return {
-          ...ans,
-          status: isIdk ? 'idontknow' : validStatus,
-          value: isIdk ? null : Number.isFinite(numVal) ? numVal : sub.value ?? null,
-          explanation
-        }
-      }
+  // Perbarui pohon soal secara immutable hanya untuk target yang dikirim
+  const updatedQuestion = updateQuestionTreeAnswers(doc.question, (targetId, ans) => {
+    if (!submissionMap.has(targetId)) return ans
 
-      const sel = sub.selected ? String(sub.selected).trim() : 'idontknow'
+    const sub = submissionMap.get(targetId) || {}
+    const evalRes = resultByTarget.get(targetId)
+    const rawStatus = String(evalRes?.status || 'incorrect').trim().toLowerCase()
+    let finalStatus = rawStatus === 'correct' ? 'correct' : 'incorrect'
+    const explanation = String(evalRes?.explanation || '').trim()
+
+    if (ans.type === 'multiple_choice') {
+      const sel = String(sub.selected || '').trim().toUpperCase() || null
       return {
         ...ans,
-        status: sel === 'idontknow' ? 'idontknow' : validStatus,
+        status: sel ? finalStatus : 'incorrect',
         selected: sel,
         explanation
       }
-    })
+    }
 
+    if (ans.type === 'numeric') {
+      const parsedStudent = parseStudentNumericInput(sub.value)
+      // Verifikasi deterministik menggunakan script komputasi JS terisolasi jika disediakan AI
+      const computedExpected = runNumericComputationScript(evalRes?.computationJs)
+      const fallbackExpected =
+        evalRes?.expectedValue !== undefined && evalRes?.expectedValue !== null
+          ? Number(evalRes.expectedValue)
+          : NaN
+      const referenceNum =
+        computedExpected !== null
+          ? computedExpected
+          : Number.isFinite(fallbackExpected)
+            ? fallbackExpected
+            : null
+
+      if (parsedStudent.valid && parsedStudent.numericValue !== null && referenceNum !== null) {
+        const rawTol = Number(evalRes?.tolerance)
+        const baseTol = Number.isFinite(rawTol) && rawTol >= 0 ? Math.min(rawTol, Math.max(0.05, Math.abs(referenceNum) * 0.01)) : null
+        const effectiveTol =
+          baseTol !== null
+            ? baseTol
+            : Number.isInteger(referenceNum)
+              ? 1e-6
+              : Math.max(0.01, Math.abs(referenceNum) * 1e-4)
+        const diff = Math.abs(parsedStudent.numericValue - referenceNum)
+        finalStatus = diff <= effectiveTol ? 'correct' : 'incorrect'
+      } else if (!parsedStudent.valid) {
+        finalStatus = 'incorrect'
+      }
+
+      const storedVal =
+        parsedStudent.valid && /^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(parsedStudent.displayValue)
+          ? parsedStudent.numericValue
+          : parsedStudent.displayValue || null
+
+      return {
+        ...ans,
+        status: finalStatus,
+        value: storedVal,
+        explanation
+      }
+    }
+
+    if (ans.type === 'short_text') {
+      return {
+        ...ans,
+        status: finalStatus,
+        value: String(sub.value ?? '').trim(),
+        explanation
+      }
+    }
+
+    // markdown_text
     return {
-      ...q,
-      answers: nextAnswers
+      ...ans,
+      status: finalStatus,
+      value: String(sub.value ?? '').replace(/\r\n/g, '\n').trimEnd(),
+      explanation
     }
   })
 
@@ -1279,8 +1544,7 @@ Kembalikan HANYA JSON valid dengan format berikut:
       ...doc.meta,
       last_submitted_at: new Date().toISOString()
     },
-    introMarkdown: doc.introMarkdown,
-    questions: updatedQuestions
+    question: updatedQuestion
   })
 
   await fs.writeFile(doc.path, updatedMarkdown, 'utf-8')
@@ -1290,33 +1554,33 @@ Kembalikan HANYA JSON valid dengan format berikut:
   return { item: updatedItem, list }
 }
 
-export async function resetQuestionAnswer({ workspacePath, filePath, questionIndex }) {
+export async function resetQuestionAnswer({ workspacePath, filePath, targetId = null }) {
   const doc = await readPracticeItem(workspacePath, filePath)
-  if (!doc || doc.category === 'coding') {
+  if (!doc || doc.category === 'coding' || !doc.question) {
     throw new Error('Dokumen latihan soal tidak ditemukan.')
   }
 
-  const qIdx = Number(questionIndex)
-  if (!Number.isInteger(qIdx) || qIdx < 0 || qIdx >= doc.questions.length) {
-    throw new Error('Nomor soal tidak valid.')
-  }
+  const cleanTarget = targetId && targetId !== 'all' ? String(targetId).trim() : null
 
-  const updatedQuestions = doc.questions.map((q, idx) => {
-    if (idx !== qIdx) return q
-    return {
-      ...q,
-      answers: (q.answers || []).map((ans) =>
-        ans.type === 'numeric'
-          ? { ...ans, status: 'unanswered', value: null, explanation: '' }
-          : { ...ans, status: 'unanswered', selected: null, explanation: '' }
-      )
+  const updatedQuestion = updateQuestionTreeAnswers(doc.question, (tid, ans) => {
+    const shouldReset =
+      !cleanTarget ||
+      tid === cleanTarget ||
+      tid.startsWith(`${cleanTarget}.`)
+    if (!shouldReset) return ans
+
+    if (ans.type === 'multiple_choice') {
+      return { ...ans, status: 'unanswered', selected: null, explanation: '' }
     }
+    if (ans.type === 'numeric') {
+      return { ...ans, status: 'unanswered', value: null, explanation: '' }
+    }
+    return { ...ans, status: 'unanswered', value: '', explanation: '' }
   })
 
   const updatedMarkdown = serializeQuestionPracticeDocument({
     meta: doc.meta,
-    introMarkdown: doc.introMarkdown,
-    questions: updatedQuestions
+    question: updatedQuestion
   })
 
   await fs.writeFile(doc.path, updatedMarkdown, 'utf-8')
@@ -1326,7 +1590,7 @@ export async function resetQuestionAnswer({ workspacePath, filePath, questionInd
 }
 
 // =============================================================================
-// 6. SANDBOXED TERMINAL RUNNER & CODING EVALUATION (CODING AGENT)
+// 6. SANDBOXED TERMINAL RUNNER & CODING EVALUATION (CODING AGENT) — TIDAK DIUBAH
 // =============================================================================
 
 async function ensureSolutionFile(workspacePath, doc, codeOverride = null) {
@@ -1520,7 +1784,6 @@ async function prepareExecutionCommand(language, solutionAbs, solutionDir) {
   }
 
   if (key === 'typescript') {
-    // Node >= 22.6 mendukung --experimental-strip-types
     const nodeBin = await findAvailableBinary([{ cmd: 'node', args: [] }], solutionDir)
     if (nodeBin) {
       return { ok: true, runCmd: nodeBin.cmd, runArgs: ['--experimental-strip-types', solutionAbs] }
@@ -1705,7 +1968,6 @@ export async function runCodingTests({
     }
   }
 
-  // Mode Custom Input (stdin bebas)
   if (customInput !== null && customInput !== undefined) {
     const execRes = await spawnSandboxedCommand(prepared.runCmd, prepared.runArgs, {
       cwd: solutionDir,
@@ -1873,7 +2135,6 @@ Kembalikan HANYA JSON valid dengan struktur berikut:
       reviewedAt: new Date().toISOString()
     }
   } catch (err) {
-    // Transparansi penuh: simpan hasil run lokal, lalu kirim informasi error AI yang jujur ke UI
     aiError = {
       message: err?.message || 'Gagal memperoleh review kode dari AI.',
       code: err?.code || 'AI_ERROR',
@@ -1882,7 +2143,6 @@ Kembalikan HANYA JSON valid dengan struktur berikut:
     }
   }
 
-  // Tentukan status latihan coding
   const isSolved = runResult.ok
     ? Boolean(runResult.allPassed)
     : Boolean(review && review.verdict === 'accepted')

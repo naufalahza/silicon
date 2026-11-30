@@ -1,14 +1,27 @@
 <script>
-  import { onDestroy, onMount, tick } from 'svelte'
   import {
     ArrowLeft,
     BookOpen,
     CheckCircle2,
-    FileText
+    XCircle,
+    FileText,
+    RotateCcw,
+    Send,
+    Loader2,
+    AlertTriangle,
+    Settings,
+    ListTree
   } from 'lucide-svelte'
-  import PracticeQuestionCard from './PracticeQuestionCard.svelte'
+  import AnswerInputSection from './AnswerInputSection.svelte'
+  import SubQuestionTreeNode from './SubQuestionTreeNode.svelte'
   import {
+    getDifficultyMeta,
     getFieldBadgeStyle,
+    getAnswerTypeMeta,
+    getQuestionStyleMeta,
+    isValidNumericInput,
+    flattenQuestionAnswerTargets,
+    flattenSubQuestionOutline,
     renderPracticeMarkdown
   } from './practiceUtils.js'
 
@@ -25,44 +38,46 @@
     onNotify = () => {}
   } = $props()
 
-  const VIRTUALIZE_THRESHOLD = 10
-  const CARD_GAP_PX = 20
-  const OVERSCAN_BEFORE = 2
-  const OVERSCAN_AFTER = 4
-
+  let draftMap = $state({})
   let evaluatingMap = $state({})
   let errorMap = $state({})
-  let activeQuestionIdx = $state(0)
-  let questionsScrollEl = $state(null)
-  let introSectionEl = $state(null)
-
-  let windowStart = $state(0)
-  let windowEnd = $state(7)
-  let heightsVersion = $state(0)
-
-  // Cache tinggi aktual per indeks soal (non-reaktif agar tidak memicu loop $effect)
-  const measuredHeights = new Map()
+  let isSubmittingAll = $state(false)
+  let isResettingAll = $state(false)
+  let batchErrorInfo = $state(null)
+  let activeOutlineId = $state('')
+  let contentScrollEl = $state(null)
   let lastLoadedPath = ''
-  let scrollRafId = null
-  let heightsRafId = null
-  let cardResizeObserver = null
 
-  const questions = $derived(Array.isArray(item?.questions) ? item.questions : [])
-  const isVirtualized = $derived(questions.length > VIRTUALIZE_THRESHOLD)
-  const introHtml = $derived(
-    item?.introMarkdown?.trim() ? renderPracticeMarkdown(item.introMarkdown) : ''
-  )
+  const question = $derived(item?.question || null)
   const stats = $derived(
     item?.stats || {
-      questionCount: questions.length,
       totalParts: 0,
       answeredParts: 0,
       correctParts: 0,
-      score: null
+      incorrectParts: 0,
+      subQuestionCount: 0,
+      maxDepth: 0,
+      answerTypes: []
     }
   )
 
-  const fieldStyle = $derived(getFieldBadgeStyle(item?.meta?.field || 'Umum'))
+  const answerTargets = $derived(question ? flattenQuestionAnswerTargets(question) : [])
+  const outlineNodes = $derived(question ? flattenSubQuestionOutline(question) : [])
+  const hasSubQuestions = $derived(outlineNodes.length > 0)
+  const isDirectSingle = $derived(Boolean(question?.answer) && !hasSubQuestions)
+
+  const rootPromptHtml = $derived(
+    question?.prompt && String(question.prompt).trim()
+      ? renderPracticeMarkdown(question.prompt)
+      : ''
+  )
+
+  const difficultyMeta = $derived(getDifficultyMeta(item?.meta?.difficulty || question?.difficulty || 2))
+  const fieldStyle = $derived(getFieldBadgeStyle(item?.meta?.field || question?.field || 'Umum'))
+  const styleMeta = $derived(getQuestionStyleMeta(question?.style || item?.meta?.style || 'to_the_point'))
+  const directAnswerTypeMeta = $derived(
+    isDirectSingle && question?.answer ? getAnswerTypeMeta(question.answer.type) : null
+  )
   const sourceNotes = $derived(Array.isArray(item?.meta?.source_notes) ? item.meta.source_notes : [])
 
   const progressPct = $derived(
@@ -73,248 +88,118 @@
     navigatorPosition === 'right' ? 'right' : 'left'
   )
 
-  function estimateQuestionHeight(q) {
-    const ans = Array.isArray(q?.answers) ? q.answers : []
-    const isEval = ans.length > 0 && ans.every((a) => a.status && a.status !== 'unanswered')
-    const base = isEval ? 580 : 380
-    return base + Math.max(0, ans.length - 1) * 220
-  }
-
-  const layoutMetrics = $derived.by(() => {
-    void heightsVersion
-    const count = questions.length
-    const offsets = new Float64Array(count)
-    const heights = new Float64Array(count)
-    let cursor = 0
-    for (let i = 0; i < count; i += 1) {
-      offsets[i] = cursor
-      const h = measuredHeights.get(i) ?? estimateQuestionHeight(questions[i])
-      heights[i] = h
-      cursor += h + (i < count - 1 ? CARD_GAP_PX : 0)
-    }
-    return { offsets, heights, totalHeight: cursor }
-  })
-
-  const effectiveStart = $derived(
-    isVirtualized ? Math.max(0, Math.min(windowStart, Math.max(0, questions.length - 1))) : 0
-  )
-  const effectiveEnd = $derived(
-    isVirtualized
-      ? Math.max(effectiveStart, Math.min(windowEnd, Math.max(0, questions.length - 1)))
-      : Math.max(0, questions.length - 1)
-  )
-
-  const visibleQuestions = $derived.by(() => {
-    if (questions.length === 0) return []
-    const slice = []
-    for (let i = effectiveStart; i <= effectiveEnd; i += 1) {
-      if (questions[i]) {
-        slice.push({ question: questions[i], idx: i })
-      }
-    }
-    return slice
-  })
-
-  const topSpacerHeight = $derived(
-    isVirtualized && effectiveStart > 0 ? layoutMetrics.offsets[effectiveStart] || 0 : 0
-  )
-
-  const bottomSpacerHeight = $derived.by(() => {
-    if (!isVirtualized || questions.length === 0 || effectiveEnd >= questions.length - 1) {
-      return 0
-    }
-    const lastRenderedBottom =
-      (layoutMetrics.offsets[effectiveEnd] || 0) + (layoutMetrics.heights[effectiveEnd] || 0)
-    return Math.max(0, layoutMetrics.totalHeight - lastRenderedBottom - CARD_GAP_PX)
-  })
-
-  function findIndexAtOffset(offsets, heights, targetY) {
-    let lo = 0
-    let hi = offsets.length - 1
-    let ans = 0
-    while (lo <= hi) {
-      const mid = (lo + hi) >> 1
-      const top = offsets[mid]
-      const bottom = top + heights[mid]
-      if (bottom < targetY) {
-        lo = mid + 1
-      } else if (top > targetY) {
-        ans = mid
-        hi = mid - 1
-      } else {
-        return mid
-      }
-    }
-    return Math.min(offsets.length - 1, Math.max(0, lo < offsets.length ? lo : ans))
-  }
-
-  function updateViewportWindowFromScroll() {
-    if (!questionsScrollEl || questions.length === 0) return
-    const { offsets, heights } = layoutMetrics
-    const introOffset = introSectionEl ? introSectionEl.offsetHeight + CARD_GAP_PX : 0
-    const scrollTop = questionsScrollEl.scrollTop
-    const viewHeight = questionsScrollEl.clientHeight || 640
-    const relTop = Math.max(0, scrollTop - introOffset)
-
-    const firstVisible = findIndexAtOffset(offsets, heights, relTop)
-    const lastVisible = findIndexAtOffset(offsets, heights, relTop + viewHeight)
-
-    const activeIdx = findIndexAtOffset(offsets, heights, relTop + 88)
-    if (activeQuestionIdx !== activeIdx) {
-      activeQuestionIdx = activeIdx
-    }
-
-    if (isVirtualized) {
-      const nextStart = Math.max(0, firstVisible - OVERSCAN_BEFORE)
-      const nextEnd = Math.min(questions.length - 1, lastVisible + OVERSCAN_AFTER)
-      if (nextStart !== windowStart || nextEnd !== windowEnd) {
-        windowStart = nextStart
-        windowEnd = nextEnd
-      }
-    }
-  }
-
-  function observeVirtualCard(node, idx) {
-    let currentIdx = idx
-    if (cardResizeObserver) {
-      node.dataset.qIdx = String(currentIdx)
-      cardResizeObserver.observe(node)
-    }
-    return {
-      update(newIdx) {
-        currentIdx = newIdx
-        node.dataset.qIdx = String(currentIdx)
-      },
-      destroy() {
-        cardResizeObserver?.unobserve(node)
-      }
-    }
-  }
-
-  onMount(() => {
-    if (typeof ResizeObserver !== 'undefined') {
-      cardResizeObserver = new ResizeObserver((entries) => {
-        let changed = false
-        for (const entry of entries) {
-          const idx = Number(entry.target?.dataset?.qIdx)
-          if (!Number.isInteger(idx) || idx < 0) continue
-          const nextH = Math.round(entry.contentRect?.height || entry.target.offsetHeight || 0)
-          if (nextH > 0) {
-            const prevH = measuredHeights.get(idx)
-            if (prevH === undefined || Math.abs(prevH - nextH) >= 2) {
-              measuredHeights.set(idx, nextH)
-              changed = true
-            }
-          }
-        }
-        if (changed && heightsRafId === null) {
-          heightsRafId = requestAnimationFrame(() => {
-            heightsRafId = null
-            heightsVersion += 1
-          })
-        }
-      })
-    }
-  })
-
-  onDestroy(() => {
-    if (scrollRafId !== null) cancelAnimationFrame(scrollRafId)
-    if (heightsRafId !== null) cancelAnimationFrame(heightsRafId)
-    cardResizeObserver?.disconnect()
-    cardResizeObserver = null
-  })
-
+  // Reset draft & scroll saat berpindah berkas latihan
   $effect(() => {
     const nextPath = item?.path || ''
     if (nextPath !== lastLoadedPath) {
       lastLoadedPath = nextPath
-      measuredHeights.clear()
-      heightsVersion += 1
-      activeQuestionIdx = 0
-      windowStart = 0
-      windowEnd = Math.min(Math.max(0, questions.length - 1), OVERSCAN_AFTER + 3)
-      if (questionsScrollEl) {
-        questionsScrollEl.scrollTop = 0
+      draftMap = {}
+      evaluatingMap = {}
+      errorMap = {}
+      batchErrorInfo = null
+      activeOutlineId = ''
+      if (contentScrollEl) {
+        contentScrollEl.scrollTop = 0
       }
     }
   })
 
-  function getQuestionStatus(q) {
-    const ans = Array.isArray(q?.answers) ? q.answers : []
-    if (ans.length === 0 || ans.some((a) => !a.status || a.status === 'unanswered')) {
-      return 'unanswered'
-    }
-    if (ans.every((a) => a.status === 'correct')) return 'correct'
-    if (ans.some((a) => a.status === 'incorrect')) return 'incorrect'
-    return 'idontknow'
-  }
+  function buildSubmissionForTarget(target) {
+    const draft = draftMap[target.targetId]
+    const ans = target.answer
+    if (!ans || (ans.status && ans.status !== 'unanswered')) return null
 
-  function getQuestionDotClass(q) {
-    const status = getQuestionStatus(q)
-    if (status === 'correct') return 'bg-[var(--accent-green)]'
-    if (status === 'incorrect') return 'bg-[var(--accent-red)]'
-    if (status === 'idontknow') return 'bg-[var(--accent-yellow)]'
-    return 'bg-[var(--text-muted)]/40'
-  }
-
-  function getQuestionNavButtonStyle(q) {
-    const status = getQuestionStatus(q)
-    if (status === 'correct') {
-      return 'background-color: color-mix(in srgb, var(--accent-green) 14%, var(--bg-primary)); border-color: color-mix(in srgb, var(--accent-green) 42%, transparent); color: var(--accent-green);'
-    }
-    if (status === 'incorrect') {
-      return 'background-color: color-mix(in srgb, var(--accent-red) 14%, var(--bg-primary)); border-color: color-mix(in srgb, var(--accent-red) 42%, transparent); color: var(--accent-red);'
-    }
-    if (status === 'idontknow') {
-      return 'background-color: color-mix(in srgb, var(--accent-yellow) 14%, var(--bg-primary)); border-color: color-mix(in srgb, var(--accent-yellow) 42%, transparent); color: var(--accent-yellow);'
-    }
-    return ''
-  }
-
-  function getQuestionStatusLabel(q) {
-    const status = getQuestionStatus(q)
-    if (status === 'correct') return 'Benar'
-    if (status === 'incorrect') return 'Salah'
-    if (status === 'idontknow') return 'Dipandu'
-    return 'Belum dijawab'
-  }
-
-  async function scrollToQuestion(idx) {
-    activeQuestionIdx = idx
-    if (isVirtualized) {
-      windowStart = Math.max(0, idx - OVERSCAN_BEFORE)
-      windowEnd = Math.min(questions.length - 1, idx + OVERSCAN_AFTER)
-      if (questionsScrollEl) {
-        const introOffset = introSectionEl ? introSectionEl.offsetHeight + CARD_GAP_PX : 0
-        questionsScrollEl.scrollTop = introOffset + (layoutMetrics.offsets[idx] || 0)
+    if (ans.type === 'multiple_choice') {
+      const sel = draft?.selected ?? ans.selected ?? null
+      if (!sel) return null
+      return {
+        targetId: target.targetId,
+        type: 'multiple_choice',
+        selected: sel
       }
-      await tick()
     }
-    const el = document.getElementById(`practice-question-${idx}`)
+
+    const rawVal =
+      draft?.value !== undefined
+        ? String(draft.value)
+        : ans.value !== null && ans.value !== undefined
+          ? String(ans.value)
+          : ''
+
+    if (ans.type === 'numeric') {
+      if (!isValidNumericInput(rawVal)) return null
+      return {
+        targetId: target.targetId,
+        type: 'numeric',
+        value: rawVal.trim()
+      }
+    }
+
+    if (!rawVal.trim()) return null
+    return {
+      targetId: target.targetId,
+      type: ans.type,
+      value: ans.type === 'markdown_text' ? rawVal : rawVal.trim()
+    }
+  }
+
+  const readySubmissions = $derived.by(() => {
+    const list = []
+    for (const target of answerTargets) {
+      const sub = buildSubmissionForTarget(target)
+      if (sub) list.push(sub)
+    }
+    return list
+  })
+
+  const unansweredCount = $derived(
+    answerTargets.filter((t) => !t.answer?.status || t.answer.status === 'unanswered').length
+  )
+
+  const anyEvaluating = $derived(
+    isSubmittingAll || isResettingAll || Object.values(evaluatingMap).some(Boolean)
+  )
+
+  function handleDraftChange(targetId, nextDraft) {
+    draftMap = {
+      ...draftMap,
+      [targetId]: nextDraft
+    }
+    if (errorMap[targetId]) {
+      errorMap = { ...errorMap, [targetId]: null }
+    }
+    if (batchErrorInfo) {
+      batchErrorInfo = null
+    }
+  }
+
+  function clearDraftsForTargets(targetIds) {
+    const next = { ...draftMap }
+    for (const id of targetIds) {
+      delete next[id]
+    }
+    draftMap = next
+  }
+
+  function scrollToTarget(nodeId) {
+    activeOutlineId = nodeId
+    const el = document.getElementById(`practice-target-${nodeId}`)
     if (el) {
-      el.scrollIntoView({ behavior: isVirtualized ? 'auto' : 'smooth', block: 'start' })
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' })
     }
   }
 
-  function handleQuestionsScroll() {
-    if (scrollRafId !== null) return
-    scrollRafId = requestAnimationFrame(() => {
-      scrollRafId = null
-      updateViewportWindowFromScroll()
-    })
-  }
-
-  async function handleSubmitQuestion(questionIndex, submittedAnswers) {
+  async function handleSubmitTarget(targetId, submission) {
     if (!window.api?.practice?.evaluateQuestion || !item?.path) return
-    evaluatingMap = { ...evaluatingMap, [questionIndex]: true }
-    errorMap = { ...errorMap, [questionIndex]: null }
+    evaluatingMap = { ...evaluatingMap, [targetId]: true }
+    errorMap = { ...errorMap, [targetId]: null }
+    batchErrorInfo = null
 
     try {
       const res = await window.api.practice.evaluateQuestion({
         workspacePath,
         filePath: item.path,
-        questionIndex,
-        submittedAnswers,
+        submissions: [submission],
         model: selectedModel,
         thinkingLevel: selectedThinking,
         externalAgentId: selectedExternalAgentId
@@ -323,48 +208,137 @@
       if (!res?.ok) {
         errorMap = {
           ...errorMap,
-          [questionIndex]: res?.error || {
+          [targetId]: res?.error || {
             message: 'Gagal mengevaluasi jawaban. Periksa konfigurasi AI Anda.'
           }
         }
         return
       }
 
+      clearDraftsForTargets([targetId])
       if (res.item) {
         onItemUpdated(res.item, res.list || null)
       }
     } catch (err) {
       errorMap = {
         ...errorMap,
-        [questionIndex]: {
+        [targetId]: {
           message: err?.message || 'Terjadi kesalahan saat mengevaluasi jawaban.'
         }
       }
     } finally {
-      evaluatingMap = { ...evaluatingMap, [questionIndex]: false }
+      evaluatingMap = { ...evaluatingMap, [targetId]: false }
     }
   }
 
-  async function handleResetQuestion(questionIndex) {
+  async function handleSubmitAllReady() {
+    if (!window.api?.practice?.evaluateQuestion || !item?.path) return
+    const subs = readySubmissions
+    if (subs.length === 0) return
+
+    const ids = subs.map((s) => s.targetId)
+    isSubmittingAll = true
+    batchErrorInfo = null
+    const nextEval = { ...evaluatingMap }
+    const nextErr = { ...errorMap }
+    for (const id of ids) {
+      nextEval[id] = true
+      nextErr[id] = null
+    }
+    evaluatingMap = nextEval
+    errorMap = nextErr
+
+    try {
+      const res = await window.api.practice.evaluateQuestion({
+        workspacePath,
+        filePath: item.path,
+        submissions: subs,
+        model: selectedModel,
+        thinkingLevel: selectedThinking,
+        externalAgentId: selectedExternalAgentId
+      })
+
+      if (!res?.ok) {
+        batchErrorInfo = res?.error || {
+          message: 'Gagal mengevaluasi jawaban. Periksa konfigurasi AI Anda.'
+        }
+        return
+      }
+
+      clearDraftsForTargets(ids)
+      if (res.item) {
+        onItemUpdated(res.item, res.list || null)
+      }
+    } catch (err) {
+      batchErrorInfo = {
+        message: err?.message || 'Terjadi kesalahan saat mengevaluasi jawaban.'
+      }
+    } finally {
+      const doneEval = { ...evaluatingMap }
+      for (const id of ids) doneEval[id] = false
+      evaluatingMap = doneEval
+      isSubmittingAll = false
+    }
+  }
+
+  async function handleResetTarget(targetId) {
     if (!window.api?.practice?.resetQuestion || !item?.path) return
-    evaluatingMap = { ...evaluatingMap, [questionIndex]: true }
-    errorMap = { ...errorMap, [questionIndex]: null }
+    evaluatingMap = { ...evaluatingMap, [targetId]: true }
+    errorMap = { ...errorMap, [targetId]: null }
 
     try {
       const res = await window.api.practice.resetQuestion({
         workspacePath,
         filePath: item.path,
-        questionIndex
+        targetId
       })
+      clearDraftsForTargets([targetId])
       if (res?.item) {
         onItemUpdated(res.item, res.list || null)
-        onNotify({ type: 'info', message: `Soal ${questionIndex + 1} direset untuk percobaan baru.` })
+        onNotify({
+          type: 'info',
+          message:
+            targetId === 'root'
+              ? 'Jawaban direset untuk percobaan baru.'
+              : `Bagian ${targetId} direset untuk percobaan baru.`
+        })
+      }
+    } catch (err) {
+      onNotify({ type: 'error', message: err?.message || 'Gagal mereset jawaban.' })
+    } finally {
+      evaluatingMap = { ...evaluatingMap, [targetId]: false }
+    }
+  }
+
+  async function handleResetAll() {
+    if (!window.api?.practice?.resetQuestion || !item?.path || isResettingAll) return
+    isResettingAll = true
+    batchErrorInfo = null
+    errorMap = {}
+
+    try {
+      const res = await window.api.practice.resetQuestion({
+        workspacePath,
+        filePath: item.path,
+        targetId: 'all'
+      })
+      draftMap = {}
+      if (res?.item) {
+        onItemUpdated(res.item, res.list || null)
+        onNotify({ type: 'info', message: 'Seluruh jawaban pada soal ini telah direset.' })
       }
     } catch (err) {
       onNotify({ type: 'error', message: err?.message || 'Gagal mereset soal.' })
     } finally {
-      evaluatingMap = { ...evaluatingMap, [questionIndex]: false }
+      isResettingAll = false
     }
+  }
+
+  function getOutlineDotClass(status) {
+    if (status === 'correct') return 'bg-[var(--accent-green)]'
+    if (status === 'incorrect') return 'bg-[var(--accent-red)]'
+    if (status === 'partial') return 'bg-[var(--accent-blue)]'
+    return 'bg-[var(--text-muted)]/40'
   }
 </script>
 
@@ -388,110 +362,206 @@
           {item?.meta?.title || 'Latihan Soal'}
         </h1>
 
-        {#if item?.meta?.field || sourceNotes.length > 0}
-          <div class="flex flex-wrap items-center gap-2 mt-1.5">
-            {#if item?.meta?.field}
-              <span
-                class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium"
-                style={fieldStyle}
-              >
-                {item.meta.field}
-              </span>
-            {/if}
+        <div class="flex flex-wrap items-center gap-2 mt-1.5">
+          {#if item?.meta?.field || question?.field}
+            <span
+              class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium border"
+              style={fieldStyle}
+            >
+              {item?.meta?.field || question?.field}
+            </span>
+          {/if}
 
-            {#if sourceNotes.length > 0}
-              <div class="flex flex-wrap items-center gap-1.5">
-                <span class="text-[11px] text-[var(--text-muted)] inline-flex items-center gap-1">
-                  <BookOpen class="w-3 h-3" />
-                  Acuan:
+          <span
+            class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border"
+            style={difficultyMeta.badgeStyle}
+            title={`${difficultyMeta.label} (Level ${difficultyMeta.level})`}
+          >
+            <span class="font-mono font-semibold">Level {difficultyMeta.level}</span>
+            <span class="opacity-85">· {difficultyMeta.shortLabel}</span>
+          </span>
+
+          <span
+            class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium border"
+            style={styleMeta.badgeStyle}
+          >
+            {styleMeta.label}
+          </span>
+
+          {#if directAnswerTypeMeta}
+            <span
+              class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium border"
+              style={directAnswerTypeMeta.badgeStyle}
+            >
+              {directAnswerTypeMeta.label}
+            </span>
+          {/if}
+
+          {#if sourceNotes.length > 0}
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="text-[11px] text-[var(--text-muted)] inline-flex items-center gap-1">
+                <BookOpen class="w-3 h-3" />
+                Acuan:
+              </span>
+              {#each sourceNotes.slice(0, 3) as notePath (notePath)}
+                {@const shortName = notePath.split('/').pop()?.replace(/\.md$/i, '') || notePath}
+                <span
+                  class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-secondary)] max-w-[160px] truncate"
+                  title={notePath}
+                >
+                  <FileText class="w-3 h-3 shrink-0" />
+                  <span class="truncate">{shortName}</span>
                 </span>
-                {#each sourceNotes.slice(0, 3) as notePath (notePath)}
-                  {@const shortName = notePath.split('/').pop()?.replace(/\.md$/i, '') || notePath}
-                  <span
-                    class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-secondary)] max-w-[160px] truncate"
-                    title={notePath}
-                  >
-                    <FileText class="w-3 h-3 shrink-0" />
-                    <span class="truncate">{shortName}</span>
-                  </span>
-                {/each}
-                {#if sourceNotes.length > 3}
-                  <span class="text-[11px] text-[var(--text-muted)]">+{sourceNotes.length - 3}</span>
-                {/if}
-              </div>
-            {/if}
-          </div>
-        {/if}
+              {/each}
+              {#if sourceNotes.length > 3}
+                <span class="text-[11px] text-[var(--text-muted)]">+{sourceNotes.length - 3}</span>
+              {/if}
+            </div>
+          {/if}
+        </div>
       </div>
 
-      <!-- Ringkasan Progres Soal -->
+      <!-- Ringkasan Progres & Aksi Cepat -->
       <div class="flex items-center gap-3 shrink-0 pb-0.5">
-        <div class="text-right">
-          <div class="text-xs font-semibold text-[var(--text-primary)] font-mono">
-            {stats.correctParts}/{stats.totalParts} Benar
+        {#if stats.totalParts > 1}
+          <div class="text-right">
+            <div class="text-xs font-semibold text-[var(--text-primary)] font-mono">
+              {stats.correctParts}/{stats.totalParts} Benar
+            </div>
+            <div class="text-[11px] text-[var(--text-muted)]">
+              {stats.answeredParts}/{stats.totalParts} dievaluasi
+            </div>
           </div>
-          <div class="text-[11px] text-[var(--text-muted)]">
-            {stats.answeredParts}/{stats.totalParts} terjawab
+          <div class="w-24 h-2 rounded-full bg-[var(--bg-surface)] overflow-hidden border border-[var(--border-subtle)]">
+            <div
+              class="h-full rounded-full transition-all duration-300"
+              style={`width: ${progressPct}%; background-color: ${
+                progressPct === 100 ? 'var(--accent-green)' : 'var(--accent-blue)'
+              };`}
+            ></div>
           </div>
-        </div>
-        <div class="w-24 h-2 rounded-full bg-[var(--bg-surface)] overflow-hidden border border-[var(--border-subtle)]">
-          <div
-            class="h-full rounded-full transition-all duration-300"
-            style={`width: ${progressPct}%; background-color: ${
-              progressPct === 100 ? 'var(--accent-green)' : 'var(--accent-blue)'
-            };`}
-          ></div>
-        </div>
+        {:else if stats.totalParts === 1}
+          {#if stats.correctParts === 1}
+            <span
+              class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border"
+              style="background-color: color-mix(in srgb, var(--accent-green) 14%, transparent); color: var(--accent-green); border-color: color-mix(in srgb, var(--accent-green) 34%, transparent);"
+            >
+              <CheckCircle2 class="w-3.5 h-3.5" />
+              <span>Selesai</span>
+            </span>
+          {:else if stats.incorrectParts === 1}
+            <span
+              class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border"
+              style="background-color: color-mix(in srgb, var(--accent-red) 14%, transparent); color: var(--accent-red); border-color: color-mix(in srgb, var(--accent-red) 34%, transparent);"
+            >
+              <XCircle class="w-3.5 h-3.5" />
+              <span>Perlu Diperbaiki</span>
+            </span>
+          {:else}
+            <span
+              class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-secondary)]"
+            >
+              Belum Dijawab
+            </span>
+          {/if}
+        {/if}
+
+        {#if stats.totalParts > 1 && stats.answeredParts > 0}
+          <button
+            type="button"
+            onclick={handleResetAll}
+            disabled={anyEvaluating}
+            title="Reset semua jawaban pada soal ini"
+            class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors disabled:opacity-45"
+          >
+            <RotateCcw class="w-3.5 h-3.5" />
+            <span>Reset Semua</span>
+          </button>
+        {/if}
       </div>
     </div>
   </header>
 
-  <!-- Area Split: Navigasi Soal (Tetap / Tidak Ikut Scroll) + Daftar Soal (Scrollable) -->
+  <!-- Area Split: Struktur Sub-Soal (hanya bila soal memiliki sub-soal) + Area Soal Utama -->
   <div
     class="flex-1 min-h-0 flex {normalizedNavigatorPosition === 'right'
       ? 'flex-row-reverse'
       : 'flex-row'} overflow-hidden"
   >
-    {#if questions.length > 0}
+    {#if hasSubQuestions}
       <aside
-        aria-label="Navigasi Soal"
-        class="w-60 shrink-0 h-full overflow-y-auto bg-[var(--bg-secondary)]/45 {normalizedNavigatorPosition === 'right'
+        aria-label="Struktur Sub-Soal"
+        class="w-64 shrink-0 h-full overflow-y-auto bg-[var(--bg-secondary)]/45 {normalizedNavigatorPosition === 'right'
           ? 'border-l'
           : 'border-r'} border-[var(--border-color)] p-4 flex flex-col gap-3"
       >
         <div class="flex items-center justify-between gap-2">
-          <span class="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-            Navigasi Soal
+          <span class="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+            <ListTree class="w-3.5 h-3.5" />
+            <span>Struktur Sub-Soal</span>
           </span>
           <span class="text-[11px] font-mono text-[var(--text-muted)]">
-            {questions.length}
+            {stats.totalParts} bagian
           </span>
         </div>
 
-        <div class="grid grid-cols-5 gap-1.5">
-          {#each questions as q, idx (idx)}
-            {@const isCurrent = activeQuestionIdx === idx}
-            {@const status = getQuestionStatus(q)}
+        <nav class="space-y-1">
+          {#each outlineNodes as node (node.id)}
+            {@const isCurrent = activeOutlineId === node.id}
+            {@const typeShort = node.answerType ? getAnswerTypeMeta(node.answerType).shortLabel : ''}
             <button
               type="button"
-              onclick={() => scrollToQuestion(idx)}
-              title={`Soal ${idx + 1} — ${getQuestionStatusLabel(q)}`}
-              aria-label={`Lompat ke Soal ${idx + 1}`}
-              aria-current={isCurrent ? 'true' : undefined}
-              style={getQuestionNavButtonStyle(q)}
-              class="relative h-8 rounded-md text-xs font-mono font-medium border flex items-center justify-center transition-colors cursor-pointer {status === 'unanswered'
-                ? 'border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
-                : 'hover:brightness-110'}"
+              onclick={() => scrollToTarget(node.id)}
+              style={`padding-left: ${8 + Math.max(0, node.depth - 1) * 14}px;`}
+              class="w-full pr-2.5 py-1.5 rounded-lg text-left transition-colors flex items-start gap-2 cursor-pointer border
+                {isCurrent
+                  ? 'border-[var(--accent-blue)]/40 bg-[var(--accent-blue)]/12 text-[var(--text-primary)]'
+                  : 'border-transparent hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
             >
-              <span>{idx + 1}</span>
               <span
-                class="absolute top-1 right-1 w-1.5 h-1.5 rounded-full {getQuestionDotClass(q)}"
+                class="mt-1.5 w-2 h-2 rounded-full shrink-0 {getOutlineDotClass(node.status)}"
               ></span>
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center justify-between gap-1.5">
+                  <span class="text-xs font-mono font-semibold text-[var(--text-primary)]">
+                    {node.label}.
+                  </span>
+                  {#if typeShort}
+                    <span class="text-[10px] text-[var(--text-muted)] truncate">
+                      {typeShort}
+                    </span>
+                  {/if}
+                </div>
+                {#if node.preview}
+                  <div class="text-[11px] text-[var(--text-muted)] truncate mt-0.5">
+                    {node.preview}
+                  </div>
+                {/if}
+              </div>
             </button>
           {/each}
-        </div>
+        </nav>
 
-        <div class="mt-auto pt-3 border-t border-[var(--border-subtle)] grid grid-cols-2 gap-x-2 gap-y-1.5 text-[10px] text-[var(--text-muted)]">
+        {#if readySubmissions.length > 0}
+          <div class="pt-2 border-t border-[var(--border-subtle)]">
+            <button
+              type="button"
+              onclick={handleSubmitAllReady}
+              disabled={anyEvaluating}
+              class="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-[var(--accent-blue)] text-[#1E222A] hover:brightness-110 transition-all disabled:opacity-50"
+            >
+              {#if isSubmittingAll}
+                <Loader2 class="w-3.5 h-3.5 animate-spin" />
+                <span>Mengevaluasi...</span>
+              {:else}
+                <Send class="w-3.5 h-3.5" />
+                <span>Kirim {readySubmissions.length} Terisi</span>
+              {/if}
+            </button>
+          </div>
+        {/if}
+
+        <div class="mt-auto pt-3 border-t border-[var(--border-subtle)] flex items-center justify-between text-[10px] text-[var(--text-muted)]">
           <span class="inline-flex items-center gap-1.5">
             <span class="w-2 h-2 rounded-full bg-[var(--accent-green)]"></span>
             <span>Benar</span>
@@ -501,10 +571,6 @@
             <span>Salah</span>
           </span>
           <span class="inline-flex items-center gap-1.5">
-            <span class="w-2 h-2 rounded-full bg-[var(--accent-yellow)]"></span>
-            <span>Dipandu</span>
-          </span>
-          <span class="inline-flex items-center gap-1.5">
             <span class="w-2 h-2 rounded-full bg-[var(--text-muted)]/40"></span>
             <span>Belum</span>
           </span>
@@ -512,91 +578,206 @@
       </aside>
     {/if}
 
-    <!-- Konten Utama Soal (Scroll Independen + Virtualized Windowing) -->
+    <!-- Area Konten Soal Utama -->
     <div
-      bind:this={questionsScrollEl}
-      onscroll={handleQuestionsScroll}
+      bind:this={contentScrollEl}
       class="flex-1 min-w-0 h-full overflow-y-auto px-6 py-6"
     >
-      <div class="max-w-4xl mx-auto pb-12">
-        {#if introHtml}
-          <section
-            bind:this={introSectionEl}
-            class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)]/70 p-5 mb-5"
-          >
-            <div class="note-wysiwyg-prose text-[14px] leading-relaxed text-[var(--text-primary)]">
-              {@html introHtml}
-            </div>
-          </section>
-        {/if}
-
-        {#if questions.length === 0}
+      <div class="max-w-4xl mx-auto pb-12 space-y-5">
+        {#if !question || stats.totalParts === 0}
           <div
             class="rounded-xl border border-dashed border-[var(--border-color)] bg-[var(--bg-secondary)]/40 p-10 text-center space-y-2"
           >
             <p class="text-sm font-medium text-[var(--text-primary)]">
-              Belum ada butir soal terstruktur di dalam berkas latihan ini.
+              Soal belum memiliki bagian jawaban terstruktur di berkas ini.
             </p>
             <p class="text-xs text-[var(--text-muted)]">
-              Buat latihan baru atau impor berkas soal yang valid.
+              Buat latihan baru lewat Chat AI (/create-soal) atau impor berkas soal yang valid.
             </p>
           </div>
-        {:else}
-          <div class="flex flex-col">
-            {#if topSpacerHeight > 0}
-              <div aria-hidden="true" class="shrink-0" style={`height: ${topSpacerHeight}px;`}></div>
-            {/if}
-
-            <div class="space-y-5">
-              {#each visibleQuestions as entry (entry.idx)}
-                <div
-                  use:observeVirtualCard={entry.idx}
-                  style="contain: layout style;"
-                >
-                  <PracticeQuestionCard
-                    question={entry.question}
-                    index={entry.idx}
-                    total={questions.length}
-                    isEvaluating={Boolean(evaluatingMap[entry.idx])}
-                    errorInfo={errorMap[entry.idx] || null}
-                    onSubmit={(submitted) => handleSubmitQuestion(entry.idx, submitted)}
-                    onReset={() => handleResetQuestion(entry.idx)}
-                    {onOpenSettings}
-                  />
-                </div>
-              {/each}
+        {:else if isDirectSingle}
+          <!-- TAMPILAN SOAL LANGSUNG (TO-THE-POINT) -->
+          <article
+            id="practice-target-root"
+            class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)]/85 shadow-sm overflow-hidden"
+          >
+            <div class="px-6 pt-5 pb-4 border-b border-[var(--border-subtle)]/75">
+              <div class="note-wysiwyg-prose text-[14.5px] leading-relaxed text-[var(--text-primary)]">
+                {@html rootPromptHtml}
+              </div>
             </div>
 
-            {#if bottomSpacerHeight > 0}
-              <div aria-hidden="true" class="shrink-0" style={`height: ${bottomSpacerHeight}px;`}></div>
-            {/if}
+            <div class="px-6 py-5">
+              <AnswerInputSection
+                targetId="root"
+                answer={question.answer}
+                draft={draftMap['root'] || null}
+                isEvaluating={Boolean(evaluatingMap['root'])}
+                errorInfo={errorMap['root'] || null}
+                submitLabel="Kirim Jawaban"
+                onDraftChange={handleDraftChange}
+                onSubmit={handleSubmitTarget}
+                onReset={handleResetTarget}
+                {onOpenSettings}
+              />
+            </div>
+          </article>
+        {:else}
+          <!-- TAMPILAN SOAL TEKS PANJANG / BERTINGKAT (MULTI-LEVEL SUB-SOAL) -->
+          {#if rootPromptHtml || question.answer}
+            <article
+              id="practice-target-root"
+              class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)]/85 shadow-sm overflow-hidden"
+            >
+              <header class="px-5 py-2.5 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/40 flex items-center justify-between gap-2">
+                <span class="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                  Pernyataan Soal
+                </span>
+                {#if stats.maxDepth > 1}
+                  <span class="text-[11px] font-mono text-[var(--text-muted)]">
+                    {stats.maxDepth} lapis sub-soal
+                  </span>
+                {/if}
+              </header>
+
+              <div class="px-5 py-4 space-y-4">
+                {#if rootPromptHtml}
+                  <div class="note-wysiwyg-prose text-[14.5px] leading-relaxed text-[var(--text-primary)]">
+                    {@html rootPromptHtml}
+                  </div>
+                {/if}
+
+                {#if question.answer}
+                  <div class="pt-2 border-t border-[var(--border-subtle)]">
+                    <AnswerInputSection
+                      targetId="root"
+                      answer={question.answer}
+                      draft={draftMap['root'] || null}
+                      isEvaluating={Boolean(evaluatingMap['root'])}
+                      errorInfo={errorMap['root'] || null}
+                      submitLabel="Periksa Jawaban Utama"
+                      onDraftChange={handleDraftChange}
+                      onSubmit={handleSubmitTarget}
+                      onReset={handleResetTarget}
+                      {onOpenSettings}
+                    />
+                  </div>
+                {/if}
+              </div>
+            </article>
+          {/if}
+
+          <!-- Daftar Sub-Soal Rekursif -->
+          <div class="space-y-4">
+            {#each question.sub_questions as subNode (subNode.id)}
+              <SubQuestionTreeNode
+                node={subNode}
+                depth={1}
+                pathLabels={[]}
+                {draftMap}
+                {evaluatingMap}
+                {errorMap}
+                onDraftChange={handleDraftChange}
+                onSubmitTarget={handleSubmitTarget}
+                onResetTarget={handleResetTarget}
+                {onOpenSettings}
+              />
+            {/each}
           </div>
 
-          {#if stats.totalParts > 0 && stats.correctParts === stats.totalParts}
+          <!-- Banner Error Batch (Kirim Semua) -->
+          {#if batchErrorInfo}
             <div
-              class="mt-5 rounded-xl border p-4 flex items-center justify-between gap-4"
-              style="background-color: color-mix(in srgb, var(--accent-green) 11%, var(--bg-secondary)); border-color: color-mix(in srgb, var(--accent-green) 34%, transparent);"
+              class="rounded-xl border px-4 py-3.5 flex items-start gap-3"
+              style="background-color: color-mix(in srgb, var(--accent-red) 11%, var(--bg-secondary)); border-color: color-mix(in srgb, var(--accent-red) 35%, transparent);"
             >
-              <div class="flex items-center gap-3">
-                <CheckCircle2 class="w-5 h-5 text-[var(--accent-green)] shrink-0" />
-                <div>
-                  <div class="text-sm font-semibold text-[var(--accent-green)]">
-                    Semua butir soal telah terjawab dengan benar!
-                  </div>
-                  <p class="text-xs text-[var(--text-secondary)]">
-                    Status latihan ini sudah diperbarui menjadi Selesai di katalog latihan.
-                  </p>
+              <AlertTriangle class="w-4 h-4 text-[var(--accent-red)] shrink-0 mt-0.5" />
+              <div class="flex-1 min-w-0 space-y-1.5">
+                <div class="text-xs font-semibold text-[var(--accent-red)]">
+                  Evaluasi Batch Gagal Dijalankan
                 </div>
+                <p class="text-xs text-[var(--text-primary)] leading-relaxed">
+                  {batchErrorInfo.message || 'Terjadi kesalahan saat menghubungi layanan AI.'}
+                </p>
+                {#if batchErrorInfo.needsSettings}
+                  <button
+                    type="button"
+                    onclick={() => onOpenSettings('llm-providers')}
+                    class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-[var(--bg-surface)] border border-[var(--border-color)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+                  >
+                    <Settings class="w-3.5 h-3.5" />
+                    <span>Buka Setelan AI</span>
+                  </button>
+                {/if}
               </div>
+            </div>
+          {/if}
+
+          <!-- Bar Aksi Kolektif untuk Soal Multi-Bagian -->
+          {#if stats.totalParts > 1 && unansweredCount > 0}
+            <div
+              class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)]/85 px-5 py-3.5 flex flex-wrap items-center justify-between gap-3"
+            >
+              <div class="text-xs text-[var(--text-secondary)]">
+                {#if readySubmissions.length > 0}
+                  <span class="font-mono font-semibold text-[var(--text-primary)]">
+                    {readySubmissions.length}
+                  </span>
+                  <span> dari {unansweredCount} bagian tersisa siap dievaluasi sekaligus.</span>
+                {:else}
+                  <span>Kamu dapat memeriksa tiap sub-soal satu per satu atau mengisi beberapa bagian lalu mengirim sekaligus.</span>
+                {/if}
+              </div>
+
               <button
                 type="button"
-                onclick={onBack}
-                class="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-[var(--accent-green)] text-[#1E222A] hover:brightness-110 transition-colors shrink-0"
+                onclick={handleSubmitAllReady}
+                disabled={anyEvaluating || readySubmissions.length === 0}
+                class="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-[var(--accent-blue)] text-[#1E222A] hover:brightness-110 transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
               >
-                Kembali ke Katalog
+                {#if isSubmittingAll}
+                  <Loader2 class="w-3.5 h-3.5 animate-spin" />
+                  <span>Mengevaluasi...</span>
+                {:else}
+                  <Send class="w-3.5 h-3.5" />
+                  <span>
+                    {readySubmissions.length === unansweredCount && unansweredCount > 1
+                      ? 'Kirim Semua Jawaban'
+                      : `Kirim ${readySubmissions.length || ''} Jawaban Terisi`.trim()}
+                  </span>
+                {/if}
               </button>
             </div>
           {/if}
+        {/if}
+
+        <!-- Banner Penyelesaian -->
+        {#if stats.totalParts > 0 && stats.correctParts === stats.totalParts}
+          <div
+            class="rounded-xl border p-4 flex flex-wrap items-center justify-between gap-4"
+            style="background-color: color-mix(in srgb, var(--accent-green) 11%, var(--bg-secondary)); border-color: color-mix(in srgb, var(--accent-green) 34%, transparent);"
+          >
+            <div class="flex items-center gap-3">
+              <CheckCircle2 class="w-5 h-5 text-[var(--accent-green)] shrink-0" />
+              <div>
+                <div class="text-sm font-semibold text-[var(--accent-green)]">
+                  {stats.totalParts > 1
+                    ? 'Seluruh sub-soal telah terjawab dengan benar!'
+                    : 'Soal telah terjawab dengan benar!'}
+                </div>
+                <p class="text-xs text-[var(--text-secondary)]">
+                  Status latihan ini sudah diperbarui menjadi Selesai di katalog latihan.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onclick={onBack}
+              class="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-[var(--accent-green)] text-[#1E222A] hover:brightness-110 transition-colors shrink-0"
+            >
+              Kembali ke Katalog
+            </button>
+          </div>
         {/if}
       </div>
     </div>

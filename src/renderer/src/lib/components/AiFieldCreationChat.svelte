@@ -2048,7 +2048,13 @@
                         {msg.createdPractice.title}
                       </div>
                       <div class="mt-0.5 flex items-center gap-1.5 flex-wrap text-[10px] font-mono text-[var(--text-secondary)]">
-                        <span>{msg.createdPractice.category === 'coding' ? `Coding (${msg.createdPractice.language || 'Python'})` : `${msg.createdPractice.questionCount || 0} Soal`}</span>
+                        <span>{msg.createdPractice.category === 'coding'
+                          ? `Coding (${msg.createdPractice.language || 'Python'})`
+                          : msg.createdPractice.subQuestionCount > 0
+                            ? `Teks Panjang · ${msg.createdPractice.totalParts || msg.createdPractice.subQuestionCount} Bagian`
+                            : msg.createdPractice.style === 'long_form'
+                              ? 'Soal Teks Panjang'
+                              : 'Soal Langsung'}</span>
                         <span>·</span>
                         <span>Level {Math.min(5, Math.max(1, Number(msg.createdPractice.difficulty) || 3))}/5</span>
                         {#if msg.createdPractice.field}

@@ -28,6 +28,7 @@
     getCategoryMeta,
     getDifficultyMeta,
     getFieldBadgeStyle,
+    formatPracticeSubtitle,
     formatRelativeTime
   } from './practiceUtils.js'
 
@@ -1008,11 +1009,7 @@
                             {/if}
                           </div>
                           <div class="text-[11px] text-[var(--text-muted)] mt-0.5 flex items-center gap-2">
-                            {#if item.category === 'coding'}
-                              <span>{item.totalParts || 0} test case</span>
-                            {:else}
-                              <span>{item.questionCount || 0} soal</span>
-                            {/if}
+                            <span>{formatPracticeSubtitle(item)}</span>
                             {#if item.subtopic}
                               <span>· {item.subtopic}</span>
                             {/if}

@@ -1,6 +1,14 @@
 /**
  * Parser & Serializer untuk file Latihan (Latihan Soal dan Latihan Coding)
- * Mendukung YAML frontmatter, blok soal `~~~question` / ```` ```question ````, serta blok spesifikasi coding `~~~coding-spec`.
+ *
+ * Latihan Soal (1 file = 1 soal tunggal):
+ * - Mendukung gaya soal `to_the_point` (langsung) maupun `long_form` (teks panjang)
+ * - Mendukung beberapa lapis `sub_questions` secara rekursif (a -> i -> 1 -> ...)
+ * - Mendukung 4 tipe jawaban: `multiple_choice` (5 opsi A-E), `numeric`, `short_text`, `markdown_text`
+ * - Tetap kompatibel membaca berkas latihan format lama (multi-blok / `answers: [...]`)
+ *
+ * Latihan Coding:
+ * - Mendukung blok spesifikasi coding `~~~coding-spec` (tidak diubah).
  */
 
 function unquoteYaml(val) {
@@ -9,12 +17,33 @@ function unquoteYaml(val) {
   if (s === 'true') return true
   if (s === 'false') return false
   if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
-    return s
-      .slice(1, -1)
+    const inner = s.slice(1, -1)
+    if (s.startsWith("'")) {
+      return inner.replace(/''/g, "'")
+    }
+    return inner
       .replace(/\\n/g, '\n')
+      .replace(/\\r/g, '\r')
+      .replace(/\\t/g, '\t')
       .replace(/\\"/g, '"')
-      .replace(/\\'/g, "'")
       .replace(/\\\\/g, '\\')
+  }
+  return s
+}
+
+function parseYamlScalar(rawVal) {
+  const s = stripInlineYamlComment(rawVal)
+  if (!s || s === 'null' || s === '~') return null
+  if (s === 'true') return true
+  if (s === 'false') return false
+  if (s === '[]') return []
+  if (s === '{}') return {}
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+    return unquoteYaml(s)
+  }
+  if (/^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(s)) {
+    const n = Number(s)
+    if (Number.isFinite(n)) return n
   }
   return s
 }
@@ -22,14 +51,20 @@ function unquoteYaml(val) {
 function escapeYamlScalar(value) {
   if (value === null || value === undefined) return 'null'
   if (typeof value === 'boolean' || typeof value === 'number') return String(value)
-  const str = String(value).trim()
+  const str = String(value)
   if (!str) return '""'
   if (
+    str.includes('\n') ||
     /[:#[\]{}&*!|>'"%@`,?]/.test(str) ||
     /^\s|\s$/.test(str) ||
-    /^(true|false|null|~|-?\d+(\.\d+)?)$/i.test(str)
+    /^(true|false|null|~|-?\d+(\.\d+)?)$/i.test(str) ||
+    str.startsWith('-')
   ) {
-    return `"${str.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n')}"`
+    return `"${str
+      .replace(/\\/g, '\\\\')
+      .replace(/"/g, '\\"')
+      .replace(/\r/g, '\\r')
+      .replace(/\n/g, '\\n')}"`
   }
   return str
 }
@@ -47,13 +82,721 @@ function indentBlock(text, spaces = 2) {
 }
 
 /**
- * Mem-parsing frontmatter YAML dari file latihan `.md`
+ * Strip komentar YAML (# ...) di luar tanda kutip
  */
+function stripInlineYamlComment(valStr) {
+  const s = String(valStr || '')
+  let inSingle = false
+  let inDouble = false
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i]
+    if (ch === '\\' && inDouble) {
+      i += 1
+      continue
+    }
+    if (ch === "'" && !inDouble) inSingle = !inSingle
+    else if (ch === '"' && !inSingle) inDouble = !inDouble
+    else if (ch === '#' && !inSingle && !inDouble && (i === 0 || /\s/.test(s[i - 1]))) {
+      return s.slice(0, i).trim()
+    }
+  }
+  return s.trim()
+}
+
+/**
+ * Membaca blok multiline YAML `|` atau `>` dimulai dari baris `startIdx` dengan indentasi minimal > parentIndent
+ */
+function readYamlBlockScalar(lines, startIdx, parentIndent, style = '|') {
+  const collected = []
+  let blockIndent = null
+  let idx = startIdx
+
+  while (idx < lines.length) {
+    const line = lines[idx]
+    if (!line.trim()) {
+      collected.push('')
+      idx += 1
+      continue
+    }
+    const leadingSpaces = line.match(/^(\s*)/)[1].length
+    if (leadingSpaces <= parentIndent) {
+      break
+    }
+    if (blockIndent === null) {
+      blockIndent = leadingSpaces
+    }
+    collected.push(line.slice(Math.min(blockIndent, leadingSpaces)))
+    idx += 1
+  }
+
+  while (collected.length > 0 && collected[collected.length - 1] === '') {
+    collected.pop()
+  }
+
+  let text = collected.join('\n')
+  if (style.startsWith('>')) {
+    text = collected
+      .map((l) => (l === '' ? '\n\n' : l))
+      .join(' ')
+      .replace(/ *\n\n */g, '\n\n')
+      .trim()
+  }
+
+  return {
+    text,
+    nextIndex: idx
+  }
+}
+
+/**
+ * Memisahkan `key: value` pada satu baris YAML dengan menghormati tanda kutip
+ */
+function splitYamlKeyValue(trimmedLine) {
+  let inSingle = false
+  let inDouble = false
+  for (let i = 0; i < trimmedLine.length; i++) {
+    const ch = trimmedLine[i]
+    if (ch === '\\' && inDouble) {
+      i += 1
+      continue
+    }
+    if (ch === "'" && !inDouble) inSingle = !inSingle
+    else if (ch === '"' && !inSingle) inDouble = !inDouble
+    else if (ch === ':' && !inSingle && !inDouble) {
+      const next = trimmedLine[i + 1]
+      if (next === undefined || /\s/.test(next)) {
+        const rawKey = trimmedLine.slice(0, i).trim()
+        if (!rawKey) return null
+        const key = String(unquoteYaml(rawKey) ?? rawKey)
+        const rest = trimmedLine.slice(i + 1).trim()
+        return { key, rest }
+      }
+    }
+  }
+  return null
+}
+
+function nextSignificantLineIndex(lines, startIdx) {
+  let idx = startIdx
+  while (idx < lines.length) {
+    const t = lines[idx].trim()
+    if (t && !t.startsWith('#')) return idx
+    idx += 1
+  }
+  return lines.length
+}
+
+/**
+ * Parser YAML rekursif yang mendukung nested mappings, nested sequences, dan block scalars (`|`, `|-`, `>`, `>-`).
+ */
+export function parseSimpleYaml(yamlText = '') {
+  const trimmedAll = String(yamlText || '').trim()
+  if (!trimmedAll) return {}
+
+  // Toleransi jika blok ditulis dalam format JSON
+  if (trimmedAll.startsWith('{') || trimmedAll.startsWith('[')) {
+    try {
+      return JSON.parse(trimmedAll)
+    } catch {
+      // Lanjut parse sebagai YAML
+    }
+  }
+
+  const lines = String(yamlText || '').replace(/\r\n/g, '\n').split('\n')
+
+  function parseNode(startIdx, minIndent) {
+    const firstIdx = nextSignificantLineIndex(lines, startIdx)
+    if (firstIdx >= lines.length) return { value: null, nextIndex: firstIdx }
+
+    const firstLine = lines[firstIdx]
+    const firstIndent = firstLine.match(/^(\s*)/)[1].length
+    if (firstIndent < minIndent) return { value: null, nextIndex: firstIdx }
+
+    const trimmed = firstLine.trim()
+    if (trimmed === '-' || trimmed.startsWith('- ')) {
+      return parseSequence(firstIdx, firstIndent)
+    }
+    if (splitYamlKeyValue(trimmed)) {
+      return parseMapping(firstIdx, firstIndent)
+    }
+    return { value: parseYamlScalar(trimmed), nextIndex: firstIdx + 1 }
+  }
+
+  function parseSequence(startIdx, seqIndent) {
+    const arr = []
+    let idx = startIdx
+
+    while (idx < lines.length) {
+      idx = nextSignificantLineIndex(lines, idx)
+      if (idx >= lines.length) break
+
+      const rawLine = lines[idx]
+      const indent = rawLine.match(/^(\s*)/)[1].length
+      if (indent < seqIndent) break
+      if (indent > seqIndent) {
+        idx += 1
+        continue
+      }
+
+      const trimmed = rawLine.trim()
+      if (trimmed !== '-' && !trimmed.startsWith('- ')) break
+
+      const afterDash = trimmed === '-' ? '' : trimmed.slice(2)
+      const afterDashTrimmed = afterDash.trim()
+
+      if (!afterDashTrimmed) {
+        const child = parseNode(idx + 1, seqIndent + 1)
+        arr.push(child.value)
+        idx = child.nextIndex
+        continue
+      }
+
+      if (/^[|>][+-]?$/.test(afterDashTrimmed)) {
+        const blk = readYamlBlockScalar(lines, idx + 1, seqIndent, afterDashTrimmed)
+        arr.push(blk.text)
+        idx = blk.nextIndex
+        continue
+      }
+
+      const kv = splitYamlKeyValue(afterDashTrimmed)
+      if (kv) {
+        const itemIndent = seqIndent + 2
+        const obj = {}
+        const cleanRest = stripInlineYamlComment(kv.rest)
+
+        if (/^[|>][+-]?$/.test(cleanRest)) {
+          const blk = readYamlBlockScalar(lines, idx + 1, seqIndent, cleanRest)
+          obj[kv.key] = blk.text
+          idx = blk.nextIndex
+        } else if (cleanRest === '') {
+          const nextSig = nextSignificantLineIndex(lines, idx + 1)
+          const nextIndent = nextSig < lines.length ? lines[nextSig].match(/^(\s*)/)[1].length : -1
+          if (nextIndent > itemIndent) {
+            const child = parseNode(nextSig, itemIndent + 1)
+            obj[kv.key] = child.value
+            idx = child.nextIndex
+          } else {
+            obj[kv.key] = null
+            idx += 1
+          }
+        } else {
+          obj[kv.key] = parseYamlScalar(cleanRest)
+          idx += 1
+        }
+
+        // Baca properti lanjutan pada item objek yang sama (indent >= itemIndent)
+        const nextSig = nextSignificantLineIndex(lines, idx)
+        if (nextSig < lines.length) {
+          const nextIndent = lines[nextSig].match(/^(\s*)/)[1].length
+          const nextTrim = lines[nextSig].trim()
+          if (nextIndent > seqIndent && !(nextTrim === '-' || nextTrim.startsWith('- '))) {
+            const restMap = parseMapping(nextSig, nextIndent)
+            if (restMap.value && typeof restMap.value === 'object' && !Array.isArray(restMap.value)) {
+              Object.assign(obj, restMap.value)
+            }
+            idx = restMap.nextIndex
+          }
+        }
+
+        arr.push(obj)
+        continue
+      }
+
+      arr.push(parseYamlScalar(afterDashTrimmed))
+      idx += 1
+    }
+
+    return { value: arr, nextIndex: idx }
+  }
+
+  function parseMapping(startIdx, mapIndent) {
+    const obj = {}
+    let idx = startIdx
+
+    while (idx < lines.length) {
+      idx = nextSignificantLineIndex(lines, idx)
+      if (idx >= lines.length) break
+
+      const rawLine = lines[idx]
+      const indent = rawLine.match(/^(\s*)/)[1].length
+      if (indent < mapIndent) break
+      if (indent > mapIndent) {
+        idx += 1
+        continue
+      }
+
+      const trimmed = rawLine.trim()
+      if (trimmed === '-' || trimmed.startsWith('- ')) break
+
+      const kv = splitYamlKeyValue(trimmed)
+      if (!kv) {
+        idx += 1
+        continue
+      }
+
+      const cleanRest = stripInlineYamlComment(kv.rest)
+
+      if (/^[|>][+-]?$/.test(cleanRest)) {
+        const blk = readYamlBlockScalar(lines, idx + 1, mapIndent, cleanRest)
+        obj[kv.key] = blk.text
+        idx = blk.nextIndex
+        continue
+      }
+
+      if (cleanRest === '') {
+        const nextSig = nextSignificantLineIndex(lines, idx + 1)
+        if (nextSig < lines.length) {
+          const nextIndent = lines[nextSig].match(/^(\s*)/)[1].length
+          const nextTrim = lines[nextSig].trim()
+          // YAML mengizinkan sequence berada pada indentasi yang sama dengan key-nya
+          if (nextIndent > mapIndent || (nextIndent === mapIndent && (nextTrim === '-' || nextTrim.startsWith('- ')))) {
+            const child = parseNode(nextSig, nextIndent)
+            obj[kv.key] = child.value
+            idx = child.nextIndex
+            continue
+          }
+        }
+        obj[kv.key] = null
+        idx += 1
+        continue
+      }
+
+      obj[kv.key] = parseYamlScalar(cleanRest)
+      idx += 1
+    }
+
+    return { value: obj, nextIndex: idx }
+  }
+
+  const root = parseNode(0, 0)
+  return root.value && typeof root.value === 'object' ? root.value : {}
+}
+
+// =============================================================================
+// LABEL & NORMALISASI POHON SOAL REKURSIF + 4 TIPE JAWABAN
+// =============================================================================
+
+const ROMAN_LOWER = [
+  'i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii', 'ix', 'x',
+  'xi', 'xii', 'xiii', 'xiv', 'xv', 'xvi', 'xvii', 'xviii', 'xix', 'xx'
+]
+
+function indexToLowerAlpha(index) {
+  let n = Math.max(0, Number(index) || 0)
+  let out = ''
+  do {
+    out = String.fromCharCode(97 + (n % 26)) + out
+    n = Math.floor(n / 26) - 1
+  } while (n >= 0)
+  return out
+}
+
+function indexToUpperAlpha(index) {
+  let n = Math.max(0, Number(index) || 0)
+  let out = ''
+  do {
+    out = String.fromCharCode(65 + (n % 26)) + out
+    n = Math.floor(n / 26) - 1
+  } while (n >= 0)
+  return out
+}
+
+/**
+ * Menghasilkan label bawaan per lapis sub-soal:
+ * - Lapis 1: a, b, c, ...
+ * - Lapis 2: i, ii, iii, iv, ...
+ * - Lapis 3: 1, 2, 3, ...
+ * - Lapis 4+: (a), (b), (c), ...
+ */
+export function getSubQuestionLabel(depth = 1, index = 0) {
+  const idx = Math.max(0, Math.floor(Number(index) || 0))
+  if (depth <= 1) return indexToLowerAlpha(idx)
+  if (depth === 2) return ROMAN_LOWER[idx] || String(idx + 1)
+  if (depth === 3) return String(idx + 1)
+  return `(${indexToLowerAlpha(idx)})`
+}
+
+export function normalizeAnswerType(rawType) {
+  const t = String(rawType || '').trim().toLowerCase()
+  if (['multiple_choice', 'mc', 'mcq', 'pilihan_ganda', 'pilihan ganda'].includes(t)) {
+    return 'multiple_choice'
+  }
+  if (['numeric', 'number', 'bilangan', 'isian_bilangan', 'angka'].includes(t)) {
+    return 'numeric'
+  }
+  if (['short_text', 'short', 'short_answer', 'isian_singkat', 'singkat'].includes(t)) {
+    return 'short_text'
+  }
+  if (['markdown_text', 'markdown', 'text', 'teks', 'essay', 'long_text', 'uraian'].includes(t)) {
+    return 'markdown_text'
+  }
+  return 'short_text'
+}
+
+function normalizeAnswerStatus(rawStatus) {
+  const s = String(rawStatus || 'unanswered').trim().toLowerCase()
+  if (s === 'correct' || s === 'incorrect') return s
+  // Status lama `idontknow` tidak lagi didukung -> reset ke `unanswered` agar pelajar bisa menjawab
+  return 'unanswered'
+}
+
+export function normalizeMultipleChoiceOptionsMap(rawOpts) {
+  const options = {}
+  const assignOpt = (rawKey, rawVal, fallbackIdx) => {
+    const text = String(rawVal ?? '').trim()
+    if (!text) return
+    let key = String(rawKey || indexToUpperAlpha(fallbackIdx)).trim()
+    if (/^[a-z]+$/.test(key)) key = key.toUpperCase()
+    if (!key) key = indexToUpperAlpha(fallbackIdx)
+    let nextIdx = fallbackIdx
+    while (options[key] !== undefined) {
+      nextIdx += 1
+      key = indexToUpperAlpha(nextIdx)
+    }
+    options[key] = text
+  }
+
+  if (Array.isArray(rawOpts)) {
+    rawOpts.forEach((item, idx) => {
+      if (item && typeof item === 'object') {
+        assignOpt(
+          item.key || item.code || item.id,
+          item.title ?? item.label ?? item.text ?? item.value,
+          idx
+        )
+      } else if (typeof item === 'string') {
+        assignOpt(indexToUpperAlpha(idx), item, idx)
+      }
+    })
+  } else if (rawOpts && typeof rawOpts === 'object') {
+    let idx = 0
+    for (const [k, v] of Object.entries(rawOpts)) {
+      if (v && typeof v === 'object') {
+        assignOpt(v.key || k, v.title ?? v.label ?? v.text ?? v.value, idx)
+      } else {
+        assignOpt(k, v, idx)
+      }
+      idx += 1
+    }
+  }
+  return options
+}
+
+export function normalizeAnswer(rawAns) {
+  if (!rawAns || typeof rawAns !== 'object') return null
+
+  const type = normalizeAnswerType(rawAns.type)
+  const status = normalizeAnswerStatus(rawAns.status)
+  const explanation = String(rawAns.explanation ?? '').trim()
+
+  if (type === 'multiple_choice') {
+    const options = normalizeMultipleChoiceOptionsMap(rawAns.options)
+    const rawSelected = rawAns.selected === null || rawAns.selected === undefined ? null : String(rawAns.selected).trim()
+    const cleanSelected =
+      rawSelected && rawSelected.toLowerCase() !== 'idontknow'
+        ? rawSelected.toUpperCase()
+        : null
+    return {
+      type: 'multiple_choice',
+      status: cleanSelected ? status : 'unanswered',
+      selected: cleanSelected,
+      options,
+      explanation: cleanSelected ? explanation : ''
+    }
+  }
+
+  if (type === 'numeric') {
+    const rawVal = rawAns.value
+    let cleanVal = null
+    if (rawVal !== null && rawVal !== undefined && String(rawVal).trim() !== '' && String(rawVal).trim().toLowerCase() !== 'idontknow') {
+      const strVal = String(rawVal).trim()
+      const num = Number(strVal)
+      cleanVal = Number.isFinite(num) && /^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(strVal) ? num : strVal
+    }
+    return {
+      type: 'numeric',
+      status: cleanVal !== null ? status : 'unanswered',
+      hint: String(rawAns.hint ?? '').trim(),
+      value: cleanVal,
+      explanation: cleanVal !== null ? explanation : ''
+    }
+  }
+
+  if (type === 'short_text') {
+    const cleanVal = String(rawAns.value ?? '').trim()
+    return {
+      type: 'short_text',
+      status: cleanVal ? status : 'unanswered',
+      hint: String(rawAns.hint ?? '').trim(),
+      value: cleanVal,
+      explanation: cleanVal ? explanation : ''
+    }
+  }
+
+  // markdown_text
+  const cleanVal = String(rawAns.value ?? '').replace(/\r\n/g, '\n').trimEnd()
+  return {
+    type: 'markdown_text',
+    status: cleanVal.trim() ? status : 'unanswered',
+    hint: String(rawAns.hint ?? '').trim(),
+    value: cleanVal,
+    explanation: cleanVal.trim() ? explanation : ''
+  }
+}
+
+function normalizeSubQuestionsList(rawList, depth = 1, parentId = '') {
+  if (!Array.isArray(rawList) || rawList.length === 0) return []
+  const usedIds = new Set()
+  const out = []
+
+  rawList.forEach((rawNode, idx) => {
+    if (!rawNode || typeof rawNode !== 'object') return
+
+    const fallbackLabel = getSubQuestionLabel(depth, out.length)
+    const rawLabel = String(rawNode.label ?? '').trim()
+    const label = rawLabel || fallbackLabel
+
+    const safeSegment = label.replace(/[^a-zA-Z0-9_-]/g, '') || String(out.length + 1)
+    let id = parentId ? `${parentId}.${safeSegment}` : safeSegment
+    while (usedIds.has(id)) {
+      id = `${id}_${idx + 1}`
+    }
+    usedIds.add(id)
+
+    const prompt = String(rawNode.prompt ?? rawNode.question ?? '').replace(/\r\n/g, '\n').trim()
+
+    // Dukungan legacy: jika sub-node punya `answers: [...]`
+    let directAnswer = rawNode.answer ? normalizeAnswer(rawNode.answer) : null
+    let nestedRaw = Array.isArray(rawNode.sub_questions)
+      ? rawNode.sub_questions
+      : Array.isArray(rawNode.subQuestions)
+        ? rawNode.subQuestions
+        : []
+
+    if (!directAnswer && Array.isArray(rawNode.answers) && rawNode.answers.length > 0) {
+      if (rawNode.answers.length === 1 && nestedRaw.length === 0) {
+        directAnswer = normalizeAnswer(rawNode.answers[0])
+      } else {
+        nestedRaw = [
+          ...nestedRaw,
+          ...rawNode.answers.map((ans) => ({
+            prompt: '',
+            answer: ans
+          }))
+        ]
+      }
+    }
+
+    const subQuestions = normalizeSubQuestionsList(nestedRaw, depth + 1, id)
+
+    if (!prompt && !directAnswer && subQuestions.length === 0) return
+
+    out.push({
+      id,
+      label,
+      prompt,
+      answer: directAnswer,
+      sub_questions: subQuestions
+    })
+  })
+
+  return out
+}
+
+/**
+ * Menormalisasi satu objek soal menjadi struktur pohon soal tunggal yang konsisten
+ */
+export function normalizeQuestionTree(rawQuestion = {}, fallbackField = '', fallbackDifficulty = 2) {
+  const diffNum = Number(rawQuestion?.difficulty)
+  const difficulty = Number.isFinite(diffNum)
+    ? Math.min(10, Math.max(1, Math.round(diffNum)))
+    : Math.min(10, Math.max(1, Math.round(Number(fallbackDifficulty) || 2)))
+
+  const field = String(rawQuestion?.field || rawQuestion?.topic || rawQuestion?.bidang || fallbackField || '').trim()
+  const prompt = String(rawQuestion?.prompt ?? rawQuestion?.question ?? '').replace(/\r\n/g, '\n').trim()
+
+  let directAnswer = rawQuestion?.answer ? normalizeAnswer(rawQuestion.answer) : null
+  let rawSubs = Array.isArray(rawQuestion?.sub_questions)
+    ? rawQuestion.sub_questions
+    : Array.isArray(rawQuestion?.subQuestions)
+      ? rawQuestion.subQuestions
+      : []
+
+  // Kompatibilitas dengan format lama `answers: [...]` di dalam satu blok ~~~question
+  if (!directAnswer && Array.isArray(rawQuestion?.answers) && rawQuestion.answers.length > 0) {
+    if (rawQuestion.answers.length === 1 && rawSubs.length === 0) {
+      directAnswer = normalizeAnswer(rawQuestion.answers[0])
+    } else {
+      rawSubs = [
+        ...rawSubs,
+        ...rawQuestion.answers.map((ans) => ({
+          prompt: '',
+          answer: ans
+        }))
+      ]
+    }
+  }
+
+  const subQuestions = normalizeSubQuestionsList(rawSubs, 1, '')
+
+  const rawStyle = String(rawQuestion?.style || '').trim().toLowerCase()
+  let style = 'to_the_point'
+  if (rawStyle === 'long_form' || rawStyle === 'long' || rawStyle === 'teks_panjang') {
+    style = 'long_form'
+  } else if (rawStyle === 'to_the_point' || rawStyle === 'direct' || rawStyle === 'langsung') {
+    style = subQuestions.length > 0 ? 'long_form' : 'to_the_point'
+  } else {
+    style = subQuestions.length > 0 || prompt.length > 320 || prompt.includes('\n\n')
+      ? 'long_form'
+      : 'to_the_point'
+  }
+
+  return {
+    id: 'root',
+    difficulty,
+    field,
+    style,
+    prompt,
+    answer: directAnswer,
+    sub_questions: subQuestions
+  }
+}
+
+/**
+ * Mengembalikan daftar flat seluruh node yang memiliki komponen `answer` (urutan depth-first pre-order)
+ */
+export function flattenAnswerTargets(question = {}) {
+  const targets = []
+  const rootPrompt = String(question?.prompt || '').trim()
+
+  if (question?.answer) {
+    targets.push({
+      targetId: 'root',
+      label: '',
+      fullLabel: '',
+      pathLabels: [],
+      depth: 0,
+      prompt: rootPrompt,
+      contextChain: [],
+      answer: question.answer
+    })
+  }
+
+  function walk(nodes, depth, pathLabels, ancestors) {
+    for (const node of Array.isArray(nodes) ? nodes : []) {
+      const nextLabels = [...pathLabels, node.label || '']
+      const fullLabel = nextLabels.filter(Boolean).join('.')
+      const nodePrompt = String(node.prompt || '').trim()
+
+      if (node.answer) {
+        targets.push({
+          targetId: node.id,
+          label: node.label || '',
+          fullLabel,
+          pathLabels: nextLabels,
+          depth,
+          prompt: nodePrompt,
+          contextChain: ancestors,
+          answer: node.answer
+        })
+      }
+
+      if (Array.isArray(node.sub_questions) && node.sub_questions.length > 0) {
+        const nextAncestors = nodePrompt
+          ? [...ancestors, { label: fullLabel, prompt: nodePrompt }]
+          : ancestors
+        walk(node.sub_questions, depth + 1, nextLabels, nextAncestors)
+      }
+    }
+  }
+
+  const rootAncestors = rootPrompt ? [{ label: 'Soal Utama', prompt: rootPrompt }] : []
+  walk(question?.sub_questions || [], 1, [], rootAncestors)
+  return targets
+}
+
+/**
+ * Menghitung statistik ringkas pohon soal tunggal
+ */
+export function computeQuestionStats(question = {}) {
+  let totalParts = 0
+  let answeredParts = 0
+  let correctParts = 0
+  let incorrectParts = 0
+  let subQuestionCount = 0
+  let maxDepth = 0
+  const answerTypeSet = new Set()
+
+  const recordAnswer = (ans) => {
+    if (!ans) return
+    totalParts += 1
+    if (ans.type) answerTypeSet.add(ans.type)
+    if (ans.status && ans.status !== 'unanswered') {
+      answeredParts += 1
+      if (ans.status === 'correct') correctParts += 1
+      else if (ans.status === 'incorrect') incorrectParts += 1
+    }
+  }
+
+  if (question?.answer) {
+    recordAnswer(question.answer)
+  }
+
+  function walk(nodes, depth) {
+    for (const node of Array.isArray(nodes) ? nodes : []) {
+      subQuestionCount += 1
+      if (depth > maxDepth) maxDepth = depth
+      if (node.answer) recordAnswer(node.answer)
+      if (Array.isArray(node.sub_questions) && node.sub_questions.length > 0) {
+        walk(node.sub_questions, depth + 1)
+      }
+    }
+  }
+
+  walk(question?.sub_questions || [], 1)
+
+  return {
+    totalParts,
+    answeredParts,
+    correctParts,
+    incorrectParts,
+    subQuestionCount,
+    maxDepth,
+    answerTypes: [...answerTypeSet]
+  }
+}
+
+/**
+ * Memperbarui `answer` pada node-node tertentu secara immutable berdasarkan targetId
+ */
+export function updateQuestionTreeAnswers(question, updater) {
+  if (!question || typeof question !== 'object') return question
+
+  function walkSubs(nodes) {
+    return (Array.isArray(nodes) ? nodes : []).map((node) => ({
+      ...node,
+      answer: node.answer ? updater(node.id, node.answer, node) : null,
+      sub_questions: walkSubs(node.sub_questions)
+    }))
+  }
+
+  return {
+    ...question,
+    answer: question.answer ? updater('root', question.answer, question) : null,
+    sub_questions: walkSubs(question.sub_questions)
+  }
+}
+
+// =============================================================================
+// FRONTMATTER PARSER & SERIALIZER
+// =============================================================================
+
 export function parsePracticeFrontmatter(rawMarkdown = '', fallbackTitle = 'Latihan') {
   const normalized = String(rawMarkdown || '').replace(/\r\n/g, '\n')
   const meta = {
     title: fallbackTitle,
     type: 'questions', // 'questions' | 'coding'
+    style: '', // 'to_the_point' | 'long_form'
     field: '',
     subtopic: '',
     language: '',
@@ -119,6 +862,7 @@ export function parsePracticeFrontmatter(rawMarkdown = '', fallbackTitle = 'Lati
 
         if (key === 'title' && val) meta.title = String(val)
         else if (key === 'type' && val) meta.type = String(val)
+        else if (key === 'style' && val) meta.style = String(val)
         else if ((key === 'field' || key === 'bidang' || key === 'topic') && val !== null) {
           meta.field = String(val)
         } else if (key === 'subtopic' && val !== null) meta.subtopic = String(val)
@@ -143,13 +887,13 @@ export function parsePracticeFrontmatter(rawMarkdown = '', fallbackTitle = 'Lati
   return { meta, body }
 }
 
-/**
- * Menserialisasi frontmatter YAML file latihan `.md`
- */
 export function serializePracticeFrontmatter(meta = {}) {
   const lines = ['---']
   lines.push(`title: ${escapeYamlScalar(meta.title || 'Latihan')}`)
   lines.push(`type: ${escapeYamlScalar(meta.type || 'questions')}`)
+  if (meta.style && meta.type !== 'coding') {
+    lines.push(`style: ${escapeYamlScalar(meta.style)}`)
+  }
   if (meta.field) lines.push(`field: ${escapeYamlScalar(meta.field)}`)
   if (meta.subtopic) lines.push(`subtopic: ${escapeYamlScalar(meta.subtopic)}`)
   if (meta.language) lines.push(`language: ${escapeYamlScalar(meta.language)}`)
@@ -182,537 +926,126 @@ export function serializePracticeFrontmatter(meta = {}) {
   return lines.join('\n')
 }
 
-/**
- * Strip komentar YAML (# ...) di luar tanda kutip
- */
-function stripInlineYamlComment(valStr) {
-  const s = String(valStr || '')
-  let inSingle = false
-  let inDouble = false
-  for (let i = 0; i < s.length; i++) {
-    const ch = s[i]
-    if (ch === '\\' && inDouble) {
-      i += 1
-      continue
-    }
-    if (ch === "'" && !inDouble) inSingle = !inSingle
-    else if (ch === '"' && !inSingle) inDouble = !inDouble
-    else if (ch === '#' && !inSingle && !inDouble && (i === 0 || /\s/.test(s[i - 1]))) {
-      return s.slice(0, i).trim()
-    }
-  }
-  return s.trim()
-}
+// =============================================================================
+// QUESTION YAML BLOCK PARSER & SERIALIZER (REKURSIF)
+// =============================================================================
 
-/**
- * Membaca blok multiline YAML `|` dimulai dari baris `startIdx` dengan indentasi minimal > parentIndent
- */
-function readYamlBlockScalar(lines, startIdx, parentIndent) {
-  const collected = []
-  let blockIndent = null
-  let idx = startIdx
-
-  while (idx < lines.length) {
-    const line = lines[idx]
-    if (!line.trim()) {
-      collected.push('')
-      idx += 1
-      continue
-    }
-    const leadingSpaces = line.match(/^(\s*)/)[1].length
-    if (leadingSpaces <= parentIndent) {
-      break
-    }
-    if (blockIndent === null) {
-      blockIndent = leadingSpaces
-    }
-    collected.push(line.slice(Math.min(blockIndent, leadingSpaces)))
-    idx += 1
-  }
-
-  while (collected.length > 0 && collected[collected.length - 1] === '') {
-    collected.pop()
-  }
-
-  return {
-    text: collected.join('\n'),
-    nextIndex: idx
-  }
-}
-
-function skipYamlBlockScalar(lines, startIdx, parentIndent) {
-  let idx = startIdx
-  while (idx < lines.length) {
-    const line = lines[idx]
-    if (!line.trim()) {
-      idx += 1
-      continue
-    }
-    const leadingSpaces = line.match(/^(\s*)/)[1].length
-    if (leadingSpaces <= parentIndent) {
-      break
-    }
-    idx += 1
-  }
-  return idx
-}
-
-/**
- * Mem-parsing isi YAML di dalam satu blok `~~~question` / ```` ```question ````
- */
 export function parseQuestionYamlBlock(yamlContent = '', fallbackField = '', fallbackDifficulty = 2) {
-  const lines = String(yamlContent || '').replace(/\r\n/g, '\n').split('\n')
-  const question = {
-    difficulty: fallbackDifficulty || 2,
-    field: fallbackField || '',
-    prompt: '',
-    answers: []
-  }
-
-  let i = 0
-  let inAnswers = false
-  let currentAnswer = null
-  let inOptions = false
-  let optionsIndent = 0
-
-  while (i < lines.length) {
-    const rawLine = lines[i]
-    const trimmed = rawLine.trim()
-    if (!trimmed || trimmed.startsWith('#')) {
-      i += 1
-      continue
-    }
-
-    const indent = rawLine.match(/^(\s*)/)[1].length
-
-    // Top-level keys (indent === 0)
-    if (indent === 0) {
-      inAnswers = false
-      inOptions = false
-      currentAnswer = null
-
-      const topMatch = rawLine.match(/^([a-zA-Z0-9_-]+):\s*(.*)$/)
-      if (!topMatch) {
-        i += 1
-        continue
-      }
-
-      const key = topMatch[1].toLowerCase()
-      const rest = stripInlineYamlComment(topMatch[2])
-
-      if (key === 'difficulty') {
-        const n = Number(unquoteYaml(rest))
-        if (Number.isFinite(n)) question.difficulty = Math.min(10, Math.max(1, Math.round(n)))
-        i += 1
-        continue
-      }
-      if (key === 'field' || key === 'topic' || key === 'bidang') {
-        const val = unquoteYaml(rest)
-        if (val !== null) question.field = String(val)
-        i += 1
-        continue
-      }
-      if (key === 'prompt') {
-        if (rest === '|' || rest === '|-' || rest === '>' || rest === '>-') {
-          const blk = readYamlBlockScalar(lines, i + 1, 0)
-          question.prompt = blk.text
-          i = blk.nextIndex
-        } else {
-          question.prompt = String(unquoteYaml(rest) ?? '')
-          i += 1
-        }
-        continue
-      }
-      if (key === 'answers') {
-        inAnswers = true
-        i += 1
-        continue
-      }
-
-      i += 1
-      continue
-    }
-
-    // Inside answers: list
-    if (inAnswers) {
-      const newItemMatch = rawLine.match(/^(\s*)-\s+([a-zA-Z0-9_-]+):\s*(.*)$/)
-      if (newItemMatch && (!inOptions || newItemMatch[1].length <= optionsIndent)) {
-        inOptions = false
-        const itemIndent = newItemMatch[1].length
-        const key = newItemMatch[2].toLowerCase()
-        const rest = stripInlineYamlComment(newItemMatch[3])
-
-        currentAnswer = {
-          type: 'multiple_choice',
-          status: 'unanswered',
-          selected: null,
-          options: {},
-          hint: '',
-          value: null,
-          explanation: '',
-          _indent: itemIndent
-        }
-        question.answers.push(currentAnswer)
-
-        if (key === 'type') {
-          currentAnswer.type = String(unquoteYaml(rest) || 'multiple_choice').toLowerCase()
-        } else if (key === 'status') {
-          currentAnswer.status = String(unquoteYaml(rest) || 'unanswered').toLowerCase()
-        } else if (key === 'selected') {
-          const v = unquoteYaml(rest)
-          currentAnswer.selected = v === null ? null : String(v)
-        } else if (key === 'hint') {
-          currentAnswer.hint = String(unquoteYaml(rest) ?? '')
-        } else if (key === 'value') {
-          const v = unquoteYaml(rest)
-          if (v === null || v === '') currentAnswer.value = null
-          else {
-            const num = Number(v)
-            currentAnswer.value = Number.isFinite(num) ? num : String(v)
-          }
-        }
-        i += 1
-        continue
-      }
-
-      if (currentAnswer) {
-        if (inOptions && indent > optionsIndent) {
-          const optMatch = rawLine.match(/^\s*([A-Za-z0-9_-]+):\s*(.*)$/)
-          if (optMatch) {
-            const optKey = optMatch[1].trim().toUpperCase()
-            const optRest = stripInlineYamlComment(optMatch[2])
-            if (optRest === '|' || optRest === '|-') {
-              const blk = readYamlBlockScalar(lines, i + 1, indent)
-              currentAnswer.options[optKey] = blk.text
-              i = blk.nextIndex
-            } else {
-              currentAnswer.options[optKey] = String(unquoteYaml(optRest) ?? '')
-              i += 1
-            }
-            continue
-          }
-        } else if (inOptions && indent <= optionsIndent) {
-          inOptions = false
-        }
-
-        const propMatch = rawLine.match(/^(\s+)([a-zA-Z0-9_-]+):\s*(.*)$/)
-        if (propMatch) {
-          const propIndent = propMatch[1].length
-          const key = propMatch[2].toLowerCase()
-          const rest = stripInlineYamlComment(propMatch[3])
-
-          if (key === 'type') {
-            currentAnswer.type = String(unquoteYaml(rest) || 'multiple_choice').toLowerCase()
-            i += 1
-            continue
-          }
-          if (key === 'status') {
-            const s = String(unquoteYaml(rest) || 'unanswered').toLowerCase()
-            currentAnswer.status = ['unanswered', 'correct', 'incorrect', 'idontknow'].includes(s)
-              ? s
-              : 'unanswered'
-            i += 1
-            continue
-          }
-          if (key === 'selected') {
-            const v = unquoteYaml(rest)
-            currentAnswer.selected = v === null ? null : String(v)
-            i += 1
-            continue
-          }
-          if (key === 'hint') {
-            currentAnswer.hint = String(unquoteYaml(rest) ?? '')
-            i += 1
-            continue
-          }
-          if (key === 'value') {
-            const v = unquoteYaml(rest)
-            if (v === null || v === '') currentAnswer.value = null
-            else {
-              const num = Number(v)
-              currentAnswer.value = Number.isFinite(num) ? num : String(v)
-            }
-            i += 1
-            continue
-          }
-          if (key === 'options') {
-            inOptions = true
-            optionsIndent = propIndent
-            i += 1
-            continue
-          }
-          if (key === 'explanation') {
-            if (rest === '|' || rest === '|-' || rest === '>' || rest === '>-') {
-              const blk = readYamlBlockScalar(lines, i + 1, propIndent)
-              currentAnswer.explanation = blk.text
-              i = blk.nextIndex
-            } else {
-              currentAnswer.explanation = String(unquoteYaml(rest) ?? '')
-              i += 1
-            }
-            continue
-          }
-        }
-      }
-    }
-
-    i += 1
-  }
-
-  // Bersihkan helper internal _indent & normalisasi bentuk tiap answer
-  question.answers = question.answers.map((ans) => {
-    if (ans.type === 'numeric') {
-      return {
-        type: 'numeric',
-        status: ans.status || 'unanswered',
-        hint: ans.hint || '',
-        value: ans.value !== undefined ? ans.value : null,
-        explanation: ans.explanation || ''
-      }
-    }
-    return {
-      type: 'multiple_choice',
-      status: ans.status || 'unanswered',
-      selected: ans.selected ?? null,
-      options: ans.options && typeof ans.options === 'object' ? ans.options : {},
-      explanation: ans.explanation || ''
-    }
-  })
-
-  return question
+  const rawObj = parseSimpleYaml(yamlContent)
+  return normalizeQuestionTree(rawObj, fallbackField, fallbackDifficulty)
 }
 
-function summarizeQuestionYamlBlock(yamlContent = '') {
-  const lines = String(yamlContent || '').replace(/\r\n/g, '\n').split('\n')
-  const answerStatuses = []
-  let i = 0
-  let inAnswers = false
-  let hasCurrentAnswer = false
-  let inOptions = false
-  let optionsIndent = 0
+function serializeAnswerYamlLines(ans, baseIndent = 2) {
+  const pad = ' '.repeat(baseIndent)
+  const norm = normalizeAnswer(ans)
+  if (!norm) return []
 
-  while (i < lines.length) {
-    const rawLine = lines[i]
-    const trimmed = rawLine.trim()
-    if (!trimmed || trimmed.startsWith('#')) {
-      i += 1
-      continue
-    }
+  const lines = []
+  lines.push(`${pad}type: ${norm.type}`)
+  lines.push(`${pad}status: ${norm.status}`)
 
-    const indent = rawLine.match(/^(\s*)/)[1].length
-    if (indent === 0) {
-      inAnswers = false
-      inOptions = false
-      hasCurrentAnswer = false
-
-      const topMatch = rawLine.match(/^([a-zA-Z0-9_-]+):\s*(.*)$/)
-      if (!topMatch) {
-        i += 1
-        continue
-      }
-      const key = topMatch[1].toLowerCase()
-      const rest = stripInlineYamlComment(topMatch[2])
-
-      if (key === 'prompt' && (rest === '|' || rest === '|-' || rest === '>' || rest === '>-')) {
-        i = skipYamlBlockScalar(lines, i + 1, 0)
-        continue
-      }
-      if (key === 'answers') {
-        inAnswers = true
-      }
-      i += 1
-      continue
-    }
-
-    if (inAnswers) {
-      const newItemMatch = rawLine.match(/^(\s*)-\s+([a-zA-Z0-9_-]+):\s*(.*)$/)
-      if (newItemMatch && (!inOptions || newItemMatch[1].length <= optionsIndent)) {
-        inOptions = false
-        hasCurrentAnswer = true
-        const key = newItemMatch[2].toLowerCase()
-        const rest = stripInlineYamlComment(newItemMatch[3])
-        let status = 'unanswered'
-        if (key === 'status') {
-          status = String(unquoteYaml(rest) || 'unanswered').toLowerCase()
-        }
-        answerStatuses.push(status)
-        i += 1
-        continue
-      }
-
-      if (hasCurrentAnswer) {
-        if (inOptions && indent > optionsIndent) {
-          const optMatch = rawLine.match(/^\s*([A-Za-z0-9_-]+):\s*(.*)$/)
-          if (optMatch) {
-            const optRest = stripInlineYamlComment(optMatch[2])
-            if (optRest === '|' || optRest === '|-') {
-              i = skipYamlBlockScalar(lines, i + 1, indent)
-            } else {
-              i += 1
-            }
-            continue
-          }
-        } else if (inOptions && indent <= optionsIndent) {
-          inOptions = false
-        }
-
-        const propMatch = rawLine.match(/^(\s+)([a-zA-Z0-9_-]+):\s*(.*)$/)
-        if (propMatch) {
-          const propIndent = propMatch[1].length
-          const key = propMatch[2].toLowerCase()
-          const rest = stripInlineYamlComment(propMatch[3])
-
-          if (key === 'status') {
-            const s = String(unquoteYaml(rest) || 'unanswered').toLowerCase()
-            answerStatuses[answerStatuses.length - 1] = [
-              'unanswered',
-              'correct',
-              'incorrect',
-              'idontknow'
-            ].includes(s)
-              ? s
-              : 'unanswered'
-            i += 1
-            continue
-          }
-          if (key === 'options') {
-            inOptions = true
-            optionsIndent = propIndent
-            i += 1
-            continue
-          }
-          if (key === 'explanation') {
-            if (rest === '|' || rest === '|-' || rest === '>' || rest === '>-') {
-              i = skipYamlBlockScalar(lines, i + 1, propIndent)
-            } else {
-              i += 1
-            }
-            continue
-          }
-        }
+  if (norm.type === 'multiple_choice') {
+    lines.push(`${pad}selected: ${norm.selected ? escapeYamlScalar(norm.selected) : 'null'}`)
+    lines.push(`${pad}options:`)
+    const opts = norm.options && typeof norm.options === 'object' ? norm.options : {}
+    for (const [optKey, optVal] of Object.entries(opts)) {
+      const cleanVal = String(optVal ?? '')
+      if (cleanVal.includes('\n')) {
+        lines.push(`${pad}  ${optKey}: |`)
+        lines.push(indentBlock(cleanVal, baseIndent + 4))
+      } else {
+        lines.push(`${pad}  ${optKey}: ${escapeYamlScalar(cleanVal)}`)
       }
     }
-
-    i += 1
-  }
-
-  let totalParts = 0
-  let answeredParts = 0
-  let correctParts = 0
-  for (const status of answerStatuses) {
-    totalParts += 1
-    if (status && status !== 'unanswered') {
-      answeredParts += 1
-      if (status === 'correct') correctParts += 1
+  } else if (norm.type === 'numeric') {
+    if (norm.hint) lines.push(`${pad}hint: ${escapeYamlScalar(norm.hint)}`)
+    if (norm.value !== null && norm.value !== undefined && String(norm.value).trim() !== '') {
+      const num = Number(norm.value)
+      const isPlainNum =
+        Number.isFinite(num) && /^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(String(norm.value).trim())
+      lines.push(`${pad}value: ${isPlainNum ? num : escapeYamlScalar(String(norm.value).trim())}`)
+    } else {
+      lines.push(`${pad}value: null`)
+    }
+  } else if (norm.type === 'short_text') {
+    if (norm.hint) lines.push(`${pad}hint: ${escapeYamlScalar(norm.hint)}`)
+    lines.push(`${pad}value: ${norm.value ? escapeYamlScalar(norm.value) : '""'}`)
+  } else {
+    // markdown_text
+    if (norm.hint) lines.push(`${pad}hint: ${escapeYamlScalar(norm.hint)}`)
+    if (norm.value && norm.value.trim()) {
+      lines.push(`${pad}value: |`)
+      lines.push(indentBlock(norm.value, baseIndent + 2))
+    } else {
+      lines.push(`${pad}value: ""`)
     }
   }
-  return { totalParts, answeredParts, correctParts }
+
+  if (norm.explanation) {
+    lines.push(`${pad}explanation: |`)
+    lines.push(indentBlock(norm.explanation, baseIndent + 2))
+  } else {
+    lines.push(`${pad}explanation: ""`)
+  }
+
+  return lines
+}
+
+function serializeSubQuestionsYamlLines(subQuestions, baseIndent = 2) {
+  const lines = []
+  const pad = ' '.repeat(baseIndent)
+  const propPad = ' '.repeat(baseIndent + 2)
+
+  for (const sub of Array.isArray(subQuestions) ? subQuestions : []) {
+    lines.push(`${pad}- id: ${escapeYamlScalar(sub.id || '')}`)
+    lines.push(`${propPad}label: ${escapeYamlScalar(sub.label || '')}`)
+    if (sub.prompt && String(sub.prompt).trim()) {
+      lines.push(`${propPad}prompt: |`)
+      lines.push(indentBlock(sub.prompt, baseIndent + 4))
+    } else {
+      lines.push(`${propPad}prompt: ""`)
+    }
+
+    if (sub.answer) {
+      lines.push(`${propPad}answer:`)
+      lines.push(...serializeAnswerYamlLines(sub.answer, baseIndent + 4))
+    }
+
+    if (Array.isArray(sub.sub_questions) && sub.sub_questions.length > 0) {
+      lines.push(`${propPad}sub_questions:`)
+      lines.push(...serializeSubQuestionsYamlLines(sub.sub_questions, baseIndent + 4))
+    }
+  }
+
+  return lines
 }
 
 /**
- * Parser ringkas khusus katalog latihan soal (menghindari alokasi string prompt/explanation panjang)
- */
-export function parseQuestionPracticeSummary(rawMarkdown = '', fallbackTitle = 'Latihan Soal') {
-  const { meta, body } = parsePracticeFrontmatter(rawMarkdown, fallbackTitle)
-  const normalizedBody = String(body || '').replace(/\r\n/g, '\n')
-  const blockRegex = /(?:^|\n)(~{3,}|`{3,})question[ \t]*\n([\s\S]*?)\n\1(?=\n|$)/g
-
-  let questionCount = 0
-  let totalParts = 0
-  let answeredParts = 0
-  let correctParts = 0
-  let match
-  while ((match = blockRegex.exec(normalizedBody)) !== null) {
-    questionCount += 1
-    const partStats = summarizeQuestionYamlBlock(match[2])
-    totalParts += partStats.totalParts
-    answeredParts += partStats.answeredParts
-    correctParts += partStats.correctParts
-  }
-
-  const computedStatus =
-    totalParts > 0 && correctParts === totalParts
-      ? 'solved'
-      : answeredParts > 0
-        ? 'attempted'
-        : meta.status || 'unanswered'
-
-  return {
-    meta: {
-      ...meta,
-      status: computedStatus
-    },
-    stats: {
-      questionCount,
-      totalParts,
-      answeredParts,
-      correctParts
-    }
-  }
-}
-
-/**
- * Menserialisasi satu objek soal menjadi blok `~~~question` sesuai notebook-app/syntax.md
+ * Menserialisasi pohon soal tunggal menjadi satu blok `~~~question`
  */
 export function serializeQuestionYamlBlock(question = {}) {
-  const diff = Number(question.difficulty)
-  const cleanDiff = Number.isFinite(diff) ? Math.min(10, Math.max(1, Math.round(diff))) : 2
+  const norm = normalizeQuestionTree(question, question.field, question.difficulty)
   const lines = ['~~~question']
-  lines.push(`difficulty: ${cleanDiff}`)
-  if (question.field) {
-    lines.push(`field: ${escapeYamlScalar(question.field)}`)
+  lines.push(`difficulty: ${norm.difficulty}`)
+  if (norm.field) {
+    lines.push(`field: ${escapeYamlScalar(norm.field)}`)
   }
-  lines.push('prompt: |')
-  lines.push(indentBlock(question.prompt || '', 2))
-  lines.push('answers:')
+  lines.push(`style: ${escapeYamlScalar(norm.style)}`)
+  if (norm.prompt) {
+    lines.push('prompt: |')
+    lines.push(indentBlock(norm.prompt, 2))
+  } else {
+    lines.push('prompt: ""')
+  }
 
-  const answers = Array.isArray(question.answers) ? question.answers : []
-  for (const ans of answers) {
-    const type = ans?.type === 'numeric' ? 'numeric' : 'multiple_choice'
-    const status = ['unanswered', 'correct', 'incorrect', 'idontknow'].includes(ans?.status)
-      ? ans.status
-      : 'unanswered'
+  if (norm.answer) {
+    lines.push('answer:')
+    lines.push(...serializeAnswerYamlLines(norm.answer, 2))
+  }
 
-    if (type === 'numeric') {
-      lines.push('  - type: numeric')
-      lines.push(`    status: ${status}`)
-      if (ans.hint) {
-        lines.push(`    hint: ${escapeYamlScalar(ans.hint)}`)
-      }
-      if (ans.value !== null && ans.value !== undefined && ans.value !== '') {
-        const num = Number(ans.value)
-        lines.push(`    value: ${Number.isFinite(num) ? num : escapeYamlScalar(ans.value)}`)
-      } else {
-        lines.push('    value: null')
-      }
-      if (ans.explanation) {
-        lines.push('    explanation: |')
-        lines.push(indentBlock(ans.explanation, 6))
-      } else {
-        lines.push('    explanation: ""')
-      }
-    } else {
-      lines.push('  - type: multiple_choice')
-      lines.push(`    status: ${status}`)
-      lines.push(`    selected: ${ans.selected ? escapeYamlScalar(ans.selected) : 'null'}`)
-      lines.push('    options:')
-      const opts = ans.options && typeof ans.options === 'object' ? ans.options : {}
-      for (const [optKey, optVal] of Object.entries(opts)) {
-        const cleanVal = String(optVal ?? '')
-        if (cleanVal.includes('\n')) {
-          lines.push(`      ${optKey}: |`)
-          lines.push(indentBlock(cleanVal, 8))
-        } else {
-          lines.push(`      ${optKey}: ${escapeYamlScalar(cleanVal)}`)
-        }
-      }
-      if (ans.explanation) {
-        lines.push('    explanation: |')
-        lines.push(indentBlock(ans.explanation, 6))
-      } else {
-        lines.push('    explanation: ""')
-      }
-    }
+  if (Array.isArray(norm.sub_questions) && norm.sub_questions.length > 0) {
+    lines.push('sub_questions:')
+    lines.push(...serializeSubQuestionsYamlLines(norm.sub_questions, 2))
   }
 
   lines.push('~~~')
@@ -720,116 +1053,157 @@ export function serializeQuestionYamlBlock(question = {}) {
 }
 
 /**
- * Mengekstrak seluruh blok `~~~question` dan ```` ```question ```` dari dokumen Markdown latihan soal
+ * Mem-parsing dokumen Latihan Soal lengkap (`practice/questions/*.md`).
+ * Mendukung 1 blok `~~~question` (format baru soal tunggal/bertingkat)
+ * sekaligus kompatibel dengan file lama berformat multi-blok paket soal.
  */
 export function parseQuestionPracticeDocument(rawMarkdown = '', fallbackTitle = 'Latihan Soal') {
   const { meta, body } = parsePracticeFrontmatter(rawMarkdown, fallbackTitle)
-  const questions = []
-  const introSegments = []
-
   const normalizedBody = String(body || '').replace(/\r\n/g, '\n')
-  // Dukung fence tilde (~~~question ... ~~~) maupun backtick (```question ... ```)
   const blockRegex = /(?:^|\n)(~{3,}|`{3,})question[ \t]*\n([\s\S]*?)\n\1(?=\n|$)/g
 
+  const blocks = []
+  const introSegments = []
   let lastIdx = 0
   let match
   while ((match = blockRegex.exec(normalizedBody)) !== null) {
     const before = normalizedBody.slice(lastIdx, match.index).trim()
     if (before) introSegments.push(before)
-    const parsedQ = parseQuestionYamlBlock(match[2], meta.field, meta.difficulty)
-    questions.push({
-      id: `q_${questions.length + 1}`,
-      index: questions.length,
-      ...parsedQ
-    })
+    blocks.push(parseSimpleYaml(match[2]))
     lastIdx = match.index + match[0].length
   }
 
   const tail = normalizedBody.slice(lastIdx).trim()
-  if (tail && questions.length === 0) {
+  if (tail && blocks.length === 0) {
     introSegments.push(tail)
   }
 
-  // Hitung status ringkas dari seluruh soal & sub-jawaban
-  let totalParts = 0
-  let answeredParts = 0
-  let correctParts = 0
-  for (const q of questions) {
-    for (const a of q.answers || []) {
-      totalParts += 1
-      if (a.status && a.status !== 'unanswered') {
-        answeredParts += 1
-        if (a.status === 'correct') correctParts += 1
-      }
+  const introMarkdown = introSegments.join('\n\n').trim()
+  let question = null
+
+  if (blocks.length === 1) {
+    const rawSingle = { ...blocks[0] }
+    // Jika ada introMarkdown terpisah di atas blok dan prompt utama kosong, gabungkan
+    if (introMarkdown && !String(rawSingle.prompt || '').trim()) {
+      rawSingle.prompt = introMarkdown
+    } else if (introMarkdown && String(rawSingle.prompt || '').trim()) {
+      rawSingle.prompt = `${introMarkdown}\n\n${String(rawSingle.prompt).trim()}`
     }
+    if (!rawSingle.style && meta.style) {
+      rawSingle.style = meta.style
+    }
+    question = normalizeQuestionTree(rawSingle, meta.field, meta.difficulty)
+  } else if (blocks.length > 1) {
+    // Kompatibilitas berkas paket soal lama: gabungkan menjadi 1 soal bertingkat
+    const subQuestions = blocks.map((blk, idx) => {
+      const normalizedBlk = normalizeQuestionTree(blk, meta.field, meta.difficulty)
+      return {
+        id: getSubQuestionLabel(1, idx),
+        label: getSubQuestionLabel(1, idx),
+        prompt: normalizedBlk.prompt,
+        answer: normalizedBlk.answer,
+        sub_questions: normalizedBlk.sub_questions
+      }
+    })
+    question = normalizeQuestionTree(
+      {
+        difficulty: meta.difficulty,
+        field: meta.field,
+        style: 'long_form',
+        prompt: introMarkdown || meta.title || fallbackTitle,
+        answer: null,
+        sub_questions: subQuestions
+      },
+      meta.field,
+      meta.difficulty
+    )
+  } else {
+    // Dokumen kosong tanpa blok ~~~question
+    question = normalizeQuestionTree(
+      {
+        difficulty: meta.difficulty,
+        field: meta.field,
+        style: meta.style || 'to_the_point',
+        prompt: introMarkdown,
+        answer: null,
+        sub_questions: []
+      },
+      meta.field,
+      meta.difficulty
+    )
   }
 
+  const stats = computeQuestionStats(question)
   const computedStatus =
-    totalParts > 0 && correctParts === totalParts
+    stats.totalParts > 0 && stats.correctParts === stats.totalParts
       ? 'solved'
-      : answeredParts > 0
+      : stats.answeredParts > 0
         ? 'attempted'
         : meta.status || 'unanswered'
+
+  const computedScore =
+    stats.totalParts > 0 && stats.answeredParts > 0
+      ? Math.round((stats.correctParts / stats.totalParts) * 100)
+      : meta.score
 
   return {
     meta: {
       ...meta,
-      status: computedStatus
+      style: question.style,
+      status: computedStatus,
+      score: computedScore
     },
-    introMarkdown: introSegments.join('\n\n').trim(),
-    questions,
-    stats: {
-      questionCount: questions.length,
-      totalParts,
-      answeredParts,
-      correctParts
-    }
+    question,
+    stats
   }
 }
 
 /**
- * Menserialisasi dokumen Latihan Soal lengkap (frontmatter + intro + blok ~~~question)
+ * Parser ringkas untuk katalog latihan soal
  */
-export function serializeQuestionPracticeDocument({ meta = {}, introMarkdown = '', questions = [] }) {
-  // Hitung ulang status & skor dari blok soal
-  let totalParts = 0
-  let answeredParts = 0
-  let correctParts = 0
-  for (const q of questions) {
-    for (const a of q.answers || []) {
-      totalParts += 1
-      if (a.status && a.status !== 'unanswered') {
-        answeredParts += 1
-        if (a.status === 'correct') correctParts += 1
-      }
-    }
+export function parseQuestionPracticeSummary(rawMarkdown = '', fallbackTitle = 'Latihan Soal') {
+  const parsed = parseQuestionPracticeDocument(rawMarkdown, fallbackTitle)
+  return {
+    meta: parsed.meta,
+    style: parsed.question.style,
+    stats: parsed.stats
   }
+}
+
+/**
+ * Menserialisasi dokumen Latihan Soal lengkap (frontmatter + 1 blok ~~~question)
+ */
+export function serializeQuestionPracticeDocument({ meta = {}, question = {} }) {
+  const normQ = normalizeQuestionTree(question, meta.field, meta.difficulty)
+  const stats = computeQuestionStats(normQ)
 
   const computedStatus =
-    totalParts > 0 && correctParts === totalParts
+    stats.totalParts > 0 && stats.correctParts === stats.totalParts
       ? 'solved'
-      : answeredParts > 0
+      : stats.answeredParts > 0
         ? 'attempted'
         : 'unanswered'
 
-  const score = totalParts > 0 && answeredParts > 0 ? Math.round((correctParts / totalParts) * 100) : null
+  const score =
+    stats.totalParts > 0 && stats.answeredParts > 0
+      ? Math.round((stats.correctParts / stats.totalParts) * 100)
+      : null
 
   const fm = serializePracticeFrontmatter({
     ...meta,
+    type: 'questions',
+    style: normQ.style,
     status: computedStatus,
     score
   })
 
-  const parts = [fm]
-  if (introMarkdown && String(introMarkdown).trim()) {
-    parts.push(String(introMarkdown).trim())
-  }
-  for (const q of questions) {
-    parts.push(serializeQuestionYamlBlock(q))
-  }
-
-  return `${parts.join('\n\n')}\n`
+  const block = serializeQuestionYamlBlock(normQ)
+  return `${fm}\n\n${block}\n`
 }
+
+// =============================================================================
+// CODING PRACTICE PARSER & SERIALIZER (TIDAK DIUBAH)
+// =============================================================================
 
 /**
  * Mem-parsing dokumen Latihan Coding (`practice/coding/*.md`) dengan blok `~~~coding-spec`
