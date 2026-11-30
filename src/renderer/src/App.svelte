@@ -57,6 +57,7 @@
   let activeWorkspace = $state(null)
   let isAppMenuOpen = $state(false)
   let workspaceGraphRef = $state(null)
+  let isStartupResolving = $state(true)
 
   let appSettings = $state(null)
   let selectedTemplateForCreate = $state(null)
@@ -154,13 +155,23 @@
     })
   }
 
-  function returnToWorkspaceHome() {
+  async function flushCurrentWorkspaceBeforeLeave() {
+    try {
+      await workspaceGraphRef?.flushSessionState?.()
+    } catch {
+      // Abaikan kegagalan flush sebelum pindah tampilan
+    }
+  }
+
+  async function returnToWorkspaceHome() {
     isAppMenuOpen = false
+    await flushCurrentWorkspaceBeforeLeave()
     activeView = 'home'
     window.api?.workspace?.setActive(null)
   }
 
-  function openNewWorkspaceView(template = null) {
+  async function openNewWorkspaceView(template = null) {
+    await flushCurrentWorkspaceBeforeLeave()
     selectedTemplateForCreate = template
     activeView = 'create-workspace'
     isAppMenuOpen = false
@@ -171,6 +182,7 @@
     try {
       const res = await window.api?.workspace?.openDialog()
       if (res && res.workspace) {
+        await flushCurrentWorkspaceBeforeLeave()
         recentWorkspaces = res.recent || recentWorkspaces
         enterWorkspaceGraphView(res.workspace)
       }
@@ -184,6 +196,7 @@
     try {
       const res = await window.api?.workspace?.openPath(ws.path)
       if (res && res.workspace) {
+        await flushCurrentWorkspaceBeforeLeave()
         recentWorkspaces = res.recent || recentWorkspaces
         enterWorkspaceGraphView(res.workspace)
       }
@@ -242,6 +255,18 @@
       }
 
       try {
+        const lastOpened = await window.api?.workspace?.openLast?.()
+        if (lastOpened?.workspace) {
+          recentWorkspaces = lastOpened.recent || recentWorkspaces
+          enterWorkspaceGraphView(lastOpened.workspace)
+        }
+      } catch {
+        // Fallback ke halaman daftar workspace bila membuka workspace terakhir gagal
+      } finally {
+        isStartupResolving = false
+      }
+
+      try {
         isMaximized = (await window.api?.window?.isMaximized()) || false
         unsubMax = window.api?.window?.onMaximizedChanged((val) => {
           isMaximized = val
@@ -260,6 +285,7 @@
 
       try {
         unsubOpenRegistry = window.api?.acp?.onOpenRegistryTab?.(() => {
+          isStartupResolving = false
           isAppMenuOpen = false
           if (activeView === 'workspace' && activeWorkspace) {
             workspaceGraphRef?.openAcpRegistryTab?.()
@@ -274,6 +300,7 @@
       try {
         unsubOpenSkillTab = window.api?.settings?.onOpenSkillTab?.(async (payload) => {
           if (!payload?.skillId || !payload?.workspacePath) return
+          isStartupResolving = false
           isAppMenuOpen = false
           if (activeWorkspace?.path !== payload.workspacePath) {
             try {
@@ -480,6 +507,8 @@
         onNotify={showNotification}
       />
     </main>
+  {:else if isStartupResolving && activeView === 'home'}
+    <main class="flex-1 overflow-hidden bg-[var(--bg-primary)]"></main>
   {:else}
     <main class="flex-1 overflow-y-auto px-10 py-8 flex flex-col items-center">
       {#if activeView === 'create-workspace'}

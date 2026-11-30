@@ -481,9 +481,7 @@
               style={getQuestionNavButtonStyle(q)}
               class="relative h-8 rounded-md text-xs font-mono font-medium border flex items-center justify-center transition-colors cursor-pointer {status === 'unanswered'
                 ? 'border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
-                : 'hover:brightness-110'} {isCurrent
-                ? 'ring-1 ring-[var(--accent-blue)] ring-offset-1 ring-offset-[var(--bg-secondary)]'
-                : ''}"
+                : 'hover:brightness-110'}"
             >
               <span>{idx + 1}</span>
               <span

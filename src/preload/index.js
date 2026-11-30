@@ -60,6 +60,11 @@ const api = {
     create: (payload) => ipcRenderer.invoke('workspace:create', payload),
     openDialog: () => ipcRenderer.invoke('workspace:open-dialog'),
     openPath: (folderPath) => ipcRenderer.invoke('workspace:open-path', folderPath),
+    openLast: () => ipcRenderer.invoke('workspace:open-last'),
+    saveSession: (workspacePath, session) =>
+      ipcRenderer.invoke('workspace:save-session', { workspacePath, session }),
+    saveSessionSync: (workspacePath, session) =>
+      ipcRenderer.sendSync('workspace:save-session-sync', { workspacePath, session }),
     removeRecent: (targetPath) => ipcRenderer.invoke('workspace:remove-recent', targetPath),
     loadData: (workspacePath) => ipcRenderer.invoke('workspace:load-data', workspacePath),
     createField: (payload) => ipcRenderer.invoke('workspace:create-field', payload),

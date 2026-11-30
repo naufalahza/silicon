@@ -1397,10 +1397,20 @@
     }
   }
 
-  onMount(() => {
-    if (initialThreadId && !activeThread && workspacePath) {
-      openThreadById(initialThreadId)
+  let lastAppliedInitialThreadId = null
+  $effect(() => {
+    const tid = initialThreadId
+    if (tid && tid !== lastAppliedInitialThreadId && workspacePath && !isBusy) {
+      lastAppliedInitialThreadId = tid
+      if (activeThread?.id !== tid) {
+        openThreadById(tid)
+      }
+    } else if (!tid) {
+      lastAppliedInitialThreadId = null
     }
+  })
+
+  onMount(() => {
 
     const unsubProgress = window.api?.ai?.onProgress?.((payload) => {
       if (!payload) return
@@ -2434,7 +2444,7 @@
         </div>
 
         {#if Array.isArray(pendingQuestion.options) && pendingQuestion.options.length > 0}
-          <div class="flex flex-col gap-1.5">
+          <div class="flex flex-col gap-1.5 max-h-[45vh] overflow-y-auto pr-0.5">
             {#each pendingQuestion.options as opt (opt.key)}
               <button
                 type="button"

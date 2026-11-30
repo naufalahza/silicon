@@ -27,6 +27,55 @@ function setPracticeSummaryCache(filePath, entry) {
   }
   practiceSummaryCache.set(filePath, entry)
 }
+
+function indexToOptionKey(idx) {
+  let n = Number(idx)
+  if (!Number.isFinite(n) || n < 0) return 'A'
+  let key = ''
+  do {
+    key = String.fromCharCode(65 + (n % 26)) + key
+    n = Math.floor(n / 26) - 1
+  } while (n >= 0)
+  return key
+}
+
+function normalizeMultipleChoiceOptions(rawOpts) {
+  const options = {}
+  const assignOpt = (rawKey, rawVal, fallbackIdx) => {
+    const text = String(rawVal ?? '').trim()
+    if (!text) return
+    let key = String(rawKey || indexToOptionKey(fallbackIdx)).trim()
+    if (/^[a-z]+$/.test(key)) key = key.toUpperCase()
+    if (!key) key = indexToOptionKey(fallbackIdx)
+    let nextIdx = fallbackIdx
+    while (options[key] !== undefined) {
+      nextIdx += 1
+      key = indexToOptionKey(nextIdx)
+    }
+    options[key] = text
+  }
+
+  if (Array.isArray(rawOpts)) {
+    rawOpts.forEach((item, idx) => {
+      if (item && typeof item === 'object') {
+        assignOpt(item.key || item.code || item.id, item.title ?? item.label ?? item.text ?? item.value, idx)
+      } else if (typeof item === 'string') {
+        assignOpt(indexToOptionKey(idx), item, idx)
+      }
+    })
+  } else if (rawOpts && typeof rawOpts === 'object') {
+    let idx = 0
+    for (const [k, v] of Object.entries(rawOpts)) {
+      if (v && typeof v === 'object') {
+        assignOpt(v.key || k, v.title ?? v.label ?? v.text ?? v.value, idx)
+      } else {
+        assignOpt(k, v, idx)
+      }
+      idx += 1
+    }
+  }
+  return options
+}
 const RUN_TIMEOUT_MS = 8000
 const COMPILE_TIMEOUT_MS = 15000
 
@@ -473,10 +522,10 @@ export async function generateQuestionPractice({
 
   const formatInstruction =
     answerFormat === 'multiple_choice'
-      ? 'Semua jawaban bertipe "multiple_choice" dengan 4 opsi (A, B, C, D).'
+      ? 'Semua jawaban bertipe "multiple_choice". Gunakan default 5 opsi (A, B, C, D, E), namun Anda boleh membuat jumlah opsi berapa saja (minimal 2 opsi, misalnya 3, 4, 5, 6, dst.) apabila lebih sesuai dengan pertanyaan atau diminta pelajar.'
       : answerFormat === 'numeric'
         ? 'Semua jawaban bertipe "numeric" yang menuntut perhitungan angka/matematika/kompleksitas teknik dengan petunjuk satuan/format yang jelas di field "hint".'
-        : 'Kombinasikan tipe "multiple_choice" (4 opsi A, B, C, D) dan "numeric" (soal perhitungan teknik/matematika dengan "hint" satuan) secara proporsional sesuai materi.'
+        : 'Kombinasikan tipe "multiple_choice" (default 5 opsi A, B, C, D, E, atau jumlah opsi berapa saja minimal 2 bila lebih sesuai) dan "numeric" (soal perhitungan teknik/matematika dengan "hint" satuan) secara proporsional sesuai materi.'
 
   const systemPrompt = `Kamu adalah Evaluator & Perancang Soal Ahli untuk Aplikasi Pembelajaran Software Engineering tingkat perguruan tinggi.
 Gunakan Bahasa Indonesia yang jelas, presisi, dan akademis.
@@ -518,7 +567,8 @@ Kembalikan HANYA JSON valid dengan struktur tepat berikut:
             "A": "Opsi A",
             "B": "Opsi B",
             "C": "Opsi C",
-            "D": "Opsi D"
+            "D": "Opsi D",
+            "E": "Opsi E"
           }
         }
       ]
@@ -567,13 +617,7 @@ Pastikan setiap soal memiliki minimal 1 item di "answers", tidak membocorkan kun
               explanation: ''
             }
           }
-          const rawOpts = ans?.options && typeof ans.options === 'object' ? ans.options : {}
-          const options = {}
-          for (const key of ['A', 'B', 'C', 'D']) {
-            if (rawOpts[key] !== undefined && String(rawOpts[key]).trim()) {
-              options[key] = String(rawOpts[key]).trim()
-            }
-          }
+          const options = normalizeMultipleChoiceOptions(ans?.options)
           if (Object.keys(options).length < 2) return null
           return {
             type: 'multiple_choice',
@@ -918,13 +962,7 @@ export async function createPracticeFromStructuredData({
               explanation: ''
             }
           }
-          const rawOpts = ans?.options && typeof ans.options === 'object' ? ans.options : {}
-          const options = {}
-          for (const key of ['A', 'B', 'C', 'D']) {
-            if (rawOpts[key] !== undefined && String(rawOpts[key]).trim()) {
-              options[key] = String(rawOpts[key]).trim()
-            }
-          }
+          const options = normalizeMultipleChoiceOptions(ans?.options)
           if (Object.keys(options).length < 2) return null
           return {
             type: 'multiple_choice',

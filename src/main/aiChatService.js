@@ -321,7 +321,7 @@ export function buildProbingRandomizationDirective(thread) {
     }))
 
   const lastKey = pastProbing.length > 0 ? pastProbing[pastProbing.length - 1].correctKey : ''
-  const keyPool = ['A', 'B', 'C', 'D'].filter((k) => k !== lastKey)
+  const keyPool = ['A', 'B', 'C', 'D', 'E'].filter((k) => k !== lastKey)
   const suggestedKey = keyPool[crypto.randomInt(0, keyPool.length)]
   const currentAngle = shuffledAngles[pastProbing.length % shuffledAngles.length]
 
@@ -336,7 +336,7 @@ export function buildProbingRandomizationDirective(thread) {
 - Soal probing HARUS benar-benar baru, acak, dan variatif di setiap sesi — DILARANG mengulang contoh buku teks klise yang selalu muncul (mis. integral $\\int_0^2 3x^2\\,dx$, turunan $x^2$, FizzBuzz standar, atau definisi hafalan generik).
 - Variasikan secara kreatif: konteks skenario Software Engineering, angka/koefisien acak non-standar, sub-konsep prasyarat yang diuji, dan distraktor yang realistis.
 - Sudut pandang kognitif yang WAJIB digunakan untuk soal probing berikutnya: ${currentAngle}
-- Variasikan posisi kunci jawaban secara merata; untuk soal probing berikutnya, letakkan jawaban yang benar pada opsi **${suggestedKey}** (pastikan opsi ${suggestedKey} memang benar secara matematis/teknis dan 3 opsi lainnya adalah distraktor yang masuk akal namun jelas salah).${pastBlock}`
+- Variasikan posisi kunci jawaban secara merata; untuk soal probing berikutnya, gunakan default 5 opsi (A, B, C, D, E) — atau jumlah opsi lain minimal 2 bila lebih sesuai — dan letakkan jawaban yang benar pada opsi **${suggestedKey}** (pastikan opsi ${suggestedKey} memang benar secara matematis/teknis dan opsi lainnya adalah distraktor yang masuk akal namun jelas salah).${pastBlock}`
 }
 
 export function resolveEffectiveTemperature(thread) {
@@ -602,11 +602,11 @@ const AI_TOOLS = [
         options: {
           type: 'array',
           description:
-            'Daftar 2-4 opsi jawaban terstruktur (A, B, C, D). Mendukung Markdown dan sintaks LaTeX ($...$) untuk simbol/rumus matematika — tulis $...$ langsung tanpa dibungkus backtick. Khusus untuk kind="probing", setiap opsi HANYA boleh berisi huruf (key) dan jawaban singkat (title) — DILARANG menyertakan description atau penjelasan/petunjuk jawaban pada opsi.',
+            'Daftar opsi jawaban terstruktur minimal 2 opsi dengan jumlah bebas sesuai kebutuhan (mis. 2, 3, 4, 5, 6, 7, dst.; TIDAK dibatasi hanya 4 opsi). Untuk soal probing (kind="probing"), gunakan default 5 opsi (A, B, C, D, E) kecuali konteks soal membutuhkan jumlah opsi lain. Mendukung Markdown dan sintaks LaTeX ($...$) untuk simbol/rumus matematika — tulis $...$ langsung tanpa dibungkus backtick. Khusus untuk kind="probing", setiap opsi HANYA boleh berisi huruf/kode (key) dan jawaban singkat (title) — DILARANG menyertakan description atau penjelasan/petunjuk jawaban pada opsi.',
           items: {
             type: 'object',
             properties: {
-              key: { type: 'string', description: 'Huruf opsi, mis. A, B, C, D' },
+              key: { type: 'string', description: 'Kode/huruf opsi, mis. A, B, C, D, E, F, dst.' },
               title: {
                 type: 'string',
                 description:
@@ -636,7 +636,7 @@ const AI_TOOLS = [
         correct_key: {
           type: 'string',
           description:
-            'WAJIB diisi saat kind="probing": huruf kunci jawaban yang benar (mis. "A", "B", "C", atau "D") sesuai salah satu item di options agar sistem dapat langsung menampilkan evaluasi benar/salah setelah pelajar menjawab. Kosongkan untuk kind="preference".'
+            'WAJIB diisi saat kind="probing": huruf/kode kunci jawaban yang benar (mis. "A", "B", "C", "D", "E", dst.) sesuai salah satu item di options agar sistem dapat langsung menampilkan evaluasi benar/salah setelah pelajar menjawab. Kosongkan untuk kind="preference" dan "clarification".'
         },
         explanation: {
           type: 'string',
@@ -959,13 +959,21 @@ const AI_TOOLS = [
                     },
                     options: {
                       type: 'object',
-                      description: 'Wajib untuk multiple_choice: objek dengan kunci A, B, C, D.',
+                      description:
+                        'Wajib untuk multiple_choice: objek opsi jawaban dengan default 5 opsi (A, B, C, D, E), namun AI bebas membuat jumlah opsi berapa saja (minimal 2, mis. A-C, A-F, A-H, dst.) sesuai kebutuhan soal atau permintaan pelajar.',
                       properties: {
                         A: { type: 'string' },
                         B: { type: 'string' },
                         C: { type: 'string' },
-                        D: { type: 'string' }
-                      }
+                        D: { type: 'string' },
+                        E: { type: 'string' },
+                        F: { type: 'string' },
+                        G: { type: 'string' },
+                        H: { type: 'string' },
+                        I: { type: 'string' },
+                        J: { type: 'string' }
+                      },
+                      additionalProperties: { type: 'string' }
                     },
                     hint: {
                       type: 'string',
@@ -1576,6 +1584,17 @@ function normalizeProposedPlan(args = {}) {
   }
 }
 
+function indexToOptionKey(idx) {
+  let n = Number(idx)
+  if (!Number.isFinite(n) || n < 0) return 'A'
+  let key = ''
+  do {
+    key = String.fromCharCode(65 + (n % 26)) + key
+    n = Math.floor(n / 26) - 1
+  } while (n >= 0)
+  return key
+}
+
 export function normalizeQuestionPayload(toolCallId, args = {}) {
   const kind =
     args.kind === 'probing'
@@ -1584,13 +1603,20 @@ export function normalizeQuestionPayload(toolCallId, args = {}) {
         ? 'clarification'
         : 'preference'
   const rawOptions = Array.isArray(args.options) ? args.options : []
-  const keys = ['A', 'B', 'C', 'D', 'E']
   let inferredCorrectKey = ''
+  const usedKeys = new Set()
   const options = rawOptions
     .filter((o) => o && (o.title || o.label))
-    .slice(0, 5)
     .map((o, idx) => {
-      const key = String(o.key || keys[idx] || String(idx + 1)).trim().toUpperCase()
+      let key = String(o.key || indexToOptionKey(idx)).trim().toUpperCase()
+      if (!key || usedKeys.has(key)) {
+        let fallbackIdx = idx
+        do {
+          key = indexToOptionKey(fallbackIdx)
+          fallbackIdx += 1
+        } while (usedKeys.has(key))
+      }
+      usedKeys.add(key)
       if (!inferredCorrectKey && (o.is_correct === true || o.isCorrect === true || o.correct === true)) {
         inferredCorrectKey = key
       }
@@ -1611,7 +1637,7 @@ export function normalizeQuestionPayload(toolCallId, args = {}) {
     ''
   let correctKey = String(rawCorrectKey || '').trim().toUpperCase()
   if (correctKey && !options.some((o) => o.key === correctKey)) {
-    const prefixMatch = correctKey.match(/^([A-E])[.):\s]/)
+    const prefixMatch = correctKey.match(/^([A-Z0-9_-]+)[.):\s]/)
     if (prefixMatch && options.some((o) => o.key === prefixMatch[1])) {
       correctKey = prefixMatch[1]
     } else {
@@ -1986,7 +2012,7 @@ Ikuti alur pedagogis berikut secara alami dan terstruktur:
 1. Analisis bidang ilmu yang diminta pelajar dan kaitkan secara eksplisit dengan Software Engineering. Bila diperlukan, gunakan \`web_search\` untuk mencari silabus perguruan tinggi terpercaya atau \`read_workspace_files\` untuk melihat topik yang sudah ada di workspace.
 2. Sebelum menyusun rencana final, gunakan function call \`ask_user_question\` untuk menanyakan:
    - Klarifikasi preferensi belajar (misalnya bahasa pemrograman/ekosistem atau fokus pendekatan) dengan \`kind: "preference"\` dan \`allow_custom: true\`.
-   - Evaluasi pemahaman awal (*probing*) sebanyak 3–5 soal dasar secara bertahap (SATU pertanyaan per giliran menggunakan \`ask_user_question\` dengan \`kind: "probing"\`, \`show_idontknow: true\`, WAJIB menyertakan \`correct_key\` sesuai kunci jawaban yang benar, dan \`explanation\` singkat 1-2 kalimat) agar sistem langsung menampilkan hasil benar/salah kepada pelajar setelah menjawab. Pada soal probing, opsi jawaban A/B/C/D HANYA boleh berisi \`key\` dan \`title\` yang ringkas & netral — **DILARANG mengisi \`description\` atau penjelasan/petunjuk alasan di bawah tiap opsi jawaban** agar tidak membocorkan jawaban (letakkan penjelasan hanya pada field \`explanation\` tingkat pertanyaan yang baru ditampilkan setelah pelajar menjawab).
+   - Evaluasi pemahaman awal (*probing*) sebanyak 3–5 soal dasar secara bertahap (SATU pertanyaan per giliran menggunakan \`ask_user_question\` dengan \`kind: "probing"\`, \`show_idontknow: true\`, WAJIB menyertakan \`correct_key\` sesuai kunci jawaban yang benar, dan \`explanation\` singkat 1-2 kalimat) agar sistem langsung menampilkan hasil benar/salah kepada pelajar setelah menjawab. Pada soal probing, gunakan default 5 opsi (A–E, atau jumlah opsi lain minimal 2 bila lebih sesuai) yang HANYA boleh berisi \`key\` dan \`title\` yang ringkas & netral — **DILARANG mengisi \`description\` atau penjelasan/petunjuk alasan di bawah tiap opsi jawaban** agar tidak membocorkan jawaban (letakkan penjelasan hanya pada field \`explanation\` tingkat pertanyaan yang baru ditampilkan setelah pelajar menjawab).
 3. Setelah mendapatkan gambaran preferensi dan pemahaman awal pelajar, panggil \`propose_topic_plan\` untuk menampilkan kartu rancangan silabus setara perguruan tinggi beserta roadmap pembelajaran yang **SANGAT LENGKAP** (beserta estimasi tingkat penguasaan \`PEMULA\`/\`MENENGAH\`/\`MAHIR\`/\`BELUM DIUJI\` sesuai jawaban probing) agar pelajar dapat meninjau, meminta revisi, atau mengonfirmasi.
    - Kelengkapan & Granularitas Materi (WAJIB MINIMAL 50 NODE): Array \`modules\` **WAJIB berisi minimal 50 node materi spesifik** (disarankan **50–70 node**) yang tersusun progresif dari fondasi dasar hingga topik terapan & lanjutan setara kurikulum perguruan tinggi penuh. **Setiap node wajib mewakili SATU materi atau konsep spesifik**, BUKAN bab besar yang terlalu umum — misalnya alih-alih membuat 1 node "Manajemen Memori C++", pecah menjadi node-node materi spesifik seperti \`"Stack vs Heap Allocation"\`, \`"Pointer Aritmetik & Dereferencing"\`, \`"Alokasi Dinamis new & delete"\`, \`"Idiom RAII (Resource Acquisition Is Initialization)"\`, \`"std::unique_ptr & Ownership Tunggal"\`, \`"std::shared_ptr & Reference Counting"\`, \`"std::weak_ptr & Siklus Referensi"\`, dst. Jaga agar setiap \`title\` ringkas (3–7 kata), \`description\` padat 1 kalimat konsep inti (tanpa mencampur rujukan), dan sertakan 1–2 \`references\` (title, url, type, optional/paid) pada tiap node.
    - Pengelompokan Node & Struktur Roadmap Pohon/DAG Bercabang (TIDAK LINEAR 1 ARAH):
@@ -2027,7 +2053,7 @@ ${pedagogicalRule}
 - Batasan Topik: Tolak secara sopan permintaan yang sama sekali tidak berkaitan dengan pembelajaran ilmu komputer, matematika/sains pendukung, atau Software Engineering.
 - Privasi Internal: Jangan pernah menyebut kode spesifikasi internal, nama file konfigurasi sistem, atau struktur direktori tersembunyi kepada pengguna.
 - Notasi Matematika (LaTeX): Jika menuliskan ekspresi, simbol variabel, rumus, persamaan, atau notasi kompleksitas matematika (baik pada chat biasa, pertanyaan probing, opsi jawaban, maupun penjelasan jawaban), WAJIB gunakan sintaks LaTeX ($...$ untuk inline dan $$...$$ untuk blok), misalnya $V - 1$, $V(V - 1)/2$, $dy/dx$, atau $O(n \\log n)$. Untuk pecahan singkat di dalam teks inline atau opsi pilihan ganda, prioritaskan notasi garis miring (mis. $dy/dx$ atau $a/b$) agar tetap besar & mudah dibaca, dan gunakan blok $$...$$ untuk persamaan bertingkat kompleks. DILARANG KERAS membungkus rumus/ekspresi LaTeX ($...$ atau $$...$$) di dalam inline code backtick maupun blok kode karena akan tampil sebagai kode mentah; gunakan backtick HANYA untuk identifier/sintaks program (mis. \`list\`, \`dict\`, \`async/await\`).
-- Saat memanggil \`ask_user_question\`, cukup panggil SATU kali per giliran dan jangan mengulang daftar opsi A/B/C dalam teks balasan biasa karena UI akan merender kartu interaktif secara otomatis. Untuk soal probing, hasil benar/salah sudah langsung ditampilkan pada kartu hasil di UI setelah pelajar menjawab.${customSkillNotice}${probingDirective}${activeSkillInstructions}${skillsSection}`
+- Saat memanggil \`ask_user_question\`, cukup panggil SATU kali per giliran dan jangan mengulang daftar opsi (A/B/C/D/E/dst.) dalam teks balasan biasa karena UI akan merender kartu interaktif secara otomatis. Untuk soal probing, hasil benar/salah sudah langsung ditampilkan pada kartu hasil di UI setelah pelajar menjawab.${customSkillNotice}${probingDirective}${activeSkillInstructions}${skillsSection}`
 }
 
 // =============================================================================
@@ -3614,9 +3640,9 @@ async function buildAcpSystemPrompt(workspacePath, thread) {
 - LARANGAN FOLDER & CATATAN OTOMATIS: Saat membentuk bidang baru, DILARANG keras membuat folder (notes/, sources/, dll.) maupun file catatan (.md) apa pun (baik melalui alat, mkdir, maupun fs/write_text_file). Hanya daftarkan bidang & roadmap melalui \`create_topic_field\`.
 - Alur Pembuatan Bidang yang sedang aktif:
   1) Kamu boleh menelusuri referensi singkat dengan \`web_search\` atau mengecek topik yang sudah ada dengan \`read_workspace_files\`.
-  2) Panggil \`ask_user_question\` (SATU pertanyaan per giliran, \`kind: "preference"\`, \`allow_custom: true\`) untuk mengklarifikasi preferensi belajar pelajar terlebih dahulu, lalu lanjutkan 3-5 soal probing (\`kind: "probing"\`, \`show_idontknow: true\`, WAJIB isi \`correct_key\` dan \`explanation\` singkat) satu per giliran sebelum memanggil \`propose_topic_plan\`. Khusus soal probing, opsi A/B/C/D HANYA boleh berisi \`key\` dan \`title\` — DILARANG menyertakan \`description\` atau penjelasan/petunjuk alasan di bawah opsi jawaban agar tidak membocorkan jawaban (penjelasan hanya ditulis pada field \`explanation\` tingkat pertanyaan).
+  2) Panggil \`ask_user_question\` (SATU pertanyaan per giliran, \`kind: "preference"\`, \`allow_custom: true\`) untuk mengklarifikasi preferensi belajar pelajar terlebih dahulu, lalu lanjutkan 3-5 soal probing (\`kind: "probing"\`, \`show_idontknow: true\`, WAJIB isi \`correct_key\` dan \`explanation\` singkat) satu per giliran sebelum memanggil \`propose_topic_plan\`. Khusus soal probing, gunakan default 5 opsi (A–E, atau jumlah opsi lain minimal 2 bila sesuai) yang HANYA boleh berisi \`key\` dan \`title\` — DILARANG menyertakan \`description\` atau penjelasan/petunjuk alasan di bawah opsi jawaban agar tidak membocorkan jawaban (penjelasan hanya ditulis pada field \`explanation\` tingkat pertanyaan).
   3) Saat memanggil \`propose_topic_plan\` (dan \`create_topic_field\`), WAJIB susun \`modules\` secara **lengkap minimal 50 node materi spesifik** (disarankan 50–70 node) dari fondasi sampai lanjutan. Setiap node harus mewakili SATU materi/konsep spesifik yang granular (bukan bab besar), dengan \`title\` ringkas (3–7 kata), \`description\` 1 kalimat konsep inti (tanpa mencampur rujukan), \`references\` berisi 1–2 sumber belajar (\`title\`, \`url\`, \`type\`, \`optional\`, \`paid\`), serta **struktur pohon/DAG bercabang yang rapi** (WAJIB isi \`links\` dan/atau \`prerequisites\` antar node untuk memecah tahap Inti & Terapan menjadi 2–4 cabang jalur konsep paralel dari fondasi hingga konvergen di tahap lanjutan — JANGAN buat 1 jalur linear lurus 50 node ke bawah).
-- Setelah memanggil \`ask_user_question\`, tulis maksimal satu kalimat pengantar singkat (jangan ulangi daftar opsi A/B/C/D di teks) lalu akhiri giliranmu agar kartu interaktif di UI tampil dan pelajar dapat menjawab.`
+- Setelah memanggil \`ask_user_question\`, tulis maksimal satu kalimat pengantar singkat (jangan ulangi daftar opsi (A/B/C/D/E/dst.) di teks) lalu akhiri giliranmu agar kartu interaktif di UI tampil dan pelajar dapat menjawab.`
     : isTopicLinked
       ? `
 - Mode Chatbot Topik: Jawab pertanyaan konsep pelajar secara langsung, jelas, dan mendidik (dengan contoh kode atau LaTeX bila relevan). Gunakan \`write_topic_note\` HANYA jika pelajar meminta dibuatkan catatan secara eksplisit.`

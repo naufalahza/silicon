@@ -39,6 +39,8 @@
     selectedThinking = 'Medium',
     selectedExternalAgentId = undefined,
     practiceNavigatorPosition = 'left',
+    initialSessionState = null,
+    onStateChange = () => {},
     onActiveItemChange = () => {},
     onFileTreeUpdated = () => {},
     onPracticeUpdated = () => {},
@@ -73,6 +75,84 @@
   let inFlightListPromise = null
   let inFlightListWorkspace = ''
   let needsListSync = false
+  let appliedInitialStateWorkspace = ''
+  let isApplyingSessionState = false
+  let lastReportedSessionJson = ''
+
+  function buildSessionStateSnapshot() {
+    return {
+      activeFilePath: activeItem?.path || null,
+      activeCategory,
+      searchQuery,
+      sortBy,
+      sortDir,
+      showFieldTags,
+      filterMatchMode,
+      filterRules: filterRules.map((r) => ({
+        id: r.id,
+        field: r.field,
+        operator: r.operator,
+        value: r.value
+      }))
+    }
+  }
+
+  export function getSessionState() {
+    return buildSessionStateSnapshot()
+  }
+
+  export async function applySessionState(state, targetWs = workspacePath) {
+    if (!state || typeof state !== 'object') return
+    isApplyingSessionState = true
+    try {
+      if (['all', 'questions', 'coding'].includes(state.activeCategory)) {
+        activeCategory = state.activeCategory
+      }
+      if (typeof state.searchQuery === 'string') {
+        searchQuery = state.searchQuery
+      }
+      if (['default', 'difficulty', 'status', 'title', 'lastSubmitted'].includes(state.sortBy)) {
+        sortBy = state.sortBy
+      }
+      if (state.sortDir === 'asc' || state.sortDir === 'desc') {
+        sortDir = state.sortDir
+      }
+      if (typeof state.showFieldTags === 'boolean') {
+        showFieldTags = state.showFieldTags
+      }
+      if (state.filterMatchMode === 'all' || state.filterMatchMode === 'any') {
+        filterMatchMode = state.filterMatchMode
+      }
+      if (Array.isArray(state.filterRules)) {
+        filterRules = state.filterRules
+          .filter((r) => r && r.field)
+          .map((r) => ({
+            id: String(r.id || `rule-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`),
+            field: String(r.field),
+            operator: r.operator === 'is_not' ? 'is_not' : 'is',
+            value: String(r.value ?? '')
+          }))
+      }
+      if (state.activeFilePath && targetWs && window.api?.practice?.read) {
+        try {
+          const doc = await window.api.practice.read({
+            workspacePath: targetWs,
+            filePath: state.activeFilePath
+          })
+          if (doc && workspacePath === targetWs) {
+            activeItem = doc
+          }
+        } catch {
+          if (workspacePath === targetWs) activeItem = null
+        }
+      }
+    } finally {
+      isApplyingSessionState = false
+      const snap = buildSessionStateSnapshot()
+      lastReportedSessionJson = JSON.stringify(snap)
+      untrack(() => onStateChange(snap))
+    }
+  }
 
   $effect(() => {
     const item = activeItem
@@ -92,7 +172,23 @@
       activeItem = null
       needsListSync = false
       refreshList()
+      const initSess = untrack(() => initialSessionState)
+      if (initSess && appliedInitialStateWorkspace !== ws) {
+        appliedInitialStateWorkspace = ws
+        untrack(() => applySessionState(initSess, ws))
+      }
     }
+  })
+
+  $effect(() => {
+    if (!workspacePath || isApplyingSessionState) return
+    const snap = buildSessionStateSnapshot()
+    const serialized = JSON.stringify(snap)
+    if (serialized === lastReportedSessionJson) return
+    lastReportedSessionJson = serialized
+    untrack(() => {
+      onStateChange(snap)
+    })
   })
 
   export async function refreshList({ force = false } = {}) {

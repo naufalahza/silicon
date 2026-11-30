@@ -1,7 +1,7 @@
-import { app, shell, BrowserWindow, ipcMain, dialog } from 'electron'
+import { app, shell, BrowserWindow, ipcMain, dialog, screen } from 'electron'
 import { join, basename, relative, extname } from 'path'
 import fs from 'fs/promises'
-import { existsSync } from 'fs'
+import { existsSync, readFileSync, writeFileSync, statSync, mkdirSync } from 'fs'
 import {
   getSystemFontList,
   readAppSettings,
@@ -149,6 +149,211 @@ const CAREER_TEMPLATES = {
   }
 }
 
+function getWindowStateFilePath() {
+  return join(app.getPath('userData'), 'window-state.json')
+}
+
+function isWindowBoundsVisibleOnDisplays(bounds) {
+  try {
+    const displays = screen.getAllDisplays()
+    if (!Array.isArray(displays) || displays.length === 0) return true
+    const bx1 = bounds.x
+    const by1 = bounds.y
+    const bx2 = bounds.x + bounds.width
+    const by2 = bounds.y + bounds.height
+    return displays.some((disp) => {
+      const wa = disp?.workArea || disp?.bounds
+      if (!wa) return false
+      const overlapX = Math.max(0, Math.min(bx2, wa.x + wa.width) - Math.max(bx1, wa.x))
+      const overlapY = Math.max(0, Math.min(by2, wa.y + wa.height) - Math.max(by1, wa.y))
+      return overlapX >= 120 && overlapY >= 80
+    })
+  } catch {
+    return true
+  }
+}
+
+function readSavedWindowStateSync() {
+  const defaults = { width: 1200, height: 780, isMaximized: false }
+  try {
+    const filePath = getWindowStateFilePath()
+    if (!existsSync(filePath)) return defaults
+    const parsed = JSON.parse(readFileSync(filePath, 'utf8'))
+    if (!parsed || typeof parsed !== 'object') return defaults
+    const width = Number.isFinite(Number(parsed.width)) ? Math.max(920, Math.round(Number(parsed.width))) : defaults.width
+    const height = Number.isFinite(Number(parsed.height)) ? Math.max(620, Math.round(Number(parsed.height))) : defaults.height
+    const isMaximized = Boolean(parsed.isMaximized)
+    const hasPos = Number.isFinite(Number(parsed.x)) && Number.isFinite(Number(parsed.y))
+    if (hasPos) {
+      const candidate = {
+        x: Math.round(Number(parsed.x)),
+        y: Math.round(Number(parsed.y)),
+        width,
+        height
+      }
+      if (isWindowBoundsVisibleOnDisplays(candidate)) {
+        return { ...candidate, isMaximized }
+      }
+    }
+    return { width, height, isMaximized }
+  } catch {
+    return defaults
+  }
+}
+
+function getWorkspaceSessionFilePath(workspacePath) {
+  return join(workspacePath, '.app', 'session.json')
+}
+
+function sanitizeWorkspaceSession(raw) {
+  if (!raw || typeof raw !== 'object') return null
+  const clampNum = (val, min, max, fallback) => {
+    const n = Number(val)
+    if (!Number.isFinite(n)) return fallback
+    return Math.min(max, Math.max(min, Math.round(n)))
+  }
+  const allowedPanes = new Set(['graph', 'field-menu', 'roadmap', 'note', 'practice', 'skill', 'acp-registry'])
+  const activeMainPane = allowedPanes.has(raw.activeMainPane) ? raw.activeMainPane : 'graph'
+
+  const rawTabs = Array.isArray(raw.tabs) ? raw.tabs.slice(0, 40) : []
+  const tabs = []
+  const seenTabIds = new Set()
+  for (const t of rawTabs) {
+    if (!t || typeof t !== 'object') continue
+    if (t.kind === 'note' && t.path) {
+      const id = 'note:' + t.path
+      if (seenTabIds.has(id)) continue
+      seenTabIds.add(id)
+      tabs.push({
+        kind: 'note',
+        path: String(t.path),
+        relativePath: String(t.relativePath || ''),
+        fileName: String(t.fileName || ''),
+        title: String(t.title || ''),
+        isPreview: Boolean(t.isPreview)
+      })
+    } else if (t.kind === 'roadmap' && t.fieldName) {
+      const id = 'roadmap:' + String(t.fieldName).toLowerCase()
+      if (seenTabIds.has(id)) continue
+      seenTabIds.add(id)
+      tabs.push({
+        kind: 'roadmap',
+        fieldName: String(t.fieldName)
+      })
+    } else if (t.kind === 'skill' && t.skillId) {
+      const id = 'skill:' + t.skillId
+      if (seenTabIds.has(id)) continue
+      seenTabIds.add(id)
+      tabs.push({
+        kind: 'skill',
+        skillId: String(t.skillId),
+        title: String(t.title || t.skillId)
+      })
+    } else if (t.kind === 'practice') {
+      if (seenTabIds.has('practice')) continue
+      seenTabIds.add('practice')
+      tabs.push({
+        kind: 'practice',
+        title: String(t.title || 'Latihan')
+      })
+    } else if (t.kind === 'acp-registry') {
+      if (seenTabIds.has('acp-registry')) continue
+      seenTabIds.add('acp-registry')
+      tabs.push({ kind: 'acp-registry' })
+    }
+  }
+
+  const p = raw.panels && typeof raw.panels === 'object' ? raw.panels : {}
+  const panels = {
+    isFileTreeOpen: Boolean(p.isFileTreeOpen),
+    fileTreeWidth: clampNum(p.fileTreeWidth, 180, 420, 230),
+    selectedTreePath: p.selectedTreePath ? String(p.selectedTreePath) : null,
+    isChatPanelOpen: Boolean(p.isChatPanelOpen),
+    isThreadsPanelOpen: Boolean(p.isThreadsPanelOpen),
+    isAiChatExpanded: Boolean(p.isAiChatExpanded),
+    leftAiSidebarWidth: clampNum(p.leftAiSidebarWidth, 280, 620, 460),
+    rightAiSidebarWidth: clampNum(p.rightAiSidebarWidth, 280, 620, 480)
+  }
+
+  let camera = null
+  if (raw.camera && typeof raw.camera === 'object') {
+    const sc = Number(raw.camera.scale)
+    const px = Number(raw.camera.panX)
+    const py = Number(raw.camera.panY)
+    const ox = Number(raw.camera.offsetX)
+    const oy = Number(raw.camera.offsetY)
+    if (Number.isFinite(sc) && Number.isFinite(px) && Number.isFinite(py)) {
+      camera = {
+        scale: Math.min(2.4, Math.max(0.35, sc)),
+        panX: px,
+        panY: py,
+        ...(Number.isFinite(ox) && Number.isFinite(oy) ? { offsetX: ox, offsetY: oy } : {})
+      }
+    }
+  }
+
+  let practice = null
+  if (raw.practice && typeof raw.practice === 'object') {
+    const pr = raw.practice
+    practice = {
+      activeFilePath: pr.activeFilePath ? String(pr.activeFilePath) : null,
+      activeCategory: ['all', 'questions', 'coding'].includes(pr.activeCategory) ? pr.activeCategory : 'all',
+      searchQuery: typeof pr.searchQuery === 'string' ? pr.searchQuery : '',
+      sortBy: ['default', 'difficulty', 'status', 'title', 'lastSubmitted'].includes(pr.sortBy) ? pr.sortBy : 'default',
+      sortDir: pr.sortDir === 'asc' ? 'asc' : 'desc',
+      showFieldTags: pr.showFieldTags !== false,
+      filterMatchMode: pr.filterMatchMode === 'any' ? 'any' : 'all',
+      filterRules: Array.isArray(pr.filterRules)
+        ? pr.filterRules
+            .filter((r) => r && typeof r === 'object' && r.field)
+            .slice(0, 20)
+            .map((r) => ({
+              id: String(r.id || ('rule-' + Math.random().toString(36).slice(2, 7))),
+              field: String(r.field),
+              operator: r.operator === 'is_not' ? 'is_not' : 'is',
+              value: String(r.value ?? '')
+            }))
+        : []
+    }
+  }
+
+  return {
+    version: 1,
+    updatedAt: new Date().toISOString(),
+    activeMainPane,
+    activeNotePath: raw.activeNotePath ? String(raw.activeNotePath) : null,
+    activeRoadmapField: raw.activeRoadmapField ? String(raw.activeRoadmapField) : null,
+    activeSkillId: raw.activeSkillId ? String(raw.activeSkillId) : null,
+    tabs,
+    panels,
+    activeAiThreadId: raw.activeAiThreadId ? String(raw.activeAiThreadId) : null,
+    selectedFieldFilter: typeof raw.selectedFieldFilter === 'string' ? raw.selectedFieldFilter : '',
+    camera,
+    practice
+  }
+}
+
+async function readWorkspaceSession(workspacePath) {
+  if (!workspacePath) return null
+  try {
+    const filePath = getWorkspaceSessionFilePath(workspacePath)
+    if (!existsSync(filePath)) return null
+    const raw = await fs.readFile(filePath, 'utf-8')
+    return sanitizeWorkspaceSession(JSON.parse(raw))
+  } catch {
+    return null
+  }
+}
+
+async function writeWorkspaceSession(workspacePath, session) {
+  if (!workspacePath) return { ok: false }
+  const clean = sanitizeWorkspaceSession(session)
+  if (!clean) return { ok: false }
+  await fs.mkdir(join(workspacePath, '.app'), { recursive: true })
+  await fs.writeFile(getWorkspaceSessionFilePath(workspacePath), JSON.stringify(clean, null, 2), 'utf-8')
+  return { ok: true, session: clean }
+}
+
 function getRecentWorkspacesFilePath() {
   return join(app.getPath('userData'), 'recent-workspaces.json')
 }
@@ -286,7 +491,7 @@ async function scaffoldWorkspaceStructure(workspacePath, options = {}) {
   if (!existsSync(createFieldSkillPath)) {
     await fs.writeFile(
       createFieldSkillPath,
-      `---\nname: create-field\ndescription: Memandu pembuatan Bidang & Roadmap pembelajaran Software Engineering terstruktur lengkap dengan pemetaan pemahaman awal (probing) yang variatif dan acak.\nenabled: true\nagents:\n  - TEACHING_AGENT\n  - RESEARCH_AGENT\ntools:\n  - web_search\n  - read_file\n---\n\n# Skill /create-field\n1. Aktifkan penuh alur pembuatan bidang baru dan kaitkan topik yang diminta secara eksplisit dengan Software Engineering.\n2. Lakukan klarifikasi preferensi belajar (1 pertanyaan interaktif) lalu lanjutkan 3-5 soal probing pemahaman awal (SATU soal per giliran).\n3. WAJIB buat setiap soal probing benar-benar acak, segar, dan variatif di setiap sesi (hindari contoh buku teks klise yang berulang, acak skenario/angka/dimensi kognitif, serta acak posisi kunci jawaban A/B/C/D) sambil tetap 100% relevan dengan bidang yang diminta.\n4. Susun rancangan roadmap perguruan tinggi yang lengkap (minimal 50 node materi spesifik yang terkelompok dalam struktur DAG bercabang) dan tampilkan untuk ditinjau/dikonfirmasi pelajar sebelum membuat bidang.\n5. Jangan membuat folder atau file catatan Markdown secara otomatis saat membentuk bidang.\n`,
+      `---\nname: create-field\ndescription: Memandu pembuatan Bidang & Roadmap pembelajaran Software Engineering terstruktur lengkap dengan pemetaan pemahaman awal (probing) yang variatif dan acak.\nenabled: true\nagents:\n  - TEACHING_AGENT\n  - RESEARCH_AGENT\ntools:\n  - web_search\n  - read_file\n---\n\n# Skill /create-field\n1. Aktifkan penuh alur pembuatan bidang baru dan kaitkan topik yang diminta secara eksplisit dengan Software Engineering.\n2. Lakukan klarifikasi preferensi belajar (1 pertanyaan interaktif) lalu lanjutkan 3-5 soal probing pemahaman awal (SATU soal per giliran).\n3. WAJIB buat setiap soal probing benar-benar acak, segar, dan variatif di setiap sesi (hindari contoh buku teks klise yang berulang, acak skenario/angka/dimensi kognitif, gunakan default 5 opsi (A–E, atau jumlah opsi lain minimal 2 bila lebih sesuai) serta acak posisi kunci jawaban) sambil tetap 100% relevan dengan bidang yang diminta.\n4. Susun rancangan roadmap perguruan tinggi yang lengkap (minimal 50 node materi spesifik yang terkelompok dalam struktur DAG bercabang) dan tampilkan untuk ditinjau/dikonfirmasi pelajar sebelum membuat bidang.\n5. Jangan membuat folder atau file catatan Markdown secara otomatis saat membentuk bidang.\n`,
       'utf-8'
     )
   }
@@ -302,7 +507,7 @@ async function scaffoldWorkspaceStructure(workspacePath, options = {}) {
   if (!existsSync(createSoalSkillPath)) {
     await fs.writeFile(
       createSoalSkillPath,
-      `---\nname: create-soal\ndescription: Merancang dan menyimpan latihan soal (pilihan ganda, numerik, campuran, atau coding) secara interaktif dengan menanyakan preferensi relevan dan membatasi tingkat kesulitan AI antara level 1 hingga 5.\nenabled: true\nagents:\n  - EVALUATION_AGENT\n  - CODING_AGENT\ntools:\n  - read_file\n  - write_file\n  - web_search\n---\n\n# Skill /create-soal\n1. Identifikasi topik/materi yang diminta pelajar dari prompt /create-soal.\n2. Sebelum membuat file latihan, WAJIB tanyakan informasi relevan yang belum disebutkan pelajar menggunakan kartu pertanyaan interaktif (satu pertanyaan per giliran), mencakup:\n   - Bentuk/format soal (Pilihan Ganda, Isian Numerik, Campuran Pilihan Ganda & Numerik, atau Latihan Coding + bahasa pemrograman bila coding).\n   - Tingkat kesulitan (WAJIB hanya level 1 sampai 5 — AI DILARANG membuat kesulitan di atas level 5).\n   - Jumlah soal atau fokus subtopik/catatan acuan bila belum disebutkan.\n3. Jika pelajar sudah menyebutkan sebagian detail pada prompt awalnya, cukup tanyakan detail penting yang masih kurang.\n4. Setelah informasi lengkap, susun soal berkualitas setara perguruan tinggi (mendukung Markdown & LaTeX) dengan kesulitan STRICT 1 hingga 5 lalu simpan ke halaman Latihan menggunakan alat pembuatan latihan.\n`,
+      `---\nname: create-soal\ndescription: Merancang dan menyimpan latihan soal (pilihan ganda, numerik, campuran, atau coding) secara interaktif dengan menanyakan preferensi relevan dan membatasi tingkat kesulitan AI antara level 1 hingga 5.\nenabled: true\nagents:\n  - EVALUATION_AGENT\n  - CODING_AGENT\ntools:\n  - read_file\n  - write_file\n  - web_search\n---\n\n# Skill /create-soal\n1. Identifikasi topik/materi yang diminta pelajar dari prompt /create-soal.\n2. Sebelum membuat file latihan, WAJIB tanyakan informasi relevan yang belum disebutkan pelajar menggunakan kartu pertanyaan interaktif (satu pertanyaan per giliran), mencakup:\n   - Bentuk/format soal (Pilihan Ganda, Isian Numerik, Campuran Pilihan Ganda & Numerik, atau Latihan Coding + bahasa pemrograman bila coding).\n   - Tingkat kesulitan (WAJIB hanya level 1 sampai 5 — AI DILARANG membuat kesulitan di atas level 5).\n   - Jumlah soal atau fokus subtopik/catatan acuan bila belum disebutkan.\n3. Jika pelajar sudah menyebutkan sebagian detail pada prompt awalnya, cukup tanyakan detail penting yang masih kurang.\n4. Saat menyusun soal pilihan ganda, gunakan default 5 opsi (A, B, C, D, E), namun AI bebas menentukan jumlah opsi berapa saja (minimal 2) sesuai kebutuhan atau permintaan pelajar.\n5. Setelah informasi lengkap, susun soal berkualitas setara perguruan tinggi (mendukung Markdown & LaTeX) dengan kesulitan STRICT 1 hingga 5 lalu simpan ke halaman Latihan menggunakan alat pembuatan latihan.\n`,
       'utf-8'
     )
   }
@@ -591,9 +796,44 @@ async function buildWorkspaceGraphData(workspacePath) {
 }
 
 function createWindow() {
+  const savedWinState = readSavedWindowStateSync()
+  const hasSavedPos = Number.isFinite(savedWinState.x) && Number.isFinite(savedWinState.y)
+  let lastNormalBounds = {
+    width: savedWinState.width,
+    height: savedWinState.height,
+    ...(hasSavedPos ? { x: savedWinState.x, y: savedWinState.y } : {})
+  }
+  let winStateSaveTimer = null
+
+  const saveWindowStateSync = () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return
+    try {
+      const isMax = mainWindow.isMaximized()
+      if (!isMax && !mainWindow.isMinimized()) {
+        lastNormalBounds = mainWindow.getBounds()
+      }
+      const payload = {
+        ...lastNormalBounds,
+        isMaximized: isMax
+      }
+      writeFileSync(getWindowStateFilePath(), JSON.stringify(payload, null, 2), 'utf8')
+    } catch {
+      // Abaikan kegagalan penulisan state jendela
+    }
+  }
+
+  const scheduleWindowStateSave = () => {
+    if (winStateSaveTimer) clearTimeout(winStateSaveTimer)
+    winStateSaveTimer = setTimeout(() => {
+      winStateSaveTimer = null
+      saveWindowStateSync()
+    }, 250)
+  }
+
   mainWindow = new BrowserWindow({
-    width: 1200,
-    height: 780,
+    width: savedWinState.width,
+    height: savedWinState.height,
+    ...(hasSavedPos ? { x: savedWinState.x, y: savedWinState.y } : {}),
     minWidth: 920,
     minHeight: 620,
     frame: false,
@@ -608,15 +848,36 @@ function createWindow() {
   })
 
   mainWindow.on('ready-to-show', () => {
+    if (savedWinState.isMaximized && !mainWindow.isMaximized()) {
+      mainWindow.maximize()
+    }
     mainWindow.show()
+  })
+
+  mainWindow.on('resize', () => {
+    scheduleWindowStateSave()
+  })
+
+  mainWindow.on('move', () => {
+    scheduleWindowStateSave()
   })
 
   mainWindow.on('maximize', () => {
     mainWindow?.webContents.send('window:maximized-changed', true)
+    scheduleWindowStateSave()
   })
 
   mainWindow.on('unmaximize', () => {
     mainWindow?.webContents.send('window:maximized-changed', false)
+    scheduleWindowStateSave()
+  })
+
+  mainWindow.on('close', () => {
+    if (winStateSaveTimer) {
+      clearTimeout(winStateSaveTimer)
+      winStateSaveTimer = null
+    }
+    saveWindowStateSync()
   })
 
   mainWindow.on('closed', () => {
@@ -1042,6 +1303,49 @@ app.whenReady().then(() => {
     }
   })
 
+  ipcMain.handle('workspace:open-last', async () => {
+    const list = await readRecentWorkspaces()
+    for (const item of list) {
+      const wsPath = item?.path
+      if (!wsPath || !existsSync(wsPath)) continue
+      try {
+        if (!statSync(wsPath).isDirectory()) continue
+      } catch {
+        continue
+      }
+      const initialized = await scaffoldWorkspaceStructure(wsPath, {
+        name: basename(wsPath)
+      })
+      const recent = await saveRecentWorkspace(initialized)
+      return {
+        workspace: initialized,
+        recent
+      }
+    }
+    return null
+  })
+
+  ipcMain.handle('workspace:save-session', async (_event, payload) => {
+    const { workspacePath, session } = payload || {}
+    return await writeWorkspaceSession(workspacePath, session)
+  })
+
+  ipcMain.on('workspace:save-session-sync', (event, payload) => {
+    try {
+      const { workspacePath, session } = payload || {}
+      const clean = workspacePath ? sanitizeWorkspaceSession(session) : null
+      if (clean) {
+        mkdirSync(join(workspacePath, '.app'), { recursive: true })
+        writeFileSync(getWorkspaceSessionFilePath(workspacePath), JSON.stringify(clean, null, 2), 'utf8')
+        event.returnValue = { ok: true }
+        return
+      }
+      event.returnValue = { ok: false }
+    } catch {
+      event.returnValue = { ok: false }
+    }
+  })
+
   ipcMain.handle('workspace:remove-recent', async (_event, targetPath) => {
     const list = await readRecentWorkspaces()
     const updated = list.filter((item) => item.path.toLowerCase() !== targetPath.toLowerCase())
@@ -1057,13 +1361,15 @@ app.whenReady().then(() => {
     await scaffoldWorkspaceStructure(workspacePath, {
       name: basename(workspacePath)
     })
-    const [fileTree, graphData] = await Promise.all([
+    const [fileTree, graphData, session] = await Promise.all([
       readWorkspaceFileTree(workspacePath),
-      buildWorkspaceGraphData(workspacePath)
+      buildWorkspaceGraphData(workspacePath),
+      readWorkspaceSession(workspacePath)
     ])
     return {
       fileTree,
-      ...graphData
+      ...graphData,
+      session
     }
   })
 

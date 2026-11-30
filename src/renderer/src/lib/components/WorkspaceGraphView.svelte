@@ -457,6 +457,13 @@
   let activeSkillTab = $derived(
     workspaceTabs.find((t) => t.kind === 'skill' && t.skillId === activeSkillId) || null
   )
+  let hydratedWorkspacePath = $state(null)
+  let pendingPracticeSessionState = $state(null)
+  let lastPracticeSessionState = null
+  let pendingCameraRestore = null
+  let sessionSaveTimer = null
+  let lastSavedSessionJson = ''
+
   let latestRequestedNotePath = null
   const pendingNoteOpenPreview = new Map()
   const inFlightNoteReads = new Set()
@@ -884,33 +891,359 @@
     }
   }
 
-  async function loadWorkspaceGraph() {
-    if (!workspace?.path) return
-    isLoading = true
+  function buildWorkspaceSessionSnapshot() {
+    const tabs = workspaceTabs.map((t) => {
+      if (t.kind === 'note') {
+        return {
+          kind: 'note',
+          path: t.path,
+          relativePath: t.relativePath || '',
+          fileName: t.fileName || '',
+          title: t.title || '',
+          isPreview: Boolean(t.isPreview)
+        }
+      }
+      if (t.kind === 'roadmap') {
+        return { kind: 'roadmap', fieldName: t.fieldName }
+      }
+      if (t.kind === 'skill') {
+        return { kind: 'skill', skillId: t.skillId, title: t.title || t.skillId }
+      }
+      if (t.kind === 'practice') {
+        return { kind: 'practice', title: t.title || 'Latihan' }
+      }
+      if (t.kind === 'acp-registry') {
+        return { kind: 'acp-registry' }
+      }
+      return null
+    }).filter(Boolean)
+
+    const camOffsetX = pendingCameraRestore && Number.isFinite(pendingCameraRestore.offsetX)
+      ? pendingCameraRestore.offsetX
+      : panX - canvasWidth / 2
+    const camOffsetY = pendingCameraRestore && Number.isFinite(pendingCameraRestore.offsetY)
+      ? pendingCameraRestore.offsetY
+      : panY - canvasHeight / 2
+
+    return {
+      activeMainPane,
+      activeNotePath,
+      activeRoadmapField,
+      activeSkillId,
+      tabs,
+      panels: {
+        isFileTreeOpen,
+        fileTreeWidth,
+        selectedTreePath,
+        isChatPanelOpen,
+        isThreadsPanelOpen,
+        isAiChatExpanded,
+        leftAiSidebarWidth,
+        rightAiSidebarWidth
+      },
+      activeAiThreadId,
+      selectedFieldFilter,
+      camera: {
+        scale,
+        panX,
+        panY,
+        offsetX: camOffsetX,
+        offsetY: camOffsetY
+      },
+      practice: hasPracticeTab
+        ? (practiceHubRef?.getSessionState?.() || lastPracticeSessionState || pendingPracticeSessionState || null)
+        : null
+    }
+  }
+
+  function scheduleSessionSave() {
+    const wsPath = workspace?.path
+    if (!wsPath || hydratedWorkspacePath !== wsPath) return
+    if (sessionSaveTimer) clearTimeout(sessionSaveTimer)
+    sessionSaveTimer = setTimeout(async () => {
+      sessionSaveTimer = null
+      if (!workspace?.path || hydratedWorkspacePath !== workspace.path) return
+      try {
+        const snapshot = buildWorkspaceSessionSnapshot()
+        const serialized = JSON.stringify(snapshot)
+        if (serialized === lastSavedSessionJson) return
+        lastSavedSessionJson = serialized
+        await window.api?.workspace?.saveSession?.(workspace.path, snapshot)
+      } catch {
+        // Abaikan kegagalan penyimpanan sesi latar belakang
+      }
+    }, 320)
+  }
+
+  export async function flushSessionState({ sync = false } = {}) {
+    if (sessionSaveTimer) {
+      clearTimeout(sessionSaveTimer)
+      sessionSaveTimer = null
+    }
+    const wsPath = workspace?.path
+    if (!wsPath || hydratedWorkspacePath !== wsPath) return
+    if (!sync) {
+      try {
+        await noteEditorRef?.flushSave?.()
+        fieldRoadmapRef?.flushPendingPersist?.()
+      } catch {
+        // Lanjutkan menyimpan snapshot sesi
+      }
+    }
     try {
-      const data = await window.api?.workspace?.loadData(workspace.path)
-      if (data) {
+      const snapshot = buildWorkspaceSessionSnapshot()
+      lastSavedSessionJson = JSON.stringify(snapshot)
+      if (sync && window.api?.workspace?.saveSessionSync) {
+        window.api.workspace.saveSessionSync(wsPath, snapshot)
+      } else {
+        await window.api?.workspace?.saveSession?.(wsPath, snapshot)
+      }
+    } catch {
+      // Abaikan kegagalan flush sesi
+    }
+  }
+
+  async function restoreWorkspaceSession(session, targetWs) {
+    if (!session || typeof session !== 'object' || workspace?.path !== targetWs) return
+
+    appliedDefaultsForWorkspace = targetWs
+    const p = session.panels && typeof session.panels === 'object' ? session.panels : {}
+    if (Number.isFinite(Number(p.fileTreeWidth))) {
+      fileTreeWidth = Math.min(420, Math.max(180, Number(p.fileTreeWidth)))
+    }
+    if (Number.isFinite(Number(p.leftAiSidebarWidth))) {
+      leftAiSidebarWidth = Math.min(620, Math.max(280, Number(p.leftAiSidebarWidth)))
+    }
+    if (Number.isFinite(Number(p.rightAiSidebarWidth))) {
+      rightAiSidebarWidth = Math.min(620, Math.max(280, Number(p.rightAiSidebarWidth)))
+    }
+    selectedTreePath = p.selectedTreePath || null
+    isFileTreeOpen = Boolean(p.isFileTreeOpen)
+    isChatPanelOpen = Boolean(p.isChatPanelOpen)
+    isThreadsPanelOpen = Boolean(p.isThreadsPanelOpen)
+    isAiChatExpanded = Boolean(p.isAiChatExpanded)
+
+    if (
+      session.selectedFieldFilter &&
+      fields.some((f) => String(f?.name || '').toLowerCase() === session.selectedFieldFilter.toLowerCase())
+    ) {
+      selectedFieldFilter = session.selectedFieldFilter
+    } else {
+      selectedFieldFilter = ''
+    }
+
+    activeAiThreadId = session.activeAiThreadId || null
+
+    const savedTabs = Array.isArray(session.tabs) ? session.tabs : []
+    const restoredResults = await Promise.all(
+      savedTabs.map(async (t) => {
+        if (!t || typeof t !== 'object') return null
+        if (t.kind === 'note' && t.path) {
+          try {
+            const readRes = await window.api?.workspace?.readNote?.({
+              workspacePath: targetWs,
+              filePath: t.path
+            })
+            if (!readRes?.path) return null
+            const fallbackTitle = (readRes.fileName || 'Catatan').replace(/\.md$/i, '')
+            return {
+              id: `note:${readRes.path}`,
+              kind: 'note',
+              path: readRes.path,
+              relativePath: readRes.relativePath || t.relativePath || readRes.fileName || '',
+              fileName: readRes.fileName || t.fileName || 'Catatan.md',
+              title: readRes.title || t.title || fallbackTitle,
+              content: readRes.content || '',
+              isDirty: false,
+              isPreview: Boolean(t.isPreview)
+            }
+          } catch {
+            return null
+          }
+        }
+        if (t.kind === 'skill' && t.skillId) {
+          try {
+            const res = await window.api?.settings?.readSkillFile?.({
+              workspacePath: targetWs,
+              skillId: t.skillId
+            })
+            if (!res?.skill) return null
+            const s = res.skill
+            return {
+              id: `skill:${s.id}`,
+              kind: 'skill',
+              path: `skill:${s.id}`,
+              skillId: s.id,
+              fileName: `/${s.id}`,
+              title: s.name || s.id,
+              skillData: s,
+              content: res.content || '',
+              isDirty: false
+            }
+          } catch {
+            return null
+          }
+        }
+        if (t.kind === 'roadmap' && t.fieldName) {
+          const targetLower = String(t.fieldName).trim().toLowerCase()
+          const matchedField = fields.find((f) => String(f?.name || '').trim().toLowerCase() === targetLower)
+          const matchedRoadmapKey = Object.keys(roadmaps || {}).find(
+            (k) => k.trim().toLowerCase() === targetLower
+          )
+          const resolvedFieldName = matchedField?.name || matchedRoadmapKey
+          if (!resolvedFieldName) return null
+          return {
+            id: `roadmap:${resolvedFieldName}`,
+            kind: 'roadmap',
+            fieldName: resolvedFieldName
+          }
+        }
+        if (t.kind === 'practice') {
+          pendingPracticeSessionState = session.practice || null
+          lastPracticeSessionState = session.practice || null
+          return {
+            id: 'practice',
+            kind: 'practice',
+            title: t.title || 'Latihan'
+          }
+        }
+        if (t.kind === 'acp-registry') {
+          return { id: 'acp-registry', kind: 'acp-registry' }
+        }
+        return null
+      })
+    )
+
+    if (workspace?.path !== targetWs) return
+    const validTabs = restoredResults.filter(Boolean)
+    workspaceTabs = validTabs
+
+    let resolvedPane = session.activeMainPane || 'graph'
+    let resolvedNotePath = null
+    let resolvedRoadmapField = null
+    let resolvedSkillId = null
+
+    if (resolvedPane === 'note') {
+      const targetNote =
+        validTabs.find((t) => t.kind === 'note' && t.path === session.activeNotePath) ||
+        validTabs.find((t) => t.kind === 'note')
+      if (targetNote) {
+        resolvedNotePath = targetNote.path
+      } else {
+        resolvedPane = 'graph'
+      }
+    } else if (resolvedPane === 'skill') {
+      const targetSkill =
+        validTabs.find((t) => t.kind === 'skill' && t.skillId === session.activeSkillId) ||
+        validTabs.find((t) => t.kind === 'skill')
+      if (targetSkill) {
+        resolvedSkillId = targetSkill.skillId
+      } else {
+        resolvedPane = 'graph'
+      }
+    } else if (resolvedPane === 'roadmap') {
+      const targetLower = String(session.activeRoadmapField || '').toLowerCase()
+      const targetRoadmap =
+        validTabs.find((t) => t.kind === 'roadmap' && t.fieldName.toLowerCase() === targetLower) ||
+        validTabs.find((t) => t.kind === 'roadmap')
+      if (targetRoadmap) {
+        resolvedRoadmapField = targetRoadmap.fieldName
+      } else {
+        resolvedPane = 'graph'
+      }
+    } else if (resolvedPane === 'practice') {
+      if (!validTabs.some((t) => t.kind === 'practice')) {
+        resolvedPane = 'graph'
+      }
+    } else if (resolvedPane === 'acp-registry') {
+      if (!validTabs.some((t) => t.kind === 'acp-registry')) {
+        resolvedPane = 'graph'
+      }
+    } else if (resolvedPane !== 'field-menu') {
+      resolvedPane = 'graph'
+    }
+
+    activeNotePath = resolvedNotePath || validTabs.find((t) => t.kind === 'note')?.path || null
+    activeSkillId = resolvedSkillId || validTabs.find((t) => t.kind === 'skill')?.skillId || null
+    activeRoadmapField = resolvedRoadmapField || validTabs.find((t) => t.kind === 'roadmap')?.fieldName || null
+    activeMainPane = resolvedPane
+
+    await tick()
+    if (workspace?.path !== targetWs) return
+
+    if (session.camera && Number.isFinite(session.camera.scale)) {
+      const cam = session.camera
+      const rect = canvasContainer?.getBoundingClientRect?.()
+      if (rect && rect.width > 0 && rect.height > 0 && resolvedPane === 'graph') {
+        canvasWidth = rect.width
+        canvasHeight = rect.height
+        scale = cam.scale
+        if (Number.isFinite(cam.offsetX) && Number.isFinite(cam.offsetY)) {
+          panX = rect.width / 2 + cam.offsetX
+          panY = rect.height / 2 + cam.offsetY
+        } else {
+          panX = cam.panX
+          panY = cam.panY
+        }
+        pendingCameraRestore = null
+      } else {
+        scale = cam.scale
+        panX = cam.panX
+        panY = cam.panY
+        pendingCameraRestore = {
+          scale: cam.scale,
+          panX: cam.panX,
+          panY: cam.panY,
+          offsetX: Number.isFinite(cam.offsetX) ? cam.offsetX : null,
+          offsetY: Number.isFinite(cam.offsetY) ? cam.offsetY : null
+        }
+      }
+    } else {
+      resetCameraView()
+    }
+  }
+
+  async function loadWorkspaceGraph() {
+    const targetWs = workspace?.path
+    if (!targetWs) return
+    isLoading = true
+    hydratedWorkspacePath = null
+    try {
+      const data = await window.api?.workspace?.loadData(targetWs)
+      if (data && workspace?.path === targetWs) {
         fileTree = data.fileTree || []
         fields = data.fields || []
         rawNodes = data.nodes || []
         rawLinks = data.links || []
         roadmaps = data.roadmaps || {}
-        if (
-          selectedFieldFilter &&
-          !fields.some((f) => String(f?.name || '').toLowerCase() === selectedFieldFilter.toLowerCase())
-        ) {
-          selectedFieldFilter = ''
-        }
         if (data.settings?.aiDefaults) {
           const wsModel = data.settings.aiDefaults.model
           selectedModel = wsModel && !String(wsModel).startsWith('acp:') ? wsModel : 'Gemini 3.8 Flash'
           selectedThinking = data.settings.aiDefaults.thinkingLevel || 'Medium'
+        }
+        if (data.session) {
+          await restoreWorkspaceSession(data.session, targetWs)
+        } else {
+          if (
+            selectedFieldFilter &&
+            !fields.some((f) => String(f?.name || '').toLowerCase() === selectedFieldFilter.toLowerCase())
+          ) {
+            selectedFieldFilter = ''
+          }
+          if (appSettings) {
+            applyWorkspaceDefaultPanels(targetWs)
+          }
+          resetCameraView()
         }
         applyFieldFilterToSimulation()
       }
     } catch (err) {
       onNotify('Gagal memuat graf workspace', err?.message || 'Terjadi kesalahan pembacaan data.')
     } finally {
+      if (workspace?.path === targetWs) {
+        hydratedWorkspacePath = targetWs
+        lastSavedSessionJson = JSON.stringify(buildWorkspaceSessionSnapshot())
+      }
       isLoading = false
     }
   }
@@ -930,6 +1263,7 @@
   }
 
   function resetCameraView() {
+    pendingCameraRestore = null
     scale = 1
     panX = canvasWidth / 2
     panY = canvasHeight / 2 - 20
@@ -2447,19 +2781,33 @@
           const w = entry.contentRect.width
           const h = entry.contentRect.height
           if (w > 0 && h > 0) {
-            const dx = (w - canvasWidth) / 2
-            const dy = (h - canvasHeight) / 2
-            canvasWidth = w
-            canvasHeight = h
-            panX += dx
-            panY += dy
+            if (pendingCameraRestore) {
+              const cam = pendingCameraRestore
+              pendingCameraRestore = null
+              canvasWidth = w
+              canvasHeight = h
+              scale = cam.scale
+              if (Number.isFinite(cam.offsetX) && Number.isFinite(cam.offsetY)) {
+                panX = w / 2 + cam.offsetX
+                panY = h / 2 + cam.offsetY
+              } else {
+                panX = cam.panX
+                panY = cam.panY
+              }
+            } else {
+              const dx = (w - canvasWidth) / 2
+              const dy = (h - canvasHeight) / 2
+              canvasWidth = w
+              canvasHeight = h
+              panX += dx
+              panY += dy
+            }
           }
         }
       })
       resizeObserver.observe(canvasContainer)
     }
 
-    loadWorkspaceGraph()
     refreshAvailableModels()
     unsubAcpAgents = window.api?.acp?.onAgentsUpdated?.(() => {
       refreshAvailableModels()
@@ -2467,6 +2815,7 @@
   })
 
   onDestroy(() => {
+    flushSessionState({ sync: true })
     if (simulation) {
       simulation.stop()
     }
@@ -2516,6 +2865,11 @@
     if (wsPath && wsPath !== lastLoadedWorkspacePath) {
       lastLoadedWorkspacePath = wsPath
       appliedDefaultsForWorkspace = null
+      hydratedWorkspacePath = null
+      pendingPracticeSessionState = null
+      lastPracticeSessionState = null
+      pendingCameraRestore = null
+      lastSavedSessionJson = ''
       activeAiThreadId = null
       selectedFieldFilter = ''
       isFieldFilterDropdownOpen = false
@@ -2523,12 +2877,10 @@
       workspaceTabs = []
       activeNotePath = null
       activeRoadmapField = null
+      activeSkillId = null
       activeMainPane = 'graph'
       threadSearchQuery = ''
       confirmDeleteThreadId = null
-      if (appSettings) {
-        applyWorkspaceDefaultPanels(wsPath)
-      }
       loadWorkspaceGraph()
       loadWorkspaceThreads()
     }
@@ -2536,9 +2888,36 @@
 
   $effect(() => {
     const wsPath = workspace?.path || null
-    if (wsPath && appSettings && appliedDefaultsForWorkspace !== wsPath) {
+    if (wsPath && hydratedWorkspacePath === wsPath && appSettings && appliedDefaultsForWorkspace !== wsPath) {
       applyWorkspaceDefaultPanels(wsPath)
     }
+  })
+
+  $effect(() => {
+    const wsPath = workspace?.path || null
+    if (!wsPath || hydratedWorkspacePath !== wsPath) return
+    // Amati seluruh properti sesi workspace untuk auto-save
+    void activeMainPane
+    void activeNotePath
+    void activeRoadmapField
+    void activeSkillId
+    void workspaceTabs
+    void isFileTreeOpen
+    void fileTreeWidth
+    void selectedTreePath
+    void isChatPanelOpen
+    void isThreadsPanelOpen
+    void isAiChatExpanded
+    void leftAiSidebarWidth
+    void rightAiSidebarWidth
+    void activeAiThreadId
+    void selectedFieldFilter
+    void scale
+    void panX
+    void panY
+    untrack(() => {
+      scheduleSessionSave()
+    })
   })
 
   // Selesaikan konflik panel pada sisi yang sama bila posisi tombol diubah langsung dari Setelan
@@ -2565,6 +2944,7 @@
 </script>
 
 <svelte:window
+  onbeforeunload={() => flushSessionState({ sync: true })}
   onmousemove={handleGlobalMouseMove}
   onmouseup={handleGlobalMouseUp}
   onkeydown={handleWorkspaceKeydown}
@@ -3171,6 +3551,11 @@
             {selectedThinking}
             {selectedExternalAgentId}
             {practiceNavigatorPosition}
+            initialSessionState={pendingPracticeSessionState}
+            onStateChange={(st) => {
+              lastPracticeSessionState = st
+              scheduleSessionSave()
+            }}
             onActiveItemChange={handlePracticeActiveItemChange}
             onFileTreeUpdated={(nextTree) => {
               fileTree = nextTree
