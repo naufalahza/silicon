@@ -1810,16 +1810,20 @@
 
     {#if fields.length > 0}
       <div
-        class="flex-1 min-h-0 overflow-x-auto overflow-y-hidden px-8 py-8 flex items-start"
+        class="flex-1 min-h-0 overflow-auto px-8 py-8 flex items-start"
         onwheel={(e) => {
           const el = e.currentTarget
-          if (el.scrollWidth > el.clientWidth && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+          if (
+            el.scrollWidth > el.clientWidth &&
+            el.scrollHeight <= el.clientHeight &&
+            Math.abs(e.deltaY) > Math.abs(e.deltaX)
+          ) {
             e.preventDefault()
             el.scrollLeft += e.deltaY
           }
         }}
       >
-        <div class="flex items-stretch gap-6 w-max pr-4">
+        <div class="mx-auto w-max grid grid-cols-[repeat(3,300px)] gap-6">
             {#each fields as field (field.name)}
               {@const meta = getFieldCardMeta(field.name)}
               <div
