@@ -74,10 +74,24 @@
     })
   )
 
+  function isValidHexColor(val) {
+    return /^#[0-9a-fA-F]{6}$/.test(String(val || '').trim())
+  }
+
   function applyAppearanceTokens(appearance) {
     if (typeof document === 'undefined' || !appearance) return
     const isDark = appearance.theme !== 'atom-one-light'
     document.documentElement.classList.toggle('dark', isDark)
+    const defaultMention = isDark ? '#61AFEF' : '#4078F2'
+    const defaultSkill = isDark ? '#C678DD' : '#A626A4'
+    document.documentElement.style.setProperty(
+      '--inline-mention-color',
+      isValidHexColor(appearance.mentionColor) ? appearance.mentionColor.trim() : defaultMention
+    )
+    document.documentElement.style.setProperty(
+      '--inline-skill-color',
+      isValidHexColor(appearance.skillColor) ? appearance.skillColor.trim() : defaultSkill
+    )
     if (appearance.fontSans) {
       document.documentElement.style.setProperty(
         '--font-sans',

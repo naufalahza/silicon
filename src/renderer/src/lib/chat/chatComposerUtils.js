@@ -24,6 +24,60 @@ export function parseClientSlashCommand(text = '') {
   }
 }
 
+export function findInlineSlashQuery(textBeforeCursor = '') {
+  const before = String(textBeforeCursor || '')
+  const match = before.match(/(?:^|\s)\/([a-z0-9_-]{0,48})$/i)
+  if (!match) return null
+  const slashIndex = before.lastIndexOf('/')
+  if (slashIndex < 0) return null
+  return {
+    start: slashIndex,
+    end: before.length,
+    query: String(match[1] || '').trim().toLowerCase()
+  }
+}
+
+export function findInlineSkillMatches(text = '', availableSkills = []) {
+  const raw = String(text || '')
+  if (!raw.includes('/')) return []
+  const skillMap = new Map()
+  const source =
+    Array.isArray(availableSkills) && availableSkills.length > 0
+      ? availableSkills
+      : CORE_FALLBACK_SKILLS
+  for (const s of source) {
+    if (!s || s.enabled === false) continue
+    const rawId = String(s.id || s.cmd || '')
+      .replace(/^\//, '')
+      .trim()
+      .toLowerCase()
+    if (!rawId) continue
+    skillMap.set(rawId, {
+      id: rawId,
+      cmd: `/${rawId}`,
+      name: String(s.name || rawId).trim(),
+      description: String(s.description || '').trim()
+    })
+  }
+  if (skillMap.size === 0) return []
+  const matches = []
+  const re = /(?:^|[\s([{"'`])(\/([a-z0-9][a-z0-9_-]*))(?=$|[\s,.;:!?)\]}"'`])/gi
+  let m
+  while ((m = re.exec(raw)) !== null) {
+    const token = m[1]
+    const skillId = String(m[2] || '').toLowerCase()
+    const skill = skillMap.get(skillId)
+    if (!skill) continue
+    const slashStart = m.index + m[0].indexOf(token)
+    matches.push({
+      start: slashStart,
+      end: slashStart + token.length,
+      skill
+    })
+  }
+  return matches
+}
+
 export function buildMentionCandidates({
   fields = [],
   allNotes = [],
@@ -154,7 +208,7 @@ export function findInlineMentionMatches(
   const matches = []
   let i = 0
   while (i < raw.length) {
-    if (raw[i] === '@' && (i === 0 || /\s|[([{'"`]/.test(raw[i - 1]))) {
+    if (raw[i] === '@' && (i === 0 || /\s|[([{'\"`]/.test(raw[i - 1]))) {
       const rest = raw.slice(i + 1)
       let matched = null
       for (const cand of pool) {
@@ -197,16 +251,33 @@ export function extractInlineMentions(
 export function tokenizeMessageWithMentions(
   text,
   explicitMentions = [],
-  { allMentionCandidates = [], draftMentionPool = [] } = {}
+  { allMentionCandidates = [], draftMentionPool = [], availableSkills = [] } = {}
 ) {
   const raw = String(text || '')
-  const matches = findInlineMentionMatches(raw, {
+  const mentionMatches = findInlineMentionMatches(raw, {
     allMentionCandidates,
     draftMentionPool,
     extraCandidates: explicitMentions
   })
+  const skillMatches = findInlineSkillMatches(raw, availableSkills)
+
+  const combined = [
+    ...mentionMatches.map((m) => ({
+      kind: 'mention',
+      start: m.start,
+      end: m.end,
+      mention: m.mention
+    })),
+    ...skillMatches.map((s) => ({
+      kind: 'skill',
+      start: s.start,
+      end: s.end,
+      skill: s.skill
+    }))
+  ].sort((a, b) => a.start - b.start || (a.kind === 'mention' ? -1 : 1))
+
   const matchedKeys = new Set(
-    matches.map(
+    mentionMatches.map(
       (m) =>
         `${m.mention.type}:${(m.mention.path || m.mention.fieldName || m.mention.label || '').toLowerCase()}`
     )
@@ -228,16 +299,25 @@ export function tokenizeMessageWithMentions(
   }
 
   let cursor = 0
-  for (const match of matches) {
-    if (match.start > cursor) {
-      segments.push({ kind: 'text', value: raw.slice(cursor, match.start) })
+  for (const item of combined) {
+    if (item.start < cursor) continue
+    if (item.start > cursor) {
+      segments.push({ kind: 'text', value: raw.slice(cursor, item.start) })
     }
-    segments.push({
-      kind: 'mention',
-      value: raw.slice(match.start, match.end),
-      mention: match.mention
-    })
-    cursor = match.end
+    if (item.kind === 'mention') {
+      segments.push({
+        kind: 'mention',
+        value: raw.slice(item.start, item.end),
+        mention: item.mention
+      })
+    } else {
+      segments.push({
+        kind: 'skill',
+        value: raw.slice(item.start, item.end),
+        skill: item.skill
+      })
+    }
+    cursor = item.end
   }
   if (cursor < raw.length) {
     segments.push({ kind: 'text', value: raw.slice(cursor) })

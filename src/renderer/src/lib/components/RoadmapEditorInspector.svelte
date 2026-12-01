@@ -622,12 +622,12 @@
           ></textarea>
         </div>
 
-        <!-- Pengaturan Warna Bidang di Graf Catatan -->
+        <!-- Pengaturan Warna Bidang -->
         <div class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-primary)]/60 p-3 space-y-2.5">
           <div class="flex items-center justify-between gap-2">
             <span class="inline-flex items-center gap-1.5 text-[11px] font-mono text-[var(--text-secondary)]">
               <Palette class="w-3.5 h-3.5 text-[var(--text-muted)]" />
-              <span>Warna di Graf Catatan</span>
+              <span>Warna Bidang</span>
             </span>
             {#if savedGraphColor || draggingColor}
               <button

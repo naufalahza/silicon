@@ -1,5 +1,6 @@
 import { markdownToReadHtml } from '$lib/markdown/noteSerializer.js'
 import { getCompactInlineMathHover } from '$lib/stores/mathPreferences.svelte.js'
+import { resolveFieldColor } from '$lib/fieldColors.js'
 
 const relativeDateFormatter = new Intl.DateTimeFormat('id-ID', {
   day: 'numeric',
@@ -407,22 +408,24 @@ export function flattenSubQuestionOutline(question = {}) {
   return nodesOut
 }
 
-const FIELD_PALETTE = [
-  'var(--accent-blue)',
-  'var(--accent-cyan)',
-  'var(--accent-purple)',
-  'var(--accent-green)',
-  'var(--accent-yellow)'
-]
+export function getFieldBadgeStyle(fieldName = '', fields = [], roadmaps = {}) {
+  const cleanField = String(fieldName || '').trim()
+  const lower = cleanField.toLowerCase()
+  const hasExplicitField =
+    Array.isArray(fields) &&
+    fields.some((f) => String(f?.name || '').trim().toLowerCase() === lower)
+  const hasRoadmap =
+    roadmaps &&
+    typeof roadmaps === 'object' &&
+    Object.keys(roadmaps).some((k) => String(k).trim().toLowerCase() === lower)
 
-export function getFieldBadgeStyle(fieldName = '') {
-  const str = String(fieldName || 'Umum')
-  let hash = 0
-  for (let i = 0; i < str.length; i++) {
-    hash = (hash * 31 + str.charCodeAt(i)) % 997
+  if (!cleanField || (lower === 'umum' && !hasExplicitField && !hasRoadmap)) {
+    return 'background-color: color-mix(in srgb, var(--text-muted) 12%, transparent); color: var(--text-secondary); border-color: color-mix(in srgb, var(--text-muted) 26%, transparent);'
   }
-  const color = FIELD_PALETTE[Math.abs(hash) % FIELD_PALETTE.length]
-  return `background-color: color-mix(in srgb, ${color} 13%, transparent); color: ${color}; border-color: color-mix(in srgb, ${color} 30%, transparent);`
+
+  const resolved = resolveFieldColor(cleanField, fields, roadmaps)
+  const color = resolved?.hex || '#61AFEF'
+  return `background-color: color-mix(in srgb, ${color} 14%, transparent); color: ${color}; border-color: color-mix(in srgb, ${color} 32%, transparent);`
 }
 
 export function renderPracticeMarkdown(mdText = '') {

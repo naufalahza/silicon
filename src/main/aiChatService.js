@@ -135,6 +135,27 @@ export async function readThread(workspacePath, threadId) {
   }
 }
 
+function getDefaultThreadTitle(acpAgentName = null) {
+  const cleanName = String(acpAgentName || '').trim()
+  return cleanName ? `Thread ${cleanName} Baru` : 'Thread Baru'
+}
+
+function isDefaultEmptyThreadTitle(title = '') {
+  const clean = String(title || '').trim()
+  if (!clean) return true
+  if (
+    clean === 'Thread Baru' ||
+    clean === 'Obrolan Baru' ||
+    clean === 'Obrolan AI' ||
+    clean === 'Pembuatan Bidang Baru' ||
+    clean === 'Sesi Pembuatan Bidang' ||
+    clean === 'Buat Latihan Soal'
+  ) {
+    return true
+  }
+  return /^Thread\s+.+\s+Baru$/i.test(clean)
+}
+
 export async function writeThread(workspacePath, thread) {
   if (!workspacePath || !thread?.id) return null
   const dir = getThreadsDir(workspacePath)
@@ -154,14 +175,7 @@ export async function writeThread(workspacePath, thread) {
   const summary = {
     id: thread.id,
     topicName: thread.topicName || null,
-    title:
-      thread.topicName ||
-      thread.title ||
-      (resolvedMode === 'create-field'
-        ? 'Sesi Pembuatan Bidang'
-        : resolvedMode === 'create-soal'
-          ? 'Buat Latihan Soal'
-          : 'Obrolan AI'),
+    title: thread.topicName || thread.title || 'Thread Baru',
     mode: resolvedMode,
     createdAt: thread.createdAt,
     updatedAt: thread.updatedAt
@@ -232,6 +246,11 @@ export async function listWorkspaceThreads(workspacePath) {
     }
   }
 
+  const acpAgentsList = await listEnabledAcpAgents().catch(() => [])
+  const acpNameMap = new Map(
+    (Array.isArray(acpAgentsList) ? acpAgentsList : []).map((a) => [a.id, a.name || a.id])
+  )
+
   const loaded = await Promise.all(
     Array.from(idSet).map(async (id) => {
       const thread = await readThread(workspacePath, id)
@@ -243,17 +262,22 @@ export async function listWorkspaceThreads(workspacePath) {
           : thread.proposedPlan
             ? 'create-field'
             : 'general')
+      let acpName = thread.acpAgentId ? acpNameMap.get(thread.acpAgentId) || '' : ''
+      if (thread.acpAgentId && !acpName) {
+        const agentEntry = await getInstalledAcpAgentById(thread.acpAgentId).catch(() => null)
+        acpName = agentEntry?.name || ''
+        if (acpName) acpNameMap.set(thread.acpAgentId, acpName)
+      }
+      const fallbackDefaultTitle = getDefaultThreadTitle(acpName || null)
+      const candidateTitle =
+        thread.topicName || thread.proposedPlan?.fieldName || thread.title || ''
+      const resolvedTitle =
+        candidateTitle && !isDefaultEmptyThreadTitle(candidateTitle)
+          ? candidateTitle
+          : fallbackDefaultTitle
       return {
         id: thread.id,
-        title:
-          thread.topicName ||
-          thread.proposedPlan?.fieldName ||
-          thread.title ||
-          (resolvedMode === 'create-field'
-            ? 'Sesi Pembuatan Bidang'
-            : resolvedMode === 'create-soal'
-              ? 'Buat Latihan Soal'
-              : 'Obrolan AI'),
+        title: resolvedTitle,
         topicName: thread.topicName || null,
         mode: resolvedMode,
         model: thread.model || null,
@@ -392,12 +416,16 @@ export function buildProbingRandomizationDirective(thread) {
 }
 
 export function resolveEffectiveTemperature(thread) {
-  const isTopicLinked = Boolean(thread?.topicName)
-  const isCreateSoal = thread?.mode === 'create-soal' || thread?.activeSkill === 'create-soal'
+  const skillIds = Array.isArray(thread?.activeSkills) ? thread.activeSkills : []
+  const isCreateSoal =
+    thread?.mode === 'create-soal' ||
+    thread?.activeSkill === 'create-soal' ||
+    skillIds.includes('create-soal')
   const isCreateFieldProbing =
-    !isTopicLinked &&
     !isCreateSoal &&
-    (thread?.mode === 'create-field' || thread?.activeSkill === 'create-field') &&
+    (thread?.mode === 'create-field' ||
+      thread?.activeSkill === 'create-field' ||
+      skillIds.includes('create-field')) &&
     !thread?.proposedPlan
 
   if (isCreateFieldProbing) return 0.95
@@ -421,9 +449,41 @@ export function parseSlashCommand(text = '') {
   }
 }
 
-export function detectFieldCreationTrigger(text = '') {
+export function extractInlineSkillsFromText(text = '', availableSkills = []) {
+  const raw = String(text || '')
+  if (!raw.includes('/')) return []
+  const skillMap = new Map()
+  for (const s of Array.isArray(availableSkills) ? availableSkills : []) {
+    if (!s || !s.id || s.enabled === false) continue
+    const id = String(s.id).trim().toLowerCase()
+    if (id) skillMap.set(id, s)
+  }
+  const matched = []
+  const seen = new Set()
+  const re = /(?:^|[\s([{"'`])\/([a-z0-9][a-z0-9_-]*)(?=$|[\s,.;:!?\)\]}"'`])/gi
+  let m
+  while ((m = re.exec(raw)) !== null) {
+    const id = String(m[1] || '').trim().toLowerCase()
+    const skillObj = skillMap.get(id)
+    if (skillObj && !seen.has(id)) {
+      seen.add(id)
+      matched.push(skillObj)
+    }
+  }
+  return matched
+}
+
+export function detectFieldCreationTrigger(text = '', availableSkills = []) {
   const clean = String(text || '').replace(/\s+/g, ' ').trim()
   if (!clean) {
+    return { triggered: false, fieldHint: '' }
+  }
+  const inlineSkills = extractInlineSkillsFromText(clean, availableSkills)
+  if (inlineSkills.some((s) => s.id === 'create-field')) {
+    const stripped = clean.replace(/(?:^|\s)\/create-field\b/gi, ' ').replace(/\s+/g, ' ').trim()
+    return { triggered: true, fieldHint: cleanExtractedFieldHint(stripped) }
+  }
+  if (inlineSkills.length > 0) {
     return { triggered: false, fieldHint: '' }
   }
   const slash = parseSlashCommand(clean)
@@ -495,7 +555,15 @@ export function detectFieldCreationTrigger(text = '') {
 
 export async function createTopicCreationThread(
   workspacePath,
-  { model, thinkingLevel, initialTitle = '', externalAgentId = null, mode = 'general', activeSkill = null } = {}
+  {
+    model,
+    thinkingLevel,
+    initialTitle = '',
+    externalAgentId = null,
+    mode = 'general',
+    activeSkill = null,
+    activeSkills = null
+  } = {}
 ) {
   const now = new Date().toISOString()
   const resolvedMode =
@@ -504,24 +572,30 @@ export async function createTopicCreationThread(
     typeof model === 'string' && !model.toLowerCase().startsWith('acp:') && model.trim()
       ? model.trim()
       : 'Gemini 3.8 Flash'
+  const agentEntry = externalAgentId
+    ? await getInstalledAcpAgentById(externalAgentId).catch(() => null)
+    : null
+  const defaultTitle = getDefaultThreadTitle(agentEntry?.name || null)
+  const resolvedActiveSkill =
+    activeSkill ||
+    (resolvedMode === 'create-field'
+      ? 'create-field'
+      : resolvedMode === 'create-soal'
+        ? 'create-soal'
+        : null)
+  const resolvedActiveSkills = Array.isArray(activeSkills)
+    ? activeSkills.filter(Boolean)
+    : resolvedActiveSkill
+      ? [resolvedActiveSkill]
+      : []
+
   const thread = {
     id: generateId('thread'),
     topicName: null,
-    title:
-      initialTitle ||
-      (resolvedMode === 'create-field'
-        ? 'Pembuatan Bidang Baru'
-        : resolvedMode === 'create-soal'
-          ? 'Buat Latihan Soal'
-          : 'Obrolan Baru'),
+    title: String(initialTitle || '').trim() || defaultTitle,
     mode: resolvedMode,
-    activeSkill:
-      activeSkill ||
-      (resolvedMode === 'create-field'
-        ? 'create-field'
-        : resolvedMode === 'create-soal'
-          ? 'create-soal'
-          : null),
+    activeSkill: resolvedActiveSkill,
+    activeSkills: resolvedActiveSkills,
     model: cleanModel,
     thinkingLevel: thinkingLevel || 'Medium',
     acpAgentId: externalAgentId || null,
@@ -532,6 +606,24 @@ export async function createTopicCreationThread(
     pendingQuestion: null,
     uiMessages: [],
     llmHistory: []
+  }
+  return await writeThread(workspacePath, thread)
+}
+
+export async function setThreadAgent({ workspacePath, threadId, externalAgentId = null } = {}) {
+  if (!workspacePath || !threadId) return null
+  const thread = await readThread(workspacePath, threadId)
+  if (!thread) return null
+  const nextAgentId = externalAgentId || null
+  if (thread.acpAgentId !== nextAgentId) {
+    thread.acpSessionId = null
+  }
+  thread.acpAgentId = nextAgentId
+  if (!thread.topicName && isDefaultEmptyThreadTitle(thread.title)) {
+    const agentEntry = nextAgentId
+      ? await getInstalledAcpAgentById(nextAgentId).catch(() => null)
+      : null
+    thread.title = getDefaultThreadTitle(agentEntry?.name || null)
   }
   return await writeThread(workspacePath, thread)
 }
@@ -1187,45 +1279,40 @@ const AI_TOOLS = [
   }
 ]
 
-export function getActiveToolsForThread(thread, activeSkillMeta = null) {
-  const isCreateSoal = thread?.mode === 'create-soal' || thread?.activeSkill === 'create-soal'
-  const skillTools = Array.isArray(activeSkillMeta?.tools) ? activeSkillMeta.tools : []
-  const allowedSet = new Set()
+export function getActiveToolsForThread(thread, activeSkillMetaOrList = null) {
+  const skillsList = Array.isArray(activeSkillMetaOrList)
+    ? activeSkillMetaOrList
+    : activeSkillMetaOrList
+      ? [activeSkillMetaOrList]
+      : []
 
-  if (thread?.topicName) {
-    allowedSet.add('web_search')
-    allowedSet.add('read_workspace_files')
-    allowedSet.add('ask_user_question')
+  // Semua jenis thread memiliki kemampuan terpadu yang sama (chat umum, buat bidang, buat latihan, catatan)
+  const allowedSet = new Set([
+    'web_search',
+    'read_workspace_files',
+    'ask_user_question',
+    'start_field_creation',
+    'propose_topic_plan',
+    'create_topic_field',
+    'create_practice_soal'
+  ])
+
+  const activeSkillIds = Array.isArray(thread?.activeSkills) ? thread.activeSkills : []
+  const isActivelyBuildingField =
+    (thread?.mode === 'create-field' ||
+      thread?.activeSkill === 'create-field' ||
+      activeSkillIds.includes('create-field')) &&
+    !thread?.topicName
+
+  if (!isActivelyBuildingField) {
     allowedSet.add('write_topic_note')
-    if (isCreateSoal) allowedSet.add('create_practice_soal')
-  } else if (isCreateSoal) {
-    allowedSet.add('web_search')
-    allowedSet.add('read_workspace_files')
-    allowedSet.add('ask_user_question')
-    allowedSet.add('create_practice_soal')
-  } else if (
-    thread?.mode === 'create-field' ||
-    thread?.activeSkill === 'create-field' ||
-    Boolean(thread?.proposedPlan)
-  ) {
-    allowedSet.add('web_search')
-    allowedSet.add('read_workspace_files')
-    allowedSet.add('ask_user_question')
-    allowedSet.add('propose_topic_plan')
-    allowedSet.add('create_topic_field')
-  } else {
-    allowedSet.add('web_search')
-    allowedSet.add('read_workspace_files')
-    allowedSet.add('start_field_creation')
-    if (thread?.pendingQuestion) allowedSet.add('ask_user_question')
   }
 
-  if (activeSkillMeta && activeSkillMeta.enabled !== false) {
-    if (skillTools.includes('web_search')) allowedSet.add('web_search')
-    if (skillTools.includes('read_file')) allowedSet.add('read_workspace_files')
-    if (skillTools.includes('write_file') && thread?.topicName) allowedSet.add('write_topic_note')
-    if (/ask_user_question|klarifikasi|pertanyaan interaktif/i.test(activeSkillMeta.instructions || '')) {
-      allowedSet.add('ask_user_question')
+  for (const skillMeta of skillsList) {
+    if (!skillMeta || skillMeta.enabled === false) continue
+    const skillTools = Array.isArray(skillMeta.tools) ? skillMeta.tools : []
+    if (skillTools.includes('write_file') && !isActivelyBuildingField) {
+      allowedSet.add('write_topic_note')
     }
   }
 
@@ -2077,64 +2164,75 @@ export async function resolveChatMentionsContext(workspacePath, mentions = []) {
 // 3. SYSTEM PROMPT BUILDER
 // =============================================================================
 
-async function resolveActiveSkillMeta(workspacePath, thread) {
-  const skillId = thread?.activeSkill
-    ? String(thread.activeSkill).trim().toLowerCase()
-    : thread?.mode === 'create-soal'
-      ? 'create-soal'
-      : thread?.mode === 'create-field'
-        ? 'create-field'
-        : null
-  if (!skillId || !workspacePath) return null
+async function resolveActiveSkillsList(workspacePath, thread) {
+  if (!workspacePath) return []
+  const ids = []
+  const addId = (raw) => {
+    const clean = String(raw || '').trim().toLowerCase()
+    if (clean && !ids.includes(clean)) ids.push(clean)
+  }
+  if (Array.isArray(thread?.activeSkills)) {
+    for (const s of thread.activeSkills) addId(s)
+  }
+  if (thread?.activeSkill) addId(thread.activeSkill)
+  if (thread?.mode === 'create-soal') addId('create-soal')
+  if (thread?.mode === 'create-field') addId('create-field')
+  if (ids.length === 0) return []
   try {
     const skills = await listWorkspaceSkills(workspacePath)
-    const found = skills.find((s) => s.id === skillId && s.enabled !== false)
-    return found || null
+    return ids
+      .map((id) => skills.find((s) => s.id === id && s.enabled !== false))
+      .filter(Boolean)
   } catch {
-    return null
+    return []
   }
+}
+
+async function resolveActiveSkillMeta(workspacePath, thread) {
+  const list = await resolveActiveSkillsList(workspacePath, thread)
+  return list[0] || null
 }
 
 export async function buildSystemPrompt(workspacePath, thread) {
   let skillsSection = ''
   let activeSkillInstructions = ''
+  const activeSkillsList = await resolveActiveSkillsList(workspacePath, thread)
+  const activeSkillIds = activeSkillsList.map((s) => s.id)
   const isTopicLinked = Boolean(thread?.topicName)
   const isCreateSoalMode =
-    thread?.mode === 'create-soal' || thread?.activeSkill === 'create-soal'
+    thread?.mode === 'create-soal' ||
+    thread?.activeSkill === 'create-soal' ||
+    activeSkillIds.includes('create-soal')
   const isCreateFieldMode =
-    !isTopicLinked &&
     !isCreateSoalMode &&
     (thread?.mode === 'create-field' ||
       thread?.activeSkill === 'create-field' ||
+      activeSkillIds.includes('create-field') ||
       Boolean(thread?.proposedPlan))
 
-  const explicitSkillId =
-    thread?.activeSkill && thread.activeSkill !== 'create-soal' && thread.activeSkill !== 'create-field'
-      ? String(thread.activeSkill).trim().toLowerCase()
-      : null
-  let activeSkillMeta = null
+  const explicitCustomSkills = activeSkillsList.filter(
+    (s) => s.id !== 'create-soal' && s.id !== 'create-field'
+  )
 
   try {
     const skills = await listWorkspaceSkills(workspacePath)
-    const activeSkills = skills.filter((s) => s.enabled !== false)
-    if (activeSkills.length > 0) {
-      skillsSection = `\n\nDaftar Skill AI Aktif di Workspace (dapat dipanggil dengan /nama-skill):\n${activeSkills
+    const enabledSkills = skills.filter((s) => s.enabled !== false)
+    if (enabledSkills.length > 0) {
+      skillsSection = `\n\nDaftar Skill AI Aktif di Workspace (dapat dipanggil inline di mana saja dalam prompt dengan /nama-skill):\n${enabledSkills
         .map((s) => `- /${s.id} (${s.name}): ${s.description || 'Skill khusus workspace'}`)
         .join('\n')}`
     }
-    const targetSkillId = isCreateSoalMode
-      ? 'create-soal'
-      : isCreateFieldMode
-        ? 'create-field'
-        : explicitSkillId
-    if (targetSkillId) {
-      const matched = activeSkills.find((s) => s.id === targetSkillId)
-      if (matched) {
-        activeSkillMeta = matched
-        if (matched.instructions) {
-          activeSkillInstructions = `\n\nPanduan Skill Aktif (/${targetSkillId} — WAJIB DIIKUTI):\n${matched.instructions}`
-        }
+
+    const instructionBlocks = []
+    for (const sk of activeSkillsList) {
+      if (sk.instructions) {
+        instructionBlocks.push(
+          `Panduan Skill Aktif (/${sk.id} — WAJIB DIIKUTI):\n${sk.instructions}`
+        )
       }
+    }
+    if (instructionBlocks.length > 0) {
+      activeSkillInstructions = `\n\n${instructionBlocks.join('\n\n')}`
     }
   } catch {
     skillsSection = ''
@@ -2213,9 +2311,12 @@ Fokus tugasmu:
 - Larangan Membuat Folder & Catatan Saat Membentuk Bidang: Saat membuat atau menginisiasi bidang baru, AI DILARANG KERAS membuat folder (di notes/, sources/, dll.) maupun file catatan (.md) secara otomatis. AI hanya boleh mendaftarkan bidang dan roadmap-nya; folder baru dibuat otomatis saat pelajar menulis catatan.`
     : `- Gaya Penjelasan untuk Pelajar: Jawab langsung secara jelas, terstruktur, dan mendidik (tidak kaku menolak menjelaskan konsep). Jika relevan, sertakan referensi bacaan atau latihan pemahaman singkat.`
 
-  const customSkillNotice = activeSkillMeta && explicitSkillId
-    ? `\n\nMode Skill Khusus Aktif: **/${activeSkillMeta.id}** (${activeSkillMeta.name}). Terapkan instruksi pada bagian Panduan Skill Aktif secara konsisten untuk permintaan pelajar saat ini.`
-    : ''
+  const customSkillNotice =
+    explicitCustomSkills.length > 0
+      ? `\n\nSkill Inline Aktif di Giliran Ini: ${explicitCustomSkills
+          .map((s) => `***/${s.id}*** (${s.name})`)
+          .join(', ')}. Terapkan instruksi pada bagian Panduan Skill Aktif secara konsisten.`
+      : ''
 
   return `Kamu adalah Asisten Belajar & Chatbot AI khusus pelajar untuk Aplikasi Pembelajaran Software Engineering.
 Gunakan Bahasa Indonesia yang jelas, natural, profesional, dan akademis.
@@ -3383,10 +3484,20 @@ async function executeInteractiveToolCall({
         notes: [],
         roadmapPlan
       })
+      const prevTopicName = thread.topicName
       turnState.createdTopicName = createdRes.createdField
       thread.topicName = createdRes.createdField
-      thread.title = createdRes.createdField
+      if (!prevTopicName || isDefaultEmptyThreadTitle(thread.title)) {
+        thread.title = createdRes.createdField
+      }
       thread.mode = 'topic-linked'
+      if (Array.isArray(thread.activeSkills)) {
+        thread.activeSkills = thread.activeSkills.filter((id) => id !== 'create-field')
+      }
+      if (thread.activeSkill === 'create-field') {
+        thread.activeSkill = thread.activeSkills?.[0] || null
+      }
+      turnState.refreshSystemPrompt = true
       turnState.workspaceUpdated = true
       turnState.latestWorkspaceData = createdRes
       toolResult = {
@@ -3402,15 +3513,19 @@ async function executeInteractiveToolCall({
         outputSummary: formatToolOutputSummary(toolName, toolResult, args)
       })
     } else if (toolName === 'write_topic_note') {
-      if (!thread?.topicName) {
-        const errorMsg =
-          'AI tidak diperbolehkan membuat file catatan saat membentuk bidang baru. Gunakan create_topic_field untuk membuat bidang dan roadmap saja; catatan dibuat mandiri oleh pelajar.'
-        updateStep(step, 'error', 'Ditolak: catatan tidak dibuat saat membentuk bidang', {
+      const isActiveFieldBuild =
+        (thread?.mode === 'create-field' || thread?.activeSkill === 'create-field') &&
+        !thread?.topicName
+      const fieldName = String(args?.field_name || thread?.topicName || '').trim()
+      if (isActiveFieldBuild || !fieldName) {
+        const errorMsg = isActiveFieldBuild
+          ? 'AI tidak diperbolehkan membuat file catatan saat membentuk bidang baru. Gunakan create_topic_field untuk membuat bidang dan roadmap saja; catatan dibuat mandiri oleh pelajar.'
+          : 'Parameter field_name wajib diisi karena thread belum tertaut ke satu bidang tertentu.'
+        updateStep(step, 'error', 'Ditolak: nama bidang catatan belum siap', {
           outputSummary: errorMsg
         })
         return { ok: false, error: errorMsg }
       }
-      const fieldName = String(args?.field_name || thread.topicName || '').trim()
       const title = String(args?.title || '').trim()
       const noteRes = await workspaceCallbacks.createNote({
         workspacePath,
@@ -3503,9 +3618,16 @@ async function executeInteractiveToolCall({
         : null
       turnState.workspaceUpdated = true
       turnState.latestWorkspaceData = practiceRes
-      if (thread?.topicName && thread?.activeSkill === 'create-soal') {
-        thread.activeSkill = null
+      if (Array.isArray(thread?.activeSkills)) {
+        thread.activeSkills = thread.activeSkills.filter((id) => id !== 'create-soal')
       }
+      if (thread?.activeSkill === 'create-soal') {
+        thread.activeSkill = thread.activeSkills?.[0] || null
+      }
+      if (thread?.mode === 'create-soal') {
+        thread.mode = thread.topicName ? 'topic-linked' : 'general'
+      }
+      turnState.refreshSystemPrompt = true
       toolResult = {
         ok: true,
         saved: true,
@@ -3526,39 +3648,33 @@ async function executeInteractiveToolCall({
         { outputSummary: formatToolOutputSummary(toolName, toolResult, args) }
       )
     } else if (toolName === 'start_field_creation') {
-      if (thread?.topicName) {
-        const errorMsg = `Thread ini sudah terhubung dengan topik "${thread.topicName}". Buka obrolan baru atau gunakan bilah Buat Bidang untuk membuat bidang lain.`
-        updateStep(step, 'error', errorMsg, { outputSummary: errorMsg })
-        toolResult = { ok: false, error: errorMsg }
-      } else {
-        const fieldName = String(args?.field_name || '').trim() || 'Bidang Baru'
-        thread.mode = 'create-field'
-        if (
-          !thread.title ||
-          thread.title === 'Obrolan Baru' ||
-          thread.title === 'Obrolan AI' ||
-          thread.title.length > 48
-        ) {
-          thread.title = fieldName
-        }
-        turnState.refreshSystemPrompt = true
-        toolResult = turnState.isExternalAcp
-          ? {
-              ok: true,
-              mode: 'create-field',
-              field_name: fieldName,
-              message: `Mode pembuatan bidang untuk "${fieldName}" telah diaktifkan. Sampaikan konfirmasi singkat bahwa alur pembuatan bidang "${fieldName}" siap dimulai dan ajak pelajar membalas "Lanjut" (atau menyebutkan fokus awalnya) untuk memulai pemetaan pemahaman awal.`
-            }
-          : {
-              ok: true,
-              mode: 'create-field',
-              field_name: fieldName,
-              message: `Mode pembuatan bidang untuk "${fieldName}" kini aktif dan alat ask_user_question, propose_topic_plan, serta create_topic_field sudah tersedia. Segera lanjutkan dengan memanggil ask_user_question (kind: "preference") untuk klarifikasi fokus belajar.`
-            }
-        updateStep(step, 'done', `Mode pembuatan bidang "${fieldName}" aktif`, {
-          outputSummary: formatToolOutputSummary(toolName, toolResult, args)
-        })
+      const fieldName = String(args?.field_name || '').trim() || 'Bidang Baru'
+      thread.mode = 'create-field'
+      thread.proposedPlan = null
+      thread.activeSkill = 'create-field'
+      thread.activeSkills = Array.from(
+        new Set([...(Array.isArray(thread.activeSkills) ? thread.activeSkills : []), 'create-field'])
+      )
+      if (!thread.topicName && (isDefaultEmptyThreadTitle(thread.title) || thread.title.length > 48)) {
+        thread.title = fieldName
       }
+      turnState.refreshSystemPrompt = true
+      toolResult = turnState.isExternalAcp
+        ? {
+            ok: true,
+            mode: 'create-field',
+            field_name: fieldName,
+            message: `Mode pembuatan bidang untuk "${fieldName}" telah diaktifkan. Sampaikan konfirmasi singkat bahwa alur pembuatan bidang "${fieldName}" siap dimulai dan ajak pelajar membalas "Lanjut" (atau menyebutkan fokus awalnya) untuk memulai pemetaan pemahaman awal.`
+          }
+        : {
+            ok: true,
+            mode: 'create-field',
+            field_name: fieldName,
+            message: `Mode pembuatan bidang untuk "${fieldName}" kini aktif dan alat ask_user_question, propose_topic_plan, serta create_topic_field sudah tersedia. Segera lanjutkan dengan memanggil ask_user_question (kind: "preference") untuk klarifikasi fokus belajar.`
+          }
+      updateStep(step, 'done', `Mode pembuatan bidang "${fieldName}" aktif`, {
+        outputSummary: formatToolOutputSummary(toolName, toolResult, args)
+      })
     } else {
       toolResult = { ok: false, error: `Fungsi "${toolName}" tidak dikenali.` }
       updateStep(step, 'error', toolResult.error, { outputSummary: toolResult.error })
@@ -3650,7 +3766,7 @@ async function runAgentLoop({
   }
 
   try {
-    let activeSkillMeta = await resolveActiveSkillMeta(workspacePath, thread)
+    let activeSkillsList = await resolveActiveSkillsList(workspacePath, thread)
     let systemPrompt = await buildSystemPrompt(workspacePath, thread)
     if (abortController.signal.aborted) {
       throw createTurnCancelledError()
@@ -3661,7 +3777,7 @@ async function runAgentLoop({
     }
     if (turnState.refreshSystemPrompt) {
       turnState.refreshSystemPrompt = false
-      activeSkillMeta = await resolveActiveSkillMeta(workspacePath, thread)
+      activeSkillsList = await resolveActiveSkillsList(workspacePath, thread)
       systemPrompt = await buildSystemPrompt(workspacePath, thread)
     }
     const thinkStep = pushStep(
@@ -3677,7 +3793,7 @@ async function runAgentLoop({
       temperature: resolveEffectiveTemperature(thread),
       systemPrompt,
       llmHistory: thread.llmHistory,
-      tools: getActiveToolsForThread(thread, activeSkillMeta),
+      tools: getActiveToolsForThread(thread, activeSkillsList),
       signal: abortController.signal
     })
     if (abortController.signal.aborted) {
@@ -3852,29 +3968,22 @@ async function runAgentLoop({
 
 async function buildAcpSystemPrompt(workspacePath, thread) {
   const basePrompt = await buildSystemPrompt(workspacePath, thread)
-  const activeSkillMeta = await resolveActiveSkillMeta(workspacePath, thread)
-  const activeToolNames = getActiveToolsForThread(thread, activeSkillMeta).map((t) => `\`${t.name}\``)
+  const activeSkillsList = await resolveActiveSkillsList(workspacePath, thread)
+  const activeSkillIds = activeSkillsList.map((s) => s.id)
+  const activeToolNames = getActiveToolsForThread(thread, activeSkillsList).map((t) => `\`${t.name}\``)
   const isTopicLinked = Boolean(thread?.topicName)
   const isCreateSoalMode =
-    thread?.mode === 'create-soal' || thread?.activeSkill === 'create-soal'
+    thread?.mode === 'create-soal' ||
+    thread?.activeSkill === 'create-soal' ||
+    activeSkillIds.includes('create-soal')
   const isCreateFieldMode =
-    !isTopicLinked &&
     !isCreateSoalMode &&
     (thread?.mode === 'create-field' ||
       thread?.activeSkill === 'create-field' ||
+      activeSkillIds.includes('create-field') ||
       Boolean(thread?.proposedPlan))
 
-  const allowedMcpList = isCreateSoalMode
-    ? isTopicLinked
-      ? '`read_workspace_files`, `web_search`, `ask_user_question`, `write_topic_note`, dan `create_practice_soal`'
-      : '`read_workspace_files`, `web_search`, `ask_user_question`, dan `create_practice_soal`'
-    : isTopicLinked
-      ? '`read_workspace_files`, `web_search`, `ask_user_question`, dan `write_topic_note`'
-      : isCreateFieldMode
-        ? '`read_workspace_files`, `web_search`, `ask_user_question`, `propose_topic_plan`, dan `create_topic_field`'
-        : activeToolNames.length > 0
-          ? activeToolNames.join(', ')
-          : '`read_workspace_files`, `web_search`, dan `start_field_creation`'
+  const allowedMcpList = activeToolNames.join(', ')
 
   const modeSpecificBlock = isCreateSoalMode
     ? `
@@ -3981,8 +4090,8 @@ async function executeExternalAcpTurn({
     systemPreamble: acpSystemPrompt,
     model: thread.model,
     thinkingLevel: thread.thinkingLevel,
-    mcpTools: getActiveToolsForThread(thread, await resolveActiveSkillMeta(workspacePath, thread)),
-    allowNoteCreation: Boolean(thread?.topicName),
+    mcpTools: getActiveToolsForThread(thread, await resolveActiveSkillsList(workspacePath, thread)),
+    allowNoteCreation: !(thread?.mode === 'create-field' && !thread?.topicName),
     onMcpToolCall: async (toolName, toolArgs, { pushStep, updateStep }) => {
       return await executeInteractiveToolCall({
         toolName,
@@ -4100,16 +4209,48 @@ export async function sendChatMessage({
     throw new Error('Workspace dan pesan wajib diisi.')
   }
 
+  let enabledWorkspaceSkills = []
+  try {
+    const workspaceSkills = await listWorkspaceSkills(workspacePath)
+    enabledWorkspaceSkills = (Array.isArray(workspaceSkills) ? workspaceSkills : []).filter(
+      (s) => s && s.enabled !== false
+    )
+  } catch {
+    enabledWorkspaceSkills = []
+  }
+
   const slashCmd = parseSlashCommand(cleanText)
-  let matchedSlashSkill = null
-  if (slashCmd.command) {
-    try {
-      const workspaceSkills = await listWorkspaceSkills(workspacePath)
-      matchedSlashSkill =
-        workspaceSkills.find((s) => s.id === slashCmd.command && s.enabled !== false) || null
-    } catch {
-      matchedSlashSkill = null
+  const inlineMatchedSkills = extractInlineSkillsFromText(cleanText, enabledWorkspaceSkills)
+  const inlineSkillIds = inlineMatchedSkills.map((s) => s.id)
+  const matchedPrimarySkill =
+    (slashCmd.command
+      ? enabledWorkspaceSkills.find((s) => s.id === slashCmd.command)
+      : null) || inlineMatchedSkills[0] || null
+
+  const cleanTextWithoutSkills = cleanText
+    .replace(/(?:^|\s)\/([a-z0-9][a-z0-9_-]*)/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+
+  const buildAutoTitleForFirstPrompt = () => {
+    const trigger = detectFieldCreationTrigger(cleanText, enabledWorkspaceSkills)
+    if (inlineSkillIds.includes('create-soal')) {
+      return cleanTextWithoutSkills
+        ? `Latihan: ${cleanTextWithoutSkills.slice(0, 52)}`
+        : 'Buat Latihan Soal'
     }
+    if (inlineSkillIds.includes('create-field')) {
+      return cleanExtractedFieldHint(cleanTextWithoutSkills) || 'Thread Baru'
+    }
+    if (trigger.triggered && trigger.fieldHint) {
+      return trigger.fieldHint
+    }
+    if (matchedPrimarySkill) {
+      return cleanTextWithoutSkills
+        ? `${matchedPrimarySkill.name}: ${cleanTextWithoutSkills.slice(0, 48)}`
+        : matchedPrimarySkill.name
+    }
+    return cleanText.slice(0, 64)
   }
 
   let thread = threadId ? await readThread(workspacePath, threadId) : null
@@ -4121,138 +4262,81 @@ export async function sendChatMessage({
         externalAgentId: externalAgentId || null
       })
       thread = loaded.thread
-    } else if (slashCmd.command === 'create-soal') {
-      const soalTitle = slashCmd.argsText
-        ? `Latihan: ${slashCmd.argsText.slice(0, 52)}`
-        : 'Buat Latihan Soal'
-      thread = await createTopicCreationThread(workspacePath, {
-        model,
-        thinkingLevel,
-        initialTitle: soalTitle,
-        externalAgentId: externalAgentId || null,
-        mode: 'create-soal',
-        activeSkill: 'create-soal'
-      })
-    } else if (slashCmd.command === 'create-field') {
-      const fieldTitle = cleanExtractedFieldHint(slashCmd.argsText || '') || 'Pembuatan Bidang Baru'
-      thread = await createTopicCreationThread(workspacePath, {
-        model,
-        thinkingLevel,
-        initialTitle: fieldTitle,
-        externalAgentId: externalAgentId || null,
-        mode: 'create-field',
-        activeSkill: 'create-field'
-      })
-    } else if (matchedSlashSkill) {
-      const skillTitle = slashCmd.argsText
-        ? `${matchedSlashSkill.name}: ${slashCmd.argsText.slice(0, 48)}`
-        : matchedSlashSkill.name
-      thread = await createTopicCreationThread(workspacePath, {
-        model,
-        thinkingLevel,
-        initialTitle: skillTitle,
-        externalAgentId: externalAgentId || null,
-        mode: 'general',
-        activeSkill: matchedSlashSkill.id
-      })
     } else {
-      const trigger = detectFieldCreationTrigger(cleanText)
+      const trigger = detectFieldCreationTrigger(cleanText, enabledWorkspaceSkills)
+      const initialMode = inlineSkillIds.includes('create-soal')
+        ? 'create-soal'
+        : inlineSkillIds.includes('create-field') || trigger.triggered
+          ? 'create-field'
+          : 'general'
+      const initialSkillIds =
+        inlineSkillIds.length > 0
+          ? inlineSkillIds
+          : initialMode === 'create-field'
+            ? ['create-field']
+            : []
       thread = await createTopicCreationThread(workspacePath, {
         model,
         thinkingLevel,
-        initialTitle:
-          trigger.triggered && trigger.fieldHint
-            ? trigger.fieldHint
-            : cleanText.slice(0, 64),
+        initialTitle: buildAutoTitleForFirstPrompt(),
         externalAgentId: externalAgentId || null,
-        mode: trigger.triggered ? 'create-field' : 'general',
-        activeSkill: trigger.triggered ? 'create-field' : null
+        mode: initialMode,
+        activeSkill: initialSkillIds[0] || null,
+        activeSkills: initialSkillIds
       })
     }
   }
 
-  if (slashCmd.command === 'create-soal' && !thread.pendingQuestion) {
+  if (!thread.pendingQuestion) {
     const prevMode = thread.mode
     const prevSkill = thread.activeSkill
-    if (!thread.topicName) {
+    const prevSkillsKey = Array.isArray(thread.activeSkills) ? thread.activeSkills.join(',') : ''
+    const hasNoMessagesYet = !Array.isArray(thread.uiMessages) || thread.uiMessages.length === 0
+    const canAutoRename =
+      !thread.topicName && (hasNoMessagesYet || isDefaultEmptyThreadTitle(thread.title))
+
+    const trigger = detectFieldCreationTrigger(cleanText, enabledWorkspaceSkills)
+    if (inlineSkillIds.includes('create-soal')) {
       thread.mode = 'create-soal'
-      if (
-        slashCmd.argsText &&
-        (!thread.title ||
-          thread.title === 'Obrolan Baru' ||
-          thread.title === 'Obrolan AI' ||
-          thread.title === 'Buat Latihan Soal' ||
-          thread.uiMessages?.length === 0)
-      ) {
-        thread.title = `Latihan: ${slashCmd.argsText.slice(0, 52)}`
-      }
-    }
-    thread.activeSkill = 'create-soal'
-    if ((prevMode !== thread.mode || prevSkill !== 'create-soal') && thread.acpSessionId) {
-      thread.acpSessionId = null
-    }
-  } else if (slashCmd.command === 'create-field' && !thread.pendingQuestion) {
-    const prevMode = thread.mode
-    const prevSkill = thread.activeSkill
-    const fieldHint = cleanExtractedFieldHint(slashCmd.argsText || '')
-    if (!thread.topicName) {
+      thread.activeSkills = inlineSkillIds
+      thread.activeSkill = 'create-soal'
+    } else if (inlineSkillIds.includes('create-field')) {
       thread.mode = 'create-field'
-      if (
-        fieldHint &&
-        (!thread.title ||
-          thread.title === 'Obrolan Baru' ||
-          thread.title === 'Obrolan AI' ||
-          thread.title === 'Pembuatan Bidang Baru' ||
-          thread.uiMessages?.length === 0)
-      ) {
-        thread.title = fieldHint
-      }
-    }
-    thread.activeSkill = 'create-field'
-    if ((prevMode !== thread.mode || prevSkill !== 'create-field') && thread.acpSessionId) {
-      thread.acpSessionId = null
-    }
-  } else if (matchedSlashSkill && !thread.pendingQuestion) {
-    const prevMode = thread.mode
-    const prevSkill = thread.activeSkill
-    if (!thread.topicName && !thread.proposedPlan && thread.mode !== 'general') {
-      thread.mode = 'general'
-    }
-    if (
-      slashCmd.argsText &&
-      (!thread.title ||
-        thread.title === 'Obrolan Baru' ||
-        thread.title === 'Obrolan AI' ||
-        thread.uiMessages?.length === 0)
-    ) {
-      thread.title = `${matchedSlashSkill.name}: ${slashCmd.argsText.slice(0, 48)}`
-    }
-    thread.activeSkill = matchedSlashSkill.id
-    if ((prevMode !== thread.mode || prevSkill !== matchedSlashSkill.id) && thread.acpSessionId) {
-      thread.acpSessionId = null
-    }
-  } else if (
-    !thread.topicName &&
-    thread.mode !== 'create-field' &&
-    thread.mode !== 'create-soal' &&
-    !thread.pendingQuestion
-  ) {
-    const trigger = detectFieldCreationTrigger(cleanText)
-    if (trigger.triggered) {
-      thread.mode = 'create-field'
+      thread.proposedPlan = null
+      thread.activeSkills = inlineSkillIds
       thread.activeSkill = 'create-field'
-      if (
-        trigger.fieldHint &&
-        (!thread.title ||
-          thread.title === 'Obrolan Baru' ||
-          thread.title === 'Obrolan AI' ||
-          thread.uiMessages?.length === 0)
-      ) {
-        thread.title = trigger.fieldHint
+    } else if (inlineSkillIds.length > 0) {
+      if (!thread.proposedPlan && (thread.mode === 'create-field' || thread.mode === 'create-soal')) {
+        thread.mode = thread.topicName ? 'topic-linked' : 'general'
       }
-      if (thread.acpSessionId) {
-        thread.acpSessionId = null
+      thread.activeSkills = inlineSkillIds
+      thread.activeSkill = inlineSkillIds[0]
+    } else if (trigger.triggered && thread.mode !== 'create-field') {
+      thread.mode = 'create-field'
+      thread.proposedPlan = null
+      thread.activeSkills = ['create-field']
+      thread.activeSkill = 'create-field'
+    } else {
+      // Giliran chat biasa tanpa /skill: bersihkan skill sekali pakai sebelumnya (kecuali alur field/soal aktif)
+      if (thread.mode !== 'create-field' && thread.mode !== 'create-soal') {
+        thread.activeSkills = []
+        thread.activeSkill = null
       }
+    }
+
+    if (canAutoRename) {
+      const nextAutoTitle = buildAutoTitleForFirstPrompt()
+      if (nextAutoTitle) thread.title = nextAutoTitle
+    }
+
+    const nextSkillsKey = Array.isArray(thread.activeSkills) ? thread.activeSkills.join(',') : ''
+    if (
+      (prevMode !== thread.mode ||
+        prevSkill !== thread.activeSkill ||
+        prevSkillsKey !== nextSkillsKey) &&
+      thread.acpSessionId
+    ) {
+      thread.acpSessionId = null
     }
   }
 

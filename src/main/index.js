@@ -22,6 +22,7 @@ import {
 } from './settingsService.js'
 import {
   createTopicCreationThread,
+  setThreadAgent,
   getOrCreateTopicThread,
   readThread,
   listWorkspaceThreads,
@@ -80,7 +81,6 @@ import {
   generateQuestionPractice,
   generateCodingPractice,
   createPracticeFromStructuredData,
-  importPracticeFromFiles,
   evaluateQuestionAnswer,
   resetQuestionAnswer,
   saveCodingDraft,
@@ -1586,6 +1586,11 @@ app.whenReady().then(() => {
     })
   })
 
+  ipcMain.handle('ai:set-thread-agent', async (_event, payload) => {
+    const { workspacePath, threadId, externalAgentId } = payload || {}
+    return await setThreadAgent({ workspacePath, threadId, externalAgentId })
+  })
+
   ipcMain.handle('ai:get-topic-thread', async (_event, payload) => {
     const { workspacePath, topicName, model, thinkingLevel, fieldNodes, externalAgentId } =
       payload || {}
@@ -2198,39 +2203,6 @@ app.whenReady().then(() => {
     const wsPath = payload?.workspacePath || activeWorkspaceContext.path
     try {
       const res = await generateCodingPractice({
-        ...(payload || {}),
-        workspacePath: wsPath
-      })
-      const fileTree = await readWorkspaceFileTree(wsPath)
-      return { ok: true, ...res, fileTree }
-    } catch (err) {
-      return { ok: false, error: serializePracticeError(err) }
-    }
-  })
-
-  ipcMain.handle('practice:pick-import-files', async () => {
-    if (!mainWindow) return []
-    const picked = await dialog.showOpenDialog(mainWindow, {
-      title: 'Pilih File Soal atau Materi untuk Diimpor',
-      properties: ['openFile', 'multiSelections'],
-      filters: [
-        { name: 'Dokumen Soal & Teks', extensions: ['md', 'txt', 'json', 'yaml', 'yml', 'py', 'js', 'ts', 'cpp', 'c', 'go', 'java', 'rs'] },
-        { name: 'Semua File', extensions: ['*'] }
-      ]
-    })
-    if (picked.canceled || !picked.filePaths.length) {
-      return []
-    }
-    return picked.filePaths.map((fp) => ({
-      path: fp,
-      name: basename(fp)
-    }))
-  })
-
-  ipcMain.handle('practice:import-files', async (_event, payload) => {
-    const wsPath = payload?.workspacePath || activeWorkspaceContext.path
-    try {
-      const res = await importPracticeFromFiles({
         ...(payload || {}),
         workspacePath: wsPath
       })

@@ -46,7 +46,6 @@
   import FileTreeItem from './FileTreeItem.svelte'
   import AiFieldCreationChat from './AiFieldCreationChat.svelte'
   import AiChatComposer from './AiChatComposer.svelte'
-  import { parseClientSlashCommand } from '$lib/chat/chatComposerUtils.js'
   import FieldRoadmapView from './FieldRoadmapView.svelte'
   import CreateNoteModal from './CreateNoteModal.svelte'
   import NoteWysiwygEditor from './NoteWysiwygEditor.svelte'
@@ -1513,10 +1512,12 @@
         : mode === 'coding'
           ? '/create-soal latihan coding'
           : '/create-soal'
+      isAiChatExpanded = false
       closeConflictingPanelsOnSide(chatButtonPosition, 'chat')
       isChatPanelOpen = true
       await tick()
-      aiChatRef?.startNewPracticeThread?.(promptText)
+      await ensureLastOpenedChatThreadLoaded()
+      await aiChatRef?.dispatchPrompt?.(promptText)
     }
   }
 
@@ -2606,8 +2607,26 @@
     isFileTreeOpen = true
   }
 
-  // Menekan tombol "Chat AI" membuka/menutup panel Chat AI pada sisi sesuai setelan
-  function handleAiChatRailClick() {
+  async function ensureLastOpenedChatThreadLoaded() {
+    if (workspaceThreads.length === 0 && workspace?.path) {
+      await loadWorkspaceThreads()
+    }
+    const targetThreadId =
+      activeAiThreadId && workspaceThreads.some((t) => t.id === activeAiThreadId)
+        ? activeAiThreadId
+        : workspaceThreads[0]?.id || null
+    if (targetThreadId) {
+      activeAiThreadId = targetThreadId
+      await tick()
+      if (aiChatRef?.getActiveThreadId?.() !== targetThreadId) {
+        await aiChatRef?.openThreadById?.(targetThreadId)
+      }
+    }
+    return targetThreadId
+  }
+
+  // Menekan tombol "Chat AI" membuka/menutup panel Chat AI pada chat terakhir yang dibuka
+  async function handleAiChatRailClick() {
     if (isChatPanelOpen) {
       isChatPanelOpen = false
       isAiChatExpanded = false
@@ -2616,6 +2635,8 @@
     isAiChatExpanded = false
     closeConflictingPanelsOnSide(chatButtonPosition, 'chat')
     isChatPanelOpen = true
+    await tick()
+    await ensureLastOpenedChatThreadLoaded()
   }
 
   // Menekan tombol "Semua Thread" membuka/menutup panel daftar thread pada sisi sesuai setelan
@@ -2656,7 +2677,13 @@
       await window.api?.ai?.deleteThread?.({ workspacePath: workspace.path, threadId })
       workspaceThreads = workspaceThreads.filter((t) => t.id !== threadId)
       if (activeAiThreadId === threadId) {
-        aiChatRef?.startFreshIdleThread?.()
+        const nextThreadId = workspaceThreads[0]?.id || null
+        activeAiThreadId = nextThreadId
+        if (nextThreadId) {
+          await aiChatRef?.openThreadById?.(nextThreadId)
+        } else {
+          aiChatRef?.clearActiveThread?.()
+        }
       }
     } catch {
       // Abaikan kegagalan penghapusan
@@ -2785,19 +2812,11 @@
     closeConflictingPanelsOnSide(chatButtonPosition, 'chat')
     isChatPanelOpen = true
     await tick()
+    await ensureLastOpenedChatThreadLoaded()
 
-    if (clean.startsWith('/')) {
-      const parsed = parseClientSlashCommand(clean)
-      if (parsed.command === 'create-soal') {
-        aiChatRef?.startNewPracticeThread?.(clean, mentions)
-      } else if (parsed.command === 'create-field') {
-        aiChatRef?.startNewFieldThread?.(clean, mentions)
-      } else {
-        aiChatRef?.startNewChatThread?.(clean, mentions)
-      }
-    } else {
-      aiChatRef?.startNewFieldThread?.(`/create-field ${clean}`, mentions)
-    }
+    const hasInlineSkill = /(?:^|\s)\/[a-z0-9][a-z0-9_-]*/i.test(clean)
+    const promptToSend = hasInlineSkill ? clean : `/create-field ${clean}`
+    await aiChatRef?.dispatchPrompt?.(promptToSend, mentions)
   }
 
   // Membuat bidang kosong secara manual tanpa AI dari halaman Menu Bidang
@@ -3789,6 +3808,7 @@
             bind:this={practiceHubRef}
             workspacePath={workspace?.path || ''}
             {fields}
+            {roadmaps}
             allNotes={rawNodes}
             {selectedModel}
             {selectedThinking}
@@ -3824,6 +3844,8 @@
               bind:this={codingWorkspaceRefs[pTab.path]}
               item={pTab.item}
               workspacePath={workspace?.path || ''}
+              {fields}
+              {roadmaps}
               {selectedModel}
               {selectedThinking}
               {selectedExternalAgentId}
@@ -3837,6 +3859,8 @@
             <QuestionPracticeSolver
               item={pTab.item}
               workspacePath={workspace?.path || ''}
+              {fields}
+              {roadmaps}
               {selectedModel}
               {selectedThinking}
               {selectedExternalAgentId}
@@ -4415,9 +4439,9 @@
         {#each filteredThreads as thread (thread.id)}
           {@const isCurrent = thread.id === activeAiThreadId}
           <div
-            class="group relative rounded-xl border transition-colors {isCurrent
-              ? 'border-[var(--accent-blue)]/60 bg-[var(--accent-blue)]/10'
-              : 'border-[var(--border-color)]/75 bg-[var(--bg-secondary)]/65 hover:bg-[var(--bg-hover)] hover:border-[var(--border-color)]'}"
+            class="group relative rounded-xl transition-colors {isCurrent
+              ? 'bg-[var(--accent-blue)]/12'
+              : 'bg-transparent hover:bg-[var(--bg-hover)]/75'}"
           >
             <button
               type="button"
@@ -4426,9 +4450,7 @@
             >
               <div class="flex items-center justify-between gap-2 min-w-0 pr-6">
                 <div class="flex items-center gap-1.5 min-w-0">
-                  {#if thread.topicName}
-                    <Layers class="w-3.5 h-3.5 shrink-0 {isCurrent ? 'text-[var(--accent-blue)]' : 'text-[var(--accent-green)]'}" />
-                  {:else if thread.acpAgentId}
+                  {#if thread.acpAgentId}
                     <AcpAgentIcon
                       agent={acpAgents.find((a) => a.id === thread.acpAgentId) || null}
                       agentId={thread.acpAgentId}
@@ -4436,7 +4458,7 @@
                       fallbackClass="text-[var(--text-primary)]"
                     />
                   {:else}
-                    <MessageSquare class="w-3.5 h-3.5 shrink-0 {isCurrent ? 'text-[var(--accent-blue)]' : 'text-[var(--text-secondary)]'}" />
+                    <Sparkles class="w-3.5 h-3.5 shrink-0 {isCurrent ? 'text-[var(--accent-blue)]' : 'text-[var(--text-secondary)]'}" />
                   {/if}
                   <span
                     class="text-xs font-mono font-medium truncate {isCurrent
@@ -4457,40 +4479,11 @@
                   {thread.lastMessagePreview}
                 </p>
               {/if}
-
-              <div class="flex items-center gap-1.5 flex-wrap pt-0.5">
-                {#if thread.topicName}
-                  <span class="text-[10px] font-mono px-1.5 py-0.5 rounded border border-[var(--accent-green)]/30 bg-[var(--accent-green)]/10 text-[var(--accent-green)] truncate max-w-[160px]">
-                    {thread.topicName}
-                  </span>
-                {:else if thread.mode === 'create-field'}
-                  <span class="text-[10px] font-mono px-1.5 py-0.5 rounded border border-[color-mix(in_srgb,var(--accent-blue)_35%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-blue)_10%,transparent)] text-[var(--accent-blue)]">
-                    Pembuatan Bidang
-                  </span>
-                {:else if thread.mode === 'create-soal'}
-                  <span class="text-[10px] font-mono px-1.5 py-0.5 rounded border border-[color-mix(in_srgb,var(--accent-purple)_38%,var(--border-color))] bg-[color-mix(in_srgb,var(--accent-purple)_12%,transparent)] text-[var(--accent-purple)]">
-                    Buat Latihan
-                  </span>
-                {:else}
-                  <span class="text-[10px] font-mono px-1.5 py-0.5 rounded border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-secondary)]">
-                    Obrolan AI
-                  </span>
-                {/if}
-                <span class="text-[10px] font-mono text-[var(--text-muted)]">
-                  {thread.messageCount} pesan
-                </span>
-                {#if thread.hasPendingQuestion}
-                  <span class="inline-flex items-center gap-0.5 text-[10px] font-mono text-[var(--accent-yellow)]">
-                    <HelpCircle class="w-2.5 h-2.5" />
-                    <span>Menunggu</span>
-                  </span>
-                {/if}
-              </div>
             </button>
 
             <!-- Aksi Hapus Thread -->
             {#if confirmDeleteThreadId === thread.id}
-              <div class="px-3 pb-2.5 pt-1 border-t border-[var(--border-color)]/60 flex items-center justify-between gap-2">
+              <div class="px-3 pb-2.5 pt-1 flex items-center justify-between gap-2">
                 <span class="text-[10px] font-sans text-[var(--accent-red)]">Hapus thread ini?</span>
                 <div class="flex items-center gap-1">
                   <button

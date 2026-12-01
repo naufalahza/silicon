@@ -46,6 +46,8 @@
   let {
     item,
     workspacePath = null,
+    fields = [],
+    roadmaps = {},
     selectedModel = null,
     selectedThinking = 'Medium',
     selectedExternalAgentId = undefined,
@@ -132,7 +134,7 @@
 
   const difficultyMeta = $derived(getDifficultyMeta(item?.meta?.difficulty || 2))
   const statusMeta = $derived(getStatusMeta(item?.meta?.status || 'unanswered'))
-  const fieldStyle = $derived(getFieldBadgeStyle(item?.meta?.field || 'Umum'))
+  const fieldStyle = $derived(getFieldBadgeStyle(item?.meta?.field || 'Umum', fields, roadmaps))
   const allTestCases = $derived(Array.isArray(spec?.testCases) ? spec.testCases : [])
   const visibleTestCases = $derived(allTestCases.filter((tc) => !tc.isHidden))
   const hiddenCount = $derived(allTestCases.filter((tc) => tc.isHidden).length)

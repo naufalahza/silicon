@@ -5,7 +5,6 @@
     ArrowUpDown,
     Filter,
     Plus,
-    Upload,
     CheckCircle2,
     CircleDot,
     Circle,
@@ -22,7 +21,6 @@
   } from 'lucide-svelte'
   import QuestionPracticeSolver from './QuestionPracticeSolver.svelte'
   import CodingPracticeWorkspace from './CodingPracticeWorkspace.svelte'
-  import ImportPracticeModal from './ImportPracticeModal.svelte'
   import ProgrammingLanguageIcon from '../ProgrammingLanguageIcon.svelte'
   import {
     CODING_LANGUAGES,
@@ -34,6 +32,7 @@
   let {
     workspacePath = null,
     fields = [],
+    roadmaps = {},
     allNotes = [],
     selectedModel = null,
     selectedThinking = 'Medium',
@@ -71,7 +70,6 @@
   let filterRules = $state([]) // [{ id, field, operator, value }]
 
   // Modals
-  let showImportModal = $state(false)
   let pendingDeleteItem = $state(null)
   let isDeleting = $state(false)
 
@@ -243,12 +241,10 @@
   export async function openPracticeFile(filePath) {
     if (!workspacePath || !filePath) return
     if (onOpenPracticeItem) {
-      showImportModal = false
       await onOpenPracticeItem(filePath)
       return
     }
     if (!window.api?.practice?.read) return
-    showImportModal = false
     isLoadingItem = true
     try {
       const doc = await window.api.practice.read({ workspacePath, filePath })
@@ -279,7 +275,6 @@
 
   export function openBrowseWithFilter({ field = '', category = '', search = '' } = {}) {
     activeItem = null
-    showImportModal = false
     if (category === 'coding') {
       activeCatalogPage = 'coding'
     } else if (category === 'questions') {
@@ -482,31 +477,6 @@
     return `${fieldLabels[rule.field] || rule.field} ${op} ${valLabels[rule.value] || rule.value}`
   }
 
-  function handlePracticeImported(item, list, fileTree, importedDirectly) {
-    if (Array.isArray(list)) {
-      items = list
-      needsListSync = false
-    } else {
-      needsListSync = true
-    }
-    if (fileTree) onFileTreeUpdated(fileTree)
-    if (item) {
-      activeCatalogPage = item.category === 'coding' ? 'coding' : 'questions'
-      if (onOpenPracticeItem) {
-        onOpenPracticeItem(item)
-      } else {
-        activeItem = item
-      }
-    }
-    onPracticeUpdated()
-    onNotify({
-      type: 'success',
-      message: importedDirectly
-        ? `Soal "${item?.meta?.title || ''}" berhasil diimpor langsung.`
-        : `Berkas berhasil dikonversi menjadi latihan "${item?.meta?.title || ''}".`
-    })
-  }
-
   function handleActiveItemUpdated(nextItem, nextList) {
     if (nextItem) activeItem = nextItem
     if (Array.isArray(nextList)) {
@@ -576,6 +546,8 @@
       <CodingPracticeWorkspace
         item={activeItem}
         {workspacePath}
+        {fields}
+        {roadmaps}
         {selectedModel}
         {selectedThinking}
         {selectedExternalAgentId}
@@ -589,6 +561,8 @@
       <QuestionPracticeSolver
         item={activeItem}
         {workspacePath}
+        {fields}
+        {roadmaps}
         {selectedModel}
         {selectedThinking}
         {selectedExternalAgentId}
@@ -633,15 +607,6 @@
                   ></div>
                 </div>
               </div>
-
-              <button
-                type="button"
-                onclick={() => (showImportModal = true)}
-                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
-              >
-                <Upload class="w-3.5 h-3.5" />
-                <span>Impor Soal</span>
-              </button>
             </div>
           </div>
 
@@ -994,18 +959,11 @@
                     : 'Belum Ada Latihan Soal di Workspace Ini'}
                 </h2>
                 <p class="text-xs text-[var(--text-secondary)] leading-relaxed">
-                  Gunakan perintah <code class="px-1.5 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-color)] font-mono text-[11px] text-[var(--accent-blue)]">/create-soal</code> di Chat AI untuk menyusun {activeCatalogPage === 'coding' ? 'latihan coding' : 'latihan soal'} baru, atau impor berkas soal yang sudah kamu miliki.
+                  Gunakan perintah <code class="px-1.5 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-color)] font-mono text-[11px] text-[var(--accent-blue)]">/create-soal</code> di Chat AI untuk menyusun {activeCatalogPage === 'coding' ? 'latihan coding' : 'latihan soal'} baru.
                 </p>
               </div>
-              <div class="flex flex-wrap items-center justify-center gap-2.5 pt-1">
-                <button
-                  type="button"
-                  onclick={() => (showImportModal = true)}
-                  class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
-                >
-                  <Upload class="w-3.5 h-3.5" />
-                  <span>Impor Soal</span>
-                </button>
+              {#if (activeCatalogPage === 'questions' && allCodingItems.length > 0) || (activeCatalogPage === 'coding' && allQuestionItems.length > 0)}
+                <div class="flex flex-wrap items-center justify-center gap-2.5 pt-1">
                 {#if activeCatalogPage === 'questions' && allCodingItems.length > 0}
                   <button
                     type="button"
@@ -1025,7 +983,8 @@
                     <span>Buka Latihan Soal ({allQuestionItems.length})</span>
                   </button>
                 {/if}
-              </div>
+                </div>
+              {/if}
             </div>
           {:else if currentPageItems.length === 0}
             <!-- Empty State Filter -->
@@ -1104,7 +1063,7 @@
                             <td class="py-3 px-3 align-middle">
                               <span
                                 class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium border-0 max-w-[160px] truncate"
-                                style={stripBorderCss(getFieldBadgeStyle(item.field))}
+                                style={stripBorderCss(getFieldBadgeStyle(item.field, fields, roadmaps))}
                                 title={item.field}
                               >
                                 {item.field || 'Umum'}
@@ -1234,7 +1193,7 @@
                             <td class="py-3 px-3 align-middle">
                               <span
                                 class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium border-0 max-w-[160px] truncate"
-                                style={stripBorderCss(getFieldBadgeStyle(item.field))}
+                                style={stripBorderCss(getFieldBadgeStyle(item.field, fields, roadmaps))}
                                 title={item.field}
                               >
                                 {item.field || 'Umum'}
@@ -1296,19 +1255,6 @@
       </div>
     </div>
   {/if}
-
-  <!-- Modal Impor Soal -->
-  <ImportPracticeModal
-    open={showImportModal}
-    {workspacePath}
-    {fields}
-    {selectedModel}
-    {selectedThinking}
-    {selectedExternalAgentId}
-    onClose={() => (showImportModal = false)}
-    onImported={handlePracticeImported}
-    {onOpenSettings}
-  />
 
   <!-- Modal Konfirmasi Hapus Latihan -->
   {#if pendingDeleteItem}

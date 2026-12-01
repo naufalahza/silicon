@@ -18,8 +18,9 @@
   import {
     CORE_FALLBACK_SKILLS,
     buildMentionCandidates,
-    findInlineMentionMatches,
-    extractInlineMentions
+    findInlineSlashQuery,
+    extractInlineMentions,
+    tokenizeMessageWithMentions
   } from '$lib/chat/chatComposerUtils.js'
 
   let {
@@ -64,6 +65,7 @@
   let inputCursorPos = $state(0)
   let draftMentionPool = $state([])
   let mentionDismissedAt = $state(-1)
+  let slashDismissedAt = $state(-1)
   let activeSlashIndex = $state(0)
   let activeMentionIndex = $state(0)
 
@@ -139,7 +141,7 @@
 
   let mentionQueryState = $derived.by(() => {
     const text = String(inputText || '')
-    const pos = Math.min(text.length, Math.max(0, Number(inputCursorPos) || text.length))
+    const pos = Math.min(text.length, Math.max(0, Number(inputCursorPos) ?? text.length))
     const before = text.slice(0, pos)
     const match = before.match(/(?:^|\s)@([^\r\n@]{0,64})$/)
     if (!match) return null
@@ -182,14 +184,28 @@
       .slice(0, 18)
   })
 
+  let slashQueryState = $derived.by(() => {
+    if (mentionQueryState) return null
+    const text = String(inputText || '')
+    const pos = Math.min(text.length, Math.max(0, Number(inputCursorPos) ?? text.length))
+    const before = text.slice(0, pos)
+    const q = findInlineSlashQuery(before)
+    if (!q || q.start === slashDismissedAt) return null
+    return q
+  })
+
   let slashSuggestions = $derived.by(() => {
-    if (mentionQueryState) return []
-    const raw = String(inputText || '')
-    if (!raw.startsWith('/') || /\s/.test(raw)) return []
-    const q = raw.toLowerCase()
-    const needle = q.slice(1)
+    if (!slashQueryState) return []
+    const needle = slashQueryState.query
+    const q = `/${needle}`
     return allSlashCommands
-      .filter((c) => c.cmd.toLowerCase().startsWith(q) || (needle && c.name.toLowerCase().includes(needle)))
+      .filter(
+        (c) =>
+          !needle ||
+          c.cmd.toLowerCase().startsWith(q) ||
+          c.id.includes(needle) ||
+          c.name.toLowerCase().includes(needle)
+      )
       .sort((a, b) => {
         const aPrefix = a.cmd.toLowerCase().startsWith(q) ? 0 : 1
         const bPrefix = b.cmd.toLowerCase().startsWith(q) ? 0 : 1
@@ -261,59 +277,422 @@
     return val
   }
 
-  function resizeTextarea() {
-    if (!inputEl) return
-    inputEl.style.height = 'auto'
-    const nextHeight = Math.min(160, Math.max(32, inputEl.scrollHeight || 32))
-    inputEl.style.height = `${nextHeight}px`
+  // --- ContentEditable Inline Token Editor Helpers ---
+
+  function serializeEditorDom(rootEl) {
+    if (!rootEl) return ''
+    let out = ''
+    const walk = (parent) => {
+      const children = Array.from(parent.childNodes || [])
+      for (let i = 0; i < children.length; i += 1) {
+        const node = children[i]
+        if (node.nodeType === Node.TEXT_NODE) {
+          out += String(node.textContent || '').replace(/\u200B/g, '')
+        } else if (node.nodeType === Node.ELEMENT_NODE) {
+          if (node.dataset?.inlineToken) {
+            out += node.dataset.raw || node.textContent || ''
+          } else if (node.tagName === 'BR') {
+            out += '\n'
+          } else if (node.tagName === 'DIV' || node.tagName === 'P') {
+            if (out.length > 0 && !out.endsWith('\n')) {
+              out += '\n'
+            }
+            walk(node)
+          } else {
+            walk(node)
+          }
+        }
+      }
+    }
+    walk(rootEl)
+    return out
   }
 
-  $effect(() => {
-    inputText
-    tick().then(resizeTextarea)
-  })
+  function getNodeSerializedLength(node) {
+    if (!node) return 0
+    if (node.nodeType === Node.TEXT_NODE) {
+      return String(node.textContent || '').replace(/\u200B/g, '').length
+    }
+    if (node.nodeType === Node.ELEMENT_NODE) {
+      if (node.dataset?.inlineToken) {
+        return String(node.dataset.raw || node.textContent || '').length
+      }
+      if (node.tagName === 'BR') return 1
+      let len = 0
+      for (const child of Array.from(node.childNodes || [])) {
+        len += getNodeSerializedLength(child)
+      }
+      return len
+    }
+    return 0
+  }
+
+  function getCursorOffsetFromDom(rootEl) {
+    if (!rootEl) return 0
+    const sel = window.getSelection()
+    if (!sel || sel.rangeCount === 0) return serializeEditorDom(rootEl).length
+    const range = sel.getRangeAt(0)
+    const targetNode = range.endContainer
+    const targetOffset = range.endOffset
+    if (!rootEl.contains(targetNode)) return serializeEditorDom(rootEl).length
+
+    let total = 0
+    let found = false
+
+    const walk = (node) => {
+      if (found) return
+      if (node === targetNode) {
+        if (node.nodeType === Node.TEXT_NODE) {
+          const slice = String(node.textContent || '').slice(0, targetOffset).replace(/\u200B/g, '')
+          total += slice.length
+        } else if (node.nodeType === Node.ELEMENT_NODE) {
+          const children = Array.from(node.childNodes || [])
+          for (let i = 0; i < Math.min(targetOffset, children.length); i += 1) {
+            total += getNodeSerializedLength(children[i])
+          }
+        }
+        found = true
+        return
+      }
+      if (node.nodeType === Node.TEXT_NODE) {
+        total += String(node.textContent || '').replace(/\u200B/g, '').length
+      } else if (node.nodeType === Node.ELEMENT_NODE) {
+        if (node.dataset?.inlineToken) {
+          if (node.contains(targetNode)) {
+            total += String(node.dataset.raw || node.textContent || '').length
+            found = true
+            return
+          }
+          total += String(node.dataset.raw || node.textContent || '').length
+          return
+        }
+        if (node.tagName === 'BR') {
+          total += 1
+          return
+        }
+        if ((node.tagName === 'DIV' || node.tagName === 'P') && total > 0) {
+          total += 1
+        }
+        for (const child of Array.from(node.childNodes || [])) {
+          walk(child)
+          if (found) return
+        }
+      }
+    }
+
+    const topChildren = Array.from(rootEl.childNodes || [])
+    if (rootEl === targetNode) {
+      for (let i = 0; i < Math.min(targetOffset, topChildren.length); i += 1) {
+        if (i > 0 && (topChildren[i].tagName === 'DIV' || topChildren[i].tagName === 'P')) {
+          total += 1
+        }
+        total += getNodeSerializedLength(topChildren[i])
+      }
+      return total
+    }
+
+    for (let i = 0; i < topChildren.length; i += 1) {
+      walk(topChildren[i])
+      if (found) break
+    }
+    return total
+  }
+
+  function setCursorOffsetInDom(rootEl, targetOffset) {
+    if (!rootEl) return
+    const sel = window.getSelection()
+    if (!sel) return
+    const range = document.createRange()
+
+    let pos = 0
+    let placed = false
+    const clampedTarget = Math.max(0, Number(targetOffset) || 0)
+
+    const children = Array.from(rootEl.childNodes || [])
+    for (let i = 0; i < children.length; i += 1) {
+      const node = children[i]
+      if (node.nodeType === Node.TEXT_NODE) {
+        const len = String(node.textContent || '').length
+        if (pos + len >= clampedTarget) {
+          range.setStart(node, Math.max(0, Math.min(len, clampedTarget - pos)))
+          range.collapse(true)
+          placed = true
+          break
+        }
+        pos += len
+      } else if (node.nodeType === Node.ELEMENT_NODE) {
+        const len = getNodeSerializedLength(node)
+        if (pos + len >= clampedTarget) {
+          if (clampedTarget <= pos) {
+            range.setStartBefore(node)
+          } else {
+            range.setStartAfter(node)
+          }
+          range.collapse(true)
+          placed = true
+          break
+        }
+        pos += len
+      }
+    }
+
+    if (!placed) {
+      range.selectNodeContents(rootEl)
+      range.collapse(false)
+    }
+
+    sel.removeAllRanges()
+    sel.addRange(range)
+  }
+
+  function createSvgIconElement(kind, mentionType = '') {
+    const svgNS = 'http://www.w3.org/2000/svg'
+    const svg = document.createElementNS(svgNS, 'svg')
+    svg.setAttribute('viewBox', '0 0 24 24')
+    svg.setAttribute('fill', 'none')
+    svg.setAttribute('stroke', 'currentColor')
+    svg.setAttribute('stroke-width', '2')
+    svg.setAttribute('stroke-linecap', 'round')
+    svg.setAttribute('stroke-linejoin', 'round')
+    svg.setAttribute('aria-hidden', 'true')
+    svg.classList.add('w-3', 'h-3', 'shrink-0')
+
+    const addPath = (d) => {
+      const p = document.createElementNS(svgNS, 'path')
+      p.setAttribute('d', d)
+      svg.appendChild(p)
+    }
+    const addCircle = (cx, cy, r) => {
+      const c = document.createElementNS(svgNS, 'circle')
+      c.setAttribute('cx', String(cx))
+      c.setAttribute('cy', String(cy))
+      c.setAttribute('r', String(r))
+      svg.appendChild(c)
+    }
+
+    if (kind === 'skill') {
+      addPath(
+        'M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z'
+      )
+      addPath('M20 3v4')
+      addPath('M22 5h-4')
+    } else if (mentionType === 'field') {
+      addPath('m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z')
+      addPath('m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65')
+      addPath('m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65')
+    } else if (mentionType === 'roadmap-node') {
+      addPath('M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z')
+      addCircle(12, 10, 3)
+    } else {
+      addPath('M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z')
+      addPath('M14 2v4a2 2 0 0 0 2 2h4')
+      addPath('M10 9H8')
+      addPath('M16 13H8')
+      addPath('M16 17H8')
+    }
+    return svg
+  }
+
+  function createInlineChipElement(seg) {
+    const span = document.createElement('span')
+    span.setAttribute('contenteditable', 'false')
+    span.dataset.inlineToken = seg.kind
+    span.dataset.raw = seg.value
+    span.className =
+      seg.kind === 'skill'
+        ? 'inline-chat-token inline-chat-token-skill select-none'
+        : 'inline-chat-token inline-chat-token-mention select-none'
+    if (seg.kind === 'mention' && seg.mention) {
+      span.title = seg.mention.path || seg.mention.fieldName || seg.mention.label || seg.value
+    } else if (seg.kind === 'skill' && seg.skill) {
+      span.title = seg.skill.description || seg.skill.name || seg.value
+    }
+    span.appendChild(createSvgIconElement(seg.kind, seg.mention?.type || ''))
+    const txt = document.createElement('span')
+    txt.textContent = seg.value
+    span.appendChild(txt)
+    return span
+  }
+
+  function renderDomFromText(rawText, targetCursorPos = null) {
+    const clean = String(rawText || '')
+    inputText = clean
+    if (targetCursorPos !== null) {
+      inputCursorPos = Math.max(0, Math.min(clean.length, targetCursorPos))
+    } else {
+      inputCursorPos = clean.length
+    }
+    if (!inputEl) return
+    if (!clean) {
+      inputEl.innerHTML = ''
+      return
+    }
+
+    const segments = tokenizeMessageWithMentions(clean, [], {
+      allMentionCandidates,
+      draftMentionPool,
+      availableSkills: allSlashCommands
+    })
+
+    const frag = document.createDocumentFragment()
+    for (const seg of segments) {
+      if (seg.kind === 'mention' || seg.kind === 'skill') {
+        frag.appendChild(createInlineChipElement(seg))
+      } else if (seg.value) {
+        frag.appendChild(document.createTextNode(seg.value))
+      }
+    }
+    inputEl.replaceChildren(frag)
+    setCursorOffsetInDom(inputEl, inputCursorPos)
+  }
+
+  function getDomChipSignatures(rootEl) {
+    if (!rootEl) return ''
+    return Array.from(rootEl.querySelectorAll('[data-inline-token]'))
+      .map((el) => `${el.dataset.inlineToken}:${el.dataset.raw || ''}`)
+      .join('|')
+  }
 
   export function resetDraft() {
     inputText = ''
     draftMentionPool = []
     mentionDismissedAt = -1
+    slashDismissedAt = -1
     inputCursorPos = 0
     activeSlashIndex = 0
     activeMentionIndex = 0
     isExternalAgentDropdownOpen = false
     isModelDropdownOpen = false
     isThinkingDropdownOpen = false
-    tick().then(resizeTextarea)
+    if (inputEl) {
+      inputEl.innerHTML = ''
+    }
   }
 
   export function focusInput() {
-    inputEl?.focus?.()
+    if (!inputEl) return
+    inputEl.focus()
+    setCursorOffsetInDom(inputEl, inputCursorPos)
   }
 
   function syncInputCursorPos() {
-    if (typeof inputEl?.selectionStart === 'number') {
-      inputCursorPos = inputEl.selectionStart
-    } else {
+    if (!inputEl) {
       inputCursorPos = String(inputText || '').length
+      return
     }
-    if (mentionDismissedAt >= 0 && !String(inputText || '').slice(0, inputCursorPos).includes('@')) {
+    inputCursorPos = getCursorOffsetFromDom(inputEl)
+    const before = String(inputText || '').slice(0, inputCursorPos)
+    if (mentionDismissedAt >= 0 && !before.includes('@')) {
       mentionDismissedAt = -1
+    }
+    if (slashDismissedAt >= 0 && !before.includes('/')) {
+      slashDismissedAt = -1
     }
   }
 
   function handleInput() {
-    syncInputCursorPos()
-    resizeTextarea()
+    if (!inputEl) return
+    const serialized = serializeEditorDom(inputEl)
+    if (!serialized) {
+      inputEl.innerHTML = ''
+      inputText = ''
+      inputCursorPos = 0
+      mentionDismissedAt = -1
+      slashDismissedAt = -1
+      return
+    }
+
+    const cursorPos = getCursorOffsetFromDom(inputEl)
+    inputText = serialized
+    inputCursorPos = cursorPos
+
+    const before = serialized.slice(0, cursorPos)
+    if (mentionDismissedAt >= 0 && !before.includes('@')) {
+      mentionDismissedAt = -1
+    }
+    if (slashDismissedAt >= 0 && !before.includes('/')) {
+      slashDismissedAt = -1
+    }
+
+    // Reconcile tokens ke badge inline hanya jika token lengkap berubah & user sudah melewati batas token (atau chip dihapus)
+    const segments = tokenizeMessageWithMentions(serialized, [], {
+      allMentionCandidates,
+      draftMentionPool,
+      availableSkills: allSlashCommands
+    })
+
+    let offset = 0
+    const expectedTokens = []
+    let cursorInsideCompletedToken = false
+    for (const seg of segments) {
+      const segLen = String(seg.value || '').length
+      const start = offset
+      const end = offset + segLen
+      offset = end
+      if (seg.kind === 'mention' || seg.kind === 'skill') {
+        if (cursorPos > start && cursorPos <= end && serialized.length === end) {
+          // Biarkan user menyelesaikan pengetikan kata yang mungkin memiliki sufiks lebih panjang
+          cursorInsideCompletedToken = true
+        }
+        expectedTokens.push(`${seg.kind}:${seg.value}`)
+      }
+    }
+
+    const currentSigs = getDomChipSignatures(inputEl)
+    const expectedSigs = expectedTokens.join('|')
+    if (currentSigs !== expectedSigs && !cursorInsideCompletedToken) {
+      renderDomFromText(serialized, cursorPos)
+    }
   }
 
-  function applySlashCommand(cmd) {
-    inputText = `${cmd} `
+  function handlePaste(e) {
+    e.preventDefault()
+    if (isBusy || !inputEl) return
+    const pasted = e.clipboardData?.getData('text/plain') || ''
+    if (!pasted) return
+    const sel = window.getSelection()
+    if (sel && sel.rangeCount > 0 && inputEl.contains(sel.anchorNode)) {
+      const range = sel.getRangeAt(0)
+      range.deleteContents()
+      const textNode = document.createTextNode(pasted)
+      range.insertNode(textNode)
+      range.setStartAfter(textNode)
+      range.collapse(true)
+      sel.removeAllRanges()
+      sel.addRange(range)
+    } else {
+      inputEl.appendChild(document.createTextNode(pasted))
+    }
+    const nextText = serializeEditorDom(inputEl)
+    const nextCursor = getCursorOffsetFromDom(inputEl)
+    renderDomFromText(nextText, nextCursor)
+  }
+
+  function applySlashCommand(cmdOrItem) {
+    const cmdStr =
+      typeof cmdOrItem === 'string'
+        ? cmdOrItem
+        : String(cmdOrItem?.cmd || (cmdOrItem?.id ? `/${cmdOrItem.id}` : '')).trim()
+    if (!cmdStr) return
+
+    const text = String(inputText || '')
+    const qState = slashQueryState
+    const start = qState ? qState.start : inputCursorPos
+    const end = qState ? qState.end : inputCursorPos
+    const before = text.slice(0, start)
+    const after = text.slice(end)
+    const needsLeadingSpace =
+      before.length > 0 && !/[\s([{"'`]$/.test(before) ? ' ' : ''
+    const trailing = /^\s/.test(after) ? '' : ' '
+    const nextText = `${before}${needsLeadingSpace}${cmdStr}${trailing}${after}`
+    const nextCursor = before.length + needsLeadingSpace.length + cmdStr.length + 1
+
     activeSlashIndex = 0
-    inputCursorPos = inputText.length
+    slashDismissedAt = -1
     tick().then(() => {
+      renderDomFromText(nextText, nextCursor)
       inputEl?.focus?.()
-      inputEl?.setSelectionRange?.(inputText.length, inputText.length)
-      resizeTextarea()
+      setCursorOffsetInDom(inputEl, nextCursor)
     })
   }
 
@@ -329,14 +708,12 @@
     const trailing = /^\s/.test(afterCursor) ? '' : ' '
     const nextText = `${beforeAt}${token}${trailing}${afterCursor}`
     const nextCursor = beforeAt.length + token.length + 1
-    inputText = nextText
-    inputCursorPos = nextCursor
     activeMentionIndex = 0
     mentionDismissedAt = -1
     tick().then(() => {
+      renderDomFromText(nextText, nextCursor)
       inputEl?.focus?.()
-      inputEl?.setSelectionRange?.(nextCursor, nextCursor)
-      resizeTextarea()
+      setCursorOffsetInDom(inputEl, nextCursor)
     })
   }
 
@@ -349,7 +726,8 @@
       }
       if (e.key === 'ArrowUp') {
         e.preventDefault()
-        activeMentionIndex = (activeMentionIndex - 1 + mentionSuggestions.length) % mentionSuggestions.length
+        activeMentionIndex =
+          (activeMentionIndex - 1 + mentionSuggestions.length) % mentionSuggestions.length
         return
       }
       if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
@@ -365,7 +743,7 @@
       }
     }
 
-    if (slashSuggestions.length > 0) {
+    if (slashSuggestions.length > 0 && slashQueryState) {
       if (e.key === 'ArrowDown') {
         e.preventDefault()
         activeSlashIndex = (activeSlashIndex + 1) % slashSuggestions.length
@@ -383,8 +761,8 @@
         return
       }
       if (e.key === 'Enter' && !e.shiftKey) {
-        const trimmed = inputText.trim().toLowerCase()
-        const exactMatch = slashSuggestions.find((c) => c.cmd === trimmed)
+        const typedCmd = `/${slashQueryState.query}`.toLowerCase()
+        const exactMatch = slashSuggestions.find((c) => c.cmd.toLowerCase() === typedCmd)
         if (!exactMatch) {
           e.preventDefault()
           const picked = slashSuggestions[activeSlashIndex] || slashSuggestions[0]
@@ -392,6 +770,20 @@
           return
         }
       }
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        slashDismissedAt = slashQueryState.start
+        return
+      }
+    }
+
+    if (e.key === 'Enter' && e.shiftKey) {
+      e.preventDefault()
+      const text = String(inputText || '')
+      const pos = getCursorOffsetFromDom(inputEl)
+      const nextText = `${text.slice(0, pos)}\n${text.slice(pos)}`
+      renderDomFromText(nextText, pos + 1)
+      return
     }
 
     if (e.key === 'Enter' && !e.shiftKey) {
@@ -402,7 +794,7 @@
 
   async function handleFormSubmit(e) {
     e?.preventDefault?.()
-    const clean = inputText.trim()
+    const clean = (inputEl ? serializeEditorDom(inputEl) : inputText).trim()
     if (!clean || isBusy) return
 
     const mentionsSnapshot = extractInlineMentions(clean, {
@@ -468,7 +860,7 @@
 
 <div class="w-full flex flex-col gap-2">
   {#if showInputBox}
-  <!-- Input Bar with @ Mention & Slash Command Suggestions -->
+  <!-- Input Bar with @ Mention & Inline Slash Command Suggestions -->
   <div class="relative flex flex-col gap-1.5">
     {#if mentionSuggestions.length > 0}
       <div
@@ -480,7 +872,7 @@
           class="px-3 py-1 flex items-center justify-between gap-2 text-[10px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)]"
         >
           <span class="inline-flex items-center gap-1.5">
-            <AtSign class="w-3 h-3 text-[var(--accent-blue)]" />
+            <AtSign class="w-3 h-3 text-[var(--inline-mention-color)]" />
             <span>Referensi Catatan, File &amp; Bidang</span>
           </span>
           <span class="font-mono font-normal normal-case">{mentionSuggestions.length} hasil</span>
@@ -503,7 +895,7 @@
               {:else if item.type === 'roadmap-node'}
                 <MapPin class="w-3.5 h-3.5 text-[var(--accent-cyan)] shrink-0" />
               {:else}
-                <FileText class="w-3.5 h-3.5 text-[var(--accent-blue)] shrink-0" />
+                <FileText class="w-3.5 h-3.5 text-[var(--inline-mention-color)] shrink-0" />
               {/if}
               <div class="min-w-0">
                 <div class="text-xs font-mono font-medium text-[var(--text-primary)] truncate">
@@ -554,7 +946,7 @@
               stroke-linejoin="round"
               aria-hidden="true"
               data-icon="file-text-sparkles"
-              class="lucide lucide-file-text-sparkles w-3.5 h-3.5 text-[var(--accent-blue)] shrink-0"
+              class="lucide lucide-file-text-sparkles w-3.5 h-3.5 text-[var(--inline-skill-color)] shrink-0"
             >
               <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h6" />
               <path d="M14 2v4a2 2 0 0 0 2 2h4" />
@@ -574,19 +966,26 @@
       <div
         class="flex items-end gap-2 rounded-xl bg-[var(--bg-secondary)] backdrop-blur-md shadow-lg transition-colors pl-3.5 pr-2 py-2"
       >
-        <textarea
+        <div
           bind:this={inputEl}
-          rows={1}
-          bind:value={inputText}
+          role="textbox"
+          tabindex={isBusy ? -1 : 0}
+          aria-multiline="true"
+          aria-label={placeholder}
+          aria-disabled={isBusy}
+          contenteditable={isBusy ? 'false' : 'true'}
+          spellcheck="false"
+          data-placeholder={placeholder}
           oninput={handleInput}
+          onpaste={handlePaste}
           onclick={syncInputCursorPos}
           onkeyup={syncInputCursorPos}
           onfocus={syncInputCursorPos}
           onkeydown={handleKeydown}
-          disabled={isBusy}
-          {placeholder}
-          class="flex-1 min-w-0 w-full resize-none bg-transparent py-1 text-sm font-sans text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] leading-relaxed focus:outline-none max-h-40 overflow-y-auto [overflow-wrap:anywhere] break-words disabled:opacity-60"
-        ></textarea>
+          class="composer-ce flex-1 min-w-0 w-full bg-transparent py-1 text-sm font-sans text-[var(--text-primary)] leading-relaxed focus:outline-none min-h-[30px] max-h-40 overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere] break-words {isBusy
+            ? 'opacity-60 pointer-events-none'
+            : ''}"
+        ></div>
         <div class="relative group/chat-action shrink-0 self-end flex items-center">
           {#if isThinking}
             <button
@@ -954,3 +1353,11 @@
     </div>
   </div>
 </div>
+
+<style>
+  .composer-ce:empty::before {
+    content: attr(data-placeholder);
+    color: var(--text-secondary);
+    pointer-events: none;
+  }
+</style>

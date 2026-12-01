@@ -49,6 +49,11 @@ function sanitizeDockPosition(pos, fallback = 'right') {
   return fallback
 }
 
+function sanitizeOptionalHexColor(value) {
+  const clean = String(value || '').trim()
+  return /^#[0-9a-fA-F]{6}$/.test(clean) ? clean.toUpperCase() : ''
+}
+
 export const DEFAULT_APP_SETTINGS = {
   general: {
     autoSaveNotes: true,
@@ -63,7 +68,9 @@ export const DEFAULT_APP_SETTINGS = {
     fontSize: 14,
     compactInlineMathHover: true,
     roadmapHoverEdgeMode: 'both',
-    practiceNavigatorPosition: 'left'
+    practiceNavigatorPosition: 'left',
+    mentionColor: '',
+    skillColor: ''
   },
   editor: {
     fontSize: 14,
@@ -136,7 +143,9 @@ function mergeAppSettings(raw = {}) {
       practiceNavigatorPosition: sanitizeDockPosition(
         rawAppearance.practiceNavigatorPosition,
         DEFAULT_APP_SETTINGS.appearance.practiceNavigatorPosition
-      )
+      ),
+      mentionColor: sanitizeOptionalHexColor(rawAppearance.mentionColor),
+      skillColor: sanitizeOptionalHexColor(rawAppearance.skillColor)
     },
     editor: {
       fontSize: sanitizeEditorFontSize(rawEditor.fontSize),
@@ -858,7 +867,9 @@ export async function saveAllSettings({ workspacePath = null, appSettings, works
         fontMono: savedApp.appearance.fontMono,
         fontSize: savedApp.appearance.fontSize,
         compactInlineMathHover: savedApp.appearance.compactInlineMathHover !== false,
-        roadmapHoverEdgeMode: sanitizeRoadmapHoverEdgeMode(savedApp.appearance.roadmapHoverEdgeMode)
+        roadmapHoverEdgeMode: sanitizeRoadmapHoverEdgeMode(savedApp.appearance.roadmapHoverEdgeMode),
+        mentionColor: sanitizeOptionalHexColor(savedApp.appearance.mentionColor),
+        skillColor: sanitizeOptionalHexColor(savedApp.appearance.skillColor)
       }
     }
 

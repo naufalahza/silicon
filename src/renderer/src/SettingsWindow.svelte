@@ -149,7 +149,9 @@
         fontSize: 14,
         compactInlineMathHover: true,
         roadmapHoverEdgeMode: 'both',
-        practiceNavigatorPosition: 'left'
+        practiceNavigatorPosition: 'left',
+        mentionColor: '',
+        skillColor: ''
       },
       editor: {
         fontSize: 14,
@@ -312,6 +314,18 @@
         'kanan',
         'posisi'
       ),
+      appearanceInlineTokens: match(
+        'appearance',
+        'chat',
+        'inline',
+        'referensi',
+        'mention',
+        'skill',
+        'skills',
+        'warna',
+        'badge',
+        'penanda'
+      ),
       editorSettings: match(
         'editor',
         'monaco',
@@ -380,10 +394,50 @@
     return AGENT_ROLE_OPTIONS.find((a) => a.id === agentId)?.label || agentId
   }
 
+  function isValidHexColor(val) {
+    return /^#[0-9a-fA-F]{6}$/.test(String(val || '').trim())
+  }
+
+  const INLINE_TOKEN_COLOR_SWATCHES = [
+    { label: 'Biru', hex: '#61AFEF' },
+    { label: 'Ungu', hex: '#C678DD' },
+    { label: 'Cyan', hex: '#56B6C2' },
+    { label: 'Hijau', hex: '#98C379' },
+    { label: 'Kuning', hex: '#E5C07B' },
+    { label: 'Oranye', hex: '#D19A66' },
+    { label: 'Merah', hex: '#E06C75' }
+  ]
+
+  function getEffectiveInlineColor(kind) {
+    const isDark = settings.appearance.theme !== 'atom-one-light'
+    if (kind === 'mention') {
+      return isValidHexColor(settings.appearance.mentionColor)
+        ? settings.appearance.mentionColor
+        : isDark
+          ? '#61AFEF'
+          : '#4078F2'
+    }
+    return isValidHexColor(settings.appearance.skillColor)
+      ? settings.appearance.skillColor
+      : isDark
+        ? '#C678DD'
+        : '#A626A4'
+  }
+
   function applyVisualSettings(nextAppearance) {
     if (typeof document === 'undefined' || !nextAppearance) return
     const isDark = nextAppearance.theme !== 'atom-one-light'
     document.documentElement.classList.toggle('dark', isDark)
+    const defaultMention = isDark ? '#61AFEF' : '#4078F2'
+    const defaultSkill = isDark ? '#C678DD' : '#A626A4'
+    document.documentElement.style.setProperty(
+      '--inline-mention-color',
+      isValidHexColor(nextAppearance.mentionColor) ? nextAppearance.mentionColor.trim() : defaultMention
+    )
+    document.documentElement.style.setProperty(
+      '--inline-skill-color',
+      isValidHexColor(nextAppearance.skillColor) ? nextAppearance.skillColor.trim() : defaultSkill
+    )
     document.documentElement.style.setProperty(
       '--font-sans',
       `'${nextAppearance.fontSans || 'Roboto'}', 'Roboto', system-ui, -apple-system, sans-serif`
@@ -1330,7 +1384,7 @@
           <!-- =========================================================
                SECTION: APPEARANCE
           ========================================================== -->
-          {#if (!searchQuery.trim() && activeTab === 'appearance') || searchMatches?.appearanceTheme || searchMatches?.appearanceFont || searchMatches?.appearanceMath || searchMatches?.appearanceRoadmap || searchMatches?.appearancePractice}
+          {#if (!searchQuery.trim() && activeTab === 'appearance') || searchMatches?.appearanceTheme || searchMatches?.appearanceFont || searchMatches?.appearanceMath || searchMatches?.appearanceRoadmap || searchMatches?.appearancePractice || searchMatches?.appearanceInlineTokens}
             {#if !searchQuery.trim() || searchMatches?.appearanceTheme}
               <div class="space-y-3">
                 <div>
@@ -1597,6 +1651,131 @@
                         {/each}
                       </select>
                     </div>
+                  </div>
+                </div>
+              </div>
+            {/if}
+
+            {#if !searchQuery.trim() || searchMatches?.appearanceInlineTokens}
+              {@const effectiveMentionHex = getEffectiveInlineColor('mention')}
+              {@const effectiveSkillHex = getEffectiveInlineColor('skill')}
+              <div class="space-y-3">
+                <div class="flex items-center justify-between gap-2">
+                  <div>
+                    <h2 class="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                      Penanda Inline Chat AI
+                    </h2>
+                    <p class="text-xs text-[var(--text-muted)] mt-0.5">
+                      Atur warna komponen inline untuk referensi (<span class="font-mono">@</span>) dan skill (<span class="font-mono">/</span>) di kolom ketik &amp; gelembung pesan.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onclick={() => {
+                      settings.appearance.mentionColor = ''
+                      settings.appearance.skillColor = ''
+                    }}
+                    class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-medium border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+                  >
+                    <RotateCcw class="w-3 h-3" />
+                    <span>Ikuti Tema</span>
+                  </button>
+                </div>
+
+                <div class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-4 space-y-4">
+                  <!-- Warna Referensi @ -->
+                  <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
+                    <div>
+                      <label for="inline-mention-color" class="text-xs font-medium text-[var(--text-primary)]">
+                        Warna Referensi (<span class="font-mono">@</span>)
+                      </label>
+                      <p class="text-[11px] text-[var(--text-muted)] mt-0.5">
+                        Untuk bidang, catatan, dan sumber belajar.
+                      </p>
+                    </div>
+                    <div class="sm:col-span-2 flex flex-wrap items-center gap-2">
+                      <label
+                        class="inline-flex items-center gap-2 px-2 py-1 rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] cursor-pointer"
+                        title="Pilih warna kustom referensi"
+                      >
+                        <input
+                          id="inline-mention-color"
+                          type="color"
+                          value={effectiveMentionHex}
+                          oninput={(e) => (settings.appearance.mentionColor = e.currentTarget.value.toUpperCase())}
+                          class="w-5 h-5 rounded border-0 bg-transparent p-0 cursor-pointer"
+                        />
+                        <span class="text-[11px] font-mono text-[var(--text-primary)]">
+                          {settings.appearance.mentionColor || 'Otomatis'}
+                        </span>
+                      </label>
+                      <div class="flex items-center gap-1.5">
+                        {#each INLINE_TOKEN_COLOR_SWATCHES as sw (sw.hex)}
+                          <button
+                            type="button"
+                            title={sw.label}
+                            onclick={() => (settings.appearance.mentionColor = sw.hex)}
+                            class="w-4 h-4 rounded-full transition-transform hover:scale-110 {effectiveMentionHex.toUpperCase() === sw.hex ? 'ring-2 ring-offset-1 ring-offset-[var(--bg-surface)] ring-[var(--text-primary)]' : ''}"
+                            style="background-color: {sw.hex};"
+                          ></button>
+                        {/each}
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Warna Skill / -->
+                  <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-start pt-3 border-t border-[var(--border-color)]/60">
+                    <div>
+                      <label for="inline-skill-color" class="text-xs font-medium text-[var(--text-primary)]">
+                        Warna Skill (<span class="font-mono">/</span>)
+                      </label>
+                      <p class="text-[11px] text-[var(--text-muted)] mt-0.5">
+                        Untuk perintah dan skill AI inline.
+                      </p>
+                    </div>
+                    <div class="sm:col-span-2 flex flex-wrap items-center gap-2">
+                      <label
+                        class="inline-flex items-center gap-2 px-2 py-1 rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] cursor-pointer"
+                        title="Pilih warna kustom skill"
+                      >
+                        <input
+                          id="inline-skill-color"
+                          type="color"
+                          value={effectiveSkillHex}
+                          oninput={(e) => (settings.appearance.skillColor = e.currentTarget.value.toUpperCase())}
+                          class="w-5 h-5 rounded border-0 bg-transparent p-0 cursor-pointer"
+                        />
+                        <span class="text-[11px] font-mono text-[var(--text-primary)]">
+                          {settings.appearance.skillColor || 'Otomatis'}
+                        </span>
+                      </label>
+                      <div class="flex items-center gap-1.5">
+                        {#each INLINE_TOKEN_COLOR_SWATCHES as sw (sw.hex)}
+                          <button
+                            type="button"
+                            title={sw.label}
+                            onclick={() => (settings.appearance.skillColor = sw.hex)}
+                            class="w-4 h-4 rounded-full transition-transform hover:scale-110 {effectiveSkillHex.toUpperCase() === sw.hex ? 'ring-2 ring-offset-1 ring-offset-[var(--bg-surface)] ring-[var(--text-primary)]' : ''}"
+                            style="background-color: {sw.hex};"
+                          ></button>
+                        {/each}
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Pratinjau Penanda Inline -->
+                  <div class="rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] p-3 space-y-1.5">
+                    <div class="text-[10px] uppercase tracking-wider font-semibold text-[var(--text-muted)]">
+                      Pratinjau Penanda Inline
+                    </div>
+                    <p class="text-xs text-[var(--text-primary)] leading-relaxed">
+                      Tolong buatkan contoh soal untuk
+                      <span class="inline-chat-token inline-chat-token-mention">@Struktur Data</span>
+                      menggunakan
+                      <span class="inline-chat-token inline-chat-token-skill">/pseudocode</span>
+                      dan evaluasi dengan
+                      <span class="inline-chat-token inline-chat-token-skill">/create-soal</span>.
+                    </p>
                   </div>
                 </div>
               </div>

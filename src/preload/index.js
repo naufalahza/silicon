@@ -92,8 +92,6 @@ const api = {
     delete: (payload) => ipcRenderer.invoke('practice:delete', payload),
     generateQuestions: (payload) => ipcRenderer.invoke('practice:generate-questions', payload),
     generateCoding: (payload) => ipcRenderer.invoke('practice:generate-coding', payload),
-    pickImportFiles: () => ipcRenderer.invoke('practice:pick-import-files'),
-    importFiles: (payload) => ipcRenderer.invoke('practice:import-files', payload),
     evaluateQuestion: (payload) => ipcRenderer.invoke('practice:evaluate-question', payload),
     resetQuestion: (payload) => ipcRenderer.invoke('practice:reset-question', payload),
     saveCodingDraft: (payload) => ipcRenderer.invoke('practice:save-coding-draft', payload),
@@ -105,6 +103,7 @@ const api = {
   ai: {
     listModels: () => ipcRenderer.invoke('ai:list-models'),
     createThread: (payload) => ipcRenderer.invoke('ai:create-thread', payload),
+    setThreadAgent: (payload) => ipcRenderer.invoke('ai:set-thread-agent', payload),
     getTopicThread: (payload) => ipcRenderer.invoke('ai:get-topic-thread', payload),
     listThreads: (workspacePath) => ipcRenderer.invoke('ai:list-threads', { workspacePath }),
     getThread: (payload) => ipcRenderer.invoke('ai:get-thread', payload),

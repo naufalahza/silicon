@@ -10,6 +10,8 @@
 
   let {
     question,
+    fields = [],
+    roadmaps = {},
     draftMap = {},
     evaluatingMap = {},
     errorMap = {},
@@ -20,7 +22,7 @@
   } = $props()
 
   const difficultyMeta = $derived(getDifficultyMeta(question?.difficulty || 2))
-  const fieldStyle = $derived(getFieldBadgeStyle(question?.field || 'Umum'))
+  const fieldStyle = $derived(getFieldBadgeStyle(question?.field || 'Umum', fields, roadmaps))
   const styleMeta = $derived(getQuestionStyleMeta(question?.style || 'to_the_point'))
   const promptHtml = $derived(renderPracticeMarkdown(question?.prompt || ''))
   const subQuestions = $derived(Array.isArray(question?.sub_questions) ? question.sub_questions : [])

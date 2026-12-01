@@ -439,6 +439,21 @@
     } catch {
       // Abaikan bila di luar Electron
     }
+    if (activeThread?.id && workspacePath && !isBusy) {
+      try {
+        const updated = await window.api?.ai?.setThreadAgent?.({
+          workspacePath,
+          threadId: activeThread.id,
+          externalAgentId: nextId
+        })
+        if (updated?.id) {
+          activeThread = updated
+          onThreadsUpdated()
+        }
+      } catch {
+        // Abaikan bila di luar Electron
+      }
+    }
     if (nextId) {
       onFetchExternalAgentModels(nextId, false)
     }
@@ -447,10 +462,13 @@
   let messages = $derived(Array.isArray(activeThread?.uiMessages) ? activeThread.uiMessages : [])
   let pendingQuestion = $derived(!isThinking ? activeThread?.pendingQuestion || null : null)
   let linkedTopicName = $derived(activeThread?.topicName || null)
+  let defaultThreadTitle = $derived(
+    activeExternalAgent ? `Thread ${activeExternalAgent.name} Baru` : 'Thread Baru'
+  )
   let displayTitle = $derived(
     linkedTopicName || activeThread?.proposedPlan?.fieldName || activeThread?.title || ''
   )
-  let headerTitle = $derived(displayTitle || 'Chat AI')
+  let headerTitle = $derived(displayTitle || defaultThreadTitle)
   let isBusy = $derived(isLoadingThread || isThinking || isConfirmingPlan || isAuthenticatingAcp)
 
   function getMasteryBadgeClass(mastery) {
@@ -526,7 +544,11 @@
     onActiveThreadChanged(activeThread?.id || null)
   })
 
-  export function startFreshIdleThread() {
+  export function getActiveThreadId() {
+    return activeThread?.id || null
+  }
+
+  export function clearActiveThread() {
     if (isBusy) return
     activeThread = null
     activeError = null
@@ -543,12 +565,85 @@
     isLinkedFromCreation = false
   }
 
+  export async function startFreshIdleThread() {
+    if (isBusy) return
+    activeError = null
+    inFlightSteps = []
+    streamingThinking = ''
+    streamingText = ''
+    pendingPermission = null
+    isCancelingTurn = false
+    optimisticUserMsg = null
+    optimisticProbingResult = null
+    optimisticPermissionResults = []
+    customAnswerInput = ''
+    composerRef?.resetDraft?.()
+    isLinkedFromCreation = false
+
+    const isCurrentEmpty =
+      activeThread &&
+      (!Array.isArray(activeThread.uiMessages) || activeThread.uiMessages.length === 0) &&
+      !activeThread.topicName &&
+      !activeThread.proposedPlan
+    if (isCurrentEmpty) {
+      if ((activeThread.acpAgentId || null) !== (selectedExternalAgentId || null)) {
+        try {
+          const updated = await window.api?.ai?.setThreadAgent?.({
+            workspacePath,
+            threadId: activeThread.id,
+            externalAgentId: selectedExternalAgentId || null
+          })
+          if (updated?.id) {
+            activeThread = updated
+            onThreadsUpdated()
+          }
+        } catch {
+          // Abaikan kegagalan pembaruan agen thread
+        }
+      }
+      await tick()
+      composerRef?.focusInput?.()
+      return
+    }
+
+    if (!workspacePath) {
+      activeThread = null
+      return
+    }
+
+    isLoadingThread = true
+    try {
+      const created = await window.api?.ai?.createThread?.({
+        workspacePath,
+        model: effectiveModelForRequest,
+        thinkingLevel: effectiveThinkingForRequest,
+        externalAgentId: selectedExternalAgentId || null
+      })
+      if (created?.id) {
+        activeThread = created
+        onActiveThreadChanged(created.id)
+        onThreadsUpdated()
+      }
+    } catch (err) {
+      activeError = {
+        code: 'THREAD_CREATE_ERROR',
+        provider: '',
+        message: err?.message || 'Gagal membuat thread baru.',
+        needsSettings: false
+      }
+    } finally {
+      isLoadingThread = false
+      await tick()
+      composerRef?.focusInput?.()
+    }
+  }
+
   export function handleFieldDeleted(fieldName) {
     const clean = String(fieldName || '').trim().toLowerCase()
     if (!clean || !activeThread?.topicName) return
     if (activeThread.topicName.trim().toLowerCase() === clean) {
       if (!isBusy) {
-        startFreshIdleThread()
+        clearActiveThread()
       } else {
         activeThread = { ...activeThread, topicName: null }
       }
@@ -629,22 +724,32 @@
     await dispatchUserMessage(cleanPrompt, mentions)
   }
 
+  export async function dispatchPrompt(promptText, mentions = []) {
+    const clean = String(promptText || '').trim()
+    if (!clean || !workspacePath || isBusy) return
+    if (activeThread?.id) {
+      await dispatchUserMessage(clean, mentions)
+      return
+    }
+    await createAndDispatchThread(clean, 'general', mentions)
+  }
+
   export async function startNewChatThread(promptText, mentions = []) {
-    await createAndDispatchThread(promptText, 'general', mentions)
+    await dispatchPrompt(promptText, mentions)
   }
 
   export async function startNewFieldThread(promptText, mentions = []) {
     const clean = String(promptText || '').trim()
     if (!clean) return
     const formatted = clean.startsWith('/') ? clean : `/create-field ${clean}`
-    await createAndDispatchThread(formatted, 'create-field', mentions)
+    await dispatchPrompt(formatted, mentions)
   }
 
   export async function startNewPracticeThread(promptText, mentions = []) {
     const clean = String(promptText || '').trim()
     if (!clean) return
     const formatted = clean.startsWith('/') ? clean : `/create-soal ${clean}`
-    await createAndDispatchThread(formatted, 'create-soal', mentions)
+    await dispatchPrompt(formatted, mentions)
   }
 
   export async function openLinkedTopicThread(topicName, fieldNodes = []) {
@@ -1420,11 +1525,14 @@
         {/snippet}
 
         {#snippet inlineUserText(rawText, rawMentions)}
-          {@const segments = tokenizeMessageWithMentions(rawText, rawMentions, { allMentionCandidates })}
+          {@const segments = tokenizeMessageWithMentions(rawText, rawMentions, { allMentionCandidates, availableSkills: composerSkills })}
           {#each segments as seg, segIdx (segIdx)}{#if seg.kind === 'mention'}<span
-                class="inline-flex items-center gap-1 px-1.5 py-0.5 mx-0.5 rounded-md bg-[color-mix(in_srgb,var(--accent-blue)_14%,transparent)] text-[var(--accent-blue)] text-[12px] font-mono align-baseline"
+                class="inline-chat-token inline-chat-token-mention text-[12px] font-mono"
                 title={seg.mention.path || seg.mention.fieldName || seg.mention.label}
-              >{#if seg.mention.type === 'field'}<Layers class="w-3 h-3 shrink-0" />{:else if seg.mention.type === 'roadmap-node'}<MapPin class="w-3 h-3 shrink-0" />{:else}<FileText class="w-3 h-3 shrink-0" />{/if}<span>{seg.value}</span></span>{:else}{seg.value}{/if}{/each}
+              >{#if seg.mention.type === 'field'}<Layers class="w-3 h-3 shrink-0" />{:else if seg.mention.type === 'roadmap-node'}<MapPin class="w-3 h-3 shrink-0" />{:else}<FileText class="w-3 h-3 shrink-0" />{/if}<span>{seg.value}</span></span>{:else if seg.kind === 'skill'}<span
+                class="inline-chat-token inline-chat-token-skill text-[12px]"
+                title={seg.skill?.description || seg.skill?.name || seg.value}
+              ><Sparkles class="w-3 h-3 shrink-0" /><span>{seg.value}</span></span>{:else}{seg.value}{/if}{/each}
         {/snippet}
 
         {#each messages as msg (msg.id)}
