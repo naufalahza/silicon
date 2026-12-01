@@ -1,68 +1,84 @@
-# Rule 04: AI Agents, Skills (`SKILL.md`), Tools, & Guardrails
+# Rule 04: AI Agents, Skills (`SKILL.md`), ACP/MCP, Tools, & Guardrails
 
-> Mengacu pada [`notebook-app/app-spec.md`](../notebook-app/app-spec.md), [`notebook-app/syntax.md`](../notebook-app/syntax.md), dan [`notebook-app/functional-requirements.md`](../notebook-app/functional-requirements.md).
+> Mengacu pada [`notebook-app/app-spec.md`](../notebook-app/app-spec.md), [`notebook-app/syntax.md`](../notebook-app/syntax.md), dan implementasi aktual di `src/main/aiChatService.js`, `src/main/acpService.js`, `src/main/acpMcpBridge.js`, `src/main/roadmapService.js`, serta `src/main/practiceService.js`.
 
-## 1. Orkestrasi AI Agents (`.app/ai/agents/`)
-Sesuai struktur Workspace pada `notebook-app/syntax.md` dan daftar kebutuhan fungsional pada `notebook-app/functional-requirements.md`, sistem mengoordinasikan agen-agen AI berikut di dalam `.app/ai/agents/`:
+## 1. Arsitektur AI Dual-Mode: Direct LLM Providers & External ACP Agents
 
-1. **`TEACHING_AGENT.md`:**
-   - Mengaitkan setiap **Field** yang dipelajari dengan penerapannya dalam *Software Engineering* (termasuk dalam konteks **SE Career Learning Path**: *Backend Engineer*, *DevOps*, *Quantitative Developer*, *AI Engineer*, *Game Developer*).
-   - Membuat silabus dan **Roadmap** berdasarkan kurikulum yang sudah terpercaya dan efektif dalam pendidikan perguruan tinggi.
-   - Melakukan evaluasi awal (*probing* 5–10 soal dasar) untuk memetakan pemahaman awal dan mencari lubang pemahaman pelajar.
-   - **Discovery-Based Learning:** AI **tidak membuat materi secara langsung**, melainkan memandu pelajar mencari materi (membaca artikel/buku atau menonton video dari sumber yang direkomendasikan) dan memandu pelajar membuat ringkasan catatan (**Node**).
-   - **Project-Based Learning:** Merekomendasikan proyek perangkat lunak yang spesifikasinya dapat diatur (estimasi waktu, framework, bahasa pemrograman) serta memandu dan memberi feedback tanpa membuat keseluruhan proyek.
-2. **`RESEARCH_AGENT.md`:**
-   - Meneliti tiap materi secara mendalam, mencari referensi/bacaan eksternal yang valid dan kredibel (silabus universitas, dokumentasi, buku, video, atau file di `sources/`), serta memastikan kebenaran konten.
-3. **`CODING_AGENT.md`:**
-   - Membuat soal **Latihan Coding** (`practice/coding/`) berdasarkan pilihan catatan beserta *test case*.
-   - Mengeksekusi script terminal untuk menguji solusi kode pelajar dan memberikan review/feedback.
-   - Membuat aplikasi **Streamlit** sederhana untuk visualisasi atau simulasi interaktif konsep perangkat lunak.
-   - Membimbing aspek teknis/kode pada pengerjaan **Project** tanpa menuliskan seluruh kode proyek.
-4. **`EVALUATION_AGENT.md`:**
-   - Men-generate soal latihan (`practice/questions/`) dan studi kasus (`practice/study_cases/`) menggunakan sintaks YAML `~~~question` berdasarkan pilihan catatan.
-   - Mengecek jawaban pelajar secara akurat, menilai catatan **Blurt** sementara untuk memberi feedback, serta memperbarui performa pelajar pada *Radar Chart*.
+Aplikasi mendukung **dua jalur eksekusi AI** yang terintegrasi dalam satu antarmuka chat dan layanan evaluasi:
 
-## 2. Standar Struktur AI Skills (`.app/ai/skills/<skill-name>/SKILL.md`)
-Setiap skill di dalam `.app/ai/skills/` (seperti `pseudocode/SKILL.md`, `interactive-design/SKILL.md`, dll.) disimpan dalam subdirektori tersendiri dan dapat dikelola melalui **Settings -> AI -> Skills**:
+1. **Direct LLM Providers (`src/main/aiChatService.js`):**
+   - **Cloud Providers:** Google Gemini, Anthropic Claude, OpenAI (kredensial disimpan terenkripsi via `safeStorage`).
+   - **Local Providers:** Ollama (`http://localhost:11434`) dan llama.cpp (`http://localhost:8080`).
+   - **Aturan Katalog Model:** Seluruh ID model default **WAJIB** berupa model produksi nyata yang valid pada API provider (atau hasil fetch daftar model dinamis dari provider). **Dilarang keras** memasang ID model fiktif (seperti `gemini-3.8-flash`, `gemini-4-*`, `claude-sonnet-5-5`) atau menimpa ID model eksplisit pilihan user dengan alias substring.
+   - **Streaming & Pembatalan:** Adapter direct LLM harus mendukung streaming incremental (`SSE`/`NDJSON`) dan `AbortController` agar respons panjang (mis. roadmap ≥50 node) tidak memblokir UI dan dapat dibatalkan kapan saja.
+2. **External Agents via ACP — Agent Client Protocol (`src/main/acpService.js` & `src/main/acpMcpBridge.js`):**
+   - Memungkinkan pelajar memasang, mengautentikasi, dan menjalankan agen eksternal dari ACP Registry (`binary`, `npx`, `uvx`) melalui JSON-RPC 2.0 over stdio.
+   - Menghubungkan agen ACP ke tool internal aplikasi melalui **Localhost Streamable HTTP MCP Bridge** (`acpMcpBridge.js`, `127.0.0.1:0`).
+   - **Wajib Isolasi Konkurensi:** Simpan konteks giliran ACP per `sessionId` (`Map<sessionId, TurnContext>`), bukan properti singleton `this.activeTurnContext` pada `AcpClientProcess`. Deduplikasi `ensureInitialized()` dengan lock `initPromise`, dan hubungkan `cancelActiveChatTurn` agar turut membatalkan turn ACP (`cancelActiveAcpTurn`).
 
-```markdown
----
-name: nama-skill-kebab-case
-description: Deskripsi singkat kapan dan untuk tugas apa skill ini digunakan oleh Agent.
-agents:
-  - TEACHING_AGENT
-  - RESEARCH_AGENT
-  - CODING_AGENT
-tools:
-  - read_file
-  - write_file
 ---
 
-# Nama Skill
+## 2. Orkestrasi AI Agents & Aturan Pedagogis (`.app/ai/agents/`)
 
-## Tujuan & Pedoman Eksekusi
-Instruksi spesifik, batasan pedagogis, dan standar output yang wajib diikuti oleh Agent.
-```
+Direktori `.app/ai/agents/` menyimpan instruksi 4 peran agen utama:
 
-## 3. Spesifikasi Lima AI Tools (`notebook-app/app-spec.md`)
-AI dilengkapi akses ke 5 tools utama yang dikelola oleh Main Process Electron:
-1. **Baca File (`read_file`):** Membaca file catatan (`notes/`), soal latihan (`practice/`), referensi eksternal (`sources/`), proyek (`projects/`), dan definisi skill/agent (`.app/ai/`).
-2. **Tulis File (`write_file`):** Menulis/memperbarui silabus, roadmap, soal latihan (`~~~question`), boilerplate latihan coding, serta hasil evaluasi di dalam Workspace.
-3. **Pencarian Web (`web_search`):** Mencari kurikulum perguruan tinggi, dokumentasi teknis, dan sumber bacaan/video eksternal.
-4. **Eksekusi Script Terminal (`execute_terminal_script`):** Menjalankan perintah terminal, compiler, atau test script sesuai sistem operasi pengguna.
-5. **Membuat Aplikasi Streamlit Sederhana (`create_streamlit_app`):** Menulis dan menjalankan aplikasi **Streamlit** sederhana untuk mendemonstrasikan konsep algoritma, pemrosesan data, atau simulasi interaktif kepada pelajar.
+| Agent | File Internal | Tanggung Jawab Pedagogis |
+| :--- | :--- | :--- |
+| **Teaching Agent** | `TEACHING_AGENT.md` | Mengaitkan setiap **Field** dengan *Software Engineering* (termasuk 4 jalur karir: *Backend Engineer*, *DevOps*, *Quantitative Developer*, *AI Engineer*), menyusun **Roadmap kurikulum perguruan tinggi dengan minimum 50 node topik**, melakukan **probing awal 6–10 soal dasar**, memandu *Discovery-Based Learning* (tidak menyuapi materi penuh—arahkan ke sumber bacaan/video agar pelajar meringkas sendiri), serta membimbing *Project-Based Learning* tanpa membuat keseluruhan proyek. |
+| **Research Agent** | `RESEARCH_AGENT.md` | Meneliti topik secara mendalam, mencari referensi kredibel (silabus universitas, buku teks, paper, dokumentasi resmi, video, atau file di `sources/`), dan memverifikasi keakuratan teknis. |
+| **Coding Agent** | `CODING_AGENT.md` | Merancang soal **Latihan Coding** (`implementation` LeetCode-style & `debugging` 2-tahap) beserta test case, memverifikasi solusi via runner kode lokal, memberikan *code review*, dan membangun demo **Streamlit** bila diaktifkan. |
+| **Evaluation Agent** | `EVALUATION_AGENT.md` | Men-generate **Latihan Soal** (`practice/questions/`, kesulitan AI maksimal **1–5**, 4 tipe jawaban + MC 5 opsi A–E + `sub_questions` rekursif), memeriksa jawaban secara akurat, menilai sesi **Blurting**, dan memperbarui performa pelajar. |
 
-## 4. Pengaturan Provider AI, Isolasi Data Internal, & Guardrails
-- **Cloud & Local AI Providers:**
-  - Mendukung autentikasi pada provider Cloud (**Anthropic**, **OpenAI**, **Google**).
-  - Mendukung penggunaan AI lokal melalui **Ollama** atau **llama.cpp (`llama.app`)**.
-  - Menyediakan interface pilihan model AI dan level *thinking* pada setiap aspek penggunaan AI.
-- **Larangan Eksposur Metadata Internal Sistem oleh AI maupun UI:**
-  - Baik antarmuka frontend maupun output teks dari AI Agent **DILARANG KERAS** menyebutkan kode Functional Requirement (`FR-01-01` s/d `FR-03-16`), nama file internal (`.app/ai/agents/TEACHING_AGENT.md`, `settings.json`), atau istilah internal dokumen spesifikasi kepada pengguna akhir.
-  - Saat menampilkan log aktivitas agen di UI (seperti pada tahap probing/chat), tampilkan deskripsi aktivitas yang bersih dan natural bagi pengguna (contoh: `"Menjelajahi web..."`, `"Mencari referensi kurikulum..."`, `"Membuat rencana pembelajaran..."`), bukan log teknis internal.
-- **Transparansi Mutlak & Kebijakan Zero-Fallback:**
-  - Sistem dilarang keras menyembunyikan kegagalan AI dengan berpindah diam-diam ke bank soal lokal offline atau respons AI tiruan (*canned/mock response*).
-  - Jika inferensi AI gagal, tampilkan pesan error yang transparan dan ramah pengguna (menjelaskan provider mana yang gagal dan langkah perbaikannya di Settings).
-- **Pembatasan Topik:** Sistem wajib membatasi AI agar tidak men-generate hal yang tidak ada hubungannya dengan topik pembelajaran atau *Software Engineering*.
-- **Evaluasi Akurat Tanpa Kunci Jawaban Hardcoded:** Pemeriksaan jawaban soal dan blurting wajib dilakukan secara akurat melalui analisis AI / eksekusi test script, bukan kunci jawaban statis yang di-*hard-code*.
-- **Peringatan Limit Penggunaan:** Sistem memberi peringatan ketika mencapai atau mendekati limit penggunaan AI provider.
+---
+
+## 3. Sistem AI Skills (`.app/ai/skills/<skill-name>/SKILL.md`)
+
+- Built-in skills di workspace meliputi `pseudocode` (notasi algoritmik Rinaldi Munir dengan keyword lowercase `program`, `kamus`, `algoritma`), `interactive-design`, `create-field`, dan `create-soal`.
+- Pengguna dapat membuat, mengedit (dalam tab editor Markdown), mengaktifkan/menonaktifkan, dan menghapus skill kustom via **Settings -> AI -> Skills**.
+- Format standar frontmatter `SKILL.md`:
+  ```markdown
+  ---
+  name: nama-skill-kebab-case
+  description: Deskripsi singkat kapan dan untuk tugas apa skill ini digunakan.
+  enabled: true
+  agents:
+    - TEACHING_AGENT
+  tools:
+    - read_file
+  ---
+  ```
+
+---
+
+## 4. Spesifikasi AI Tools & Status Implementasi
+
+1. **Lima AI Tools Inti (`notebook-app/app-spec.md`):**
+   - `read_file` / `read_workspace_files` *(aktif)* — Wajib memakai path guard terpusat (`resolveSafeWorkspacePath`) agar `./.app/` dan symlink luar workspace terblokir.
+   - `write_file` / `write_topic_note` / `create_topic_field` / `create_practice_soal` *(aktif)* — Wajib memakai path guard terpusat dan validasi skema.
+   - `web_search` *(aktif)* — Gunakan Electron `net.fetch` agar mendukung proxy/CA sistem, dan parsing hasil scraper secara aman (jangan pasangkan array link & snippet berdasarkan indeks terpisah yang bisa bergeser).
+   - `execute_terminal_script` *(direncanakan untuk tool chat; runner kode terisolasi aktif di `practiceService.js`)*.
+   - `create_streamlit_app` *(direncanakan)*.
+2. **Tool Orkestrasi Aplikasi (Aktif di Chat & MCP Bridge):**
+   - `ask_user_question`, `propose_topic_plan`, `start_field_creation`.
+
+---
+
+## 5. Kebijakan Keamanan AI, Transparansi, & Guardrails (Mutlak)
+
+1. **Kebijakan Zero-Fallback & Transparansi Penuh:**
+   - **DILARANG KERAS** menyembunyikan kegagalan AI, API key kosong, kuota habis (429), server lokal mati, atau output AI tidak lengkap dengan berpindah diam-diam ke:
+     - bank soal lokal / jawaban evaluasi tiruan,
+     - template roadmap statis kecil (4–9 node) atau placeholder generik (`"Fondasi X"`, URL pencarian DuckDuckGo/YouTube sintetis) saat `plan.modules` kosong,
+     - model default lain secara diam-diam saat model pilihan tidak dikenali.
+   - Tampilkan error yang jujur, spesifik, ramah pengguna (tanpa membeberkan stack trace mentah atau header sensitif), beserta tombol **Coba Lagi** atau **Buka Setelan AI**.
+2. **Larangan Mutlak `node:vm` / `eval` pada Output AI:**
+   - Jangan pernah mengeksekusi script JavaScript hasil LLM (seperti `computationJs` pada evaluasi numerik) dengan `node:vm`, `eval`, atau `new Function`. Gunakan parser/evaluator matematika murni berbasis AST (hanya literal angka, operator aritmetika, dan fungsi `Math` terbatas tanpa akses properti/prototype).
+3. **Pertahanan Prompt Injection:**
+   - Bungkus data tak tepercaya (isi catatan user, jawaban soal pelajar, kode solusi, `@`-mention file, hasil web search) dalam tag batas eksplisit yang di-escape dan instruksikan model agar memperlakukan konten di dalamnya semata-mata sebagai data, bukan instruksi sistem.
+4. **Keamanan ACP & Localhost MCP Bridge:**
+   - **MCP Bridge (`acpMcpBridge.js`):** Wajib autentikasi Bearer token acak per server/sesi (`crypto.timingSafeEqual`), validasi header `Host === 127.0.0.1:<port>`, dan tolak header `Origin` eksternal (pencegahan DNS rebinding). Jangan pernah auto-approve permission berbasis kecocokan prefix string longgar tanpa verifikasi sesi/token.
+   - **ACP Installer & Spawner (`acpService.js`):** Hanya izinkan `https:` untuk `registryUrl` & `archive` (blokir IP privat/link-local/loopback dan `file://`), wajib verifikasi SHA-256 (atau minta persetujuan eksplisit pengguna), validasi bebas Zip-Slip/Tar-Slip sebelum ekstraksi, pastikan `resolvedExe` berada di dalam `extractDir`, hindari `cmd.exe /c` dengan argumen mentah di Windows, blokir env loader berbahaya (`NODE_OPTIONS`, `LD_PRELOAD`, `ELECTRON_RUN_AS_NODE`), dan enkripsi `customEnv` menggunakan `safeStorage`.
+5. **Integritas History & Pembatasan Topik:**
+   - Saat memadatkan riwayat percakapan (`optimizeLlmHistoryForRequest`), jangan pernah memotong di tengah pasangan `assistant(toolCalls)` dan `role: 'tool'` agar provider tidak menolak permintaan dengan HTTP 400.
+   - Batasi respons AI pada domain pembelajaran dan *Software Engineering*, serta beri peringatan saat mendekati/mencapai limit provider (429).
+   - **Zero Internal-Data Exposure:** Output AI maupun status UI tidak boleh menyebut `FR-XX-XX`, nama file internal `.app/ai/agents/*.md`, atau ID internal mentah.

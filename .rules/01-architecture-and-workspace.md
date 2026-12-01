@@ -1,96 +1,100 @@
 # Rule 01: Architecture, Workspace Structure, & Electron Security
 
-> Mengacu pada [`notebook-app/app-spec.md`](../notebook-app/app-spec.md), [`notebook-app/syntax.md`](../notebook-app/syntax.md), dan [`notebook-app/functional-requirements.md`](../notebook-app/functional-requirements.md).
+> Mengacu pada [`notebook-app/app-spec.md`](../notebook-app/app-spec.md), [`notebook-app/syntax.md`](../notebook-app/syntax.md), dan [`notebook-app/ui.md`](../notebook-app/ui.md). *(Catatan: [`notebook-app/functional-requirements.md`](../notebook-app/functional-requirements.md) berstatus `deprecated` dan hanya berfungsi sebagai arsip historis.)*
 
-## 1. Tech Stack & Pemisahan Layer Electron (Electron Vite + Svelte)
-- **Framework & Library Utama (`notebook-app/app-spec.md`):**
-  - **Electron** & **Electron Vite** (`electron-vite`)
-  - **Svelte** (Renderer UI)
-  - **Tailwind CSS**
-  - **`markdown-it`**
-  - **Lucide Icon** (<https://lucide.dev>)
-  - **`plotly.js`** (<https://plotly.com/javascript/>)
-  - **KaTeX** (<https://katex.org/>)
-  - **`d3-force`** (<https://d3js.org/d3-force>)
-  - **Pele** (<https://pele.run/>)
-  - **`font-list`** (deteksi daftar font yang terinstal pada sistem operasi user)
-- **Main Process (`electron/main` / `src/main`):**
-  - Bertanggung jawab penuh atas operasi I/O sistem file lokal pada direktori **Workspace**, termasuk pengindeksan catatan di `notes/`, item latihan di `practice/`, proyek di `projects/`, dan sumber belajar di `sources/`.
-  - Memuat daftar font yang terinstal pada sistem operasi user menggunakan **`font-list`** agar user dapat memilih font sistem di pengaturan tampilan (`Sans Serif` default ke **Roboto**, `Monospace` default ke **Cascadia Code**).
-  - Mengelola eksekusi **5 AI Tools** (`read_file`, `write_file`, `web_search`, `execute_terminal_script`, dan `create_streamlit_app`) serta komunikasi ke API LLM Provider:
-    - **Cloud Providers:** **Anthropic**, **OpenAI**, dan **Google**.
-    - **Local AI Providers:** **Ollama** dan **llama.cpp (`llama.app`)** melalui endpoint HTTP lokal.
-  - **Pilihan Model AI per Aspek:** Menyediakan fleksibilitas pemilihan model spesifik dan level/budget *thinking* pada setiap aspek penggunaan AI.
-  - **Kebijakan Transparansi AI & Larangan Fallback Diam-diam:**
-    - Main Process **DILARANG KERAS** menggunakan bank soal lokal offline atau jawaban evaluasi palsu/hardcoded saat AI mengalami kegagalan.
-    - Jika koneksi gagal, API Key belum diisi, limit kuota tercapai (429), server Ollama/llama.cpp offline, atau format output invalid, sistem **WAJIB** melempar pesan error yang jujur dan mudah dipahami pengguna (tanpa menampilkan kode internal seperti `FR-03-04` atau stack trace mentah).
-  - Menyimpan kredensial/API Key provider AI secara terenkripsi di penyimpanan internal aplikasi (`safeStorage` / `app.getPath('userData')`), bukan di dalam file workspace yang terekspos ke Git.
-  - Memberikan peringatan ketika mencapai limit penggunaan AI provider.
-- **Preload Script (`electron/preload` / `src/preload`):**
-  - Wajib menggunakan `contextBridge.exposeInMainWorld` dengan `contextIsolation: true` dan `nodeIntegration: false`.
-  - Hanya mengekspos channel IPC yang tervalidasi (workspace CRUD, career template initializer, system font query via `font-list`, file tree watcher, practice indexer, AI agent/chat invocation, terminal test runner, Streamlit process manager, dan window controls).
-- **Renderer Process (`src/renderer` — Svelte):**
-  - Dibangun dengan komponen **Svelte** dan **Tailwind CSS**.
-  - Tidak boleh memanggil modul Node.js (`fs`, `child_process`, `path`) secara langsung.
-  - **Isolasi Metadata Internal Sistem:** Renderer Process yang dilihat oleh pengguna akhir **WAJIB BUTA (blind) terhadap data internal pengembangan sistem**. Dilarang keras menampilkan kode Functional Requirement (`FR-01-01`, `FR-02-05`, `FR-03-16`, dst.), nama file gambar wireframe (`graph.png`, `ask.png`, dll.), struktur folder internal `.app/`, atau nama file konfigurasi internal (`TEACHING_AGENT.md`, `settings.json`) di dalam teks UI, tooltip, badge, placeholder, maupun pesan status.
+## 1. Tech Stack Aktual & Pemisahan Layer Electron
 
-## 2. Struktur Standar Direktori Workspace (`notebook-app/syntax.md`)
-Saat aplikasi menginisialisasi Workspace baru atau membuka folder yang sudah ada menjadi Workspace, pastikan struktur direktori berikut tersedia dan terjaga:
+### Library Aktif di Proyek (`package.json`)
+- **Desktop Runtime & Build:** Electron (`^33.2.0`), `electron-vite`, Vite (`^5.4`)
+- **Frontend UI:** **Svelte 5 (Runes-only)** + **Tailwind CSS v3** (`darkMode: 'class'`)
+- **Editor & Visualisasi:**
+  - **`d3-force`** — Graph View catatan & klaster Field (`WorkspaceGraphView.svelte`)
+  - **`@xyflow/svelte` (Svelte Flow)** — Roadmap DAG interaktif per Field (`FieldRoadmapView.svelte`)
+  - **`monaco-editor`** — Editor kode pada Latihan Coding (`MonacoEditor.svelte`)
+- **Markdown, Math, & Code Tooling:**
+  - **`markdown-it`**, **KaTeX**, **`highlight.js/lib/core`** (tree-shaken), **`prettier`**, **`sql-formatter`**
+- **Ikon & Font:** **`lucide-svelte`**, **`font-list`** (ditambah font lokal variable `.woff2` `Roboto` dan `Roboto Mono`)
+- **Direncanakan di `app-spec.md` (Belum Terpasang di `package.json`):** `plotly.js` (Radar Chart / plot grafik & persamaan), `Pele` — jangan mengimpor library ini sebelum benar-benar dipasang.
 
-```mermaid
-treeView-beta
-	Nama_Workspace/
-		.app/ ## tidak terbaca dalam file tree, nama .app masih berupa placeholder
-			settings.json
-			ai/
-				skills/
-					pseudocode/
-						SKILL.md
-					interactive-design/
-						SKILL.md
-					...
-				agents/
-					TEACHING_AGENT.md
-					RESEARCH_AGENT.md
-					CODING_AGENT.md
-		assets/
-			images/
-				image1.png
-				image2.png
-			data-sources/
-				data.json
-			3d-models/
-				model.obj
-			...
-		sources/ ## Sumber materi eksternal (PPT, buku, dll)
-			...
-		projects/
-			...
-		notes/ ## catatan
-			SubTopic1/
-				Node_A.md
-				Node_B.md
-			SubTopic2/
-				SubSubTopic/
-					Node_C.md
-			...
-		practice/
-			questions/ ## latihan soal
-			coding/ ## latihan coding
-			study_cases/ ## latihan studi kasus
+### Pemisahan Layer & Multi-Window Architecture
+1. **Main Process (`src/main/`):**
+   - Mengelola **2 jendela frameless (`BrowserWindow`)**: `mainWindow` (workspace utama) dan `settingsWindow` (`?window=settings`, sinkron lewat broadcast IPC `settings:applied`, `settings:context-changed`, `settings:skills-updated`, `acp:agents-updated`).
+   - Mengelola operasi filesystem lokal Workspace, pengindeksan Graph View, Roadmap DAG (`.app/roadmaps.json`), katalog & runner Latihan (`practice/`), deteksi font sistem (`font-list`), provider AI Cloud & Lokal, serta integrasi **ACP (Agent Client Protocol)** + **Localhost MCP HTTP Bridge** (`acpService.js`, `acpMcpBridge.js`).
+   - **Larangan God-File & Dekomposisi:** Hindari menumpuk seluruh handler IPC dan logika domain di `src/main/index.js` atau satu service ribuan baris. Pisahkan layanan per domain dan gunakan modul bersama untuk path guard, atomic JSON store, dan registrasi IPC.
+2. **Preload Script (`src/preload/index.js`):**
+   - Wajib menggunakan `contextBridge.exposeInMainWorld('api', api)` dengan **`contextIsolation: true`**, **`nodeIntegration: false`**, dan **`sandbox: true`** pada semua `BrowserWindow`.
+   - Ekspos hanya channel IPC tervalidasi dalam 7 namespace terstruktur: `window`, `system`, `settings`, `workspace`, `practice`, `ai`, `acp`.
+   - Hindari `ipcRenderer.sendSync` dan operasi FS sinkron (`*Sync`) di luar hook shutdown terakhir yang benar-benar diperlukan.
+3. **Renderer Process (`src/renderer/src/` — Svelte 5 Runes):**
+   - 100% menggunakan **Svelte 5 runes** (`$state`, `$state.raw`, `$derived`, `$effect`, `$props`, `{#snippet}`/`{@render}`)—dilarang mencampur sintaks legacy Svelte 4 (`export let`, `$:`, `on:`, `createEventDispatcher`).
+   - Tidak boleh mengakses API Node.js secara langsung.
+   - **Isolasi Metadata Internal Sistem:** UI yang dilihat pengguna akhir wajib buta terhadap kode `FR-XX-XX`, nama file wireframe, path `.app/`, dan identifier internal agen/protokol.
+
+---
+
+## 2. Keamanan Electron & Batas Filesystem (Wajib)
+
+1. **BrowserWindow, Navigasi, & URL Eksternal:**
+   - Aktifkan **`sandbox: true`**, **`contextIsolation: true`**, dan **`nodeIntegration: false`** pada `mainWindow` dan `settingsWindow`.
+   - Pasang guard **`will-navigate`** dan **`will-redirect`** pada semua `webContents` agar konten eksternal/file lokal tidak pernah menggantikan renderer ber-IPC.
+   - **Validasi Protokol Mutlak sebelum `shell.openExternal()`:** Buat satu helper `openSafeExternalUrl(rawUrl)` menggunakan `new URL(rawUrl)` yang **HANYA** mengizinkan `protocol === 'http:' || protocol === 'https:'`. Gunakan helper ini di `setWindowOpenHandler`, `workspace:open-external-url`, dan `acp:open-auth-url`.
+   - Pertimbangkan pembatasan atau konfirmasi eksplisit pada `shell.openPath()` untuk ekstensi executable (`.exe`, `.bat`, `.cmd`, `.ps1`, `.vbs`, `.lnk`).
+   - **CSP ketat (`src/renderer/index.html`):** Hindari `'unsafe-inline'` pada `script-src` di build produksi; tambahkan `object-src 'none'; base-uri 'self'; form-action 'none'`.
+2. **Satu Path Guard Terpusat (Anti Cross-Drive Windows, Sibling Bypass, & Symlink Escape):**
+   - Seluruh operasi file/catatan/field/latihan/AI/ACP **WAJIB** menggunakan satu fungsi guard bersama (mis. `resolveSafeWorkspacePath`) dan **tidak boleh** menduplikasi pengecekan path secara terpisah.
+   - Guard wajib:
+     1. Menyelesaikan path kanonis dengan `fs.realpath()` (untuk path yang ada atau direktori induk terdekat yang ada) guna mencegah escape via symlink / NTFS junction.
+     2. Menghitung `const rel = path.relative(realRoot, realTarget)` dan menolak bila **`path.isAbsolute(rel)`** (kritis di Windows agar lintas drive `D:\` -> `C:\` tidak lolos!), `rel === '..'`, atau `rel.startsWith('..' + path.sep)`.
+     3. Memblokir direktori `.app/` secara **case-insensitive berdasarkan segmen path** (`rel.split(/[\\/]/)[0].toLowerCase() === '.app'`) setelah resolusi—sehingga `./.app/`, `.APP`, atau `.app.` di Windows NTFS tidak pernah lolos.
+     4. Menolak operasi jika `workspacePath` kosong (`null`/undefined) — **dilarang** fallback ke `path.resolve(filePath)`.
+     5. Memvalidasi nama folder/file terhadap karakter terlarang, `.` / `..`, titik/spasi di akhir nama (NTFS), dan nama perangkat Windows (`CON`, `PRN`, `AUX`, `NUL`, `COM1-9`, `LPT1-9`).
+   - Gunakan `fs.lstat()` (bukan `fs.stat()`) saat traversal direktori, penghapusan, atau pemindahan agar tidak mengikuti symlink ke luar Workspace.
+3. **Kredensial & Atomic Persistence:**
+   - Simpan API key cloud (`ai-credentials.json`) dan secret `customEnv` agen ACP menggunakan **`safeStorage.encryptString()`** di `app.getPath('userData')`. Jangan pernah melakukan downgrade diam-diam ke base64 plaintext tanpa peringatan dan persetujuan eksplisit pengguna.
+   - Semua penulisan JSON penting (`app-settings.json`, `.app/settings.json`, `.app/roadmaps.json`, `.app/session.json`, `.app/ai/threads/index.json`, `acp/installed.json`) wajib menggunakan **atomic write** (tulis ke file sementara di direktori sama lalu `rename`) dengan antrean/mutex per file dan invalidasi cache yang konsisten.
+
+---
+
+## 3. Struktur Penyimpanan Aplikasi & Workspace
+
+### A. Penyimpanan Global Aplikasi (`app.getPath('userData')`)
+- `app-settings.json` — Konfigurasi `general`, `appearance`, `editor` (Monaco), `ai` (5 provider + ACP), dan `hotkeys`.
+- `ai-credentials.json` — Kredensial provider Cloud terenkripsi `safeStorage`.
+- `recent-workspaces.json` & `window-state.json` — Riwayat Workspace dan geometri jendela.
+- `acp/` — `installed.json`, `registry-cache.json`, dan direktori instalasi agen eksternal `agents/<agentId>/<version>/`.
+
+### B. Struktur Direktori Workspace (`notebook-app/syntax.md` + Realitas Implementasi)
+```text
+Nama_Workspace/
+├── .app/                         # TERSEMBUNYI dari File Tree & pencarian user
+│   ├── settings.json             # Metadata workspace, mirror appearance, aiDefaults, fields[]
+│   ├── session.json              # State tab terbuka, panel dock, kamera graf, filter latihan
+│   ├── roadmaps.json             # Peta DAG kurikulum per Field (schema v4)
+│   └── ai/
+│       ├── threads/              # index.json + <threadId>.json
+│       ├── agents/               # TEACHING_AGENT.md, RESEARCH_AGENT.md, CODING_AGENT.md, EVALUATION_AGENT.md
+│       └── skills/<slug>/SKILL.md# Built-in (pseudocode, interactive-design, create-field, create-soal) + custom
+├── notes/<Field>/                # Catatan Markdown (.md) per Bidang (mendukung sub-folder)
+├── sources/<Field>/              # Sumber referensi eksternal (PDF, PPT, buku, dll.)
+├── practice/
+│   ├── questions/                # Latihan Soal (1 file = 1 soal + sub_questions rekursif)
+│   ├── coding/                   # Latihan Coding (.md + _solutions/<slug>/)
+│   └── study_cases/              # (Direncanakan sesuai syntax.md)
+├── assets/                       # (Direncanakan sesuai syntax.md: images/, data-sources/, 3d-models/)
+└── projects/                     # (Direncanakan sesuai syntax.md: Project-Based Learning)
 ```
 
-*(Catatan: Direktori `.app/ai/agents/` juga mendukung `EVALUATION_AGENT.md` untuk tugas penilaian soal dan blurting sesuai diagram User Flow di `notebook-app/syntax.md`).*
+- Direktori `.app/` (case-insensitive) **tidak boleh** muncul di *File Tree* maupun hasil pencarian pengguna.
+- Hindari re-scan penuh seluruh disk pada setiap autosave `onChange`—gunakan pembaruan indeks inkremental untuk file yang berubah dan sediakan file watcher terkelola (dibersihkan saat pindah workspace / `before-quit`) bila sinkronisasi eksternal diaktifkan.
 
-## 3. Aturan Sidebar & Filter File Tree
-- Direktori `.app/` (beserta seluruh file konfigurasi internal di dalamnya) **tidak boleh terbaca/ditampilkan** pada komponen *File Tree Sidebar* di kiri layar maupun pada hasil pencarian file pengguna.
-- Sidebar di sebelah kiri terdiri dari **Activity Rail** (`Buka Pohon Folder`, `Menu Bidang`, `Catatan Baru`, `Latihan`) yang dapat membuka panel **`File Tree`** dan/atau panel **`Topik`** (*Menu Bidang*) secara terpisah maupun berdampingan, serta mendukung fitur **resize** dan **collapse**.
+---
 
-## 4. Keamanan Eksekusi Script Terminal & Aplikasi Streamlit (`notebook-app/app-spec.md`)
-- **Eksekusi Script Terminal (`execute_terminal_script`):**
-  - Wajib menyesuaikan sistem operasi pengguna (`powershell`/`cmd` di Windows, `bash`/`sh` di Linux/macOS).
-  - Batasi `cwd` (working directory) hanya di dalam subdirektori `practice/coding/`, `projects/`, atau direktori sandbox di dalam Workspace aktif.
-  - Terapkan *execution timeout* dan batasi ukuran buffer stdout/stderr.
-- **Pembuatan Aplikasi Streamlit Sederhana (`create_streamlit_app`):**
-  - Simpan script Streamlit yang di-generate oleh AI di dalam subdirektori khusus di Workspace (mis. di dalam `projects/` atau `.app/streamlit/`).
-  - Jalankan proses `streamlit run` sebagai child process terkelola yang otomatis dihentikan (*cleanup*) ketika tab/aplikasi ditutup.
+## 4. Keamanan Eksekusi Kode Latihan, Script Terminal, & Streamlit
+
+- **Eksekusi Kode Latihan (`practiceService.js`) & Script Terminal (`execute_terminal_script`):**
+  - Wajib `shell: false` (jangan pernah lewat `cmd.exe /c` atau `sh -c` dengan input mentah).
+  - Saring `process.env` ke allowlist minimal (`PATH`, `SYSTEMROOT`, `TEMP`, `TMP`, `HOME`) agar token/secret host tidak bocor ke kode pelajar/AI.
+  - Terapkan timeout ketat, batas ukuran stdout/stderr, dan **matikan seluruh process tree** saat timeout/batal (`taskkill /pid <pid> /T /F` di Windows; `detached: true` + `process.kill(-pid, 'SIGKILL')` di Linux/macOS).
+  - Sensor (`redact`) `input` dan `expectedOutput` untuk test case dengan `isHidden: true` sebelum dikirim ke Renderer via IPC.
+- **Pembuatan Aplikasi Streamlit (`create_streamlit_app` — saat diimplementasikan):**
+  - Simpan script hanya di subdirektori terkendali dalam Workspace dan kelola child process agar pasti berhenti saat tab/aplikasi ditutup.

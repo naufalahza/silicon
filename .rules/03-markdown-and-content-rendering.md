@@ -1,111 +1,99 @@
-# Rule 03: Markdown Parsing, Question Syntax, & Interactive Content Rendering
+# Rule 03: Markdown Parsing, Question/Coding Syntax, & Safe Content Rendering
 
-> Mengacu pada [`notebook-app/syntax.md`](../notebook-app/syntax.md), [`notebook-app/ui.md`](../notebook-app/ui.md), dan [`notebook-app/functional-requirements.md`](../notebook-app/functional-requirements.md).
+> Mengacu pada [`notebook-app/syntax.md`](../notebook-app/syntax.md), [`notebook-app/app-spec.md`](../notebook-app/app-spec.md), dan implementasi aktual di `src/renderer/src/lib/markdown/` serta `src/main/practiceParser.js`.
 
-## 1. Pipeline Rendering Markdown
-Gunakan **`markdown-it`** dengan arsitektur plugin modular di dalam aplikasi **Svelte** untuk mem-parsing file di dalam `notes/` dan `practice/`:
-1. **Frontmatter Properti Catatan (`notebook-app/syntax.md`):**
-   - Setiap catatan (`notes/**/*.md`) menggunakan YAML frontmatter:
-     ```markdown
-     ---
-     title: Judul
-     tags:
-       - Field A
-       - Field B
-     ---
-     ```
-   - Pada tampilan editor catatan WYSIWYG, properti frontmatter ini di-render sebagai *metadata property pills* bergaya Obsidian di bawah judul catatan (bukan teks YAML mentah polos), sehingga pengguna dapat melihat atau mengelola `tags` / `Topik` secara rapi.
-2. **Metadata Item Practice (`practice/{questions,coding,study_cases}/**/*.md`):**
-   - Agar dapat ditampilkan, difilter, dan diurutkan pada tabel daftar latihan bergaya LeetCode, setiap item latihan menyimpan informasi `Judul`, `Bidang` (Field/Topik), `Bahasa Pmrgmn.` (opsional untuk coding/studi kasus), `Kesulitan` (`difficulty`), `status` (`unanswered` / `attempted` / `solved`), serta waktu pengumpulan terakhir (`last_submitted_at`).
-   - **Jangan Ekspos Raw Frontmatter di UI:** Metadata internal file latihan hanya digunakan untuk pengindeksan tabel dan state aplikasi, jangan dirender sebagai teks mentah atau kode internal ke layar pengguna.
-3. **Persamaan Matematika:**
-   - Gunakan **KaTeX** (<https://katex.org/>) untuk me-render ekspresi matematika *inline* (`$...$`) dan *block* (`$$...$$`) baik di dalam catatan maupun di dalam prompt/opsi/penjelasan soal.
-4. **Visualisasi Grafik Data & Persamaan:**
-   - Gunakan **`plotly.js`** (<https://plotly.com/javascript/>) dengan konfigurasi layout transparan dan palet warna yang disesuaikan dengan tema **Atom One Dark / Light** untuk:
-     - Me-render plot grafik data dari `assets/data-sources/*.json` atau blok data di dalam Markdown.
-     - Me-render grafik persamaan variabel tunggal $y = f(x)$ maupun multivariabel $z = f(x, y)$.
-     - Me-render **Radar Chart Performa Pelajar** pada Dasbor Topik/Field.
-5. **Model 3D Interaktif:**
-   - Gunakan komponen viewer 3D interaktif untuk me-render file model 3D dari `assets/3d-models/*.obj`.
+## 1. Satu Pipeline Markdown + KaTeX + Syntax Highlighting Terpusat
 
-## 2. Spesifikasi Komponen Soal Berbasis YAML Code Block (`notebook-app/syntax.md`)
-> *Catatan: sintaks bisa berubah selama proses development.*
+- **Single Source of Truth:** Jangan menduplikasi inisialisasi `MarkdownIt` + `KaTeX` + `highlight.js` secara terpisah di `noteSerializer.js`, `AiFieldCreationChat.svelte`, dan `FieldRoadmapView.svelte`. Konsolidasikan ke satu modul renderer bersama yang memiliki LRU cache terbatas dan kebijakan sanitasi seragam.
+- **Konfigurasi Keamanan Wajib pada Pipeline Rendering:**
+  1. `new MarkdownIt({ html: false, linkify: true, ... })` — raw HTML selalu dinonaktifkan.
+  2. **Override `md.validateLink`:** Hanya izinkan tautan berprotokol `http:`, `https:`, atau anchor `#`. Tolak path relatif (`/Windows/...`), protocol-relative (`//attacker/...`), `file:`, `javascript:`, `data:`, dan `ftp:`.
+  3. **KaTeX:** Selalu set `trust: false` dan gunakan LRU cache terbatas (`mathUtils.js`).
+  4. **Syntax Highlighting:** Gunakan `highlight.js/lib/core` dengan daftar bahasa terdaftar secara eksplisit (`codeHighlight.js`) agar bundle tetap ramping; selalu escape fallback plaintext.
+  5. **Anti-XSS pada `{@html}` & `innerHTML`:**
+     - **DILARANG KERAS** menyisipkan teks mentah pengguna (`block.textContent`, hasil regex shortcut `# `, `- [ ] `, `> `, atau `initialText`) langsung ke `innerHTML` di `NoteWysiwygEditor.svelte`—selalu gunakan `escapeHtml()` atau buat node via `document.createElement` + `textContent`.
+     - Hindari substitusi placeholder sentinel statis (`@@...@@`) pasca-render yang dapat menembus atribut HTML (`href="..."`, `alt="..."`). Gunakan aturan token inline/block `markdown-it` atau nonce acak per render yang hanya mengganti teks di luar tag/atribut HTML, dan terapkan sanitasi HTML defensif (mis. DOMPurify dengan allowlist KaTeX/MathML) pada sink `{@html}`.
+     - Konversi task list (`- [ ]` / `- [x]`) wajib dilakukan sebagai plugin token `markdown-it` agar nested list tidak rusak oleh regex HTML non-greedy.
 
-Komponen soal menggunakan **YAML Code Block** (`~~~question` atau ```` ```question ````) agar terstruktur, mendukung Markdown/LaTeX/blok kode multi-baris melalui operator `|`, serta memudahkan penambahan berbagai jenis input jawaban (`multiple_choice`, `numeric`, dll.) di dalam satu soal maupun soal tunggal:
+---
 
-### 1. Soal Pilihan Ganda (`multiple_choice`)
-````markdown
+## 2. Frontmatter Catatan & Komponen Soal/Coding
+
+### 2.1. Properti Catatan (`notes/**/*.md`)
+```markdown
+---
+title: Judul Catatan
+tags:
+  - Field A
+  - Field B
+links:
+  - Konsep Terkait
+---
+```
+- Ditampilkan sebagai *metadata property pills* interaktif di atas kanvas WYSIWYG (bukan YAML mentah), dan mendukung penulisan di sub-folder bertingkat (`notes/SubTopic/SubSubTopic/Node.md`).
+- **Standarisasi Parser YAML:** Hindari menduplikasi parser/escaper YAML tulisan tangan di banyak file (`practiceParser.js`, `noteSerializer.js`, `noteService.js`, `settingsService.js`, `index.js`). Gunakan library YAML standar (`yaml` / `js-yaml`) atau satu modul utilitas YAML teruji yang **benar menangani backslash ganda LaTeX**.
+  - **Waspada Bug Backslash LaTeX:** Jangan pernah melakukan chained `.replace(/\\n/g, '\n')...replace(/\\\\/g, '\\')` pada string YAML—pola itu merusak setiap perintah LaTeX seperti `\theta` -> `\<TAB>heta`, `\nabla` -> `\<NEWLINE>abla`, `\rho` -> `\<CR>ho`! Wajib single-pass unescape atau parser YAML standar.
+
+### 2.2. Skema Latihan Soal (`practice/questions/*.md` — `app-spec.md` & `practiceParser.js`)
+Sesuai `notebook-app/app-spec.md`, **Latihan Soal** mendukung:
+- **Gaya soal:** `to_the_point` (langsung) atau `long_form` (teks panjang / studi skenario).
+- **Multi-lapis `sub_questions` rekursif** (`a -> i -> 1 -> ...`) untuk soal beranak.
+- **4 Tipe Jawaban:**
+  1. `multiple_choice` — **5 opsi jawaban (`A`–`E`)** yang dirender dalam urutan terurut `A` -> `E`.
+  2. `numeric` — Isian bilangan (mendukung integer, desimal `.`/`,`, negatif, notasi ilmiah, dan pecahan `a/b`) yang dapat diverifikasi oleh komputasi matematika aman (tanpa `node:vm`!).
+  3. `short_text` — Jawaban teks singkat.
+  4. `markdown_text` — Jawaban teks panjang berformat Markdown + LaTeX (dengan tab Tulis/Pratinjau).
+- **Tingkat Kesulitan `1–10`:**
+  - `1–5` (Normal): dapat di-generate AI (`MAX_AI_PRACTICE_DIFFICULTY = 5`).
+  - `6–10` (Lanjutan / Masokis hingga setara Olimpiade Internasional): **hanya** berasal dari impor soal buatan manusia atau OCR.
+- **Format Blok Soal (`~~~question`):**
+  Gunakan pagar tilde (`~~~question`, minimal 3 tilde—naikkan panjang pagar jika isi memuat `~~~`) agar blok kode backtick (```` ``` ````) di dalam `prompt: |` atau `explanation: |` tidak memotong blok soal. Skema terkini memakai `answer:` (tunggal per node) + `sub_questions:` rekursif, sambil menjaga kompatibilitas baca mundur untuk format lama `answers: [...]` di `notebook-app/syntax.md`.
+
+```markdown
 ~~~question
-difficulty: 2
-field: FieldA
+style: long_form       # to_the_point | long_form
+difficulty: 3          # 1-5 (AI) | 6-10 (impor manusia / OCR)
+field: Struktur Data dan Algoritma
 prompt: |
-  Pertanyaan (mendukung **Markdown**, rumus $LaTeX$, dan blok kode)
-answers:
-  - type: multiple_choice
-    status: unanswered # unanswered | correct | incorrect | idontknow
-    selected: null     # A | B | C | D | idontknow
-    options:
-      A: "Opt. A"
-      B: "Opt. B"
-      C: "Opt. C"
-      D: "Opt. D"
-    explanation: |
-      Penjelasan jawaban (muncul/diisi setelah dijawab)
+  Deskripsi masalah (mendukung **Markdown**, rumus $LaTeX$, dan blok kode).
+sub_questions:
+  - id: sq_a
+    label: a
+    prompt: |
+      Sub-pertanyaan pertama...
+    answer:
+      type: multiple_choice   # multiple_choice | numeric | short_text | markdown_text
+      status: unanswered      # unanswered | correct | incorrect
+      selected: null          # A | B | C | D | E
+      options:
+        A: "Opsi A"
+        B: "Opsi B"
+        C: "Opsi C"
+        D: "Opsi D"
+        E: "Opsi E"
+      explanation: |
+        Penjelasan evaluasi (diisi setelah jawaban dinilai)
 ~~~
-````
+```
 
-### 2. Soal Jawaban Angka (`numeric`)
-````markdown
-~~~question
-difficulty: 2
-field: FieldA
-prompt: |
-  Pertanyaan perhitungan matematika / teknik
-answers:
-  - type: numeric
-    status: correct    # unanswered | correct | incorrect | idontknow
-    hint: "Masukkan dalam satuan byte"
-    value: 64
-    explanation: |
-      Penjelasan langkah perhitungan
-~~~
-````
+### 2.3. Skema Latihan Coding (`practice/coding/*.md` — `app-spec.md`)
+- Mendukung 2 mode:
+  1. **`implementation` (LeetCode-Style):** Template kode untuk dilengkapi pelajar + test case (visible & hidden).
+  2. **`debugging` (2-Tahap):** Pelajar wajib mengidentifikasi akar penyebab bug terlebih dahulu (`bugIdentification` gate) sebelum editor perbaikan kode dibuka.
+- Mendukung `languageMode`: **`restricted`** (dikunci pada satu/beberapa bahasa) atau **`free`** (bebas memilih dari bahasa yang didukung).
+- Metadata spesifikasi coding disimpan pada blok `~~~coding-spec`, sedangkan file solusi pelajar disimpan di `practice/coding/_solutions/<slug>/`.
 
-### 3. Soal Gabungan / Multi-Bagian (mudah diekstensi dengan jenis jawaban baru)
-````markdown
-~~~question
-difficulty: 3
-field: FieldA
-prompt: |
-  Deskripsi studi kasus atau pertanyaan utama
-answers:
-  - type: multiple_choice
-    status: correct
-    selected: B
-    options:
-      A: "Opt. A"
-      B: "Opt. B"
-      C: "Opt. C"
-      D: "Opt. D"
-    explanation: |
-      Penjelasan bagian pilihan ganda
-  - type: numeric
-    status: incorrect
-    hint: "hint"
-    value: 128
-    explanation: |
-      Penjelasan bagian perhitungan angka
-~~~
-````
+---
 
-### Aturan Implementasi Parser & Desain Komponen Svelte Soal:
-1. **Dukungan `~~~question` & ```` ```question ````:** Gunakan pagar tilde (`~~~question`) sebagai format default saat serialisasi agar blok kode dengan backtick (```` ``` ````) di dalam `prompt: |` atau `explanation: |` tidak memotong blok soal.
-2. **Desain Komponen Soal Profesional & Bebas Data Internal:**
-   - Petakan setiap item di dalam `answers[]` berdasarkan `answer.type` ke komponen Svelte yang modular (`MultipleChoiceAnswer.svelte`, `NumericAnswer.svelte`, dll.).
-   - Pengguna akhir **tidak boleh melihat sintaks mentah `~~~question` atau kode requirement (`FR-01-02`)** pada tampilan baca/latihan; yang dilihat pengguna adalah kartu soal interaktif dengan permukaan berlapis (`bg-surface`), border halus `1px`, *pill badge* kesulitan dan topik, tombol pilihan jawaban dengan indikator huruf `A`–`D`, serta *explanation callout box* bertema Atom One.
-3. **Nested Markdown & KaTeX:** Seluruh teks pada `prompt`, nilai `options`, dan `explanation` wajib di-parse melalui pipeline `markdown-it` + `KaTeX`.
-4. **Sinkronisasi State Jawaban:** Ketika jawaban dikirim dan dievaluasi oleh AI, perbarui nilai `status`, `selected` / `value`, dan `explanation` di dalam blok `~~~question` pada file `.md`.
+## 3. Editor Catatan WYSIWYG & Source Mode (`NoteWysiwygEditor.svelte`)
 
-## 3. Editor WYSIWYG pada Catatan
-- Aplikasi wajib menyediakan editor **WYSIWYG** pada catatan bergaya Obsidian yang memungkinkan pelajar menulis dan memformat catatan secara visual langsung (heading, bold/italic, bullet list, rumus KaTeX, diagram Mermaid, link antar-node, dan embed komponen) sembari tetap menyimpan file dalam format Markdown standar (`.md`) di dalam folder `notes/`.
-- Jangan pernah menampilkan kode spesifikasi seperti `FR-02-09` atau `FR-02-05` pada toolbar editor, tab, atau tombol Blurting.
+- Menyediakan mode **Visual (WYSIWYG)**, **Source (Markdown bersintaks warna)**, dan **Baca (Read)** serta digunakan ulang untuk mengedit catatan maupun file `SKILL.md` (`docType: 'note' | 'skill'`).
+- **Kualitas & Performa Editor:**
+  - Hindari serialisasi `editorDomToMarkdown()` ganda pada setiap ketukan tombol dan hindari pemindaian `O(N^2)` (`text.slice(i)` di loop) pada `sourceHighlight.js`—gunakan sticky regex (`'y'`) atau pembaruan per-baris yang di-debounce.
+  - Jangan mengganti `document.execCommand` baru untuk fitur baru—migrasi bertahap ke manipulasi `Selection`/`Range` modern yang aman.
+  - Jaga agar pencarian popover wikilink tidak unmount saat user mulai mengetik (pisahkan flag visibilitas input pencarian dari nilai `wikiMenu.query`).
+  - Sentralisasikan shortcut simpan (`Ctrl+S` / custom `save-note` hotkey) pada satu handler dengan save-coalescing lock agar tidak memicu 2 penulisan bersamaan.
+
+## 4. Visualisasi Data, Persamaan, & Model 3D (Roadmap Konten)
+- **KaTeX:** Aktif penuh untuk inline (`$...$`, `\(...\)`) dan display (`$$...$$`, `\[...\]`), dengan opsi pecahan inline ringkas (`compactInlineMathHover`).
+- **`plotly.js` (Plot Data, Persamaan, & Radar Chart)** dan **3D Model Viewer (`assets/3d-models/*.obj`)**: Mengikuti spesifikasi `app-spec.md` & `syntax.md` saat fitur diaktifkan—gunakan tema transparan yang selaras dengan Atom One Dark/Light.
