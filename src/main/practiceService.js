@@ -2,7 +2,8 @@ import { join, resolve, relative, basename, extname, dirname } from 'path'
 import fs from 'fs/promises'
 import { existsSync } from 'fs'
 import { spawn } from 'child_process'
-import vm from 'vm'
+import { evaluateSafeMathScript } from './utils/mathEvaluator.js'
+import { resolveSafeWorkspacePath, resolveSafeSubpath } from './utils/pathGuard.js'
 import { listWorkspaceSkills } from './settingsService.js'
 import { runStructuredAiCompletion, AiServiceError } from './aiChatService.js'
 import {
@@ -458,17 +459,8 @@ function sanitizeFolderSlug(raw = 'coding') {
   return clean || `coding-${Date.now()}`
 }
 
-function assertInsideWorkspace(workspacePath, targetPath) {
-  if (!workspacePath || !targetPath) {
-    throw new Error('Lokasi file latihan tidak valid.')
-  }
-  const wsAbs = resolve(workspacePath)
-  const targetAbs = resolve(targetPath)
-  const rel = relative(wsAbs, targetAbs)
-  if (!rel || rel.startsWith('..') || rel.includes(`..${process.platform === 'win32' ? '\\' : '/'}`)) {
-    throw new Error('Akses file di luar direktori workspace tidak diizinkan.')
-  }
-  return targetAbs
+async function assertInsideWorkspace(workspacePath, targetPath) {
+  return await resolveSafeWorkspacePath(workspacePath, targetPath, { allowRoot: false })
 }
 
 async function resolveUniqueMdPath(dirPath, baseTitle) {
@@ -559,35 +551,11 @@ export function parseStudentNumericInput(rawVal) {
 }
 
 /**
- * Mengeksekusi script komputasi numerik ringan dari AI secara terisolasi di sandbox `node:vm`
- * tanpa akses ke `process`, `fs`, `require`, maupun jaringan.
+ * Mengeksekusi script komputasi numerik ringan dari AI menggunakan evaluator AST murni
+ * (tanpa node:vm, eval, maupun Function).
  */
 export function runNumericComputationScript(rawScript) {
-  const code = String(rawScript || '').trim()
-  if (!code || code.length > 4000) return null
-  // Tolak konstruksi berbahaya secara defensif
-  if (/\b(require|import|process|globalThis|global|Function|eval|fetch|Buffer|child_process)\b/.test(code)) {
-    return null
-  }
-
-  try {
-    const sandbox = vm.createContext(
-      Object.freeze({
-        Math,
-        Number,
-        parseInt,
-        parseFloat,
-        isFinite,
-        isNaN
-      })
-    )
-    const wrapped = /\breturn\b/.test(code) ? `(() => {\n${code}\n})()` : code
-    const result = vm.runInContext(wrapped, sandbox, { timeout: 500 })
-    const num = Number(result)
-    return Number.isFinite(num) ? num : null
-  } catch {
-    return null
-  }
+  return evaluateSafeMathScript(rawScript)
 }
 
 async function loadSelectedNotesContext(workspacePath, selectedNotePaths = []) {
@@ -598,7 +566,7 @@ async function loadSelectedNotesContext(workspacePath, selectedNotePaths = []) {
     if (!rawPath) continue
     try {
       const candidate = resolve(workspacePath, rawPath)
-      const safePath = assertInsideWorkspace(workspacePath, candidate)
+      const safePath = await assertInsideWorkspace(workspacePath, candidate)
       if (!existsSync(safePath)) continue
       const content = await fs.readFile(safePath, 'utf-8')
       const rel = relative(workspacePath, safePath).replace(/\\/g, '/')
@@ -928,7 +896,7 @@ export async function listPracticeItems(workspacePath) {
 }
 
 export async function readPracticeItem(workspacePath, filePath) {
-  const safePath = assertInsideWorkspace(workspacePath, filePath)
+  const safePath = await assertInsideWorkspace(workspacePath, filePath)
   if (!existsSync(safePath)) {
     throw new Error('File latihan tidak ditemukan.')
   }
@@ -952,7 +920,7 @@ export async function readPracticeItem(workspacePath, filePath) {
 
     if (parsed.meta.solution_file) {
       try {
-        const candidate = assertInsideWorkspace(workspacePath, join(workspacePath, parsed.meta.solution_file))
+        const candidate = await assertInsideWorkspace(workspacePath, join(workspacePath, parsed.meta.solution_file))
         solutionAbsPath = candidate
         solutionDirPath = dirname(candidate)
         if (existsSync(candidate)) {
@@ -999,7 +967,7 @@ export async function readPracticeItem(workspacePath, filePath) {
 }
 
 export async function deletePracticeItem(workspacePath, filePath) {
-  const safePath = assertInsideWorkspace(workspacePath, filePath)
+  const safePath = await assertInsideWorkspace(workspacePath, filePath)
   if (!existsSync(safePath)) {
     throw new Error('File latihan tidak ditemukan.')
   }
@@ -1008,11 +976,18 @@ export async function deletePracticeItem(workspacePath, filePath) {
     const raw = await fs.readFile(safePath, 'utf-8')
     const { meta } = parsePracticeFrontmatter(raw)
     if (meta.solution_file) {
-      const solAbs = assertInsideWorkspace(workspacePath, join(workspacePath, meta.solution_file))
+      const solAbs = await assertInsideWorkspace(workspacePath, join(workspacePath, meta.solution_file))
       const solDir = dirname(solAbs)
       const solutionsRoot = resolve(workspacePath, 'practice', 'coding', '_solutions')
-      if (solDir.startsWith(solutionsRoot) && solDir !== solutionsRoot && existsSync(solDir)) {
-        await fs.rm(solDir, { recursive: true, force: true })
+      const safeSolDir = await resolveSafeSubpath(solutionsRoot, solDir, {
+        allowRoot: false,
+        blockHiddenApp: true
+      })
+      if (existsSync(safeSolDir)) {
+        const solStat = await fs.lstat(safeSolDir)
+        if (!solStat.isSymbolicLink()) {
+          await fs.rm(safeSolDir, { recursive: true, force: true })
+        }
       }
     }
   } catch {
@@ -1994,14 +1969,14 @@ async function ensureSolutionFile(workspacePath, doc, codeOverride = null, langu
   let solutionDir = join(codingDir, '_solutions', slug)
   if (doc.meta.solution_file) {
     try {
-      const existingAbs = assertInsideWorkspace(workspacePath, join(workspacePath, doc.meta.solution_file))
+      const existingAbs = await assertInsideWorkspace(workspacePath, join(workspacePath, doc.meta.solution_file))
       solutionDir = dirname(existingAbs)
     } catch {
       solutionDir = join(codingDir, '_solutions', slug)
     }
   }
 
-  const solutionAbs = assertInsideWorkspace(workspacePath, join(solutionDir, langMeta.fileName))
+  const solutionAbs = await assertInsideWorkspace(workspacePath, join(solutionDir, langMeta.fileName))
   await fs.mkdir(solutionDir, { recursive: true })
 
   if (codeOverride !== null && codeOverride !== undefined) {

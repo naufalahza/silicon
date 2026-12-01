@@ -6,6 +6,16 @@ import { spawn, execFile } from 'child_process'
 import { promisify } from 'util'
 import crypto from 'crypto'
 import { readAppSettings } from './settingsService.js'
+import { resolveSafeWorkspacePath, resolveSafeSubpath, resolveSafeSubpathSync } from './utils/pathGuard.js'
+import {
+  assertSafeHttpsUrl,
+  sanitizeRegistryEnv,
+  assertValidCliPackageName,
+  assertSafeCliArgs,
+  resolveWindowsCliInvocationSync,
+  inspectArchiveBeforeExtract,
+  assertNoSymlinksInDirectory
+} from './utils/acpSecurity.js'
 import {
   ensureAcpMcpServer,
   registerMcpTurnHandler,
@@ -228,8 +238,10 @@ export async function fetchAcpRegistry({ registryUrlOverride = '', forceRefresh 
     registryUrlOverride || appSettings?.ai?.acp?.registryUrl || DEFAULT_ACP_REGISTRY_URL
   ).trim()
 
-  if (!registryUrl.startsWith('http://') && !registryUrl.startsWith('https://')) {
-    throw new AcpError('URL ACP Registry harus diawali http:// atau https://', {
+  try {
+    registryUrl = assertSafeHttpsUrl(registryUrl, 'URL ACP Registry')
+  } catch (urlErr) {
+    throw new AcpError(urlErr?.message || 'URL ACP Registry wajib menggunakan HTTPS yang aman.', {
       code: 'INVALID_REGISTRY_URL',
       needsSettings: true
     })
@@ -264,6 +276,9 @@ export async function fetchAcpRegistry({ registryUrlOverride = '', forceRefresh 
       })
       if (!res.ok) {
         throw new Error(`Registry mengembalikan status HTTP ${res.status}.`)
+      }
+      if (res.url) {
+        assertSafeHttpsUrl(res.url, 'URL tujuan ACP Registry')
       }
       const parsed = await res.json()
       if (!Array.isArray(parsed?.agents)) {
@@ -351,14 +366,17 @@ export async function fetchAcpRegistry({ registryUrlOverride = '', forceRefresh 
 }
 
 async function checkCliRuntimeAvailable(toolName) {
+  const cleanTool = String(toolName || '').trim().toLowerCase()
+  if (cleanTool !== 'npx' && cleanTool !== 'uvx') return false
   try {
     if (process.platform === 'win32') {
-      await execFileAsync('cmd.exe', ['/d', '/s', '/c', toolName, '--version'], {
+      const invocation = resolveWindowsCliInvocationSync(cleanTool, ['--version'])
+      await execFileAsync(invocation.file, invocation.args, {
         timeout: 6000,
         windowsHide: true
       })
     } else {
-      await execFileAsync(toolName, ['--version'], { timeout: 6000 })
+      await execFileAsync(cleanTool, ['--version'], { timeout: 6000 })
     }
     return true
   } catch {
@@ -387,54 +405,59 @@ async function findExecutableRecursive(dirPath, expectedBasename, depth = 0) {
 
 async function extractArchiveFile(archivePath, destDir) {
   const lower = archivePath.toLowerCase()
+  await inspectArchiveBeforeExtract(archivePath)
   await fs.mkdir(destDir, { recursive: true })
 
-  if (lower.endsWith('.zip')) {
-    if (process.platform === 'win32') {
-      try {
-        await execFileAsync('tar', ['-xf', archivePath, '-C', destDir], {
-          timeout: 60000,
-          windowsHide: true
-        })
-        return
-      } catch {
-        // Fallback ke PowerShell Expand-Archive pada Windows
-        const escapedSrc = archivePath.replace(/'/g, "''")
-        const escapedDst = destDir.replace(/'/g, "''")
-        await execFileAsync(
-          'powershell.exe',
-          [
-            '-NoProfile',
-            '-NonInteractive',
-            '-Command',
-            `Expand-Archive -LiteralPath '${escapedSrc}' -DestinationPath '${escapedDst}' -Force`
-          ],
-          { timeout: 60000, windowsHide: true }
-        )
-        return
+  try {
+    if (lower.endsWith('.zip')) {
+      if (process.platform === 'win32') {
+        try {
+          await execFileAsync('tar', ['-xf', archivePath, '-C', destDir], {
+            timeout: 60000,
+            windowsHide: true
+          })
+        } catch {
+          await execFileAsync(
+            'powershell.exe',
+            [
+              '-NoProfile',
+              '-NonInteractive',
+              '-Command',
+              'Expand-Archive -LiteralPath $env:NOTEBOOK_ARCHIVE_PATH -DestinationPath $env:NOTEBOOK_DEST_DIR -Force'
+            ],
+            {
+              timeout: 60000,
+              windowsHide: true,
+              env: {
+                ...process.env,
+                NOTEBOOK_ARCHIVE_PATH: archivePath,
+                NOTEBOOK_DEST_DIR: destDir
+              }
+            }
+          )
+        }
+      } else {
+        await execFileAsync('unzip', ['-o', archivePath, '-d', destDir], { timeout: 60000 })
       }
+    } else if (lower.endsWith('.tar.gz') || lower.endsWith('.tgz')) {
+      await execFileAsync('tar', ['-xzf', archivePath, '-C', destDir], {
+        timeout: 60000,
+        windowsHide: true
+      })
+    } else if (lower.endsWith('.tar.bz2') || lower.endsWith('.tbz2')) {
+      await execFileAsync('tar', ['-xjf', archivePath, '-C', destDir], {
+        timeout: 60000,
+        windowsHide: true
+      })
+    } else {
+      throw new Error(`Format arsip tidak didukung: ${basename(archivePath)}`)
     }
-    await execFileAsync('unzip', ['-o', archivePath, '-d', destDir], { timeout: 60000 })
-    return
-  }
 
-  if (lower.endsWith('.tar.gz') || lower.endsWith('.tgz')) {
-    await execFileAsync('tar', ['-xzf', archivePath, '-C', destDir], {
-      timeout: 60000,
-      windowsHide: true
-    })
-    return
+    await assertNoSymlinksInDirectory(destDir)
+  } catch (err) {
+    await fs.rm(destDir, { recursive: true, force: true }).catch(() => {})
+    throw err
   }
-
-  if (lower.endsWith('.tar.bz2') || lower.endsWith('.tbz2')) {
-    await execFileAsync('tar', ['-xjf', archivePath, '-C', destDir], {
-      timeout: 60000,
-      windowsHide: true
-    })
-    return
-  }
-
-  throw new Error(`Format arsip tidak didukung: ${basename(archivePath)}`)
 }
 
 async function downloadFileWithActivityTimeout(
@@ -478,8 +501,9 @@ async function downloadFileWithActivityTimeout(
       percent: 0
     })
 
+    const safeDownloadUrl = assertSafeHttpsUrl(url, 'URL unduhan paket agen')
     const httpFetch = getHttpFetch()
-    const res = await httpFetch(url, {
+    const res = await httpFetch(safeDownloadUrl, {
       signal: controller.signal,
       redirect: 'follow',
       headers: { 'User-Agent': 'NotebookSELearningApp/0.1.0' }
@@ -490,6 +514,9 @@ async function downloadFileWithActivityTimeout(
 
     if (!res.ok) {
       throw new Error(`Gagal mengunduh paket agen (HTTP ${res.status}).`)
+    }
+    if (res.url) {
+      assertSafeHttpsUrl(res.url, 'URL redirect paket agen')
     }
 
     const contentLengthHeader = res.headers.get('content-length')
@@ -691,15 +718,20 @@ export async function installAcpAgent(agentManifest, { onProgress = () => {} } =
         await fs.rm(downloadTarget, { force: true }).catch(() => {})
       }
 
-      const normalizedCmd = String(cmd).replace(/^\.[/\\]/, '')
-      let resolvedExe = resolve(extractDir, normalizedCmd)
-      if (!existsSync(resolvedExe)) {
+      const normalizedCmd = String(cmd || '').replace(/^\.[/\\]/, '')
+      let resolvedExe = null
+      try {
+        resolvedExe = await resolveSafeSubpath(extractDir, normalizedCmd, { allowRoot: false })
+      } catch {
+        resolvedExe = null
+      }
+      if (!resolvedExe || !existsSync(resolvedExe)) {
         const fallbackExe = await findExecutableRecursive(extractDir, basename(normalizedCmd))
         if (fallbackExe) {
-          resolvedExe = fallbackExe
+          resolvedExe = await resolveSafeSubpath(extractDir, fallbackExe, { allowRoot: false })
         }
       }
-      if (!existsSync(resolvedExe)) {
+      if (!resolvedExe || !existsSync(resolvedExe)) {
         await fs.rm(installDir, { recursive: true, force: true }).catch(() => {})
         throw new Error(`Executable "${cmd}" tidak ditemukan di dalam arsip yang diekstrak.`)
       }
@@ -710,19 +742,20 @@ export async function installAcpAgent(agentManifest, { onProgress = () => {} } =
       launchSpec = {
         type: 'binary',
         command: resolvedExe,
-        args: Array.isArray(args) ? args : [],
-        env: env && typeof env === 'object' ? env : {},
+        args: assertSafeCliArgs(args),
+        env: sanitizeRegistryEnv(env),
         installDir
       }
     } else {
+      const safeBinaryTarget = await resolveSafeSubpath(installDir, downloadTarget, { allowRoot: false })
       if (process.platform !== 'win32') {
-        await fs.chmod(downloadTarget, 0o755).catch(() => {})
+        await fs.chmod(safeBinaryTarget, 0o755).catch(() => {})
       }
       launchSpec = {
         type: 'binary',
-        command: downloadTarget,
-        args: Array.isArray(args) ? args : [],
-        env: env && typeof env === 'object' ? env : {},
+        command: safeBinaryTarget,
+        args: assertSafeCliArgs(args),
+        env: sanitizeRegistryEnv(env),
         installDir
       }
     }
@@ -734,12 +767,14 @@ export async function installAcpAgent(agentManifest, { onProgress = () => {} } =
       )
     }
     const { package: pkg, args = [], env = {} } = preferred.spec
+    const safePkg = assertValidCliPackageName(pkg, 'npx')
+    const safeArgs = assertSafeCliArgs(args, { disallowShellMeta: process.platform === 'win32' })
     launchSpec = {
       type: 'npx',
-      package: pkg,
+      package: safePkg,
       command: 'npx',
-      args: ['-y', pkg, ...(Array.isArray(args) ? args : [])],
-      env: env && typeof env === 'object' ? env : {}
+      args: ['-y', safePkg, ...safeArgs],
+      env: sanitizeRegistryEnv(env)
     }
   } else if (preferred.type === 'uvx') {
     const hasUvx = await checkCliRuntimeAvailable('uvx')
@@ -749,12 +784,14 @@ export async function installAcpAgent(agentManifest, { onProgress = () => {} } =
       )
     }
     const { package: pkg, args = [], env = {} } = preferred.spec
+    const safePkg = assertValidCliPackageName(pkg, 'uvx')
+    const safeArgs = assertSafeCliArgs(args, { disallowShellMeta: process.platform === 'win32' })
     launchSpec = {
       type: 'uvx',
-      package: pkg,
+      package: safePkg,
       command: 'uvx',
-      args: [pkg, ...(Array.isArray(args) ? args : [])],
-      env: env && typeof env === 'object' ? env : {}
+      args: [safePkg, ...safeArgs],
+      env: sanitizeRegistryEnv(env)
     }
   }
 
@@ -912,7 +949,7 @@ function spawnAcpSubprocess(agentEntry, cwd) {
 
   const env = {
     ...process.env,
-    ...(spec.env || {}),
+    ...sanitizeRegistryEnv(spec.env),
     ...(agentEntry.customEnv || {})
   }
 
@@ -920,11 +957,16 @@ function spawnAcpSubprocess(agentEntry, cwd) {
     cwd: cwd && existsSync(cwd) ? cwd : app.getPath('home'),
     env,
     stdio: ['pipe', 'pipe', 'pipe'],
+    shell: false,
     windowsHide: true
   }
 
   if (spec.type === 'binary') {
-    if (!existsSync(spec.command)) {
+    let safeCommand = spec.command
+    if (spec.installDir) {
+      safeCommand = resolveSafeSubpathSync(spec.installDir, spec.command, { allowRoot: false })
+    }
+    if (!existsSync(safeCommand)) {
       throw new AcpError(
         `File binary agen "${agentEntry.name}" tidak ditemukan di disk. Silakan pasang ulang melalui Setelan AI → Agen Eksternal (ACP Registry).`,
         {
@@ -934,30 +976,50 @@ function spawnAcpSubprocess(agentEntry, cwd) {
         }
       )
     }
-    return spawn(spec.command, spec.args || [], spawnOpts)
+    return spawn(safeCommand, assertSafeCliArgs(spec.args || []), spawnOpts)
   }
+
+  const safeRuntime = String(spec.command || '').trim().toLowerCase()
+  if (safeRuntime !== 'npx' && safeRuntime !== 'uvx') {
+    throw new AcpError(`Runtime peluncuran agen "${agentEntry.name}" tidak diizinkan.`, {
+      code: 'INVALID_LAUNCH_SPEC',
+      agentName: agentEntry.name,
+      needsSettings: true
+    })
+  }
+
+  const validatedArgs = assertSafeCliArgs(spec.args || [], {
+    disallowShellMeta: process.platform === 'win32'
+  })
 
   if (process.platform === 'win32') {
-    // Hindari CVE-2024-27980 EINVAL saat spawn .cmd di Node 22 Windows
-    return spawn('cmd.exe', ['/d', '/s', '/c', spec.command, ...(spec.args || [])], spawnOpts)
+    const invocation = resolveWindowsCliInvocationSync(safeRuntime, validatedArgs)
+    return spawn(invocation.file, invocation.args, spawnOpts)
   }
 
-  return spawn(spec.command, spec.args || [], spawnOpts)
+  return spawn(safeRuntime, validatedArgs, spawnOpts)
 }
 
-function isPathInsideWorkspace(workspacePath, requestedPath) {
-  if (!workspacePath || !requestedPath) return { allowed: false, resolved: null }
-  const rootAbs = resolve(workspacePath)
-  const targetAbs = resolve(workspacePath, requestedPath)
-  const rel = relative(rootAbs, targetAbs)
-  if (rel.startsWith('..') || rel.includes(`..${sep}`)) {
-    return { allowed: false, resolved: targetAbs, reason: 'Path berada di luar workspace aktif.' }
+async function isPathInsideWorkspace(workspacePath, requestedPath) {
+  if (!workspacePath || !requestedPath) {
+    return { allowed: false, resolved: null, reason: 'Path tidak valid.' }
   }
-  const normalizedRel = rel.split(sep).join('/').toLowerCase()
-  if (normalizedRel === '.app' || normalizedRel.startsWith('.app/')) {
-    return { allowed: false, resolved: targetAbs, reason: 'Akses ke direktori internal sistem tidak diizinkan.' }
+  try {
+    const canonical = await resolveSafeWorkspacePath(workspacePath, requestedPath, {
+      allowRoot: false
+    })
+    const canonicalRoot = await resolveSafeWorkspacePath(workspacePath, workspacePath, {
+      allowRoot: true
+    })
+    const rel = relative(canonicalRoot, canonical).split(sep).join('/')
+    return { allowed: true, resolved: canonical, relativePath: rel }
+  } catch (err) {
+    return {
+      allowed: false,
+      resolved: null,
+      reason: err?.message || 'Akses path di luar workspace tidak diizinkan.'
+    }
   }
-  return { allowed: true, resolved: targetAbs, relativePath: rel.split(sep).join('/') }
 }
 
 function flattenAcpConfigOptions(opts) {
@@ -1498,7 +1560,7 @@ class AcpClientProcess {
 
   async _handleAgentRequest(method, params) {
     if (method === 'fs/read_text_file') {
-      const check = isPathInsideWorkspace(this.workspacePath, params.path)
+      const check = await isPathInsideWorkspace(this.workspacePath, params.path)
       if (!check.allowed) {
         const err = new Error(check.reason || 'Akses file ditolak.')
         err.rpcCode = -32602
@@ -1520,7 +1582,7 @@ class AcpClientProcess {
     }
 
     if (method === 'fs/write_text_file') {
-      const check = isPathInsideWorkspace(this.workspacePath, params.path)
+      const check = await isPathInsideWorkspace(this.workspacePath, params.path)
       if (!check.allowed) {
         const err = new Error(check.reason || 'Penulisan file di luar workspace ditolak.')
         err.rpcCode = -32602
@@ -1633,13 +1695,24 @@ class AcpClientProcess {
     throw unsupportedErr
   }
 
-  async ensureSession(threadId, existingSessionId = null, { mcpUrl = null, systemPromptAppend = '' } = {}) {
+  async ensureSession(
+    threadId,
+    existingSessionId = null,
+    { mcpUrl = null, mcpHeaders = [], systemPromptAppend = '' } = {}
+  ) {
     await this.ensureInitialized()
     const supportsSystemPromptAppend = Boolean(
       this.initializeResult?.agentCapabilities?._meta?.antigravity?.systemPrompt?.append
     )
     const mcpServers = mcpUrl
-      ? [{ name: 'notebook_app', type: 'http', url: mcpUrl, headers: [] }]
+      ? [
+          {
+            name: 'notebook_app',
+            type: 'http',
+            url: mcpUrl,
+            headers: Array.isArray(mcpHeaders) ? mcpHeaders : []
+          }
+        ]
       : []
 
     const cached = this.sessions.get(threadId)
@@ -2634,6 +2707,7 @@ export async function runAcpPromptTurn({
 
   const mcpServer = await ensureAcpMcpServer()
   const mcpUrl = mcpServer.getEndpointUrl(threadId)
+  const mcpHeaders = mcpServer.getAuthHeaders()
 
   const client = await getOrCreateClientProcess(agentEntry, workspacePath)
   const discoveredMethods = client.getAuthMethods()
@@ -2651,6 +2725,7 @@ export async function runAcpPromptTurn({
   try {
     sessionResult = await client.ensureSession(threadId, existingSessionId, {
       mcpUrl,
+      mcpHeaders,
       systemPromptAppend: systemPreamble
     })
   } catch (err) {
@@ -2672,6 +2747,7 @@ export async function runAcpPromptTurn({
         removeStep(authStep)
         sessionResult = await client.ensureSession(threadId, existingSessionId, {
           mcpUrl,
+          mcpHeaders,
           systemPromptAppend: systemPreamble
         })
       } catch (authErr) {

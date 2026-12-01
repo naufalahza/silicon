@@ -1,57 +1,36 @@
-import { join, basename, dirname, relative, resolve, extname, sep } from 'path'
+import { join, basename, dirname, relative, resolve, extname, sep, isAbsolute } from 'path'
 import fs from 'fs/promises'
 import { existsSync } from 'fs'
+import {
+  resolveSafeWorkspacePath,
+  resolveSafeSubpathSync,
+  assertSafeEntryName,
+  sanitizeSafeFolderName
+} from './utils/pathGuard.js'
 
 function normalizeRel(workspacePath, targetPath) {
   return relative(resolve(workspacePath), resolve(targetPath)).replace(/\\/g, '/')
-}
-
-function isInsideHiddenAppDir(relPath) {
-  if (!relPath) return false
-  const normalized = relPath.replace(/\\/g, '/').toLowerCase()
-  return normalized === '.app' || normalized.startsWith('.app/')
 }
 
 export function assertWorkspaceEntry(workspacePath, targetPath, { allowRoot = false } = {}) {
   if (!workspacePath || !targetPath) {
     throw new Error('Lokasi file atau folder tidak valid.')
   }
-  const resolvedWs = resolve(workspacePath)
-  const resolvedTarget = resolve(targetPath)
-  const rel = relative(resolvedWs, resolvedTarget)
-
-  if (rel === '') {
-    if (allowRoot) return resolvedTarget
-    throw new Error('Operasi ini tidak dapat dilakukan pada direktori utama workspace.')
-  }
-
-  if (rel.startsWith('..') || rel.includes(`..${sep}`)) {
-    throw new Error('Akses file di luar direktori workspace tidak diizinkan.')
-  }
-
-  if (isInsideHiddenAppDir(rel)) {
-    throw new Error('Akses ke direktori sistem internal tidak diizinkan.')
-  }
-
-  return resolvedTarget
+  return resolveSafeSubpathSync(workspacePath, targetPath, {
+    allowRoot,
+    blockHiddenApp: true
+  })
 }
 
 export function sanitizeEntryName(rawName) {
-  const clean = String(rawName || '')
-    .replace(/[<>:"/\\|?*]/g, '-')
-    .trim()
-  if (!clean || clean === '.' || clean === '..') {
+  return sanitizeSafeFolderName(rawName, '') || (() => {
     throw new Error('Nama file atau folder tidak valid.')
-  }
-  if (clean.toLowerCase() === '.app') {
-    throw new Error('Nama tersebut dicadangkan oleh sistem.')
-  }
-  return clean
+  })()
 }
 
 export async function moveWorkspaceEntry({ workspacePath, sourcePath, targetDirPath }) {
-  const safeSource = assertWorkspaceEntry(workspacePath, sourcePath, { allowRoot: false })
-  const safeTargetDir = assertWorkspaceEntry(workspacePath, targetDirPath, { allowRoot: true })
+  const safeSource = await resolveSafeWorkspacePath(workspacePath, sourcePath, { allowRoot: false })
+  const safeTargetDir = await resolveSafeWorkspacePath(workspacePath, targetDirPath, { allowRoot: true })
 
   if (!existsSync(safeSource)) {
     throw new Error('File atau folder sumber tidak ditemukan.')
@@ -60,21 +39,26 @@ export async function moveWorkspaceEntry({ workspacePath, sourcePath, targetDirP
     throw new Error('Folder tujuan tidak ditemukan.')
   }
 
-  const targetStat = await fs.stat(safeTargetDir)
-  if (!targetStat.isDirectory()) {
+  const targetStat = await fs.lstat(safeTargetDir)
+  if (targetStat.isSymbolicLink() || !targetStat.isDirectory()) {
     throw new Error('Tujuan pemindahan harus berupa folder.')
   }
 
-  const sourceStat = await fs.stat(safeSource)
+  const sourceStat = await fs.lstat(safeSource)
   if (sourceStat.isDirectory()) {
     const relToSource = relative(safeSource, safeTargetDir)
-    if (relToSource === '' || (!relToSource.startsWith('..') && !relToSource.includes(`..${sep}`))) {
+    if (
+      relToSource === '' ||
+      (!isAbsolute(relToSource) && !relToSource.startsWith('..') && !relToSource.includes(`..${sep}`))
+    ) {
       throw new Error('Tidak dapat memindahkan folder ke dalam dirinya sendiri.')
     }
   }
 
-  const entryName = basename(safeSource)
-  const destPath = join(safeTargetDir, entryName)
+  const entryName = assertSafeEntryName(basename(safeSource))
+  const destPath = await resolveSafeWorkspacePath(workspacePath, join(safeTargetDir, entryName), {
+    allowRoot: false
+  })
 
   if (resolve(safeSource).toLowerCase() === resolve(destPath).toLowerCase()) {
     return {
@@ -107,22 +91,17 @@ export async function moveWorkspaceEntry({ workspacePath, sourcePath, targetDirP
 }
 
 export async function renameWorkspaceEntry({ workspacePath, targetPath, newName }) {
-  const safeTarget = assertWorkspaceEntry(workspacePath, targetPath, { allowRoot: false })
+  const safeTarget = await resolveSafeWorkspacePath(workspacePath, targetPath, { allowRoot: false })
   if (!existsSync(safeTarget)) {
     throw new Error('File atau folder tidak ditemukan.')
   }
 
-  const rawTrimmed = String(newName || '').trim()
-  if (!rawTrimmed || /[<>:"/\\|?*]/.test(rawTrimmed) || rawTrimmed === '.' || rawTrimmed === '..') {
-    throw new Error('Nama tidak boleh kosong atau mengandung karakter yang dilarang (< > : " / \\ | ? *).')
-  }
-  if (rawTrimmed.toLowerCase() === '.app') {
-    throw new Error('Nama tersebut dicadangkan oleh sistem.')
-  }
-
-  const stat = await fs.stat(safeTarget)
+  const cleanName = assertSafeEntryName(newName)
+  const stat = await fs.lstat(safeTarget)
   const parentDir = dirname(safeTarget)
-  const destPath = join(parentDir, rawTrimmed)
+  const destPath = await resolveSafeWorkspacePath(workspacePath, join(parentDir, cleanName), {
+    allowRoot: false
+  })
 
   if (safeTarget === destPath) {
     return {
@@ -138,7 +117,7 @@ export async function renameWorkspaceEntry({ workspacePath, targetPath, newName 
 
   const isSameCaseInsensitive = safeTarget.toLowerCase() === destPath.toLowerCase()
   if (!isSameCaseInsensitive && existsSync(destPath)) {
-    throw new Error(`"${rawTrimmed}" sudah ada di folder ini.`)
+    throw new Error(`"${cleanName}" sudah ada di folder ini.`)
   }
 
   await fs.rename(safeTarget, destPath)
@@ -155,13 +134,13 @@ export async function renameWorkspaceEntry({ workspacePath, targetPath, newName 
 }
 
 export async function deleteWorkspaceEntry({ workspacePath, targetPath }) {
-  const safeTarget = assertWorkspaceEntry(workspacePath, targetPath, { allowRoot: false })
+  const safeTarget = await resolveSafeWorkspacePath(workspacePath, targetPath, { allowRoot: false })
   if (!existsSync(safeTarget)) {
     throw new Error('File atau folder tidak ditemukan.')
   }
 
-  const stat = await fs.stat(safeTarget)
-  const isDirectory = stat.isDirectory()
+  const stat = await fs.lstat(safeTarget)
+  const isDirectory = stat.isDirectory() && !stat.isSymbolicLink()
   const deletedRelativePath = normalizeRel(workspacePath, safeTarget)
 
   if (isDirectory) {
@@ -178,12 +157,12 @@ export async function deleteWorkspaceEntry({ workspacePath, targetPath }) {
 }
 
 export async function duplicateWorkspaceFile({ workspacePath, filePath }) {
-  const safeSource = assertWorkspaceEntry(workspacePath, filePath, { allowRoot: false })
+  const safeSource = await resolveSafeWorkspacePath(workspacePath, filePath, { allowRoot: false })
   if (!existsSync(safeSource)) {
     throw new Error('File sumber tidak ditemukan.')
   }
-  const stat = await fs.stat(safeSource)
-  if (stat.isDirectory()) {
+  const stat = await fs.lstat(safeSource)
+  if (stat.isSymbolicLink() || stat.isDirectory()) {
     throw new Error('Duplikasi hanya didukung untuk file.')
   }
 
@@ -198,24 +177,27 @@ export async function duplicateWorkspaceFile({ workspacePath, filePath }) {
     counter += 1
   }
 
-  await fs.copyFile(safeSource, candidate)
+  const safeDest = await resolveSafeWorkspacePath(workspacePath, candidate, { allowRoot: false })
+  await fs.copyFile(safeSource, safeDest)
 
   return {
-    path: candidate,
-    relativePath: normalizeRel(workspacePath, candidate),
-    fileName: basename(candidate)
+    path: safeDest,
+    relativePath: normalizeRel(workspacePath, safeDest),
+    fileName: basename(safeDest)
   }
 }
 
 export async function createWorkspaceFolder({ workspacePath, parentDirPath, folderName }) {
   const targetParent = parentDirPath || workspacePath
-  const safeParent = assertWorkspaceEntry(workspacePath, targetParent, { allowRoot: true })
+  const safeParent = await resolveSafeWorkspacePath(workspacePath, targetParent, { allowRoot: true })
   if (!existsSync(safeParent)) {
     throw new Error('Folder induk tidak ditemukan.')
   }
 
-  const cleanName = sanitizeEntryName(folderName)
-  const destPath = join(safeParent, cleanName)
+  const cleanName = assertSafeEntryName(folderName)
+  const destPath = await resolveSafeWorkspacePath(workspacePath, join(safeParent, cleanName), {
+    allowRoot: false
+  })
   if (existsSync(destPath)) {
     throw new Error(`Folder "${cleanName}" sudah ada.`)
   }

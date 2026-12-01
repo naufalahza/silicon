@@ -42,11 +42,14 @@
   } from '../roadmapReferences.js'
   import { normalizeHexColor, resolveDefaultFieldColor } from '../fieldColors.js'
 
+  import { isSafeMarkdownLink } from '../markdown/safeLink.js'
+
   const descMd = new MarkdownIt({
     html: false,
     linkify: true,
     breaks: true
   })
+  descMd.validateLink = isSafeMarkdownLink
 
   descMd.renderer.rules.fence = (tokens, idx) => {
     const token = tokens[idx]

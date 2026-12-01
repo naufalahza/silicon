@@ -1,24 +1,8 @@
-import { join, resolve, relative, sep } from 'path'
+import { join, resolve } from 'path'
 import fs from 'fs/promises'
 import { existsSync } from 'fs'
-
-function sanitizeFolder(rawName) {
-  return String(rawName || '')
-    .replace(/[<>:"/\\|?*]/g, '-')
-    .trim()
-}
-
-function isStrictSubpath(parentDir, candidatePath) {
-  const resolvedParent = resolve(parentDir)
-  const resolvedCandidate = resolve(candidatePath)
-  const rel = relative(resolvedParent, resolvedCandidate)
-  return Boolean(
-    rel &&
-      rel !== '.' &&
-      !rel.startsWith('..') &&
-      !rel.includes(`..${sep}`)
-  )
-}
+import { resolveSafeSubpath, sanitizeSafeFolderName } from './utils/pathGuard.js'
+import { invalidateWorkspaceSettingsCache } from './settingsService.js'
 
 async function removeDirectoryIfSafe(parentRoot, folderNames = []) {
   if (!existsSync(parentRoot)) return []
@@ -28,15 +12,29 @@ async function removeDirectoryIfSafe(parentRoot, folderNames = []) {
   for (const rawName of folderNames) {
     const clean = String(rawName || '').trim()
     if (!clean || clean === '.' || clean === '..') continue
-    const targetPath = join(parentRoot, clean)
-    const resolvedTarget = resolve(targetPath)
-    if (seen.has(resolvedTarget.toLowerCase())) continue
-    seen.add(resolvedTarget.toLowerCase())
 
-    if (!isStrictSubpath(parentRoot, targetPath)) continue
-    if (existsSync(targetPath)) {
-      await fs.rm(targetPath, { recursive: true, force: true })
-      removedPaths.push(targetPath)
+    let safeTarget = null
+    try {
+      safeTarget = await resolveSafeSubpath(parentRoot, join(parentRoot, clean), {
+        allowRoot: false,
+        blockHiddenApp: true
+      })
+    } catch {
+      continue
+    }
+
+    const key = resolve(safeTarget).toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+
+    if (existsSync(safeTarget)) {
+      const stat = await fs.lstat(safeTarget)
+      if (stat.isSymbolicLink()) {
+        await fs.unlink(safeTarget)
+      } else {
+        await fs.rm(safeTarget, { recursive: true, force: true })
+      }
+      removedPaths.push(safeTarget)
     }
   }
 
@@ -53,7 +51,7 @@ export async function deleteFieldResources(workspacePath, fieldName) {
   }
 
   const lowerTarget = cleanField.toLowerCase()
-  const sanitizedField = sanitizeFolder(cleanField)
+  const sanitizedField = sanitizeSafeFolderName(cleanField, '')
   const folderCandidates = [cleanField]
   if (sanitizedField && sanitizedField.toLowerCase() !== lowerTarget) {
     folderCandidates.push(sanitizedField)
@@ -72,6 +70,7 @@ export async function deleteFieldResources(workspacePath, fieldName) {
         if (filtered.length !== settings.fields.length) {
           settings.fields = filtered
           await fs.writeFile(settingsPath, JSON.stringify(settings, null, 2), 'utf-8')
+          invalidateWorkspaceSettingsCache(workspacePath)
         }
       }
     } catch {

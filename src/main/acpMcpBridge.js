@@ -1,33 +1,84 @@
 import http from 'http'
+import crypto from 'crypto'
+
+const MAX_BODY_BYTES = 2 * 1024 * 1024
 
 let sharedServer = null
 let sharedPort = 0
+let sharedAuthToken = null
 let startPromise = null
 const TURN_HANDLERS = new Map() // key: encoded/raw threadId -> { tools, onToolCall }
 const SSE_CLIENTS = new Set()
+const SSE_KEEP_ALIVE_TIMERS = new Set()
+
+function sanitizeSessionHeaderValue(rawKey) {
+  const safe = String(rawKey || 'default').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128)
+  return `notebook_mcp_${safe || 'default'}`
+}
+
+function isAllowedHostHeader(hostHeader, port) {
+  if (!hostHeader || typeof hostHeader !== 'string' || !port) return false
+  return hostHeader.trim().toLowerCase() === `127.0.0.1:${port}`
+}
+
+function verifyBearerToken(authHeader, expectedToken) {
+  if (!expectedToken || typeof authHeader !== 'string') return false
+  const match = authHeader.match(/^Bearer\s+(.+)$/i)
+  if (!match) return false
+  const provided = match[1].trim()
+  const providedBuf = Buffer.from(provided, 'utf-8')
+  const expectedBuf = Buffer.from(expectedToken, 'utf-8')
+  if (providedBuf.length !== expectedBuf.length) return false
+  try {
+    return crypto.timingSafeEqual(providedBuf, expectedBuf)
+  } catch {
+    return false
+  }
+}
 
 function parseJsonBody(req) {
   return new Promise((resolve, reject) => {
-    let raw = ''
-    req.setEncoding('utf-8')
+    const chunks = []
+    let totalBytes = 0
+    let settled = false
+
+    const fail = (err) => {
+      if (settled) return
+      settled = true
+      reject(err)
+    }
+
     req.on('data', (chunk) => {
-      raw += chunk
-      if (raw.length > 2 * 1024 * 1024) {
-        reject(new Error('Payload terlalu besar'))
+      if (settled) return
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'utf-8')
+      totalBytes += buf.length
+      if (totalBytes > MAX_BODY_BYTES) {
+        const err = new Error('Payload terlalu besar')
+        err.code = 'PAYLOAD_TOO_LARGE'
+        fail(err)
+        req.destroy()
+        return
       }
+      chunks.push(buf)
     })
+
     req.on('end', () => {
+      if (settled) return
+      const raw = Buffer.concat(chunks).toString('utf-8')
       if (!raw.trim()) {
+        settled = true
         resolve({})
         return
       }
       try {
+        settled = true
         resolve(JSON.parse(raw))
       } catch (err) {
-        reject(err)
+        fail(err)
       }
     })
-    req.on('error', reject)
+
+    req.on('error', fail)
   })
 }
 
@@ -57,6 +108,29 @@ function extractThreadKeyFromUrl(reqUrl = '/') {
 }
 
 async function handleMcpHttpRequest(req, res) {
+  // 1. Tolak seluruh permintaan lintas-origin browser (anti-CSRF & anti-DNS-rebinding)
+  if (req.headers?.origin && String(req.headers.origin).trim() !== '') {
+    writeJsonResponse(res, 403, { error: 'Forbidden origin' })
+    return
+  }
+
+  // 2. Pastikan header Host persis cocok dengan loopback listener aktif
+  if (!isAllowedHostHeader(req.headers?.host, sharedPort)) {
+    writeJsonResponse(res, 403, { error: 'Forbidden host' })
+    return
+  }
+
+  // 3. Wajib autentikasi Bearer token per-proses dengan constant-time comparison
+  if (!verifyBearerToken(req.headers?.authorization, sharedAuthToken)) {
+    writeJsonResponse(
+      res,
+      401,
+      { error: 'Unauthorized' },
+      { 'WWW-Authenticate': 'Bearer' }
+    )
+    return
+  }
+
   const threadKey = extractThreadKeyFromUrl(req.url)
   if (!threadKey) {
     res.writeHead(404)
@@ -64,7 +138,7 @@ async function handleMcpHttpRequest(req, res) {
     return
   }
 
-  const sessionHeader = { 'Mcp-Session-Id': `notebook_mcp_${threadKey}` }
+  const sessionHeader = { 'Mcp-Session-Id': sanitizeSessionHeaderValue(threadKey) }
 
   if (req.method === 'GET') {
     const accept = String(req.headers?.accept || '').toLowerCase()
@@ -82,10 +156,16 @@ async function handleMcpHttpRequest(req, res) {
           res.write(': ping\n\n')
         }
       }, 25000)
-      req.on('close', () => {
+      keepAlive.unref?.()
+      SSE_KEEP_ALIVE_TIMERS.add(keepAlive)
+
+      const cleanupSse = () => {
         clearInterval(keepAlive)
+        SSE_KEEP_ALIVE_TIMERS.delete(keepAlive)
         SSE_CLIENTS.delete(res)
-      })
+      }
+      req.once('close', cleanupSse)
+      res.once('close', cleanupSse)
       return
     }
     res.writeHead(405)
@@ -108,7 +188,17 @@ async function handleMcpHttpRequest(req, res) {
   let rpc
   try {
     rpc = await parseJsonBody(req)
-  } catch {
+  } catch (err) {
+    if (err?.code === 'PAYLOAD_TOO_LARGE') {
+      if (!res.headersSent && !res.writableEnded) {
+        writeJsonResponse(res, 413, {
+          jsonrpc: '2.0',
+          id: null,
+          error: { code: -32600, message: 'Payload too large' }
+        })
+      }
+      return
+    }
     writeJsonResponse(res, 400, {
       jsonrpc: '2.0',
       id: null,
@@ -269,13 +359,24 @@ async function handleMcpHttpRequest(req, res) {
   )
 }
 
+function buildServerHandle() {
+  return {
+    port: sharedPort,
+    authToken: sharedAuthToken,
+    getEndpointUrl: (threadId) =>
+      `http://127.0.0.1:${sharedPort}/mcp/${encodeURIComponent(String(threadId || 'default'))}`,
+    getAuthHeaders: () => [
+      {
+        name: 'Authorization',
+        value: `Bearer ${sharedAuthToken}`
+      }
+    ]
+  }
+}
+
 export async function ensureAcpMcpServer() {
-  if (sharedServer && sharedPort > 0) {
-    return {
-      port: sharedPort,
-      getEndpointUrl: (threadId) =>
-        `http://127.0.0.1:${sharedPort}/mcp/${encodeURIComponent(String(threadId || 'default'))}`
-    }
+  if (sharedServer && sharedPort > 0 && sharedAuthToken) {
+    return buildServerHandle()
   }
 
   if (startPromise) {
@@ -283,6 +384,7 @@ export async function ensureAcpMcpServer() {
   }
 
   startPromise = new Promise((resolveStart, rejectStart) => {
+    const token = crypto.randomBytes(32).toString('hex')
     const server = http.createServer((req, res) => {
       handleMcpHttpRequest(req, res).catch(() => {
         if (!res.headersSent) {
@@ -301,12 +403,9 @@ export async function ensureAcpMcpServer() {
       const addr = server.address()
       sharedServer = server
       sharedPort = typeof addr === 'object' && addr ? addr.port : 0
+      sharedAuthToken = token
       startPromise = null
-      resolveStart({
-        port: sharedPort,
-        getEndpointUrl: (threadId) =>
-          `http://127.0.0.1:${sharedPort}/mcp/${encodeURIComponent(String(threadId || 'default'))}`
-      })
+      resolveStart(buildServerHandle())
     })
   })
 
@@ -325,6 +424,10 @@ export function unregisterMcpTurnHandler(threadId) {
 
 export function disposeAcpMcpServer() {
   TURN_HANDLERS.clear()
+  for (const timer of SSE_KEEP_ALIVE_TIMERS) {
+    clearInterval(timer)
+  }
+  SSE_KEEP_ALIVE_TIMERS.clear()
   for (const res of SSE_CLIENTS) {
     try {
       res.end()
@@ -335,11 +438,13 @@ export function disposeAcpMcpServer() {
   SSE_CLIENTS.clear()
   if (sharedServer) {
     try {
+      sharedServer.closeAllConnections?.()
       sharedServer.close()
     } catch {
       // Abaikan
     }
     sharedServer = null
     sharedPort = 0
+    sharedAuthToken = null
   }
 }

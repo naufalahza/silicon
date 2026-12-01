@@ -1299,11 +1299,17 @@
   }
 
   function insertTaskItem(initialText = '') {
-    const html = `<ul><li class="wysiwyg-task-item" data-checked="false"><label class="wysiwyg-task-check" contenteditable="false"><input type="checkbox" /></label><span class="wysiwyg-task-text">${initialText || '<br>'}</span></li></ul>`
+    const html = `<ul><li class="wysiwyg-task-item" data-checked="false"><label class="wysiwyg-task-check" contenteditable="false"><input type="checkbox" /></label><span class="wysiwyg-task-text"><br></span></li></ul>`
     const ul = insertHtmlBlockAtSelection(html, '.wysiwyg-task-text')
     if (ul) {
       const textSpan = ul.querySelector('.wysiwyg-task-text')
-      if (textSpan) placeCaretAtEnd(textSpan)
+      if (textSpan) {
+        if (initialText) {
+          textSpan.textContent = String(initialText)
+          syncMarkdownFromDom()
+        }
+        placeCaretAtEnd(textSpan)
+      }
     }
   }
 
@@ -1739,7 +1745,8 @@
       const level = headingMatch[1].length
       const rest = headingMatch[2]
       const h = document.createElement(`h${level}`)
-      h.innerHTML = rest ? rest : '<br>'
+      if (rest) h.textContent = rest
+      else h.innerHTML = '<br>'
       block.replaceWith(h)
       placeCaretAtEnd(h)
       return true
@@ -1752,9 +1759,11 @@
       const checked = mark === 'x'
       const rest = taskMatch[3]
       const ul = document.createElement('ul')
-      ul.innerHTML = `<li class="wysiwyg-task-item" data-checked="${checked ? 'true' : 'false'}"><label class="wysiwyg-task-check" contenteditable="false"><input type="checkbox"${checked ? ' checked' : ''} /></label><span class="wysiwyg-task-text">${rest || '<br>'}</span></li>`
+      ul.innerHTML = `<li class="wysiwyg-task-item" data-checked="${checked ? 'true' : 'false'}"><label class="wysiwyg-task-check" contenteditable="false"><input type="checkbox"${checked ? ' checked' : ''} /></label><span class="wysiwyg-task-text"><br></span></li>`
+      const textSpan = ul.querySelector('.wysiwyg-task-text')
+      if (rest && textSpan) textSpan.textContent = rest
       block.replaceWith(ul)
-      placeCaretAtEnd(ul.querySelector('.wysiwyg-task-text'))
+      placeCaretAtEnd(textSpan)
       return true
     }
 
@@ -1763,7 +1772,8 @@
     if (bulletMatch) {
       const ul = document.createElement('ul')
       const li = document.createElement('li')
-      li.innerHTML = bulletMatch[1] || '<br>'
+      if (bulletMatch[1]) li.textContent = bulletMatch[1]
+      else li.innerHTML = '<br>'
       ul.appendChild(li)
       block.replaceWith(ul)
       placeCaretAtEnd(li)
@@ -1775,7 +1785,8 @@
     if (orderedMatch) {
       const ol = document.createElement('ol')
       const li = document.createElement('li')
-      li.innerHTML = orderedMatch[1] || '<br>'
+      if (orderedMatch[1]) li.textContent = orderedMatch[1]
+      else li.innerHTML = '<br>'
       ol.appendChild(li)
       block.replaceWith(ol)
       placeCaretAtEnd(li)
@@ -1787,7 +1798,8 @@
     if (quoteMatch) {
       const bq = document.createElement('blockquote')
       const p = document.createElement('p')
-      p.innerHTML = quoteMatch[1] || '<br>'
+      if (quoteMatch[1]) p.textContent = quoteMatch[1]
+      else p.innerHTML = '<br>'
       bq.appendChild(p)
       block.replaceWith(bq)
       placeCaretAtEnd(p)

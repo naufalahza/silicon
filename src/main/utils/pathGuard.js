@@ -1,0 +1,259 @@
+import { resolve, relative, sep, dirname, basename, isAbsolute } from 'path'
+import fs from 'fs/promises'
+import fsSync from 'fs'
+
+const WINDOWS_RESERVED_NAMES = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i
+
+/**
+ * Memeriksa apakah path relatif mengandung segmen folder internal `.app`
+ * (case-insensitive serta tahan terhadap bypass trailing dot/spasi di NTFS Windows seperti `.app.`).
+ */
+export function isHiddenAppPath(relPath) {
+  if (!relPath) return false
+  const segments = String(relPath).split(/[/\\]+/).filter(Boolean)
+  for (const seg of segments) {
+    const normalized = seg.replace(/[. ]+$/, '').toLowerCase()
+    if (normalized === '.app') {
+      return true
+    }
+  }
+  return false
+}
+
+/**
+ * Memeriksa apakah satu nama segmen entry direktori merupakan folder internal `.app`.
+ */
+export function isHiddenAppEntryName(entryName) {
+  const normalized = String(entryName || '')
+    .trim()
+    .replace(/[. ]+$/, '')
+    .toLowerCase()
+  return normalized === '.app'
+}
+
+/**
+ * Menyelesaikan realpath kanonik untuk path yang mungkin belum ada pada segmen akhirnya,
+ * dengan menelusuri direktori induk terdekat yang sudah ada di disk.
+ * Mencegah bypass melalui symlink atau NTFS junction pada direktori induk maupun target.
+ */
+async function resolveExistingRealpath(targetPath) {
+  const resolved = resolve(targetPath)
+  const missingSegments = []
+  let current = resolved
+
+  while (true) {
+    try {
+      const realCurrent = await fs.realpath(current)
+      return missingSegments.length > 0 ? resolve(realCurrent, ...missingSegments.reverse()) : realCurrent
+    } catch (err) {
+      if (err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) {
+        const parent = dirname(current)
+        if (parent === current) {
+          return resolved
+        }
+        missingSegments.push(basename(current))
+        current = parent
+        continue
+      }
+      throw err
+    }
+  }
+}
+
+function resolveExistingRealpathSync(targetPath) {
+  const resolved = resolve(targetPath)
+  const missingSegments = []
+  let current = resolved
+
+  while (true) {
+    try {
+      const realCurrent = fsSync.realpathSync(current)
+      return missingSegments.length > 0 ? resolve(realCurrent, ...missingSegments.reverse()) : realCurrent
+    } catch (err) {
+      if (err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) {
+        const parent = dirname(current)
+        if (parent === current) {
+          return resolved
+        }
+        missingSegments.push(basename(current))
+        current = parent
+        continue
+      }
+      throw err
+    }
+  }
+}
+
+/**
+ * Memeriksa apakah `rel` menunjukkan path yang aman di dalam root:
+ * - Menolak cross-drive di Windows (`path.isAbsolute(rel)` atau prefix drive `C:`)
+ * - Menolak traversal keluar (`..`, `..\`, `../`)
+ * - Menolak root itu sendiri bila `allowRoot` false
+ */
+function assertRelativeWithinRoot(rel, { allowRoot = false, blockHiddenApp = false } = {}) {
+  if (rel === '') {
+    if (!allowRoot) {
+      throw new Error('Akses path ditolak: target tidak boleh berupa direktori root.')
+    }
+    return
+  }
+
+  // Pada Windows, path.relative('D:\\ws', 'C:\\Windows') mengembalikan 'C:\\Windows' (absolut!).
+  if (isAbsolute(rel) || /^[a-zA-Z]:/.test(rel)) {
+    throw new Error('Akses path ditolak: lokasi berada di luar direktori yang diizinkan.')
+  }
+
+  if (rel === '..' || rel.startsWith(`..${sep}`) || rel.startsWith('../') || rel.startsWith('..\\')) {
+    throw new Error('Akses path ditolak: lokasi berada di luar direktori yang diizinkan.')
+  }
+
+  if (blockHiddenApp && isHiddenAppPath(rel)) {
+    throw new Error('Akses ke direktori internal aplikasi tidak diizinkan.')
+  }
+}
+
+/**
+ * Memastikan `targetPath` berada di dalam `rootDir` (mendukung pengecekan symlink/junction,
+ * cross-drive Windows, sibling prefix, dan pemblokiran folder internal).
+ *
+ * @param {string} rootDir
+ * @param {string} targetPath
+ * @param {{ allowRoot?: boolean, blockHiddenApp?: boolean }} [options]
+ * @returns {Promise<string>} Path kanonik yang aman
+ */
+export async function resolveSafeSubpath(
+  rootDir,
+  targetPath,
+  { allowRoot = false, blockHiddenApp = false } = {}
+) {
+  if (!rootDir || typeof rootDir !== 'string' || !rootDir.trim()) {
+    throw new Error('Direktori dasar tidak valid.')
+  }
+  if (!targetPath || typeof targetPath !== 'string' || !targetPath.trim()) {
+    throw new Error('Path target tidak valid.')
+  }
+  if (rootDir.includes('\0') || targetPath.includes('\0')) {
+    throw new Error('Path mengandung karakter tidak valid.')
+  }
+
+  const rawRoot = resolve(rootDir)
+  const rawCandidate = isAbsolute(targetPath) ? resolve(targetPath) : resolve(rawRoot, targetPath)
+
+  // Cek awal terhadap path mentah (mencegah akses ke symlink yang berada di dalam `.app/`)
+  const rawRel = relative(rawRoot, rawCandidate)
+  assertRelativeWithinRoot(rawRel, { allowRoot, blockHiddenApp })
+
+  // Cek kanonik melalui realpath untuk mencegah pelarian via symlink / NTFS junction
+  const canonicalRoot = await resolveExistingRealpath(rawRoot)
+  const canonicalTarget = await resolveExistingRealpath(rawCandidate)
+  const canonicalRel = relative(canonicalRoot, canonicalTarget)
+  assertRelativeWithinRoot(canonicalRel, { allowRoot, blockHiddenApp })
+
+  return canonicalTarget
+}
+
+/**
+ * Versi sinkron dari `resolveSafeSubpath` untuk fungsi yang tidak async.
+ */
+export function resolveSafeSubpathSync(
+  rootDir,
+  targetPath,
+  { allowRoot = false, blockHiddenApp = false } = {}
+) {
+  if (!rootDir || typeof rootDir !== 'string' || !rootDir.trim()) {
+    throw new Error('Direktori dasar tidak valid.')
+  }
+  if (!targetPath || typeof targetPath !== 'string' || !targetPath.trim()) {
+    throw new Error('Path target tidak valid.')
+  }
+  if (rootDir.includes('\0') || targetPath.includes('\0')) {
+    throw new Error('Path mengandung karakter tidak valid.')
+  }
+
+  const rawRoot = resolve(rootDir)
+  const rawCandidate = isAbsolute(targetPath) ? resolve(targetPath) : resolve(rawRoot, targetPath)
+
+  const rawRel = relative(rawRoot, rawCandidate)
+  assertRelativeWithinRoot(rawRel, { allowRoot, blockHiddenApp })
+
+  const canonicalRoot = resolveExistingRealpathSync(rawRoot)
+  const canonicalTarget = resolveExistingRealpathSync(rawCandidate)
+  const canonicalRel = relative(canonicalRoot, canonicalTarget)
+  assertRelativeWithinRoot(canonicalRel, { allowRoot, blockHiddenApp })
+
+  return canonicalTarget
+}
+
+/**
+ * Guard tunggal untuk seluruh operasi file di dalam Workspace.
+ * - Wajib memiliki `workspacePath` yang valid (menolak null/kosong).
+ * - Secara default memblokir seluruh akses ke direktori internal `.app` (kecuali `allowAppDir: true`).
+ *
+ * @param {string} workspacePath
+ * @param {string} targetPath
+ * @param {{ allowRoot?: boolean, allowAppDir?: boolean }} [options]
+ * @returns {Promise<string>} Path kanonik yang terverifikasi aman
+ */
+export async function resolveSafeWorkspacePath(
+  workspacePath,
+  targetPath,
+  { allowRoot = false, allowAppDir = false } = {}
+) {
+  if (!workspacePath || typeof workspacePath !== 'string' || !workspacePath.trim()) {
+    throw new Error('Workspace aktif tidak valid atau belum terbuka.')
+  }
+  return await resolveSafeSubpath(workspacePath, targetPath, {
+    allowRoot,
+    blockHiddenApp: !allowAppDir
+  })
+}
+
+/**
+ * Memvalidasi nama file/folder tunggal dari input pengguna (untuk create/rename/move).
+ * Menolak path separator, `.` / `..`, nama reserved Windows, trailing dot/space, dan `.app`.
+ */
+export function assertSafeEntryName(rawName, { allowHiddenApp = false } = {}) {
+  const name = String(rawName ?? '').trim()
+  if (!name) {
+    throw new Error('Nama file atau folder tidak boleh kosong.')
+  }
+  if (name.includes('\0') || /[\x00-\x1f]/.test(name)) {
+    throw new Error('Nama file atau folder mengandung karakter kontrol tidak valid.')
+  }
+  if (name === '.' || name === '..' || name.includes('/') || name.includes('\\')) {
+    throw new Error('Nama file atau folder tidak boleh mengandung pemisah direktori atau segmen relatif.')
+  }
+  if (/[<>:"|?*]/.test(name)) {
+    throw new Error('Nama file atau folder mengandung karakter yang tidak diizinkan sistem file.')
+  }
+  if (/[. ]$/.test(name)) {
+    throw new Error('Nama file atau folder tidak boleh diakhiri dengan titik atau spasi.')
+  }
+  if (WINDOWS_RESERVED_NAMES.test(name)) {
+    throw new Error('Nama file atau folder tersebut dicadangkan oleh sistem operasi.')
+  }
+  if (!allowHiddenApp && isHiddenAppEntryName(name)) {
+    throw new Error('Nama folder tersebut dicadangkan untuk kebutuhan internal aplikasi.')
+  }
+  return name
+}
+
+/**
+ * Menormalkan nama folder (seperti nama Field atau Workspace) menjadi segmen direktori yang aman.
+ */
+export function sanitizeSafeFolderName(rawName, fallback = 'Umum') {
+  let clean = String(rawName || '')
+    .replace(/[\x00-\x1f]/g, '')
+    .replace(/[<>:"/\\|?*]/g, '-')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/[. ]+$/g, '')
+
+  if (!clean || clean === '.' || clean === '..' || isHiddenAppEntryName(clean)) {
+    return fallback
+  }
+  if (WINDOWS_RESERVED_NAMES.test(clean)) {
+    clean = `${clean}_dir`
+  }
+  return clean
+}

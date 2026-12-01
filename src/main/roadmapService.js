@@ -2,6 +2,7 @@ import { join, basename, relative, extname } from 'path'
 import fs from 'fs/promises'
 import { existsSync } from 'fs'
 import { listPracticeItems } from './practiceService.js'
+import { resolveSafeSubpath, sanitizeSafeFolderName } from './utils/pathGuard.js'
 
 const ROADMAP_SCHEMA_VERSION = 4
 const ROADMAP_NODE_W = 240
@@ -24,9 +25,8 @@ function makeId(prefix = 'rm') {
 }
 
 function sanitizeFolder(rawName) {
-  return String(rawName || '')
-    .replace(/[<>:"/\\|?*]/g, '-')
-    .trim()
+  if (!String(rawName || '').trim()) return ''
+  return sanitizeSafeFolderName(rawName, 'Umum')
 }
 
 function normalizeHexColor(raw = '') {
@@ -2175,7 +2175,7 @@ export async function readFieldSourcesTree(workspacePath, fieldName = null) {
   async function scanDir(currentDir) {
     if (!existsSync(currentDir)) return []
     const entries = await fs.readdir(currentDir, { withFileTypes: true })
-    const visible = entries.filter((e) => !e.name.startsWith('.'))
+    const visible = entries.filter((e) => !e.name.startsWith('.') && !e.isSymbolicLink())
     visible.sort((a, b) => {
       if (a.isDirectory() && !b.isDirectory()) return -1
       if (!a.isDirectory() && b.isDirectory()) return 1
@@ -2209,12 +2209,20 @@ export async function readFieldSourcesTree(workspacePath, fieldName = null) {
   }
 
   if (fieldName) {
-    const fieldSourceDir = join(sourcesRoot, sanitizeFolder(fieldName))
-    if (existsSync(fieldSourceDir)) {
-      const fieldItems = await scanDir(fieldSourceDir)
-      if (fieldItems.length > 0) {
-        return fieldItems
+    try {
+      const fieldSourceDir = await resolveSafeSubpath(
+        sourcesRoot,
+        join(sourcesRoot, sanitizeFolder(fieldName)),
+        { allowRoot: false, blockHiddenApp: true }
+      )
+      if (existsSync(fieldSourceDir)) {
+        const fieldItems = await scanDir(fieldSourceDir)
+        if (fieldItems.length > 0) {
+          return fieldItems
+        }
       }
+    } catch {
+      // Abaikan folder field tidak valid
     }
   }
 
@@ -2878,14 +2886,26 @@ export async function importFilesToFieldSources(workspacePath, fieldName, source
   if (!workspacePath || !fieldName) {
     throw new Error('Workspace dan nama bidang wajib diisi.')
   }
-  const targetDir = join(workspacePath, 'sources', sanitizeFolder(fieldName))
+  const sourcesRoot = join(workspacePath, 'sources')
+  await fs.mkdir(sourcesRoot, { recursive: true })
+  const safeFieldFolder = sanitizeFolder(fieldName)
+  if (!safeFieldFolder) {
+    throw new Error('Nama bidang tidak valid untuk folder sumber.')
+  }
+  const targetDir = await resolveSafeSubpath(sourcesRoot, join(sourcesRoot, safeFieldFolder), {
+    allowRoot: false,
+    blockHiddenApp: true
+  })
   await fs.mkdir(targetDir, { recursive: true })
 
   const imported = []
   for (const srcPath of sourceFilePaths) {
     if (!srcPath || !existsSync(srcPath)) continue
     const fileName = basename(srcPath)
-    const destPath = join(targetDir, fileName)
+    const destPath = await resolveSafeSubpath(targetDir, join(targetDir, fileName), {
+      allowRoot: false,
+      blockHiddenApp: true
+    })
     await fs.copyFile(srcPath, destPath)
     imported.push(destPath)
   }

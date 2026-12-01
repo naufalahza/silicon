@@ -16,6 +16,7 @@ import {
   AcpError
 } from './acpService.js'
 import { loadAllWorkspaceRoadmaps } from './roadmapService.js'
+import { resolveSafeWorkspacePath, isHiddenAppEntryName } from './utils/pathGuard.js'
 
 const MAX_TOOL_ITERATIONS = 8
 const ACTIVE_CHAT_TURNS = new Map()
@@ -1726,29 +1727,29 @@ export async function executeWebSearch(query, maxResults = 4, options = {}) {
 async function executeReadWorkspaceFiles(workspacePath, relativePath = 'notes') {
   const cleanRel = String(relativePath || 'notes')
     .replace(/^[/\\]+/, '')
-    .replace(/\.\./g, '')
     .trim()
 
-  if (cleanRel.toLowerCase().startsWith('.app')) {
-    return { ok: false, error: 'Akses ke direktori internal sistem tidak diizinkan.' }
+  let targetAbs
+  try {
+    targetAbs = await resolveSafeWorkspacePath(workspacePath, cleanRel || 'notes', { allowRoot: true })
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Akses path tidak diizinkan.' }
   }
-
   const rootAbs = resolve(workspacePath)
-  const targetAbs = resolve(workspacePath, cleanRel || 'notes')
-  if (!targetAbs.startsWith(rootAbs)) {
-    return { ok: false, error: 'Path berada di luar direktori workspace.' }
-  }
 
   if (!existsSync(targetAbs)) {
     return { ok: false, path: cleanRel, error: 'File atau folder tidak ditemukan di workspace.' }
   }
 
-  const stat = await fs.stat(targetAbs)
+  const stat = await fs.lstat(targetAbs)
+  if (stat.isSymbolicLink()) {
+    return { ok: false, error: 'Akses tautan simbolik tidak diizinkan.' }
+  }
   if (stat.isDirectory()) {
     const entries = await fs.readdir(targetAbs, { withFileTypes: true })
     const items = []
     for (const entry of entries) {
-      if (entry.name === '.app' || entry.name.startsWith('.DS_Store')) continue
+      if (entry.isSymbolicLink() || isHiddenAppEntryName(entry.name) || entry.name.startsWith('.DS_Store')) continue
       const childPath = join(targetAbs, entry.name)
       const rel = relative(rootAbs, childPath).split(sep).join('/')
       if (entry.isDirectory()) {
@@ -2228,9 +2229,14 @@ export async function resolveChatMentionsContext(workspacePath, mentions = [], o
     seenKeys.add(key)
 
     if (type === 'note' || type === 'file') {
-      if (!cleanPath || cleanPath.toLowerCase().startsWith('.app')) continue
-      const targetAbs = resolve(workspacePath, cleanPath)
-      if (!targetAbs.startsWith(rootAbs) || !existsSync(targetAbs)) continue
+      if (!cleanPath) continue
+      let targetAbs
+      try {
+        targetAbs = await resolveSafeWorkspacePath(workspacePath, cleanPath, { allowRoot: false })
+      } catch {
+        continue
+      }
+      if (!existsSync(targetAbs)) continue
       cleanMentions.push({ type, label, path: cleanPath, ...(fieldName ? { fieldName } : {}) })
 
       if (remainingBudget <= 200) continue

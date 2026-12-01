@@ -1,4 +1,5 @@
 import MarkdownIt from 'markdown-it'
+import { isSafeMarkdownLink } from './safeLink.js'
 import {
   renderEnhancedKatexHtml,
   extractMarkdownMath,
@@ -263,6 +264,7 @@ function createMarkdownRenderer(editable = true) {
     breaks: false,
     typographer: false
   })
+  md.validateLink = isSafeMarkdownLink
 
   // Render fenced code blocks menjadi widget blok kode interaktif
   md.renderer.rules.fence = (tokens, idx) => {

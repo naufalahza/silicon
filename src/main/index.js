@@ -1,5 +1,12 @@
 import { app, shell, BrowserWindow, ipcMain, dialog, screen } from 'electron'
-import { join, basename, relative, extname } from 'path'
+import { join, basename, relative, extname, resolve } from 'path'
+import { fileURLToPath } from 'url'
+import {
+  resolveSafeWorkspacePath,
+  resolveSafeSubpath,
+  assertSafeEntryName,
+  isHiddenAppEntryName
+} from './utils/pathGuard.js'
 import fs from 'fs/promises'
 import { existsSync, readFileSync, writeFileSync, statSync, mkdirSync } from 'fs'
 import {
@@ -573,9 +580,9 @@ async function readWorkspaceFileTree(workspacePath, currentDir = workspacePath) 
   if (!existsSync(currentDir)) return []
   const entries = await fs.readdir(currentDir, { withFileTypes: true })
 
-  // Sembunyikan .app dan file tersembunyi sistem
+  // Sembunyikan .app (case-insensitive & trailing dot), file sistem, dan symlink
   const visibleEntries = entries.filter(
-    (entry) => entry.name !== '.app' && !entry.name.startsWith('.DS_Store')
+    (entry) => !entry.isSymbolicLink() && !isHiddenAppEntryName(entry.name) && !entry.name.startsWith('.DS_Store')
   )
 
   visibleEntries.sort((a, b) => {
@@ -847,7 +854,7 @@ function createWindow() {
     backgroundColor: '#282C34',
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
-      sandbox: false,
+      sandbox: true,
       contextIsolation: true,
       nodeIntegration: false
     }
@@ -896,16 +903,72 @@ function createWindow() {
     }
   })
 
-  mainWindow.webContents.setWindowOpenHandler((details) => {
-    shell.openExternal(details.url)
-    return { action: 'deny' }
-  })
+  attachNavigationGuards(mainWindow)
 
   if (process.env['ELECTRON_RENDERER_URL']) {
     mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL'])
   } else {
     mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
   }
+}
+
+function parseSafeExternalUrl(rawUrl) {
+  const trimmed = String(rawUrl || '').trim()
+  if (!trimmed) return null
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null
+    }
+    return parsed.toString()
+  } catch {
+    return null
+  }
+}
+
+function openSafeExternalUrl(rawUrl) {
+  const safeUrl = parseSafeExternalUrl(rawUrl)
+  if (!safeUrl) return false
+  shell.openExternal(safeUrl).catch(() => {})
+  return true
+}
+
+function isAllowedAppNavigationUrl(targetUrl) {
+  const raw = String(targetUrl || '').trim()
+  if (!raw) return false
+  try {
+    const parsed = new URL(raw)
+    if (process.env['ELECTRON_RENDERER_URL']) {
+      const devOrigin = new URL(process.env['ELECTRON_RENDERER_URL']).origin
+      return parsed.origin === devOrigin
+    }
+    if (parsed.protocol !== 'file:') return false
+    const targetFile = resolve(fileURLToPath(parsed))
+    const allowedHtml = resolve(join(__dirname, '../renderer/index.html'))
+    return targetFile.toLowerCase() === allowedHtml.toLowerCase()
+  } catch {
+    return false
+  }
+}
+
+function attachNavigationGuards(win) {
+  if (!win || win.isDestroyed()) return
+  win.webContents.setWindowOpenHandler((details) => {
+    openSafeExternalUrl(details?.url)
+    return { action: 'deny' }
+  })
+  win.webContents.on('will-navigate', (event, navUrl) => {
+    if (!isAllowedAppNavigationUrl(navUrl)) {
+      event.preventDefault()
+      openSafeExternalUrl(navUrl)
+    }
+  })
+  win.webContents.on('will-redirect', (event, navUrl) => {
+    if (!isAllowedAppNavigationUrl(navUrl)) {
+      event.preventDefault()
+      openSafeExternalUrl(navUrl)
+    }
+  })
 }
 
 async function ensureSettingsWindow(options = {}) {
@@ -970,7 +1033,7 @@ async function ensureSettingsWindow(options = {}) {
     backgroundColor: isLight ? '#FAFAFA' : '#282C34',
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
-      sandbox: false,
+      sandbox: true,
       contextIsolation: true,
       nodeIntegration: false
     }
@@ -1002,10 +1065,7 @@ async function ensureSettingsWindow(options = {}) {
     shouldShowSettingsWhenReady = false
   })
 
-  settingsWindow.webContents.setWindowOpenHandler((details) => {
-    shell.openExternal(details.url)
-    return { action: 'deny' }
-  })
+  attachNavigationGuards(settingsWindow)
 
   const queryParams = {
     window: 'settings',
@@ -1259,8 +1319,11 @@ app.whenReady().then(() => {
     if (!parentDir || !name || !name.trim()) {
       throw new Error('Nama workspace dan lokasi direktori wajib diisi.')
     }
-    const cleanName = name.trim()
-    const targetPath = join(parentDir, cleanName)
+    const cleanName = assertSafeEntryName(name)
+    const targetPath = await resolveSafeSubpath(parentDir, join(parentDir, cleanName), {
+      allowRoot: false,
+      blockHiddenApp: true
+    })
     const created = await scaffoldWorkspaceStructure(targetPath, {
       name: cleanName,
       description: description.trim(),
@@ -1572,11 +1635,11 @@ app.whenReady().then(() => {
 
   // Membuka URL referensi web eksternal di browser default
   ipcMain.handle('workspace:open-external-url', async (_event, rawUrl) => {
-    const url = String(rawUrl || '').trim()
-    if (!url.startsWith('http://') && !url.startsWith('https://')) {
+    const safeUrl = parseSafeExternalUrl(rawUrl)
+    if (!safeUrl) {
       return { ok: false }
     }
-    await shell.openExternal(url)
+    await shell.openExternal(safeUrl)
     return { ok: true }
   })
 
@@ -1930,11 +1993,11 @@ app.whenReady().then(() => {
   })
 
   ipcMain.handle('acp:open-auth-url', async (_event, rawUrl) => {
-    const url = String(rawUrl || '').trim()
-    if (!url.startsWith('http://') && !url.startsWith('https://')) {
+    const safeUrl = parseSafeExternalUrl(rawUrl)
+    if (!safeUrl) {
       return { ok: false, message: 'URL autentikasi tidak valid.' }
     }
-    await shell.openExternal(url)
+    await shell.openExternal(safeUrl)
     return { ok: true }
   })
 
@@ -1987,8 +2050,12 @@ app.whenReady().then(() => {
       typeof filePathOrPayload === 'string'
         ? { filePath: filePathOrPayload, workspacePath: activeWorkspaceContext.path }
         : filePathOrPayload || {}
+    const wsPath = payload.workspacePath || activeWorkspaceContext.path
+    if (!wsPath) {
+      throw new Error('Workspace aktif tidak tersedia.')
+    }
     return await readNoteFile({
-      workspacePath: payload.workspacePath || activeWorkspaceContext.path,
+      workspacePath: wsPath,
       filePath: payload.filePath
     })
   })
@@ -2136,7 +2203,7 @@ app.whenReady().then(() => {
   ipcMain.handle('workspace:reveal-in-explorer', async (_event, payload) => {
     const { workspacePath, targetPath } = payload || {}
     const wsPath = workspacePath || activeWorkspaceContext.path
-    const safePath = assertWorkspaceEntry(wsPath, targetPath, { allowRoot: true })
+    const safePath = await resolveSafeWorkspacePath(wsPath, targetPath, { allowRoot: true })
     if (!existsSync(safePath)) {
       throw new Error('File atau folder tidak ditemukan.')
     }
@@ -2148,7 +2215,7 @@ app.whenReady().then(() => {
   ipcMain.handle('workspace:open-in-default-app', async (_event, payload) => {
     const { workspacePath, filePath } = payload || {}
     const wsPath = workspacePath || activeWorkspaceContext.path
-    const safePath = assertWorkspaceEntry(wsPath, filePath, { allowRoot: false })
+    const safePath = await resolveSafeWorkspacePath(wsPath, filePath, { allowRoot: false })
     if (!existsSync(safePath)) {
       throw new Error('File tidak ditemukan.')
     }

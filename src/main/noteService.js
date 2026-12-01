@@ -1,26 +1,24 @@
-import { join, basename, dirname, relative, resolve, extname } from 'path'
+import { join, basename, dirname, relative, extname } from 'path'
 import fs from 'fs/promises'
 import { existsSync } from 'fs'
+import {
+  resolveSafeWorkspacePath,
+  resolveSafeSubpathSync,
+  sanitizeSafeFolderName
+} from './utils/pathGuard.js'
 
 export function sanitizeNoteFileName(rawName) {
-  const cleaned = String(rawName || '')
-    .replace(/[<>:"/\\|?*]/g, '-')
-    .replace(/\s+/g, ' ')
-    .trim()
-  return cleaned || 'Catatan Baru'
+  return sanitizeSafeFolderName(rawName, 'Catatan Baru')
 }
 
 export function assertPathInsideWorkspace(workspacePath, targetPath) {
   if (!workspacePath || !targetPath) {
     throw new Error('Lokasi file catatan tidak valid.')
   }
-  const resolvedWs = resolve(workspacePath)
-  const resolvedTarget = resolve(targetPath)
-  const rel = relative(resolvedWs, resolvedTarget)
-  if (!rel || rel.startsWith('..') || rel.includes(`..${process.platform === 'win32' ? '\\' : '/'}`)) {
-    throw new Error('Akses file di luar direktori workspace tidak diizinkan.')
-  }
-  return resolvedTarget
+  return resolveSafeSubpathSync(workspacePath, targetPath, {
+    allowRoot: false,
+    blockHiddenApp: true
+  })
 }
 
 function escapeYamlScalar(value) {
@@ -109,6 +107,7 @@ async function collectMarkdownFiles(dirPath, results = []) {
   if (!existsSync(dirPath)) return results
   const entries = await fs.readdir(dirPath, { withFileTypes: true })
   for (const entry of entries) {
+    if (entry.isSymbolicLink()) continue
     const full = join(dirPath, entry.name)
     if (entry.isDirectory()) {
       await collectMarkdownFiles(full, results)
@@ -136,8 +135,13 @@ export async function findExistingNoteByTitle(workspacePath, title, preferredFie
   // Prioritaskan folder field yang dimaksud jika tersedia
   if (preferredField) {
     const directPath = join(notesDir, sanitizeNoteFileName(preferredField), `${sanitizeNoteFileName(title)}.md`)
-    if (existsSync(directPath)) {
-      return directPath
+    try {
+      const safeDirect = await resolveSafeWorkspacePath(workspacePath, directPath, { allowRoot: false })
+      if (existsSync(safeDirect)) {
+        return safeDirect
+      }
+    } catch {
+      // Abaikan path tidak aman
     }
   }
 
@@ -186,23 +190,26 @@ export async function createNoteFile({
   if (openIfExists) {
     const existing = await findExistingNoteByTitle(workspacePath, cleanTitle, cleanField)
     if (existing) {
-      const content = await fs.readFile(existing, 'utf-8')
+      const safeExisting = await resolveSafeWorkspacePath(workspacePath, existing, { allowRoot: false })
+      const content = await fs.readFile(safeExisting, 'utf-8')
       return {
-        path: existing,
-        relativePath: relative(workspacePath, existing).replace(/\\/g, '/'),
-        fileName: basename(existing),
+        path: safeExisting,
+        relativePath: relative(workspacePath, safeExisting).replace(/\\/g, '/'),
+        fileName: basename(safeExisting),
         content,
         existed: true
       }
     }
   }
 
-  const targetDir = cleanField
+  const rawTargetDir = cleanField
     ? join(workspacePath, 'notes', cleanField)
     : join(workspacePath, 'notes')
+  const targetDir = await resolveSafeWorkspacePath(workspacePath, rawTargetDir, { allowRoot: false })
 
   await fs.mkdir(targetDir, { recursive: true })
-  const targetFilePath = await resolveUniqueNotePath(targetDir, cleanTitle)
+  const rawTargetFilePath = await resolveUniqueNotePath(targetDir, cleanTitle)
+  const targetFilePath = await resolveSafeWorkspacePath(workspacePath, rawTargetFilePath, { allowRoot: false })
   const resolvedBaseTitle = basename(targetFilePath, extname(targetFilePath))
   const effectiveTitle =
     syncTitleToFileName || cleanTitle.toLowerCase() === 'catatan baru'
@@ -231,21 +238,28 @@ export async function createNoteFile({
 }
 
 export async function readNoteFile({ workspacePath = null, filePath }) {
-  if (!filePath || !existsSync(filePath)) {
+  if (!workspacePath || typeof workspacePath !== 'string' || !workspacePath.trim()) {
+    throw new Error('Workspace aktif wajib tersedia untuk membaca file catatan.')
+  }
+  const safePath = await resolveSafeWorkspacePath(workspacePath, filePath, { allowRoot: false })
+  if (!existsSync(safePath)) {
     throw new Error('File catatan tidak ditemukan.')
   }
-  const safePath = workspacePath ? assertPathInsideWorkspace(workspacePath, filePath) : resolve(filePath)
+  const stat = await fs.lstat(safePath)
+  if (!stat.isFile()) {
+    throw new Error('Target yang dipilih bukan berupa file catatan.')
+  }
   const content = await fs.readFile(safePath, 'utf-8')
   return {
     path: safePath,
-    relativePath: workspacePath ? relative(workspacePath, safePath).replace(/\\/g, '/') : basename(safePath),
+    relativePath: relative(workspacePath, safePath).replace(/\\/g, '/'),
     fileName: basename(safePath),
     content
   }
 }
 
 export async function saveNoteFile({ workspacePath, filePath, content, newTitle = null, renameFile = false }) {
-  const safePath = assertPathInsideWorkspace(workspacePath, filePath)
+  const safePath = await resolveSafeWorkspacePath(workspacePath, filePath, { allowRoot: false })
   await fs.mkdir(dirname(safePath), { recursive: true })
   await fs.writeFile(safePath, String(content ?? ''), 'utf-8')
 
@@ -254,7 +268,11 @@ export async function saveNoteFile({ workspacePath, filePath, content, newTitle 
     const desiredName = `${sanitizeNoteFileName(String(newTitle).trim())}.md`
     const currentName = basename(safePath)
     if (desiredName.toLowerCase() !== currentName.toLowerCase()) {
-      const candidatePath = join(dirname(safePath), desiredName)
+      const candidatePath = await resolveSafeWorkspacePath(
+        workspacePath,
+        join(dirname(safePath), desiredName),
+        { allowRoot: false }
+      )
       if (!existsSync(candidatePath)) {
         await fs.rename(safePath, candidatePath)
         finalPath = candidatePath
@@ -271,9 +289,13 @@ export async function saveNoteFile({ workspacePath, filePath, content, newTitle 
 }
 
 export async function deleteNoteFile({ workspacePath, filePath }) {
-  const safePath = assertPathInsideWorkspace(workspacePath, filePath)
+  const safePath = await resolveSafeWorkspacePath(workspacePath, filePath, { allowRoot: false })
   if (!existsSync(safePath)) {
     throw new Error('File catatan tidak ditemukan.')
+  }
+  const stat = await fs.lstat(safePath)
+  if (stat.isDirectory() && !stat.isSymbolicLink()) {
+    throw new Error('Target yang dipilih adalah folder, bukan file catatan.')
   }
   await fs.unlink(safePath)
   return {

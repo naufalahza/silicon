@@ -44,11 +44,14 @@
     tokenizeMessageWithMentions
   } from '$lib/chat/chatComposerUtils.js'
 
+  import { isSafeMarkdownLink } from '$lib/markdown/safeLink.js'
+
   const md = new MarkdownIt({
     html: false,
     linkify: true,
     breaks: true
   })
+  md.validateLink = isSafeMarkdownLink
 
   md.renderer.rules.fence = (tokens, idx) => {
     const token = tokens[idx]
