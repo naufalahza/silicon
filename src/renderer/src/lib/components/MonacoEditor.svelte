@@ -1,11 +1,31 @@
 <script>
   import { onMount } from 'svelte'
-  import * as monaco from 'monaco-editor'
-  import editorWorker from 'monaco-editor/editor/editor.worker.js?worker'
-  import tsWorker from 'monaco-editor/languages/features/typescript/ts.worker.js?worker'
-  import jsonWorker from 'monaco-editor/languages/features/json/json.worker.js?worker'
-  import cssWorker from 'monaco-editor/languages/features/css/css.worker.js?worker'
-  import htmlWorker from 'monaco-editor/languages/features/html/html.worker.js?worker'
+  import { Loader2 } from 'lucide-svelte'
+
+  // Lazy singleton loader agar monaco-editor + 5 web worker (~9 MB) tidak masuk bundle awal aplikasi
+  let monacoRuntimePromise = null
+  async function loadMonacoRuntime() {
+    if (!monacoRuntimePromise) {
+      monacoRuntimePromise = Promise.all([
+        import('monaco-editor'),
+        import('monaco-editor/editor/editor.worker.js?worker'),
+        import('monaco-editor/languages/features/typescript/ts.worker.js?worker'),
+        import('monaco-editor/languages/features/json/json.worker.js?worker'),
+        import('monaco-editor/languages/features/css/css.worker.js?worker'),
+        import('monaco-editor/languages/features/html/html.worker.js?worker')
+      ]).then(([monaco, editorW, tsW, jsonW, cssW, htmlW]) => ({
+        monaco,
+        workers: {
+          editor: editorW.default,
+          ts: tsW.default,
+          json: jsonW.default,
+          css: cssW.default,
+          html: htmlW.default
+        }
+      }))
+    }
+    return monacoRuntimePromise
+  }
 
   let {
     value = '',
@@ -20,21 +40,24 @@
   } = $props()
 
   let containerEl = $state(null)
+  let monacoApi = null
   let editor = null
+  let isLoadingEditor = $state(true)
+  let loadError = $state('')
   let isDarkTheme = $state(true)
   let suppressChangeEvent = false
   let hasContent = $derived(String(value || '').length > 0)
 
-  function ensureMonacoConfigured() {
+  function ensureMonacoConfigured(monaco, workers) {
     if (typeof window === 'undefined') return
     if (!window.__monacoEnvironmentReady) {
       self.MonacoEnvironment = {
         getWorker(_moduleId, label) {
-          if (label === 'json') return new jsonWorker()
-          if (label === 'css' || label === 'scss' || label === 'less') return new cssWorker()
-          if (label === 'html' || label === 'handlebars' || label === 'razor') return new htmlWorker()
-          if (label === 'typescript' || label === 'javascript') return new tsWorker()
-          return new editorWorker()
+          if (label === 'json') return new workers.json()
+          if (label === 'css' || label === 'scss' || label === 'less') return new workers.css()
+          if (label === 'html' || label === 'handlebars' || label === 'razor') return new workers.html()
+          if (label === 'typescript' || label === 'javascript') return new workers.ts()
+          return new workers.editor()
         }
       }
       window.__monacoEnvironmentReady = true
@@ -171,10 +194,10 @@
 
   function readMonoFontFamily() {
     if (typeof window === 'undefined') {
-      return "'Cascadia Code', Consolas, monospace"
+      return "'Roboto Mono', Consolas, monospace"
     }
     const raw = getComputedStyle(document.documentElement).getPropertyValue('--font-mono').trim()
-    return raw || "'Cascadia Code', Consolas, monospace"
+    return raw || "'Roboto Mono', Consolas, monospace"
   }
 
   function resolveEditorOptions(rawSettings, lang, isReadOnly) {
@@ -220,57 +243,78 @@
   function syncThemeFromDocument() {
     if (typeof document === 'undefined') return
     isDarkTheme = document.documentElement.classList.contains('dark')
-    if (editor) {
-      monaco.editor.setTheme(isDarkTheme ? 'atom-one-dark' : 'atom-one-light')
+    if (editor && monacoApi) {
+      monacoApi.editor.setTheme(isDarkTheme ? 'atom-one-dark' : 'atom-one-light')
       editor.updateOptions({ fontFamily: readMonoFontFamily() })
     }
   }
 
   onMount(() => {
-    ensureMonacoConfigured()
-    isDarkTheme = typeof document !== 'undefined' ? document.documentElement.classList.contains('dark') : true
+    let destroyed = false
+    let resizeObserver = null
+    let themeObserver = null
+    let changeSub = null
 
-    const initialLang = resolveMonacoLanguage(language)
-    const model = monaco.editor.createModel(String(value ?? ''), initialLang)
+    isLoadingEditor = true
+    loadError = ''
 
-    editor = monaco.editor.create(containerEl, {
-      model,
-      theme: isDarkTheme ? 'atom-one-dark' : 'atom-one-light',
-      ...resolveEditorOptions(editorSettings, language, readOnly)
-    })
+    loadMonacoRuntime()
+      .then(({ monaco, workers }) => {
+        if (destroyed || !containerEl) return
+        monacoApi = monaco
+        ensureMonacoConfigured(monaco, workers)
+        isDarkTheme =
+          typeof document !== 'undefined' ? document.documentElement.classList.contains('dark') : true
 
-    const changeSub = editor.onDidChangeModelContent(() => {
-      if (suppressChangeEvent || !editor) return
-      onChange(editor.getValue())
-    })
+        const initialLang = resolveMonacoLanguage(language)
+        const model = monaco.editor.createModel(String(value ?? ''), initialLang)
 
-    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
-      onRunShortcut()
-    })
-    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
-      onSaveShortcut()
-    })
-    editor.addCommand(monaco.KeyMod.Shift | monaco.KeyMod.Alt | monaco.KeyCode.KeyF, () => {
-      onFormatShortcut()
-    })
+        editor = monaco.editor.create(containerEl, {
+          model,
+          theme: isDarkTheme ? 'atom-one-dark' : 'atom-one-light',
+          ...resolveEditorOptions(editorSettings, language, readOnly)
+        })
 
-    const themeObserver = new MutationObserver(() => {
-      syncThemeFromDocument()
-    })
-    themeObserver.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ['class', 'style']
-    })
+        changeSub = editor.onDidChangeModelContent(() => {
+          if (suppressChangeEvent || !editor) return
+          onChange(editor.getValue())
+        })
 
-    const resizeObserver = new ResizeObserver(() => {
-      editor?.layout()
-    })
-    resizeObserver.observe(containerEl)
+        editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
+          onRunShortcut()
+        })
+        editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
+          onSaveShortcut()
+        })
+        editor.addCommand(monaco.KeyMod.Shift | monaco.KeyMod.Alt | monaco.KeyCode.KeyF, () => {
+          onFormatShortcut()
+        })
+
+        themeObserver = new MutationObserver(() => {
+          syncThemeFromDocument()
+        })
+        themeObserver.observe(document.documentElement, {
+          attributes: true,
+          attributeFilter: ['class', 'style']
+        })
+
+        resizeObserver = new ResizeObserver(() => {
+          editor?.layout()
+        })
+        resizeObserver.observe(containerEl)
+        isLoadingEditor = false
+      })
+      .catch((err) => {
+        if (destroyed) return
+        isLoadingEditor = false
+        loadError = err?.message || 'Gagal memuat editor kode.'
+      })
 
     return () => {
-      resizeObserver.disconnect()
-      themeObserver.disconnect()
-      changeSub.dispose()
+      destroyed = true
+      resizeObserver?.disconnect()
+      themeObserver?.disconnect()
+      changeSub?.dispose()
       const attachedModel = editor?.getModel()
       editor?.dispose()
       attachedModel?.dispose()
@@ -303,10 +347,10 @@
   // Sinkronisasi perubahan bahasa
   $effect(() => {
     const targetLang = resolveMonacoLanguage(language)
-    if (!editor) return
+    if (!editor || !monacoApi) return
     const model = editor.getModel()
     if (model && model.getLanguageId() !== targetLang) {
-      monaco.editor.setModelLanguage(model, targetLang)
+      monacoApi.editor.setModelLanguage(model, targetLang)
     }
   })
 
@@ -320,7 +364,20 @@
 
 <div class="monaco-host relative w-full h-full overflow-hidden bg-[var(--bg-primary)]">
   <div bind:this={containerEl} class="w-full h-full"></div>
-  {#if !hasContent && placeholder}
+  {#if isLoadingEditor}
+    <div
+      class="absolute inset-0 flex items-center justify-center gap-2 bg-[var(--bg-primary)] text-xs font-sans text-[var(--text-secondary)]"
+    >
+      <Loader2 class="w-4 h-4 animate-spin text-[var(--accent-blue)]" />
+      <span>Memuat editor kode...</span>
+    </div>
+  {:else if loadError}
+    <div
+      class="absolute inset-0 flex items-center justify-center px-4 text-center bg-[var(--bg-primary)] text-xs font-sans text-[var(--accent-red)]"
+    >
+      {loadError}
+    </div>
+  {:else if !hasContent && placeholder}
     <div
       class="pointer-events-none absolute top-[12px] left-[66px] text-[13px] font-mono text-[var(--text-muted)]/75 select-none"
       aria-hidden="true"

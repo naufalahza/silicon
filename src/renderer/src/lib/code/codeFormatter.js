@@ -1,7 +1,14 @@
-import { format as formatSql } from 'sql-formatter'
 import { normalizeDisplayLanguage } from './codeHighlight.js'
 
 let prettierStandalonePromise = null
+let sqlFormatterPromise = null
+
+async function getSqlFormatter() {
+  if (!sqlFormatterPromise) {
+    sqlFormatterPromise = import('sql-formatter')
+  }
+  return sqlFormatterPromise
+}
 const pluginCache = new Map()
 
 async function getPrettier() {
@@ -580,6 +587,8 @@ export async function formatCodeSnippet(code = '', language = 'plaintext') {
   // 2. SQL Formatter
   if (lang === 'sql') {
     try {
+      const sqlMod = await getSqlFormatter()
+      const formatSql = sqlMod.format || sqlMod.default?.format
       const formatted = formatSql(raw, {
         language: 'sql',
         tabWidth: 2,

@@ -47,15 +47,47 @@
   import FileTreeItem from './FileTreeItem.svelte'
   import AiFieldCreationChat from './AiFieldCreationChat.svelte'
   import AiChatComposer from './AiChatComposer.svelte'
-  import FieldRoadmapView from './FieldRoadmapView.svelte'
   import CreateNoteModal from './CreateNoteModal.svelte'
-  import NoteWysiwygEditor from './NoteWysiwygEditor.svelte'
-  import PracticeHubView from './practice/PracticeHubView.svelte'
-  import CodingPracticeWorkspace from './practice/CodingPracticeWorkspace.svelte'
-  import QuestionPracticeSolver from './practice/QuestionPracticeSolver.svelte'
-  import AcpRegistryView from './AcpRegistryView.svelte'
   import AcpAgentIcon from './AcpAgentIcon.svelte'
   import { resolveFieldColor } from '../fieldColors.js'
+  import { computeFieldClusters, prepareForceGraphData } from '../graph/graphLayout.js'
+
+  // Lazy-load komponen berat (editor catatan, @xyflow/svelte, monaco-editor/practice, ACP registry) agar startup chunk tetap ringan
+  const LAZY_VIEW_LOADERS = {
+    noteEditor: () => import('./NoteWysiwygEditor.svelte'),
+    roadmap: () => import('./FieldRoadmapView.svelte'),
+    practiceHub: () => import('./practice/PracticeHubView.svelte'),
+    codingPractice: () => import('./practice/CodingPracticeWorkspace.svelte'),
+    questionPractice: () => import('./practice/QuestionPracticeSolver.svelte'),
+    acpRegistry: () => import('./AcpRegistryView.svelte')
+  }
+  let lazyViews = $state.raw({
+    noteEditor: null,
+    roadmap: null,
+    practiceHub: null,
+    codingPractice: null,
+    questionPractice: null,
+    acpRegistry: null
+  })
+  const pendingLazyViewLoads = new Map()
+
+  function ensureLazyViewLoaded(key) {
+    if (lazyViews[key] || pendingLazyViewLoads.has(key)) return
+    const loader = LAZY_VIEW_LOADERS[key]
+    if (!loader) return
+    const p = loader()
+      .then((mod) => {
+        const Comp = mod?.default || null
+        if (Comp) {
+          lazyViews = { ...lazyViews, [key]: Comp }
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        pendingLazyViewLoads.delete(key)
+      })
+    pendingLazyViewLoads.set(key, p)
+  }
   import {
     resolveHotkeyMap,
     shouldTriggerHotkeyOnEvent,
@@ -401,14 +433,35 @@
   let isLoading = $state(true)
   let fileTree = $state([])
   let fields = $state([])
-  let rawNodes = $state([])
-  let rawLinks = $state([])
+  let rawNodes = $state.raw([])
+  let rawLinks = $state.raw([])
   let roadmaps = $state({})
 
-  // Graph Simulation State (d3-force)
-  let simNodes = $state([])
-  let simLinks = $state([])
+  // Graph Simulation State (d3-force) — menggunakan $state.raw agar tick 60fps bebas overhead deep proxy
+  let simNodes = $state.raw([])
+  let simLinks = $state.raw([])
   let simulation = null
+  let graphTickRafId = null
+
+  $effect(() => {
+    if (activeMainPane === 'note' || activeMainPane === 'skill') {
+      ensureLazyViewLoaded('noteEditor')
+    } else if (activeMainPane === 'field-menu' || activeMainPane === 'roadmap') {
+      ensureLazyViewLoaded('roadmap')
+    } else if (activeMainPane === 'acp-registry') {
+      ensureLazyViewLoaded('acpRegistry')
+    }
+    if (hasPracticeTab) {
+      ensureLazyViewLoaded('practiceHub')
+    }
+    for (const pTab of openPracticeItemTabs) {
+      if (pTab.category === 'coding') {
+        ensureLazyViewLoaded('codingPractice')
+      } else {
+        ensureLazyViewLoaded('questionPractice')
+      }
+    }
+  })
 
   // Interactive Canvas State (Pan, Zoom, Drag, Hover)
   let canvasContainer = $state(null)
@@ -557,162 +610,48 @@
   /**
    * Menghitung geometri aura klaster Field (elips miring yang membungkus node-node dalam Field tersebut)
    */
-  let fieldClusters = $derived.by(() => {
-    const result = []
-    const activeFilterLower = String(selectedFieldFilter || '').trim().toLowerCase()
-    const visibleFields = activeFilterLower
-      ? fields.filter((f) => String(f?.name || '').trim().toLowerCase() === activeFilterLower)
-      : fields
-    for (const f of visibleFields) {
-      const memberNodes = simNodes.filter(
-        (n) => n.field === f.name && Number.isFinite(n.x) && Number.isFinite(n.y)
-      )
-      if (memberNodes.length === 0) continue
-
-      const count = memberNodes.length
-      const cx = memberNodes.reduce((acc, n) => acc + n.x, 0) / count
-      const cy = memberNodes.reduce((acc, n) => acc + n.y, 0) / count
-
-      let sxx = 0
-      let syy = 0
-      let sxy = 0
-      for (const n of memberNodes) {
-        const dx = n.x - cx
-        const dy = n.y - cy
-        sxx += dx * dx
-        syy += dy * dy
-        sxy += dx * dy
-      }
-      sxx /= count
-      syy /= count
-      sxy /= count
-
-      const angleRad = 0.5 * Math.atan2(2 * sxy, sxx - syy)
-      const angleDeg = (angleRad * 180) / Math.PI
-      const cosA = Math.cos(-angleRad)
-      const sinA = Math.sin(-angleRad)
-
-      let maxAlong = 70
-      let maxPerp = 55
-      for (const n of memberNodes) {
-        const dx = n.x - cx
-        const dy = n.y - cy
-        const rx = Math.abs(dx * cosA - dy * sinA)
-        const ry = Math.abs(dx * sinA + dy * cosA)
-        if (rx > maxAlong) maxAlong = rx
-        if (ry > maxPerp) maxPerp = ry
-      }
-
-      const rx = maxAlong + 95
-      const ry = Math.max(115, maxPerp + 85)
-      const color = getFieldColor(f.name)
-
-      const words = f.name.split(/\s+/)
-      let line1 = f.name
-      let line2 = ''
-      if (words.length >= 3) {
-        const mid = Math.ceil(words.length / 2)
-        line1 = words.slice(0, mid).join(' ')
-        line2 = words.slice(mid).join(' ')
-      }
-
-      result.push({
-        name: f.name,
-        cx,
-        cy,
-        rx,
-        ry,
-        angleDeg,
-        color,
-        line1,
-        line2,
-        nodeCount: count
-      })
-    }
-    return result
-  })
-
-  function computeFieldCenters(fieldList) {
-    const map = new Map()
-    if (!fieldList || fieldList.length === 0) return map
-
-    if (fieldList.length === 1) {
-      map.set(fieldList[0].name, { x: 110, y: 10 })
-      return map
-    }
-
-    const radius = Math.min(340, 175 + fieldList.length * 32)
-    fieldList.forEach((f, idx) => {
-      const angle = (idx / fieldList.length) * Math.PI * 2 - Math.PI / 4
-      map.set(f.name, {
-        x: Math.cos(angle) * radius,
-        y: Math.sin(angle) * radius * 0.78
-      })
+  let fieldClusters = $derived.by(() =>
+    computeFieldClusters({
+      fields,
+      simNodes,
+      selectedFieldFilter,
+      getFieldColor
     })
-    return map
+  )
+
+  function cancelPendingGraphTick() {
+    if (graphTickRafId !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(graphTickRafId)
+      graphTickRafId = null
+    }
+  }
+
+  function scheduleGraphFrameSync() {
+    if (graphTickRafId !== null) return
+    if (typeof requestAnimationFrame !== 'function') {
+      simNodes = [...simNodes]
+      simLinks = [...simLinks]
+      return
+    }
+    graphTickRafId = requestAnimationFrame(() => {
+      graphTickRafId = null
+      simNodes = [...simNodes]
+      simLinks = [...simLinks]
+    })
   }
 
   function initOrUpdateForceSimulation(nodesData, linksData, fieldList) {
+    cancelPendingGraphTick()
     if (simulation) {
       simulation.stop()
     }
 
-    const prevPos = new Map(simNodes.map((n) => [n.id, { x: n.x, y: n.y }]))
-    const fieldCenters = computeFieldCenters(fieldList)
-
-    const standaloneOffsets = [
-      { x: -120, y: -70 },
-      { x: -200, y: 80 },
-      { x: -240, y: -20 },
-      { x: -150, y: 155 }
-    ]
-    const clusterRingOffsets = [
-      { x: 110, y: -20 },
-      { x: -50, y: -110 },
-      { x: 190, y: -155 },
-      { x: -125, y: 30 },
-      { x: -235, y: 145 }
-    ]
-
-    let standaloneIdx = 0
-    const fieldMemberCounter = new Map()
-
-    const preparedNodes = nodesData.map((n) => {
-      const existing = prevPos.get(n.id)
-      if (existing && Number.isFinite(existing.x) && Number.isFinite(existing.y)) {
-        return { ...n, x: existing.x, y: existing.y }
-      }
-
-      if (n.field && fieldCenters.has(n.field)) {
-        const center = fieldCenters.get(n.field)
-        const idxInField = fieldMemberCounter.get(n.field) || 0
-        fieldMemberCounter.set(n.field, idxInField + 1)
-        const preset =
-          clusterRingOffsets[idxInField % clusterRingOffsets.length] || {
-            x: Math.cos(idxInField) * 90,
-            y: Math.sin(idxInField) * 90
-          }
-        return {
-          ...n,
-          x: center.x + preset.x,
-          y: center.y + preset.y
-        }
-      } else {
-        const preset = standaloneOffsets[standaloneIdx % standaloneOffsets.length]
-        standaloneIdx += 1
-        return {
-          ...n,
-          x: preset.x,
-          y: preset.y
-        }
-      }
-    })
-
-    const preparedLinks = linksData.map((l) => ({
-      ...l,
-      source: l.source,
-      target: l.target
-    }))
+    const { preparedNodes, preparedLinks, fieldCenters } = prepareForceGraphData(
+      nodesData,
+      linksData,
+      fieldList,
+      simNodes
+    )
 
     simNodes = preparedNodes
     simLinks = preparedLinks
@@ -747,8 +686,7 @@
       )
       .alphaDecay(0.035)
       .on('tick', () => {
-        simNodes = [...simNodes]
-        simLinks = [...simLinks]
+        scheduleGraphFrameSync()
       })
   }
 
@@ -3128,6 +3066,7 @@
 
   onDestroy(() => {
     flushSessionState({ sync: true })
+    cancelPendingGraphTick()
     if (simulation) {
       simulation.stop()
     }
@@ -3844,72 +3783,104 @@
 
     <div class="flex-1 flex min-h-0 min-w-0 overflow-hidden relative">
       {#if activeMainPane === 'note' && activeNoteTab}
-        <NoteWysiwygEditor
-          bind:this={noteEditorRef}
-          note={activeNoteTab}
-          workspacePath={workspace?.path || ''}
-          {fields}
-          allNotes={rawNodes}
-          fileSaveMode={appSettings?.general?.fileSaveMode || 'onChange'}
-          saveNoteHotkey={resolvedHotkeys['save-note']}
-          onSaved={handleNoteSaved}
-          onDirtyChange={handleNoteDirtyChange}
-          onDraftChange={handleNoteDraftChange}
-          onOpenWikilink={(targetTitle, fieldHint) =>
-            openOrCreateNoteByTitle({ title: targetTitle, field: fieldHint })}
-          onDeleted={handleNoteDeleted}
-          {onNotify}
-        />
+        {#if lazyViews.noteEditor}
+          {@const LazyNoteWysiwygEditor = lazyViews.noteEditor}
+          <LazyNoteWysiwygEditor
+            bind:this={noteEditorRef}
+            note={activeNoteTab}
+            workspacePath={workspace?.path || ''}
+            {fields}
+            allNotes={rawNodes}
+            fileSaveMode={appSettings?.general?.fileSaveMode || 'onChange'}
+            saveNoteHotkey={resolvedHotkeys['save-note']}
+            onSaved={handleNoteSaved}
+            onDirtyChange={handleNoteDirtyChange}
+            onDraftChange={handleNoteDraftChange}
+            onOpenWikilink={(targetTitle, fieldHint) =>
+              openOrCreateNoteByTitle({ title: targetTitle, field: fieldHint })}
+            onDeleted={handleNoteDeleted}
+            {onNotify}
+          />
+        {:else}
+          <div class="flex-1 flex items-center justify-center gap-2 text-xs font-sans text-[var(--text-secondary)]">
+            <Loader2 class="w-4 h-4 animate-spin text-[var(--accent-blue)]" />
+            <span>Memuat editor catatan...</span>
+          </div>
+        {/if}
       {:else if activeMainPane === 'skill' && activeSkillTab}
-        <NoteWysiwygEditor
-          bind:this={noteEditorRef}
-          docType="skill"
-          note={activeSkillTab}
-          workspacePath={workspace?.path || ''}
-          {fields}
-          allNotes={rawNodes}
-          fileSaveMode={appSettings?.general?.fileSaveMode || 'onChange'}
-          saveNoteHotkey={resolvedHotkeys['save-note']}
-          onSaved={handleSkillSaved}
-          onDirtyChange={handleSkillDirtyChange}
-          onDraftChange={handleSkillDraftChange}
-          onDeleted={handleSkillDeleted}
-          {onNotify}
-        />
+        {#if lazyViews.noteEditor}
+          {@const LazyNoteWysiwygEditor = lazyViews.noteEditor}
+          <LazyNoteWysiwygEditor
+            bind:this={noteEditorRef}
+            docType="skill"
+            note={activeSkillTab}
+            workspacePath={workspace?.path || ''}
+            {fields}
+            allNotes={rawNodes}
+            fileSaveMode={appSettings?.general?.fileSaveMode || 'onChange'}
+            saveNoteHotkey={resolvedHotkeys['save-note']}
+            onSaved={handleSkillSaved}
+            onDirtyChange={handleSkillDirtyChange}
+            onDraftChange={handleSkillDraftChange}
+            onDeleted={handleSkillDeleted}
+            {onNotify}
+          />
+        {:else}
+          <div class="flex-1 flex items-center justify-center gap-2 text-xs font-sans text-[var(--text-secondary)]">
+            <Loader2 class="w-4 h-4 animate-spin text-[var(--accent-blue)]" />
+            <span>Memuat editor skill...</span>
+          </div>
+        {/if}
       {:else if activeMainPane === 'field-menu' || activeMainPane === 'roadmap'}
-        <FieldRoadmapView
-          bind:this={fieldRoadmapRef}
-          workspacePath={workspace?.path || ''}
-          {fields}
-          {roadmaps}
-          allNotes={rawNodes}
-          roadmapHoverEdgeMode={appSettings?.appearance?.roadmapHoverEdgeMode || 'both'}
-          activeField={activeMainPane === 'roadmap' ? activeRoadmapField : null}
-          hideTabBar={true}
-          onSelectField={(fieldName) => {
-            if (fieldName) {
-              openFieldRoadmapPage(fieldName)
-            } else {
-              activeMainPane = 'field-menu'
-            }
-          }}
-          onCreateEmptyField={handleCreateEmptyFieldFromRoadmapMenu}
-          onDeleteField={handleDeleteField}
-          onCreateNoteInWorkspace={handleCreateTopicNote}
-          onOpenNoteInEditor={openOrCreateNoteByTitle}
-          onRoadmapUpdated={handleRoadmapUpdated}
-          onFileTreeUpdated={(nextTree) => {
-            fileTree = nextTree
-          }}
-          onOpenPractice={openPracticeFromRoadmap}
-          {onNotify}
-        />
+        {#if lazyViews.roadmap}
+          {@const LazyFieldRoadmapView = lazyViews.roadmap}
+          <LazyFieldRoadmapView
+            bind:this={fieldRoadmapRef}
+            workspacePath={workspace?.path || ''}
+            {fields}
+            {roadmaps}
+            allNotes={rawNodes}
+            roadmapHoverEdgeMode={appSettings?.appearance?.roadmapHoverEdgeMode || 'both'}
+            activeField={activeMainPane === 'roadmap' ? activeRoadmapField : null}
+            hideTabBar={true}
+            onSelectField={(fieldName) => {
+              if (fieldName) {
+                openFieldRoadmapPage(fieldName)
+              } else {
+                activeMainPane = 'field-menu'
+              }
+            }}
+            onCreateEmptyField={handleCreateEmptyFieldFromRoadmapMenu}
+            onDeleteField={handleDeleteField}
+            onCreateNoteInWorkspace={handleCreateTopicNote}
+            onOpenNoteInEditor={openOrCreateNoteByTitle}
+            onRoadmapUpdated={handleRoadmapUpdated}
+            onFileTreeUpdated={(nextTree) => {
+              fileTree = nextTree
+            }}
+            onOpenPractice={openPracticeFromRoadmap}
+            {onNotify}
+          />
+        {:else}
+          <div class="flex-1 flex items-center justify-center gap-2 text-xs font-sans text-[var(--text-secondary)]">
+            <Loader2 class="w-4 h-4 animate-spin text-[var(--accent-blue)]" />
+            <span>Memuat peta pembelajaran...</span>
+          </div>
+        {/if}
       {:else if activeMainPane === 'acp-registry'}
-        <AcpRegistryView
-          registryUrl={appSettings?.ai?.acp?.registryUrl || 'https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json'}
-          {onOpenSettings}
-          {onNotify}
-        />
+        {#if lazyViews.acpRegistry}
+          {@const LazyAcpRegistryView = lazyViews.acpRegistry}
+          <LazyAcpRegistryView
+            registryUrl={appSettings?.ai?.acp?.registryUrl || 'https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json'}
+            {onOpenSettings}
+            {onNotify}
+          />
+        {:else}
+          <div class="flex-1 flex items-center justify-center gap-2 text-xs font-sans text-[var(--text-secondary)]">
+            <Loader2 class="w-4 h-4 animate-spin text-[var(--accent-blue)]" />
+            <span>Memuat direktori agen eksternal...</span>
+          </div>
+        {/if}
       {/if}
 
       {#if hasPracticeTab}
@@ -3918,31 +3889,39 @@
             ? 'flex'
             : 'hidden'}"
         >
-          <PracticeHubView
-            bind:this={practiceHubRef}
-            workspacePath={workspace?.path || ''}
-            {fields}
-            {roadmaps}
-            allNotes={rawNodes}
-            {selectedModel}
-            {selectedThinking}
-            {selectedExternalAgentId}
-            {practiceNavigatorPosition}
-            editorSettings={appSettings?.editor || null}
-            initialSessionState={pendingPracticeSessionState}
-            onStateChange={(st) => {
-              lastPracticeSessionState = st
-              scheduleSessionSave()
-            }}
-            onOpenPracticeItem={(filePathOrItem) => openPracticeItemTab(filePathOrItem)}
-            onPracticeDeleted={(deletedPath) => handlePracticeItemDeleted(deletedPath)}
-            onFileTreeUpdated={(nextTree) => {
-              fileTree = nextTree
-            }}
-            onPracticeUpdated={refreshWorkspaceRoadmapsAndTree}
-            {onOpenSettings}
-            onNotify={handlePracticeNotify}
-          />
+          {#if lazyViews.practiceHub}
+            {@const LazyPracticeHubView = lazyViews.practiceHub}
+            <LazyPracticeHubView
+              bind:this={practiceHubRef}
+              workspacePath={workspace?.path || ''}
+              {fields}
+              {roadmaps}
+              allNotes={rawNodes}
+              {selectedModel}
+              {selectedThinking}
+              {selectedExternalAgentId}
+              {practiceNavigatorPosition}
+              editorSettings={appSettings?.editor || null}
+              initialSessionState={pendingPracticeSessionState}
+              onStateChange={(st) => {
+                lastPracticeSessionState = st
+                scheduleSessionSave()
+              }}
+              onOpenPracticeItem={(filePathOrItem) => openPracticeItemTab(filePathOrItem)}
+              onPracticeDeleted={(deletedPath) => handlePracticeItemDeleted(deletedPath)}
+              onFileTreeUpdated={(nextTree) => {
+                fileTree = nextTree
+              }}
+              onPracticeUpdated={refreshWorkspaceRoadmapsAndTree}
+              {onOpenSettings}
+              onNotify={handlePracticeNotify}
+            />
+          {:else}
+            <div class="flex-1 flex items-center justify-center gap-2 text-xs font-sans text-[var(--text-secondary)]">
+              <Loader2 class="w-4 h-4 animate-spin text-[var(--accent-blue)]" />
+              <span>Memuat pusat latihan...</span>
+            </div>
+          {/if}
         </div>
       {/if}
 
@@ -3954,36 +3933,52 @@
             : 'hidden'}"
         >
           {#if pTab.category === 'coding'}
-            <CodingPracticeWorkspace
-              bind:this={codingWorkspaceRefs[pTab.path]}
-              item={pTab.item}
-              workspacePath={workspace?.path || ''}
-              {fields}
-              {roadmaps}
-              {selectedModel}
-              {selectedThinking}
-              {selectedExternalAgentId}
-              editorSettings={appSettings?.editor || null}
-              onBack={() => openPracticeTab()}
-              onItemUpdated={handlePracticeItemUpdated}
-              {onOpenSettings}
-              onNotify={handlePracticeNotify}
-            />
+            {#if lazyViews.codingPractice}
+              {@const LazyCodingPracticeWorkspace = lazyViews.codingPractice}
+              <LazyCodingPracticeWorkspace
+                bind:this={codingWorkspaceRefs[pTab.path]}
+                item={pTab.item}
+                workspacePath={workspace?.path || ''}
+                {fields}
+                {roadmaps}
+                {selectedModel}
+                {selectedThinking}
+                {selectedExternalAgentId}
+                editorSettings={appSettings?.editor || null}
+                onBack={() => openPracticeTab()}
+                onItemUpdated={handlePracticeItemUpdated}
+                {onOpenSettings}
+                onNotify={handlePracticeNotify}
+              />
+            {:else}
+              <div class="flex-1 flex items-center justify-center gap-2 text-xs font-sans text-[var(--text-secondary)]">
+                <Loader2 class="w-4 h-4 animate-spin text-[var(--accent-blue)]" />
+                <span>Memuat ruang latihan coding...</span>
+              </div>
+            {/if}
           {:else}
-            <QuestionPracticeSolver
-              item={pTab.item}
-              workspacePath={workspace?.path || ''}
-              {fields}
-              {roadmaps}
-              {selectedModel}
-              {selectedThinking}
-              {selectedExternalAgentId}
-              navigatorPosition={practiceNavigatorPosition}
-              onBack={() => openPracticeTab()}
-              onItemUpdated={handlePracticeItemUpdated}
-              {onOpenSettings}
-              onNotify={handlePracticeNotify}
-            />
+            {#if lazyViews.questionPractice}
+              {@const LazyQuestionPracticeSolver = lazyViews.questionPractice}
+              <LazyQuestionPracticeSolver
+                item={pTab.item}
+                workspacePath={workspace?.path || ''}
+                {fields}
+                {roadmaps}
+                {selectedModel}
+                {selectedThinking}
+                {selectedExternalAgentId}
+                navigatorPosition={practiceNavigatorPosition}
+                onBack={() => openPracticeTab()}
+                onItemUpdated={handlePracticeItemUpdated}
+                {onOpenSettings}
+                onNotify={handlePracticeNotify}
+              />
+            {:else}
+              <div class="flex-1 flex items-center justify-center gap-2 text-xs font-sans text-[var(--text-secondary)]">
+                <Loader2 class="w-4 h-4 animate-spin text-[var(--accent-blue)]" />
+                <span>Memuat latihan soal...</span>
+              </div>
+            {/if}
           {/if}
         </div>
       {/each}
@@ -4011,15 +4006,12 @@
           <circle cx="2" cy="2" r="1" fill="var(--border-color)" opacity="0.45" />
         </pattern>
 
-        <!-- Filter Gaussian Blur lembut untuk Aura Klaster Field -->
-        <filter id="field-aura-blur" x="-60%" y="-60%" width="220%" height="220%">
-          <feGaussianBlur stdDeviation="38" />
-        </filter>
-
+        <!-- Radial Gradient halus multi-stop untuk Aura Klaster Field (bebas overhead feGaussianBlur 60fps) -->
         {#each fieldClusters as cluster (cluster.name)}
           <radialGradient id="aura-grad-{cluster.name.replace(/[^a-zA-Z0-9]/g, '-')}">
-            <stop offset="0%" stop-color={cluster.color.hex} stop-opacity="0.30" />
-            <stop offset="55%" stop-color={cluster.color.hex} stop-opacity="0.16" />
+            <stop offset="0%" stop-color={cluster.color.hex} stop-opacity="0.28" />
+            <stop offset="45%" stop-color={cluster.color.hex} stop-opacity="0.14" />
+            <stop offset="78%" stop-color={cluster.color.hex} stop-opacity="0.04" />
             <stop offset="100%" stop-color={cluster.color.hex} stop-opacity="0" />
           </radialGradient>
         {/each}
@@ -4042,7 +4034,6 @@
               ry={cluster.ry}
               transform="rotate({cluster.angleDeg} {cluster.cx} {cluster.cy})"
               fill="url(#{gradId})"
-              filter="url(#field-aura-blur)"
               opacity={isSelectedCluster ? 1 : 0.88}
             />
           </g>
@@ -4064,7 +4055,7 @@
             stroke={isIncident ? 'var(--accent-blue)' : 'var(--text-secondary)'}
             stroke-width={isIncident ? 2.4 : 1.75}
             stroke-opacity={isIncident ? 0.95 : isDimmed ? 0.2 : 0.65}
-            class="transition-all duration-150"
+            class="transition-[stroke,stroke-opacity,stroke-width] duration-150"
           />
         {/each}
 
@@ -4095,7 +4086,7 @@
             <circle
               r={isHovered ? 12 : 10.5}
               fill={isHovered ? 'var(--accent-blue)' : 'var(--text-secondary)'}
-              class="transition-all duration-150"
+              class="transition-[fill] duration-150"
             />
             {#if node.title}
               <text

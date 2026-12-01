@@ -1,4 +1,5 @@
 import { app, safeStorage } from 'electron'
+import { normalizeCloudModelName } from './ai/modelCatalog.js'
 import { join } from 'path'
 import fs from 'fs/promises'
 import { existsSync } from 'fs'
@@ -183,27 +184,8 @@ function getCredentialsPath() {
   return join(app.getPath('userData'), 'ai-credentials.json')
 }
 
-const LEGACY_MODEL_MIGRATION_MAP = {
-  'gemini 4 neon': 'Gemini 2.5 Pro',
-  'gemini-4-neon': 'Gemini 2.5 Pro',
-  'gemini 4 argon': 'Gemini 2.5 Pro',
-  'gemini-4-argon': 'Gemini 2.5 Pro',
-  'gemini 4 hydrogen': 'Gemini 2.5 Flash',
-  'gemini-4-hydrogen': 'Gemini 2.5 Flash',
-  'gemini 3.8 flash': 'Gemini 2.5 Flash',
-  'gemini-3.8-flash': 'Gemini 2.5 Flash',
-  'claude opus 5.5': 'Claude Opus 4.1',
-  'claude-opus-5-5': 'Claude Opus 4.1',
-  'claude sonnet 5.5': 'Claude Sonnet 4.5',
-  'claude-sonnet-5-5': 'Claude Sonnet 4.5',
-  'claude haiku 5.5': 'Claude Haiku 4.5',
-  'claude-haiku-5-5': 'Claude Haiku 4.5'
-}
-
 export function migrateLegacyModelName(modelName, fallback = 'Gemini 2.5 Flash') {
-  const clean = String(modelName || '').trim()
-  if (!clean) return fallback
-  return LEGACY_MODEL_MIGRATION_MAP[clean.toLowerCase()] || clean
+  return normalizeCloudModelName(modelName, fallback)
 }
 
 function mergeAppSettings(raw = {}) {

@@ -496,6 +496,7 @@
   }
 
   function performVisualUndo() {
+    flushPendingVisualSync()
     if (!editorEl || visualUndoIndex <= 0) return
     visualUndoIndex -= 1
     const snap = visualUndoStack[visualUndoIndex]
@@ -509,6 +510,7 @@
   }
 
   function performVisualRedo() {
+    flushPendingVisualSync()
     if (!editorEl || visualUndoIndex >= visualUndoStack.length - 1) return
     visualUndoIndex += 1
     const snap = visualUndoStack[visualUndoIndex]
@@ -602,6 +604,7 @@
   }
 
   async function performSourceUndo() {
+    cancelPendingSourceHighlight()
     if (sourceUndoIndex <= 0) return
     sourceUndoIndex -= 1
     const snap = sourceUndoStack[sourceUndoIndex]
@@ -620,6 +623,7 @@
   }
 
   async function performSourceRedo() {
+    cancelPendingSourceHighlight()
     if (sourceUndoIndex >= sourceUndoStack.length - 1) return
     sourceUndoIndex += 1
     const snap = sourceUndoStack[sourceUndoIndex]
@@ -745,6 +749,38 @@
     closeEditorContextMenu()
   }
 
+  let visualSyncTimer = null
+  let sourceHighlightRafId = null
+
+  function cancelPendingSourceHighlight() {
+    if (sourceHighlightRafId !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(sourceHighlightRafId)
+      sourceHighlightRafId = null
+    }
+  }
+
+  function flushPendingVisualSync() {
+    if (visualSyncTimer) {
+      clearTimeout(visualSyncTimer)
+      visualSyncTimer = null
+      if (editorEl && editorMode === 'visual') {
+        syncMarkdownFromDom()
+      }
+    }
+  }
+
+  function scheduleVisualMarkdownSync() {
+    if (!editorEl || editorMode !== 'visual') return
+    markDirtyAndScheduleSave()
+    if (visualSyncTimer) clearTimeout(visualSyncTimer)
+    visualSyncTimer = setTimeout(() => {
+      visualSyncTimer = null
+      if (editorEl && editorMode === 'visual') {
+        syncMarkdownFromDom()
+      }
+    }, 120)
+  }
+
   function markDirtyAndScheduleSave() {
     if (!note?.path) return
     isDirty = true
@@ -773,6 +809,10 @@
   }
 
   function syncMarkdownFromDom({ editKind = 'replace', forceNewSnapshot = false } = {}) {
+    if (visualSyncTimer) {
+      clearTimeout(visualSyncTimer)
+      visualSyncTimer = null
+    }
     if (!editorEl || editorMode !== 'visual') return
     const prevBody = String(markdownBody || '')
     const nextBody = editorDomToMarkdown(editorEl)
@@ -2008,7 +2048,11 @@
     const didBlock = tryApplyBlockMarkdownShortcut()
     const didInline = !didBlock ? tryApplyInlineMarkdownShortcut() : false
     detectSlashOrWikiTrigger()
-    syncMarkdownFromDom({ forceNewSnapshot: didBlock || didInline })
+    if (didBlock || didInline) {
+      syncMarkdownFromDom({ forceNewSnapshot: true })
+    } else {
+      scheduleVisualMarkdownSync()
+    }
   }
 
   function handleEditorKeydown(e) {
@@ -2688,9 +2732,21 @@
     const prev = sourceUndoStack[sourceUndoIndex]?.text ?? ''
     const kind = clean.length >= prev.length ? 'insert' : 'delete'
     applySourceTextValue(clean)
-    renderSourceDomFromText(clean, { selStart, selEnd })
     recordSourceUndoSnapshot(clean, selStart, selEnd, kind, false)
     markDirtyAndScheduleSave()
+    if (clean.length > 3000 && typeof requestAnimationFrame === 'function') {
+      cancelPendingSourceHighlight()
+      sourceHighlightRafId = requestAnimationFrame(() => {
+        sourceHighlightRafId = null
+        if (!sourceEditorEl || (editorMode !== 'source' && editorMode !== 'raw')) return
+        const latest = readSourceDomTextAndOffsets(sourceEditorEl)
+        const latestClean = latest.text.replace(/\r\n/g, '\n')
+        renderSourceDomFromText(latestClean, { selStart: latest.selStart, selEnd: latest.selEnd })
+      })
+    } else {
+      cancelPendingSourceHighlight()
+      renderSourceDomFromText(clean, { selStart, selEnd })
+    }
   }
 
   function handleSourceCompositionEnd() {
@@ -2817,6 +2873,9 @@
 
   onDestroy(() => {
     clearTimeout(autoSaveTimer)
+    clearTimeout(visualSyncTimer)
+    visualSyncTimer = null
+    cancelPendingSourceHighlight()
     if (mathPopover.targetEl) {
       mathPopover.targetEl.classList.remove('is-math-editing')
       if (!(mathPopover.latex || '').trim()) {
