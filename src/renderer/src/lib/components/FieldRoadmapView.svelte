@@ -1789,7 +1789,7 @@
     <div class="h-12 px-8 border-b border-[var(--border-color)] bg-[var(--bg-secondary)] flex items-center justify-between gap-4 shrink-0">
       <div class="flex items-center gap-2.5 min-w-0">
         <h1 class="text-sm font-mono font-semibold text-[var(--text-primary)] tracking-tight truncate">
-          Materi Belajar
+          Perpustakaan
         </h1>
       </div>
 
@@ -1805,10 +1805,18 @@
       </div>
     </div>
 
-    <div class="flex-1 overflow-y-auto px-8 py-8">
-      <div class="max-w-[1140px] mx-auto">
-        {#if fields.length > 0}
-          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+    {#if fields.length > 0}
+      <div
+        class="flex-1 min-h-0 overflow-x-auto overflow-y-hidden px-8 py-8 flex items-start"
+        onwheel={(e) => {
+          const el = e.currentTarget
+          if (el.scrollWidth > el.clientWidth && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+            e.preventDefault()
+            el.scrollLeft += e.deltaY
+          }
+        }}
+      >
+        <div class="flex items-stretch gap-6 w-max pr-4">
             {#each fields as field (field.name)}
               {@const meta = getFieldCardMeta(field.name)}
               <div
@@ -1816,7 +1824,7 @@
                 tabindex="0"
                 onclick={() => openFieldRoadmap(field.name)}
                 onkeydown={(e) => e.key === 'Enter' && openFieldRoadmap(field.name)}
-                class="roadmap-field-card group min-h-[196px] rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] p-6 flex flex-col justify-between transition-all duration-150 cursor-pointer shadow-sm"
+                class="roadmap-field-card group w-[300px] h-[204px] shrink-0 rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] p-6 flex flex-col justify-between transition-all duration-150 cursor-pointer shadow-sm"
               >
                 <div>
                   <div class="flex items-start justify-between gap-2">
@@ -1848,8 +1856,8 @@
                   </p>
                 </div>
 
-                <div class="mt-6">
-                  <div class="flex items-center justify-between text-xs font-mono mb-2">
+                <div class="mt-4">
+                  <div class="flex items-center justify-between gap-4 text-xs font-mono mb-2">
                     <span class="text-[var(--text-primary)]">Progress</span>
                     <span class="text-[var(--text-primary)]">{meta.completed}/{meta.total}</span>
                   </div>
@@ -1862,9 +1870,11 @@
                 </div>
               </div>
             {/each}
-          </div>
-        {:else}
-          <div class="max-w-lg mx-auto mt-12 rounded-2xl border border-dashed border-[var(--border-color)] bg-[var(--bg-surface)]/55 px-8 py-12 text-center">
+        </div>
+      </div>
+    {:else}
+      <div class="flex-1 min-h-0 overflow-y-auto px-8 py-8">
+        <div class="max-w-lg mx-auto mt-12 rounded-2xl border border-dashed border-[var(--border-color)] bg-[var(--bg-surface)]/55 px-8 py-12 text-center">
             <div class="w-11 h-11 mx-auto rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)] flex items-center justify-center text-[var(--accent-blue)] mb-4">
               <Layers class="w-5 h-5" />
             </div>
@@ -1883,11 +1893,10 @@
                 <Plus class="w-3.5 h-3.5" />
                 <span>Buat Kosong</span>
               </button>
-            </div>
           </div>
-        {/if}
+        </div>
       </div>
-    </div>
+    {/if}
   {:else}
     <!-- ===================================================================== -->
     <!-- STATE 2 & 3: HALAMAN ROADMAP (SVELTE FLOW) & SIDEBAR KANAN SUBTOPIK   -->

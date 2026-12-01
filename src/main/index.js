@@ -459,12 +459,23 @@ async function scaffoldWorkspaceStructure(workspacePath, options = {}) {
 
   // .app/ai/skills/
   const pseudocodeSkillPath = join(workspacePath, '.app', 'ai', 'skills', 'pseudocode', 'SKILL.md')
-  if (!existsSync(pseudocodeSkillPath)) {
-    await fs.writeFile(
-      pseudocodeSkillPath,
-      `---\nname: pseudocode\ndescription: Menyusun pseudocode terstruktur untuk melatih logika algoritma pelajar tanpa membocorkan kode solusi akhir.\n---\n\n# Pseudocode Skill\nGunakan notasi algoritmik standar saat membantu pelajar merancang solusi.\n`,
-      'utf-8'
-    )
+  let shouldWritePseudocodeSkill = !existsSync(pseudocodeSkillPath)
+  if (!shouldWritePseudocodeSkill) {
+    try {
+      const existingPseudocode = await fs.readFile(pseudocodeSkillPath, 'utf-8')
+      if (
+        existingPseudocode.includes(
+          'Gunakan notasi algoritmik standar saat membantu pelajar merancang solusi.'
+        )
+      ) {
+        shouldWritePseudocodeSkill = true
+      }
+    } catch {
+      shouldWritePseudocodeSkill = true
+    }
+  }
+  if (shouldWritePseudocodeSkill) {
+    await fs.writeFile(pseudocodeSkillPath, "---\nname: pseudocode\ndescription: Membuat pseudocode menggunakan notasi algoritmik standar buku Algoritma dan Pemrograman karya Rinaldi Munir dengan modifikasi keyword struktur utama menjadi lowercase (program, kamus, algoritma). Gunakan skill ini saat pengguna meminta pembuatan pseudocode, konversi kode ke pseudocode, atau penulisan algoritma dalam format notasi algoritmik Rinaldi Munir.\n---\n# Pseudocode Rinaldi Munir\n\nSkill ini memandu pembuatan pseudocode sesuai notasi algoritmik pada buku *Algoritma dan Pemrograman* karya Rinaldi Munir, dengan penyesuaian khusus pada tiga keyword struktur utama.\n\n## When to Use\n\n- Pengguna meminta dibuatkan pseudocode untuk suatu masalah, logika, atau soal pemrograman.\n- Pengguna meminta konversi kode program (C, C++, Python, Java, Go, dll.) ke dalam bentuk pseudocode.\n- Pengguna menyebut notasi algoritmik, format Rinaldi Munir, atau format `program` / `kamus` / `algoritma`.\n\n## Aturan Modifikasi Khusus\n\nTerapkan perubahan berikut secara konsisten pada setiap pseudocode yang dihasilkan:\n\n- Gunakan `program` (lowercase), bukan `PROGRAM`.\n- Gunakan `kamus` (lowercase), bukan `DEKLARASI`.\n- Gunakan `algoritma` (lowercase), bukan `ALGORITMA`.\n\n## Struktur dan Sintaks Standar\n\n### 1. Kerangka Utama Program\n\n```text\nprogram NamaProgram\n{ Penjelasan singkat mengenai spesifikasi dan tujuan program }\n\nkamus\n{ Deklarasi konstanta, tipe bentukan, variabel, prosedur, dan fungsi }\n\nalgoritma\n{ Langkah-langkah eksekusi algoritma }\n```\n\n### 2. Komentar\n\n- Tulis komentar di dalam kurung kurawal `{ ... }`.\n- Sertakan komentar spesifikasi tepat di bawah baris `program`, `procedure`, atau `function`.\n\n### 3. Bagian `kamus` (Deklarasi)\n\n- **Tipe data dasar**: `integer`, `real`, `char`, `string`, `boolean`.\n- **Variabel**: `nama_var : tipe_data` (contoh: `x, y : integer`).\n- **Konstanta**: `const NAMA_KONSTANTA = nilai` (contoh: `const PHI = 3.14`).\n- **Tipe bentukan (record)**:\n\n```text\ntype Mahasiswa : < nim : string,\n                   nama : string,\n                   ipk : real >\n```\n\n- **Larik (array)**: `tab : array [1..100] of integer`.\n\n### 4. Operasi Dasar di Bagian `algoritma`\n\n- **Assignment (pengisian nilai)**: gunakan tanda panah kiri `<-` atau `←` (contoh: `x ← 10`).\n- **Input**: `read(x)`\n- **Output**: `write(x)`\n- **Operator relasional**: `=`, `≠` (atau `!=`), `<`, `<=`, `>`, `>=`.\n- **Operator logika**: `and`, `or`, `not`.\n- **Operator aritmatika**: `+`, `-`, `*`, `/`, `div` (pembagian bulat), `mod` (sisa bagi).\n\n### 5. Percabangan (Kondisional)\n\n- **If-Then-Else**:\n\n```text\nif <kondisi> then\n    <aksi_1>\nelse\n    <aksi_2>\nendif\n```\n\n- **Depend On (Case)**:\n\n```text\ndepend on (<ekspresi>)\n    <nilai_1> : <aksi_1>\n    <nilai_2> : <aksi_2>\n    otherwise : <aksi_default>\nenddepend\n```\n\n### 6. Pengulangan (Looping)\n\n- **For**:\n\n```text\nfor i ← 1 to N do\n    <aksi>\nendfor\n```\n\n(Gunakan `downto` untuk pengulangan menurun.)\n\n- **While**:\n\n```text\nwhile <kondisi> do\n    <aksi>\nendwhile\n```\n\n- **Repeat-Until**:\n\n```text\nrepeat\n    <aksi>\nuntil <kondisi>\n```\n\n### 7. Prosedur dan Fungsi\n\n- **Prosedur** (sertakan mode parameter `input`, `output`, atau `input/output`):\n\n```text\nprocedure NamaProsedur(input a : integer, output hasil : integer)\n{ Spesifikasi prosedur }\n\nkamus\n{ Variabel lokal jika ada }\n\nalgoritma\n    <aksi>\n```\n\n- **Fungsi** (sertakan tipe nilai balik dengan `->`):\n\n```text\nfunction NamaFungsi(input a : integer) -> integer\n{ Spesifikasi fungsi }\n\nkamus\n{ Variabel lokal jika ada }\n\nalgoritma\n    <aksi>\n    return <nilai>\n```\n\n## Steps\n\n1. Pahami masalah atau kode sumber yang diberikan pengguna.\n2. Identifikasi semua variabel, konstanta, tipe bentukan, prosedur, dan fungsi yang dibutuhkan, lalu deklarasikan seluruhnya di bagian `kamus`.\n3. Tulis logika penyelesaian secara terstruktur di bagian `algoritma` menggunakan sintaks notasi algoritmik Rinaldi Munir.\n4. Pastikan keyword struktur utama menggunakan `program`, `kamus`, dan `algoritma` dalam huruf kecil (lowercase).\n5. Sajikan pseudocode di dalam blok kode yang rapi dengan indentasi yang jelas.\n\n## Gotchas\n\n- Jangan pernah menulis `PROGRAM`, `DEKLARASI`, atau `ALGORITMA` dalam huruf kapital, dan jangan gunakan kata `deklarasi` sebagai pengganti `kamus`.\n- Jangan mencampur sintaks bahasa pemrograman tertentu (seperti `print()`, `def`, `int x = 0;`, atau kurung kurawal `{}` sebagai blok kode) ke dalam pseudocode.\n- Pastikan setiap variabel yang dipakai di bagian `algoritma` sudah dideklarasikan terlebih dahulu di bagian `kamus`.\n", 'utf-8')
   }
 
   const interactiveDesignSkillPath = join(

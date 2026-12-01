@@ -23,6 +23,11 @@
   import WorkspaceGraphView from '$lib/components/WorkspaceGraphView.svelte'
   import AcpRegistryView from '$lib/components/AcpRegistryView.svelte'
   import { setCompactInlineMathHover } from '$lib/stores/mathPreferences.svelte.js'
+  import {
+    resolveHotkeyMap,
+    shouldTriggerHotkeyOnEvent,
+    formatHotkeyCompact
+  } from '$lib/hotkeys.js'
 
   const TEMPLATES = [
     {
@@ -149,8 +154,10 @@
     }
   }
 
+  let resolvedHotkeys = $derived(resolveHotkeyMap(appSettings))
+
   function handleGlobalKeydown(e) {
-    if ((e.ctrlKey || e.metaKey) && e.key === ',') {
+    if (shouldTriggerHotkeyOnEvent(e, resolvedHotkeys['open-settings'])) {
       e.preventDefault()
       openSettingsWindow('general')
     }
@@ -503,7 +510,11 @@
                 <Settings class="w-3 h-3 text-[var(--text-secondary)] shrink-0" />
                 <span>Setelan...</span>
               </span>
-              <span class="text-[10px] font-mono text-[var(--text-muted)]">Ctrl+,</span>
+              {#if resolvedHotkeys['open-settings']}
+                <span class="text-[10px] font-mono text-[var(--text-muted)]">
+                  {formatHotkeyCompact(resolvedHotkeys['open-settings'])}
+                </span>
+              {/if}
             </button>
           </div>
         {/if}

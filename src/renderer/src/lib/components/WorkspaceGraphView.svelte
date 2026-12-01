@@ -41,7 +41,8 @@
     HelpCircle,
     Loader2,
     Code2,
-    ClipboardCheck
+    ClipboardCheck,
+    Library
   } from 'lucide-svelte'
   import FileTreeItem from './FileTreeItem.svelte'
   import AiFieldCreationChat from './AiFieldCreationChat.svelte'
@@ -55,6 +56,11 @@
   import AcpRegistryView from './AcpRegistryView.svelte'
   import AcpAgentIcon from './AcpAgentIcon.svelte'
   import { resolveFieldColor } from '../fieldColors.js'
+  import {
+    resolveHotkeyMap,
+    shouldTriggerHotkeyOnEvent,
+    formatHotkeyCompact
+  } from '../hotkeys.js'
 
   let {
     workspace,
@@ -62,6 +68,8 @@
     onNotify = () => {},
     onOpenSettings = () => {}
   } = $props()
+
+  let resolvedHotkeys = $derived(resolveHotkeyMap(appSettings))
 
   const DEFAULT_CLOUD_MODELS = [
     'Gemini 4 Neon',
@@ -498,8 +506,8 @@
     },
     {
       id: 'topic-menu',
-      label: 'Menu Bidang',
-      icon: LayoutGrid
+      label: 'Perpustakaan',
+      icon: Library
     },
     {
       id: 'practice',
@@ -2549,9 +2557,67 @@
         return
       }
     }
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'n') {
+    if (shouldTriggerHotkeyOnEvent(e, resolvedHotkeys['new-note'])) {
       e.preventDefault()
       openCreateNoteModal()
+      return
+    }
+    if (shouldTriggerHotkeyOnEvent(e, resolvedHotkeys['new-folder'])) {
+      e.preventDefault()
+      openNewFolderModal(null)
+      return
+    }
+    if (shouldTriggerHotkeyOnEvent(e, resolvedHotkeys['toggle-file-tree'])) {
+      e.preventDefault()
+      handleToggleFileTree()
+      return
+    }
+    if (shouldTriggerHotkeyOnEvent(e, resolvedHotkeys['open-graph-view'])) {
+      e.preventDefault()
+      handleActivityRailClick('graph-view')
+      return
+    }
+    if (shouldTriggerHotkeyOnEvent(e, resolvedHotkeys['open-library'])) {
+      e.preventDefault()
+      handleActivityRailClick('topic-menu')
+      return
+    }
+    if (shouldTriggerHotkeyOnEvent(e, resolvedHotkeys['open-practice'])) {
+      e.preventDefault()
+      handleActivityRailClick('practice')
+      return
+    }
+    if (shouldTriggerHotkeyOnEvent(e, resolvedHotkeys['toggle-ai-chat'])) {
+      e.preventDefault()
+      handleAiChatRailClick()
+      return
+    }
+    if (shouldTriggerHotkeyOnEvent(e, resolvedHotkeys['toggle-threads'])) {
+      e.preventDefault()
+      handleThreadsRailClick()
+      return
+    }
+    if (shouldTriggerHotkeyOnEvent(e, resolvedHotkeys['new-ai-thread'])) {
+      e.preventDefault()
+      startFreshThreadFromSidebar()
+      return
+    }
+    if (activeMainPane === 'graph') {
+      if (shouldTriggerHotkeyOnEvent(e, resolvedHotkeys['graph-zoom-in'])) {
+        e.preventDefault()
+        scale = Math.min(2.4, scale * 1.15)
+        return
+      }
+      if (shouldTriggerHotkeyOnEvent(e, resolvedHotkeys['graph-zoom-out'])) {
+        e.preventDefault()
+        scale = Math.max(0.35, scale * 0.85)
+        return
+      }
+      if (shouldTriggerHotkeyOnEvent(e, resolvedHotkeys['graph-reset-view'])) {
+        e.preventDefault()
+        resetCameraView()
+        return
+      }
     }
   }
 
@@ -3348,7 +3414,9 @@
             role="tooltip"
             class="pointer-events-none absolute left-full ml-2 top-1/2 -translate-y-1/2 px-2.5 py-1 rounded-md bg-[var(--bg-surface)] border border-[var(--border-color)] text-xs font-sans font-medium text-[var(--text-primary)] shadow-lg whitespace-nowrap z-50"
           >
-            Setelan (Ctrl+,)
+            {resolvedHotkeys['open-settings']
+              ? `Setelan (${formatHotkeyCompact(resolvedHotkeys['open-settings'])})`
+              : 'Setelan'}
           </div>
         {/if}
       </div>
@@ -3383,7 +3451,9 @@
           <button
             type="button"
             onclick={() => openCreateNoteModal()}
-            title="Tambah Catatan Baru (Ctrl+N)"
+            title={resolvedHotkeys['new-note']
+              ? `Tambah Catatan Baru (${formatHotkeyCompact(resolvedHotkeys['new-note'])})`
+              : 'Tambah Catatan Baru'}
             class="p-1 rounded text-[var(--text-muted)] hover:text-[var(--accent-blue)] hover:bg-[var(--bg-hover)] transition-colors"
           >
             <Plus class="w-3.5 h-3.5" />
@@ -3758,7 +3828,9 @@
         <button
           type="button"
           onclick={() => openCreateNoteModal()}
-          title="Tambah Catatan Baru (Ctrl+N)"
+          title={resolvedHotkeys['new-note']
+            ? `Tambah Catatan Baru (${formatHotkeyCompact(resolvedHotkeys['new-note'])})`
+            : 'Tambah Catatan Baru'}
           aria-label="Tambah Catatan Baru"
           class="px-2.5 flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--accent-blue)] hover:bg-[var(--bg-hover)]/60 transition-colors shrink-0"
         >
@@ -3776,6 +3848,7 @@
           {fields}
           allNotes={rawNodes}
           fileSaveMode={appSettings?.general?.fileSaveMode || 'onChange'}
+          saveNoteHotkey={resolvedHotkeys['save-note']}
           onSaved={handleNoteSaved}
           onDirtyChange={handleNoteDirtyChange}
           onDraftChange={handleNoteDraftChange}
@@ -3793,6 +3866,7 @@
           {fields}
           allNotes={rawNodes}
           fileSaveMode={appSettings?.general?.fileSaveMode || 'onChange'}
+          saveNoteHotkey={resolvedHotkeys['save-note']}
           onSaved={handleSkillSaved}
           onDirtyChange={handleSkillDirtyChange}
           onDraftChange={handleSkillDraftChange}
@@ -4082,7 +4156,7 @@
         <p class="mt-1 max-w-md text-xs font-sans text-[var(--text-muted)] leading-relaxed">
           {selectedFieldFilter
             ? 'Pilih "Semua Bidang" pada filter di pojok kanan atas atau buat catatan baru untuk bidang ini.'
-            : `${fields.length} bidang siap dipelajari (${fields.map((f) => f.name).slice(0, 3).join(', ')}${fields.length > 3 ? ', ...' : ''}). Buka Menu Bidang di bilah kiri untuk menelusuri roadmap dan membuat catatan.`}
+            : `${fields.length} bidang siap dipelajari (${fields.map((f) => f.name).slice(0, 3).join(', ')}${fields.length > 3 ? ', ...' : ''}). Buka Perpustakaan di bilah kiri untuk menelusuri roadmap dan membuat catatan.`}
         </p>
       </div>
     {/if}

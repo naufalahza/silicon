@@ -961,7 +961,7 @@
 
   function handleSelectOption(option) {
     if (!pendingQuestion || isBusy) return
-    const label = `${option.key}. ${option.title}`
+    const label = pendingQuestion.kind === 'probing' ? `${option.key}. ${option.title}` : option.title
     submitQuestionResponse(label, option.key)
   }
 
@@ -1383,17 +1383,19 @@
                           : ' bg-[var(--bg-secondary)] opacity-75'}"
                   >
                     <div class="flex items-center gap-2.5 min-w-0 flex-1">
-                      <span
-                        class="w-6 h-6 rounded text-xs font-mono font-semibold flex items-center justify-center shrink-0 {isCorrectOpt
-                          ? 'bg-[var(--accent-green)] text-[#21252B]'
-                          : isWrongSelected
-                            ? 'bg-[var(--accent-red)] text-[#21252B]'
-                            : isNeutralSelected
-                              ? 'bg-[var(--accent-blue)] text-[#21252B]'
-                              : 'bg-[var(--bg-primary)] text-[var(--text-muted)]'}"
-                      >
-                        {opt.key}
-                      </span>
+                      {#if res.kind === 'probing'}
+                        <span
+                          class="w-6 h-6 rounded text-xs font-mono font-semibold flex items-center justify-center shrink-0 {isCorrectOpt
+                            ? 'bg-[var(--accent-green)] text-[#21252B]'
+                            : isWrongSelected
+                              ? 'bg-[var(--accent-red)] text-[#21252B]'
+                              : isNeutralSelected
+                                ? 'bg-[var(--accent-blue)] text-[#21252B]'
+                                : 'bg-[var(--bg-primary)] text-[var(--text-muted)]'}"
+                        >
+                          {opt.key}
+                        </span>
+                      {/if}
                       <div class="min-w-0 flex-1">
                         <div
                           class="ai-markdown-inline text-sm font-sans leading-snug break-words {isCorrectOpt || isWrongSelected || isNeutralSelected
@@ -1551,7 +1553,7 @@
                 </span>
               {/if}
               <div
-                class="{isSidebarMode ? 'max-w-[92%]' : 'max-w-[82%] min-w-[180px]'} rounded-xl bg-[var(--bg-surface)] px-4 py-3 text-sm font-mono text-[var(--text-primary)] shadow-sm leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] break-words"
+                class="{isSidebarMode ? 'max-w-[92%]' : 'max-w-[82%] min-w-[180px]'} rounded-xl bg-[var(--bg-surface)] px-4 py-3 text-sm font-mono text-[var(--text-primary)] shadow-sm leading-relaxed whitespace-pre-wrap break-words"
               >{@render inlineUserText(msg.text, msg.mentions)}</div>
             </div>
           {:else}
@@ -1604,13 +1606,13 @@
                                 {/if}
                               </div>
                               {#if step.inputSummary}
-                                <div class="text-[11px] font-mono text-[var(--text-muted)] pl-5 break-words leading-snug">
-                                  <span class="text-[var(--text-secondary)]">Input:</span> {step.inputSummary}
+                                <div class="text-[11px] font-mono text-[var(--text-secondary)] pl-5 break-words leading-snug">
+                                  <span>Input:</span> {step.inputSummary}
                                 </div>
                               {/if}
                               {#if step.outputSummary || step.detail}
                                 <div class="text-[11px] font-mono text-[var(--text-secondary)] pl-5 break-words leading-snug">
-                                  <span class="text-[var(--text-muted)]">Output:</span> {step.outputSummary || step.detail}
+                                  <span>Output:</span> {step.outputSummary || step.detail}
                                 </div>
                               {/if}
                             </div>
@@ -1852,7 +1854,7 @@
               </span>
             {/if}
             <div
-              class="{isSidebarMode ? 'max-w-[92%]' : 'max-w-[82%] min-w-[180px]'} rounded-xl bg-[var(--bg-surface)] px-4 py-3 text-sm font-mono text-[var(--text-primary)] shadow-sm leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] break-words"
+              class="{isSidebarMode ? 'max-w-[92%]' : 'max-w-[82%] min-w-[180px]'} rounded-xl bg-[var(--bg-surface)] px-4 py-3 text-sm font-mono text-[var(--text-primary)] shadow-sm leading-relaxed whitespace-pre-wrap break-words"
             >{@render inlineUserText(optimisticUserMsg.text, optimisticUserMsg.mentions)}</div>
           </div>
         {/if}
@@ -1912,13 +1914,13 @@
                             {/if}
                           </div>
                           {#if step.inputSummary}
-                            <div class="text-[11px] font-mono text-[var(--text-muted)] pl-5 break-words leading-snug">
-                              <span class="text-[var(--text-secondary)]">Input:</span> {step.inputSummary}
+                            <div class="text-[11px] font-mono text-[var(--text-secondary)] pl-5 break-words leading-snug">
+                              <span>Input:</span> {step.inputSummary}
                             </div>
                           {/if}
                           {#if step.outputSummary || step.detail}
                             <div class="text-[11px] font-mono text-[var(--text-secondary)] pl-5 break-words leading-snug">
-                              <span class="text-[var(--text-muted)]">Output:</span> {step.outputSummary || step.detail}
+                              <span>Output:</span> {step.outputSummary || step.detail}
                             </div>
                           {/if}
                         </div>
@@ -2182,11 +2184,13 @@
                 disabled={isBusy}
                 class="group w-full text-left rounded-lg bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] px-3.5 py-2.5 transition-all flex items-center gap-3 focus:outline-none disabled:opacity-50"
               >
-                <span
-                  class="w-6 h-6 rounded text-xs font-mono font-semibold flex items-center justify-center bg-[var(--bg-secondary)] text-[var(--text-secondary)] group-hover:bg-[var(--accent-blue)] group-hover:text-[#21252B] transition-colors shrink-0"
-                >
-                  {opt.key}
-                </span>
+                {#if pendingQuestion.kind === 'probing'}
+                  <span
+                    class="w-6 h-6 rounded text-xs font-mono font-semibold flex items-center justify-center bg-[var(--bg-secondary)] text-[var(--text-secondary)] group-hover:bg-[var(--accent-blue)] group-hover:text-[#21252B] transition-colors shrink-0"
+                  >
+                    {opt.key}
+                  </span>
+                {/if}
                 <div class="min-w-0 flex-1">
                   <div class="ai-markdown-inline text-sm font-sans font-medium text-[var(--text-primary)] group-hover:text-[var(--accent-blue)] transition-colors leading-snug break-words">
                     {@html renderInlineMarkdown(opt.title)}
@@ -2205,7 +2209,7 @@
                 type="button"
                 onclick={handleSelectIDontKnow}
                 disabled={isBusy}
-                class="w-full text-left rounded-lg bg-[var(--bg-surface)]/45 hover:bg-[var(--bg-surface)] px-3.5 py-2.5 transition-colors flex items-center justify-between gap-2 text-sm font-sans text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-50"
+                class="w-full text-left rounded-lg bg-[var(--bg-primary)] hover:bg-[var(--bg-hover)] px-3.5 py-2.5 transition-colors flex items-center justify-between gap-2 text-sm font-sans text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-50"
               >
                 <span>Saya belum tahu bagian ini</span>
                 {#if !isSidebarMode}

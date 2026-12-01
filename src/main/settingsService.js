@@ -61,6 +61,68 @@ function sanitizeOptionalHexColor(value) {
   return /^#[0-9a-fA-F]{6}$/.test(clean) ? clean.toUpperCase() : ''
 }
 
+export const DEFAULT_HOTKEYS = {
+  'open-settings': 'Ctrl + ,',
+  'new-note': 'Ctrl + N',
+  'save-note': 'Ctrl + S',
+  'new-folder': '',
+  'toggle-file-tree': '',
+  'open-graph-view': '',
+  'open-library': '',
+  'open-practice': '',
+  'toggle-ai-chat': '',
+  'toggle-threads': '',
+  'new-ai-thread': '',
+  'graph-zoom-in': '',
+  'graph-zoom-out': '',
+  'graph-reset-view': ''
+}
+
+function sanitizeHotkeyValue(raw = '') {
+  if (typeof raw !== 'string') return ''
+  const trimmed = raw.trim()
+  if (!trimmed) return ''
+  let parts
+  if (trimmed.endsWith('++') || trimmed.endsWith(' + +')) {
+    const prefix = trimmed.replace(/\s*\+\s*\+$/, '')
+    parts = [...prefix.split('+'), '+']
+  } else {
+    parts = trimmed.split('+')
+  }
+  const mods = new Set()
+  let key = ''
+  for (const part of parts) {
+    const token = part.trim()
+    if (!token) continue
+    const lower = token.toLowerCase()
+    if (lower === 'ctrl' || lower === 'control') mods.add('Ctrl')
+    else if (lower === 'alt' || lower === 'option') mods.add('Alt')
+    else if (lower === 'shift') mods.add('Shift')
+    else if (lower === 'meta' || lower === 'cmd' || lower === 'command' || lower === 'win' || lower === 'super') mods.add('Meta')
+    else if (lower === ' ' || lower === 'space' || lower === 'spacebar') key = 'Space'
+    else if (lower === 'esc' || lower === 'escape') key = 'Escape'
+    else if (/^f([1-9]|1[0-2])$/i.test(lower)) key = lower.toUpperCase()
+    else if (token.length === 1) key = /^[a-z]$/i.test(token) ? token.toUpperCase() : token
+    else key = token[0].toUpperCase() + token.slice(1)
+  }
+  if (!key) return ''
+  const order = ['Ctrl', 'Alt', 'Shift', 'Meta'].filter((m) => mods.has(m))
+  return [...order, key].join(' + ')
+}
+
+function sanitizeHotkeys(rawHotkeys = {}) {
+  const input = rawHotkeys && typeof rawHotkeys === 'object' ? rawHotkeys : {}
+  const result = {}
+  for (const [actionId, defaultCombo] of Object.entries(DEFAULT_HOTKEYS)) {
+    if (Object.prototype.hasOwnProperty.call(input, actionId)) {
+      result[actionId] = sanitizeHotkeyValue(input[actionId])
+    } else {
+      result[actionId] = defaultCombo
+    }
+  }
+  return result
+}
+
 export const DEFAULT_APP_SETTINGS = {
   general: {
     autoSaveNotes: true,
@@ -109,7 +171,8 @@ export const DEFAULT_APP_SETTINGS = {
       registryUrl: 'https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json',
       activeAgentId: null
     }
-  }
+  },
+  hotkeys: { ...DEFAULT_HOTKEYS }
 }
 
 function getAppSettingsPath() {
@@ -232,7 +295,8 @@ function mergeAppSettings(raw = {}) {
         ...rawAcp,
         activeAgentId: migratedActiveAgentId
       }
-    }
+    },
+    hotkeys: sanitizeHotkeys(raw.hotkeys)
   }
 }
 

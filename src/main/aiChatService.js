@@ -1286,25 +1286,33 @@ export function getActiveToolsForThread(thread, activeSkillMetaOrList = null) {
       ? [activeSkillMetaOrList]
       : []
 
-  // Semua jenis thread memiliki kemampuan terpadu yang sama (chat umum, buat bidang, buat latihan, catatan)
   const allowedSet = new Set([
     'web_search',
     'read_workspace_files',
-    'ask_user_question',
-    'start_field_creation',
-    'propose_topic_plan',
-    'create_topic_field',
-    'create_practice_soal'
+    'ask_user_question'
   ])
 
   const activeSkillIds = Array.isArray(thread?.activeSkills) ? thread.activeSkills : []
+  const isCreateSoalMode =
+    thread?.mode === 'create-soal' ||
+    thread?.activeSkill === 'create-soal' ||
+    activeSkillIds.includes('create-soal')
   const isActivelyBuildingField =
+    !isCreateSoalMode &&
     (thread?.mode === 'create-field' ||
       thread?.activeSkill === 'create-field' ||
-      activeSkillIds.includes('create-field')) &&
+      activeSkillIds.includes('create-field') ||
+      Boolean(thread?.proposedPlan)) &&
     !thread?.topicName
 
-  if (!isActivelyBuildingField) {
+  if (isCreateSoalMode) {
+    allowedSet.add('create_practice_soal')
+  } else if (isActivelyBuildingField) {
+    allowedSet.add('propose_topic_plan')
+    allowedSet.add('create_topic_field')
+  } else {
+    allowedSet.add('start_field_creation')
+    allowedSet.add('create_practice_soal')
     allowedSet.add('write_topic_note')
   }
 
@@ -1339,38 +1347,45 @@ function decodeHtmlEntities(str = '') {
 
 function unwrapDuckDuckGoUrl(rawHref = '') {
   try {
-    if (rawHref.includes('uddg=')) {
-      const u = new URL(rawHref.startsWith('//') ? `https:${rawHref}` : rawHref, 'https://duckduckgo.com')
+    const cleanHref = String(rawHref || '').replace(/&amp;/g, '&').trim()
+    if (cleanHref.includes('uddg=')) {
+      const u = new URL(cleanHref.startsWith('//') ? `https:${cleanHref}` : cleanHref, 'https://duckduckgo.com')
       const target = u.searchParams.get('uddg')
       if (target) return decodeURIComponent(target)
     }
-    if (rawHref.startsWith('//')) return `https:${rawHref}`
-    return rawHref
+    if (cleanHref.startsWith('//')) return `https:${cleanHref}`
+    return cleanHref
   } catch {
-    return rawHref
+    return String(rawHref || '').replace(/&amp;/g, '&').trim()
   }
 }
 
-let cachedElectronNet = null
+function unwrapBingUrl(rawHref = '') {
+  try {
+    const cleanHref = String(rawHref || '').replace(/&amp;/g, '&').trim()
+    if (!cleanHref) return ''
+    if (/^https?:\/\/(?:www\.)?bing\.com\/ck\/a/i.test(cleanHref)) {
+      const u = new URL(cleanHref)
+      const encoded = u.searchParams.get('u') || ''
+      if (encoded.startsWith('a1') && encoded.length > 2) {
+        const b64 = encoded.slice(2).replace(/-/g, '+').replace(/_/g, '/')
+        const pad = b64.length % 4 === 0 ? '' : '='.repeat(4 - (b64.length % 4))
+        const decoded = Buffer.from(b64 + pad, 'base64').toString('utf8')
+        if (/^https?:\/\//i.test(decoded)) return decoded
+      }
+    }
+    return cleanHref
+  } catch {
+    return String(rawHref || '').replace(/&amp;/g, '&').trim()
+  }
+}
+
 async function resolveHttpFetch(customFetch = null) {
   if (typeof customFetch === 'function') return customFetch
-  if (process.versions?.electron) {
-    try {
-      if (!cachedElectronNet) {
-        const electronMod = await import('electron')
-        cachedElectronNet = electronMod?.net || electronMod?.default?.net || null
-      }
-      if (typeof cachedElectronNet?.fetch === 'function') {
-        return (...args) => cachedElectronNet.fetch(...args)
-      }
-    } catch {
-      // fallback to globalThis.fetch
-    }
-  }
   return globalThis.fetch.bind(globalThis)
 }
 
-async function performTimedFetch(url, options = {}, timeoutMs = 6000, customFetch = null) {
+async function performTimedFetch(url, options = {}, timeoutMs = 7500, customFetch = null) {
   const httpFetch = await resolveHttpFetch(customFetch)
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
@@ -1392,6 +1407,49 @@ export function simplifySearchQuery(rawQuery = '') {
     .replace(/[()]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
+}
+
+function extractCoreKeywords(rawQuery = '') {
+  const stopWords = new Set([
+    'the', 'a', 'an', 'in', 'on', 'at', 'of', 'for', 'to', 'and', 'or', 'with', 'from', 'by', 'as', 'is', 'are',
+    'how', 'what', 'why', 'which', 'best', 'guide', 'yang', 'dan', 'di', 'ke', 'dari', 'untuk', 'pada',
+    'dengan', 'adalah', 'belajar', 'cara', 'materi', 'tutorial', 'course', 'syllabus', 'silabus', 'kurikulum',
+    'lengkap', 'dasar', 'pengenalan', 'introduction', 'overview'
+  ])
+  const tokens = simplifySearchQuery(rawQuery)
+    .split(/\s+/)
+    .map((w) => w.trim())
+    .filter((w) => w.length >= 2 && !stopWords.has(w.toLowerCase()))
+  return tokens.slice(0, 5).join(' ')
+}
+
+export function parseBingHtmlResults(html = '', limit = 4) {
+  const raw = String(html || '')
+  if (!raw.trim()) return { blocked: false, results: [] }
+  if (/please complete the security check|one moment, please|verify you are human|cf-turnstile/i.test(raw)) {
+    return { blocked: true, results: [] }
+  }
+  const results = []
+  const seenUrls = new Set()
+  const blockRe = /<li[^>]*class="[^"]*\bb_algo\b[^"]*"[^>]*>([\s\S]*?)<\/li>/gi
+  let m
+  while ((m = blockRe.exec(raw)) !== null && results.length < limit) {
+    const block = m[1]
+    const linkMatch = /<h2[^>]*>[\s\S]*?<a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i.exec(block)
+    if (!linkMatch) continue
+    const cleanUrl = unwrapBingUrl(linkMatch[1])
+    const cleanTitle = decodeHtmlEntities(linkMatch[2])
+    if (!cleanUrl || !cleanTitle || seenUrls.has(cleanUrl)) continue
+    if (!/^https?:\/\//i.test(cleanUrl)) continue
+    if (/^https?:\/\/(?:www\.)?bing\.com\/(?:search|aclick|ck\/)/i.test(cleanUrl)) continue
+    const snipMatch =
+      /<div[^>]*class="[^"]*b_caption[^"]*"[^>]*>[\s\S]*?<p[^>]*>([\s\S]*?)<\/p>/i.exec(block) ||
+      /<p[^>]*>([\s\S]*?)<\/p>/i.exec(block)
+    const snippet = snipMatch ? decodeHtmlEntities(snipMatch[1]) : ''
+    seenUrls.add(cleanUrl)
+    results.push({ title: cleanTitle, url: cleanUrl, snippet })
+  }
+  return { blocked: false, results }
 }
 
 export function parseDuckDuckGoHtmlResults(html = '', limit = 4) {
@@ -1455,17 +1513,22 @@ export async function executeWebSearch(query, maxResults = 4, options = {}) {
   }
 
   const customFetch = options?.fetchImpl || null
-  const timeoutMs = Number(options?.timeoutMs) > 500 ? Number(options.timeoutMs) : 6000
+  const timeoutMs = Number(options?.timeoutMs) > 500 ? Number(options.timeoutMs) : 7500
   const simplifiedQuery = simplifySearchQuery(cleanQuery) || cleanQuery
   const browserHeaders = {
-    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
     Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
     'Accept-Language': 'en-US,en;q=0.9,id;q=0.8'
+  }
+  const apiHeaders = {
+    'User-Agent': 'NotebookSELearningApp/1.0 (https://github.com/notebook-se)',
+    Accept: 'application/json'
   }
   const results = []
   const seenUrls = new Set()
   const errors = []
-  let anyEngineSucceeded = false
+  let webSearchEngineSucceeded = false
+  let anyApiSucceeded = false
 
   const pushUniqueResults = (items = []) => {
     for (const item of items) {
@@ -1476,67 +1539,109 @@ export async function executeWebSearch(query, maxResults = 4, options = {}) {
     }
   }
 
+  const fetchBing = async (q) => {
+    try {
+      const res = await performTimedFetch(
+        `https://www.bing.com/search?q=${encodeURIComponent(q)}&setlang=en`,
+        { headers: browserHeaders },
+        timeoutMs,
+        customFetch
+      )
+      if (!res.ok) {
+        errors.push(`Bing HTTP ${res.status}`)
+        return
+      }
+      const html = await res.text()
+      const parsed = parseBingHtmlResults(html, limit)
+      if (parsed.blocked) {
+        errors.push('Bing terbatasi verifikasi anti-bot')
+        return
+      }
+      webSearchEngineSucceeded = true
+      pushUniqueResults(parsed.results)
+    } catch (err) {
+      errors.push(err?.name === 'AbortError' ? 'Timeout' : (err?.message || 'Koneksi Bing gagal'))
+    }
+  }
+
   const fetchDdg = async (endpointBase, q) => {
     try {
       const res = await performTimedFetch(`${endpointBase}?q=${encodeURIComponent(q)}`, { headers: browserHeaders }, timeoutMs, customFetch)
       if (!res.ok) {
-        errors.push(`HTTP ${res.status}`)
+        errors.push(`DDG HTTP ${res.status}`)
         return
       }
       const html = await res.text()
       const parsed = parseDuckDuckGoHtmlResults(html, limit)
       if (parsed.blocked) {
-        errors.push('Terbatasi verifikasi anti-bot')
+        errors.push('DDG terbatasi verifikasi anti-bot')
         return
       }
-      anyEngineSucceeded = true
+      webSearchEngineSucceeded = true
       pushUniqueResults(parsed.results)
     } catch (err) {
-      errors.push(err?.name === 'AbortError' ? 'Timeout' : (err?.message || 'Koneksi gagal'))
+      errors.push(err?.name === 'AbortError' ? 'Timeout' : (err?.message || 'Koneksi DDG gagal'))
     }
   }
 
-  // 1. DuckDuckGo HTML (coba query yang disederhanakan agar tidak diblokir operator OR/quote)
-  await fetchDdg('https://html.duckduckgo.com/html/', simplifiedQuery)
+  const fetchWiki = async (lang, q, cap) => {
+    const u = `https://${lang}.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(q)}&srlimit=${cap}&format=json`
+    const res = await performTimedFetch(u, { headers: apiHeaders }, timeoutMs, customFetch)
+    if (!res.ok) throw new Error(`Wiki${lang.toUpperCase()} ${res.status}`)
+    const data = await res.json()
+    anyApiSucceeded = true
+    return (data?.query?.search || []).map((h) => ({
+      title: h.title,
+      url: `https://${lang}.wikipedia.org/wiki/${encodeURIComponent(String(h.title || '').replace(/ /g, '_'))}`,
+      snippet: decodeHtmlEntities(h.snippet || '')
+    }))
+  }
+
+  const fetchOpenAlex = async (q, cap) => {
+    const u = `https://api.openalex.org/works?search=${encodeURIComponent(q)}&per-page=${cap}`
+    const res = await performTimedFetch(u, { headers: apiHeaders }, timeoutMs, customFetch)
+    if (!res.ok) throw new Error(`OpenAlex ${res.status}`)
+    const data = await res.json()
+    anyApiSucceeded = true
+    return (data?.results || [])
+      .map((w) => {
+        const workUrl = w?.primary_location?.landing_page_url || w?.doi || w?.id || ''
+        const title = decodeHtmlEntities(w?.display_name || w?.title || '')
+        if (!workUrl || !title) return null
+        const sourceName = w?.primary_location?.source?.display_name || 'Publikasi Akademik'
+        const year = w?.publication_year ? ` (${w.publication_year})` : ''
+        return {
+          title,
+          url: workUrl,
+          snippet: `${sourceName}${year} — Sitasi: ${w?.cited_by_count || 0}`
+        }
+      })
+      .filter(Boolean)
+  }
+
+  // 1. Mesin pencari web paralel (Bing & DuckDuckGo HTML via Node fetch)
+  await Promise.allSettled([
+    fetchBing(simplifiedQuery),
+    fetchDdg('https://html.duckduckgo.com/html/', simplifiedQuery)
+  ])
 
   // 2. DuckDuckGo Lite bila hasil masih kurang
   if (results.length < limit) {
     await fetchDdg('https://lite.duckduckgo.com/lite/', simplifiedQuery)
   }
 
-  // 3. Fallback paralel ke API referensi publik nyata (Wikipedia EN/ID, HackerNews Algolia, StackExchange)
+  // 3. Fallback paralel ke API referensi publik nyata (Wikipedia EN/ID, OpenAlex, HackerNews, StackExchange)
   if (results.length === 0) {
     const apiQueries = await Promise.allSettled([
-      (async () => {
-        const u = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(simplifiedQuery)}&srlimit=${limit}&format=json`
-        const res = await performTimedFetch(u, { headers: { 'User-Agent': 'NotebookSELearningApp/1.0' } }, timeoutMs, customFetch)
-        if (!res.ok) throw new Error(`WikiEN ${res.status}`)
-        const data = await res.json()
-        anyEngineSucceeded = true
-        return (data?.query?.search || []).map((h) => ({
-          title: h.title,
-          url: `https://en.wikipedia.org/wiki/${encodeURIComponent(String(h.title || '').replace(/ /g, '_'))}`,
-          snippet: decodeHtmlEntities(h.snippet || '')
-        }))
-      })(),
-      (async () => {
-        const u = `https://id.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(simplifiedQuery)}&srlimit=${Math.min(3, limit)}&format=json`
-        const res = await performTimedFetch(u, { headers: { 'User-Agent': 'NotebookSELearningApp/1.0' } }, timeoutMs, customFetch)
-        if (!res.ok) throw new Error(`WikiID ${res.status}`)
-        const data = await res.json()
-        anyEngineSucceeded = true
-        return (data?.query?.search || []).map((h) => ({
-          title: h.title,
-          url: `https://id.wikipedia.org/wiki/${encodeURIComponent(String(h.title || '').replace(/ /g, '_'))}`,
-          snippet: decodeHtmlEntities(h.snippet || '')
-        }))
-      })(),
+      fetchWiki('en', simplifiedQuery, limit),
+      fetchWiki('id', simplifiedQuery, Math.min(3, limit)),
+      fetchOpenAlex(simplifiedQuery, Math.min(3, limit)),
       (async () => {
         const u = `https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(simplifiedQuery)}&tags=story&hitsPerPage=${Math.min(3, limit)}`
-        const res = await performTimedFetch(u, { headers: { 'User-Agent': 'NotebookSELearningApp/1.0' } }, timeoutMs, customFetch)
+        const res = await performTimedFetch(u, { headers: apiHeaders }, timeoutMs, customFetch)
         if (!res.ok) throw new Error(`HN ${res.status}`)
         const data = await res.json()
-        anyEngineSucceeded = true
+        anyApiSucceeded = true
         return (data?.hits || [])
           .filter((h) => h?.url && h?.title)
           .map((h) => ({
@@ -1547,10 +1652,10 @@ export async function executeWebSearch(query, maxResults = 4, options = {}) {
       })(),
       (async () => {
         const u = `https://api.stackexchange.com/2.3/search/advanced?order=desc&sort=relevance&q=${encodeURIComponent(simplifiedQuery)}&site=stackoverflow&pagesize=${Math.min(3, limit)}`
-        const res = await performTimedFetch(u, { headers: { 'User-Agent': 'NotebookSELearningApp/1.0' } }, timeoutMs, customFetch)
+        const res = await performTimedFetch(u, { headers: apiHeaders }, timeoutMs, customFetch)
         if (!res.ok) throw new Error(`SE ${res.status}`)
         const data = await res.json()
-        anyEngineSucceeded = true
+        anyApiSucceeded = true
         return (data?.items || [])
           .filter((h) => h?.link && h?.title)
           .map((h) => ({
@@ -1571,12 +1676,39 @@ export async function executeWebSearch(query, maxResults = 4, options = {}) {
     }
   }
 
-  if (results.length > 0 || anyEngineSucceeded) {
+  // 4. Fallback kata kunci inti bila query awal terlalu panjang/spesifik
+  if (results.length === 0) {
+    const coreQuery = extractCoreKeywords(simplifiedQuery)
+    if (coreQuery && coreQuery.toLowerCase() !== simplifiedQuery.toLowerCase()) {
+      const retrySettled = await Promise.allSettled([
+        fetchBing(coreQuery),
+        fetchWiki('en', coreQuery, limit),
+        fetchOpenAlex(coreQuery, Math.min(3, limit))
+      ])
+      for (const settled of retrySettled) {
+        if (settled.status === 'fulfilled' && Array.isArray(settled.value)) {
+          pushUniqueResults(settled.value)
+        }
+        if (results.length >= limit) break
+      }
+    }
+  }
+
+  if (results.length > 0) {
     return {
       ok: true,
       query: simplifiedQuery,
       resultCount: results.length,
       results
+    }
+  }
+
+  if (webSearchEngineSucceeded || (anyApiSucceeded && errors.length === 0)) {
+    return {
+      ok: true,
+      query: simplifiedQuery,
+      resultCount: 0,
+      results: []
     }
   }
 
@@ -1587,10 +1719,10 @@ export async function executeWebSearch(query, maxResults = 4, options = {}) {
     results: [],
     error: allTimedOut
       ? 'Pencarian web habis waktu pada seluruh layanan pencarian.'
-      : `Gagal menjangkau layanan pencarian web (${errors[0] || 'jaringan tidak tersedia'}).`
+      : `Gagal menjangkau layanan pencarian web (${errors[0] || 'jaringan tidak tersedia'}).`,
+    details: errors.slice(0, 4)
   }
 }
-
 async function executeReadWorkspaceFiles(workspacePath, relativePath = 'notes') {
   const cleanRel = String(relativePath || 'notes')
     .replace(/^[/\\]+/, '')
@@ -2052,7 +2184,7 @@ const BINARY_MENTION_EXTENSIONS = new Set([
   '.mp3', '.mp4', '.wav', '.avi', '.mov', '.exe', '.dll', '.bin'
 ])
 
-export async function resolveChatMentionsContext(workspacePath, mentions = []) {
+export async function resolveChatMentionsContext(workspacePath, mentions = [], options = {}) {
   if (!workspacePath || !Array.isArray(mentions) || mentions.length === 0) {
     return { cleanMentions: [], contextBlock: '' }
   }
@@ -2063,6 +2195,11 @@ export async function resolveChatMentionsContext(workspacePath, mentions = []) {
   const sections = []
   let remainingBudget = 12000
   let roadmapsCache = null
+  const existingHistory = Array.isArray(options?.existingHistory) ? options.existingHistory : []
+  const priorMentionTextBlob = existingHistory
+    .filter((m) => m?.role === 'user' && typeof m.content === 'string')
+    .map((m) => m.content)
+    .join('\n')
 
   const getRoadmaps = async () => {
     if (roadmapsCache !== null) return roadmapsCache
@@ -2108,9 +2245,14 @@ export async function resolveChatMentionsContext(workspacePath, mentions = []) {
         const rawFile = await fs.readFile(targetAbs, 'utf-8')
         const perFileLimit = Math.min(3600, remainingBudget)
         const snippet = rawFile.slice(0, perFileLimit)
-        remainingBudget -= snippet.length
         const truncNote = rawFile.length > perFileLimit ? '\n...(dipotong agar ringkas)' : ''
-        sections.push(`### ${type === 'note' ? 'Catatan' : 'File'} Referensi: ${cleanPath}\n\`\`\`markdown\n${snippet}${truncNote}\n\`\`\``)
+        const fullSection = `### ${type === 'note' ? 'Catatan' : 'File'} Referensi: ${cleanPath}\n\`\`\`markdown\n${snippet}${truncNote}\n\`\`\``
+        if (fullSection.length > 180 && priorMentionTextBlob.includes(fullSection)) {
+          sections.push(`### ${type === 'note' ? 'Catatan' : 'File'} Referensi (konten identik dengan konteks giliran sebelumnya): ${cleanPath}`)
+        } else {
+          remainingBudget -= snippet.length
+          sections.push(fullSection)
+        }
       } catch {
         // skip unreadable file
       }
@@ -2129,8 +2271,12 @@ export async function resolveChatMentionsContext(workspacePath, mentions = []) {
         const groupsText = [...groupCounts.entries()].map(([g, c]) => `${g} (${c} node)`).join(', ')
         const sampleNodes = rm.nodes.slice(0, 24).map((n) => `- ${n.title} [${n.mastery || 'BELUM DIUJI'}]`).join('\n')
         const block = `### Bidang Referensi: ${targetField}\nTotal node roadmap: ${rm.nodes.length}\nKelompok: ${groupsText || '-'}\nRingkasan node:\n${sampleNodes}`
-        remainingBudget -= Math.min(remainingBudget, block.length)
-        sections.push(block)
+        if (block.length > 180 && priorMentionTextBlob.includes(block)) {
+          sections.push(`### Bidang Referensi (identik dengan konteks sebelumnya): ${targetField}`)
+        } else {
+          remainingBudget -= Math.min(remainingBudget, block.length)
+          sections.push(block)
+        }
       } else {
         sections.push(`### Bidang Referensi: ${targetField}`)
       }
@@ -2225,11 +2371,12 @@ export async function buildSystemPrompt(workspacePath, thread) {
 
     const instructionBlocks = []
     for (const sk of activeSkillsList) {
-      if (sk.instructions) {
-        instructionBlocks.push(
-          `Panduan Skill Aktif (/${sk.id} — WAJIB DIIKUTI):\n${sk.instructions}`
-        )
-      }
+      if (!sk.instructions) continue
+      if (sk.id === 'create-field' && isCreateFieldMode) continue
+      if (sk.id === 'create-soal' && isCreateSoalMode) continue
+      instructionBlocks.push(
+        `Panduan Skill Aktif (/${sk.id} — WAJIB DIIKUTI):\n${sk.instructions}`
+      )
     }
     if (instructionBlocks.length > 0) {
       activeSkillInstructions = `\n\n${instructionBlocks.join('\n\n')}`
@@ -2328,7 +2475,7 @@ ${pedagogicalRule}
 - Batasan Topik: Tolak secara sopan permintaan yang sama sekali tidak berkaitan dengan pembelajaran ilmu komputer, matematika/sains pendukung, atau Software Engineering.
 - Privasi Internal: Jangan pernah menyebut kode spesifikasi internal, nama file konfigurasi sistem, atau struktur direktori tersembunyi kepada pengguna.
 - Notasi Matematika (LaTeX): Jika menuliskan ekspresi, simbol variabel, rumus, persamaan, atau notasi kompleksitas matematika (baik pada chat biasa, pertanyaan probing, opsi jawaban, maupun penjelasan jawaban), WAJIB gunakan sintaks LaTeX ($...$ untuk inline dan $$...$$ untuk blok), misalnya $V - 1$, $V(V - 1)/2$, $dy/dx$, atau $O(n \\log n)$. Untuk pecahan singkat di dalam teks inline atau opsi pilihan ganda, prioritaskan notasi garis miring (mis. $dy/dx$ atau $a/b$) agar tetap besar & mudah dibaca, dan gunakan blok $$...$$ untuk persamaan bertingkat kompleks. DILARANG KERAS membungkus rumus/ekspresi LaTeX ($...$ atau $$...$$) di dalam inline code backtick maupun blok kode karena akan tampil sebagai kode mentah; gunakan backtick HANYA untuk identifier/sintaks program (mis. \`list\`, \`dict\`, \`async/await\`).
-- Saat memanggil \`ask_user_question\`, cukup panggil SATU kali per giliran dan jangan mengulang daftar opsi (A/B/C/D/E/dst.) dalam teks balasan biasa karena UI akan merender kartu interaktif secara otomatis. Untuk soal probing, hasil benar/salah sudah langsung ditampilkan pada kartu hasil di UI setelah pelajar menjawab.${customSkillNotice}${probingDirective}${activeSkillInstructions}${skillsSection}`
+- Saat memanggil \`ask_user_question\`, cukup panggil SATU kali per giliran dan jangan mengulang daftar opsi (A/B/C/D/E/dst.) dalam teks balasan biasa karena UI akan merender kartu interaktif secara otomatis. Untuk soal probing, hasil benar/salah sudah langsung ditampilkan pada kartu hasil di UI setelah pelajar menjawab.${skillsSection}${customSkillNotice}${activeSkillInstructions}${probingDirective}`
 }
 
 // =============================================================================
@@ -3191,6 +3338,160 @@ async function callOllama({ baseUrl, apiModel, temperature = 0.45, systemPrompt,
   }
 }
 
+function truncateHistoryText(value, maxLen = 600) {
+  const s = String(value || '')
+  if (s.length <= maxLen) return s
+  return s.slice(0, maxLen) + '... (diringkas)'
+}
+
+function compactValueForOldToolResult(val, depth = 0) {
+  if (val === null || val === undefined || typeof val === 'number' || typeof val === 'boolean') {
+    return val
+  }
+  if (typeof val === 'string') {
+    return truncateHistoryText(val, 420)
+  }
+  if (Array.isArray(val)) {
+    if (depth >= 2) return `[${val.length} item]`
+    const capped = val.slice(0, 5).map((item) => compactValueForOldToolResult(item, depth + 1))
+    if (val.length > 5) capped.push(`... +${val.length - 5} item lainnya`)
+    return capped
+  }
+  if (typeof val === 'object') {
+    if (depth >= 3) return '[objek diringkas]'
+    const out = {}
+    for (const [k, v] of Object.entries(val)) {
+      out[k] = compactValueForOldToolResult(v, depth + 1)
+    }
+    return out
+  }
+  return val
+}
+
+export function optimizeLlmHistoryForRequest(llmHistory = [], { maxCharsBudget = 72000 } = {}) {
+  if (!Array.isArray(llmHistory) || llmHistory.length === 0) return []
+  const len = llmHistory.length
+  const recentCutoff = Math.max(0, len - 6)
+
+  const compacted = llmHistory.map((msg, idx) => {
+    if (!msg || typeof msg !== 'object') return msg
+    const isRecent = idx >= recentCutoff
+
+    if (msg.role === 'user') {
+      const content = String(msg.content || '')
+      if (!isRecent) {
+        const refMarker = '\n\n[KONTEKS REFERENSI PENGGUNA (@)]'
+        const refIdx = content.indexOf(refMarker)
+        if (refIdx !== -1 && content.length - refIdx > 900) {
+          return {
+            ...msg,
+            content:
+              content.slice(0, refIdx) +
+              truncateHistoryText(content.slice(refIdx), 600)
+          }
+        }
+        if (content.length > 4000) {
+          return { ...msg, content: truncateHistoryText(content, 3200) }
+        }
+      }
+      return msg
+    }
+
+    if (msg.role === 'assistant') {
+      const copy = {
+        role: 'assistant',
+        content: !isRecent && typeof msg.content === 'string' && msg.content.length > 3500
+          ? truncateHistoryText(msg.content, 2800)
+          : (msg.content || '')
+      }
+      if (isRecent) {
+        if (msg.textThoughtSignature) copy.textThoughtSignature = msg.textThoughtSignature
+        if (Array.isArray(msg.thinkingBlocks) && msg.thinkingBlocks.length > 0) {
+          copy.thinkingBlocks = msg.thinkingBlocks
+        }
+        if (Array.isArray(msg.toolCalls) && msg.toolCalls.length > 0) {
+          copy.toolCalls = msg.toolCalls
+        }
+      } else if (Array.isArray(msg.toolCalls) && msg.toolCalls.length > 0) {
+        copy.toolCalls = msg.toolCalls.map((tc) => ({
+          id: tc.id,
+          name: tc.name,
+          args: tc.name === 'propose_topic_plan' || tc.name === 'create_topic_field'
+            ? { field_name: tc.args?.field_name || tc.args?.topic_name || '', module_count: Array.isArray(tc.args?.modules) ? tc.args.modules.length : undefined }
+            : compactValueForOldToolResult(tc.args || {}, 0)
+        }))
+      }
+      return copy
+    }
+
+    if (msg.role === 'tool') {
+      if (isRecent) {
+        return msg
+      }
+      const res = msg.result
+      if (res && typeof res === 'object' && (msg.name === 'propose_topic_plan' || msg.name === 'create_topic_field')) {
+        return {
+          ...msg,
+          result: {
+            ok: Boolean(res.ok),
+            field_name: res.field_name || res.topic_name || '',
+            roadmap_subtopics: res.roadmap_subtopics || (Array.isArray(res.modules) ? res.modules.length : undefined),
+            message: truncateHistoryText(res.message || '', 260)
+          }
+        }
+      }
+      return {
+        ...msg,
+        result: compactValueForOldToolResult(res, 0)
+      }
+    }
+
+    return msg
+  })
+
+  // Kelompokkan pesan agar assistant toolCalls tidak pernah terpisah dari tool responses
+  const groups = []
+  let i = 0
+  while (i < compacted.length) {
+    const cur = compacted[i]
+    const group = [cur]
+    if (cur?.role === 'assistant') {
+      let j = i + 1
+      while (j < compacted.length && compacted[j]?.role === 'tool') {
+        group.push(compacted[j])
+        j += 1
+      }
+      i = j
+    } else {
+      i += 1
+    }
+    const chars = group.reduce((acc, m) => acc + JSON.stringify(m).length, 0)
+    groups.push({ items: group, chars })
+  }
+
+  let totalChars = groups.reduce((acc, g) => acc + g.chars, 0)
+  if (totalChars <= maxCharsBudget || groups.length <= 2) {
+    return compacted
+  }
+
+  // Pertahankan grup user pertama & grup terbaru, pangkas grup tengah paling lama lebih dulu
+  const keepFlags = new Array(groups.length).fill(true)
+  for (let gIdx = 1; gIdx < groups.length - 2 && totalChars > maxCharsBudget; gIdx++) {
+    keepFlags[gIdx] = false
+    totalChars -= groups[gIdx].chars
+  }
+
+  // Jika masih melebihi anggaran, pastikan tetap menyisakan setidaknya grup terakhir yang dimulai dari user
+  let trimmed = []
+  for (let gIdx = 0; gIdx < groups.length; gIdx++) {
+    if (keepFlags[gIdx]) trimmed.push(...groups[gIdx].items)
+  }
+  while (trimmed.length > 0 && trimmed[0]?.role !== 'user') {
+    trimmed.shift()
+  }
+  return trimmed.length > 0 ? trimmed : compacted.slice(-4)
+}
+
 async function invokeProviderModel({ modelDisplayName, thinkingLevel, temperature = 0.45, systemPrompt, llmHistory, tools = AI_TOOLS, signal }) {
   if (signal?.aborted) throw createTurnCancelledError()
   const appSettings = await readAppSettings()
@@ -3507,7 +3808,7 @@ async function executeInteractiveToolCall({
         note_count: 0,
         roadmap_subtopics: roadmapPlan?.modules?.length || 0,
         message:
-          'Bidang dan struktur roadmap berhasil dibuat tanpa membuat folder maupun file catatan otomatis. Arahkan pelajar membuka Menu Bidang / Roadmap untuk mulai belajar dan membuat catatan mandiri.'
+          'Bidang dan struktur roadmap berhasil dibuat tanpa membuat folder maupun file catatan otomatis. Arahkan pelajar membuka Perpustakaan / Roadmap untuk mulai belajar dan membuat catatan mandiri.'
       }
       updateStep(step, 'done', `Bidang "${createdRes.createdField}" & roadmap dibuat`, {
         outputSummary: formatToolOutputSummary(toolName, toolResult, args)
@@ -3792,7 +4093,7 @@ async function runAgentLoop({
       thinkingLevel: thread.thinkingLevel,
       temperature: resolveEffectiveTemperature(thread),
       systemPrompt,
-      llmHistory: thread.llmHistory,
+      llmHistory: optimizeLlmHistoryForRequest(thread.llmHistory),
       tools: getActiveToolsForThread(thread, activeSkillsList),
       signal: abortController.signal
     })
@@ -4357,7 +4658,7 @@ export async function sendChatMessage({
     })
   }
 
-  const { cleanMentions, contextBlock } = await resolveChatMentionsContext(workspacePath, mentions)
+  const { cleanMentions, contextBlock } = await resolveChatMentionsContext(workspacePath, mentions, { existingHistory: thread.llmHistory })
   const llmUserContent = contextBlock ? `${cleanText}${contextBlock}` : cleanText
 
   const prevUiLen = thread.uiMessages.length

@@ -59,6 +59,7 @@
   } from '$lib/markdown/noteSerializer.js'
   import { renderEnhancedKatexHtml } from '$lib/markdown/mathUtils.js'
   import { getCompactInlineMathHover } from '$lib/stores/mathPreferences.svelte.js'
+  import { matchesHotkeyEvent } from '$lib/hotkeys.js'
   import { highlightCodeHtml } from '$lib/code/codeHighlight.js'
   import { formatCodeSnippet } from '$lib/code/codeFormatter.js'
   import {
@@ -75,6 +76,7 @@
     fields = [],
     allNotes = [],
     fileSaveMode = 'onChange',
+    saveNoteHotkey = 'Ctrl + S',
     onSaved = () => {},
     onDirtyChange = () => {},
     onDraftChange = () => {},
@@ -1471,7 +1473,7 @@
   }
 
   function handleWindowKeydown(e) {
-    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') {
+    if (matchesHotkeyEvent(e, saveNoteHotkey)) {
       e.preventDefault()
       persistNote(false)
       return
