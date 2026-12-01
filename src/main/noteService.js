@@ -122,7 +122,7 @@ async function collectMarkdownFiles(dirPath, results = []) {
 function extractFrontmatterTitle(rawContent) {
   const fmMatch = String(rawContent || '').match(/^---\r?\n([\s\S]*?)\r?\n---/)
   if (!fmMatch) return null
-  const titleMatch = fmMatch[1].match(/^title:\s*["']?(.+?)["']?\s*$/m)
+  const titleMatch = fmMatch[1].match(/^title:[ \t]*["']?([^\r\n]+?)["']?[ \t]*$/m)
   return titleMatch ? titleMatch[1].trim() : null
 }
 

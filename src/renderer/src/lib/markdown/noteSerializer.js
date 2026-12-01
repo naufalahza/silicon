@@ -97,21 +97,21 @@ export function parseNoteDocument(rawMarkdown = '', fallbackTitle = 'Tanpa Judul
       const trimmed = line.trim()
       if (!trimmed) continue
 
-      const titleMatch = line.match(/^title:\s*(.+?)\s*$/)
+      const titleMatch = line.match(/^title:[ \t]*(.*?)[ \t]*$/)
       if (titleMatch) {
         frontmatter.title = unquoteYaml(titleMatch[1]) || fallbackTitle
         activeListKey = null
         continue
       }
 
-      const masteryMatch = line.match(/^(?:mastery|penguasaan):\s*(.+?)\s*$/i)
+      const masteryMatch = line.match(/^(?:mastery|penguasaan):[ \t]*(.*?)[ \t]*$/i)
       if (masteryMatch) {
         activeListKey = null
         continue
       }
 
       // Inline array: tags: [A, B] or tags: []
-      const inlineListMatch = line.match(/^(tags|bidang|links|connections):\s*\[(.*)\]\s*$/i)
+      const inlineListMatch = line.match(/^(tags|bidang|links|connections):[ \t]*\[(.*)\][ \t]*$/i)
       if (inlineListMatch) {
         const key = inlineListMatch[1].toLowerCase()
         const rawItems = inlineListMatch[2].trim()
@@ -669,7 +669,7 @@ export function editorDomToMarkdown(rootEl) {
 }
 
 /**
- * Menghitung jumlah kata, karakter, dan estimasi waktu baca
+ * Menghitung jumlah kata dan karakter pada dokumen
  */
 export function computeNoteStats(markdownBody = '') {
   const plain = String(markdownBody || '')
@@ -680,7 +680,6 @@ export function computeNoteStats(markdownBody = '') {
 
   const words = plain ? plain.split(/\s+/).filter(Boolean).length : 0
   const chars = String(markdownBody || '').length
-  const readingMinutes = Math.max(1, Math.ceil(words / 200))
 
-  return { words, chars, readingMinutes }
+  return { words, chars }
 }

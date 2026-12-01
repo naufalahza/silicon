@@ -470,13 +470,13 @@ export function parseSkillMarkdown(skillId, rawContent) {
     const fmBlock = fmMatch[1]
     body = rawContent.slice(fmMatch[0].length).trim()
 
-    const nameMatch = fmBlock.match(/^name:\s*(.+?)\s*$/m)
+    const nameMatch = fmBlock.match(/^name:[ \t]*(.*?)[ \t]*$/m)
     if (nameMatch?.[1]) name = unquoteSkillScalar(nameMatch[1]) || skillId
 
-    const descMatch = fmBlock.match(/^description:\s*(.*?)\s*$/m)
+    const descMatch = fmBlock.match(/^description:[ \t]*(.*?)[ \t]*$/m)
     if (descMatch && descMatch[1] !== undefined) description = unquoteSkillScalar(descMatch[1])
 
-    const enabledMatch = fmBlock.match(/^enabled:\s*(true|false)\s*$/im)
+    const enabledMatch = fmBlock.match(/^enabled:[ \t]*(true|false)[ \t]*$/im)
     if (enabledMatch?.[1]) {
       enabled = enabledMatch[1].toLowerCase() === 'true'
     }
@@ -485,19 +485,32 @@ export function parseSkillMarkdown(skillId, rawContent) {
     const parsedTools = []
     let activeListKey = null
     for (const line of fmBlock.split(/\r?\n/)) {
-      const keyMatch = line.match(/^([a-zA-Z0-9_-]+):\s*$/)
-      if (keyMatch) {
-        activeListKey = keyMatch[1].toLowerCase()
+      const inlineArrayMatch = line.match(/^([a-zA-Z0-9_-]+):[ \t]*\[(.*)\][ \t]*$/)
+      if (inlineArrayMatch) {
+        const k = inlineArrayMatch[1].toLowerCase()
+        const rawItems = inlineArrayMatch[2].trim()
+        const items = rawItems
+          ? rawItems.split(',').map((s) => unquoteSkillScalar(s)).filter(Boolean)
+          : []
+        if (k === 'agents') parsedAgents.push(...items)
+        if (k === 'tools') parsedTools.push(...items)
+        activeListKey = null
         continue
       }
-      const itemMatch = line.match(/^\s*-\s*(.+?)\s*$/)
+      const keyMatch = line.match(/^([a-zA-Z0-9_-]+):[ \t]*$/)
+      if (keyMatch) {
+        const k = keyMatch[1].toLowerCase()
+        activeListKey = k === 'agents' || k === 'tools' ? k : null
+        continue
+      }
+      const itemMatch = line.match(/^[ \t]*-[ \t]*(.+?)[ \t]*$/)
       if (itemMatch && activeListKey) {
         const val = unquoteSkillScalar(itemMatch[1])
         if (val) {
           if (activeListKey === 'agents') parsedAgents.push(val)
           if (activeListKey === 'tools') parsedTools.push(val)
         }
-      } else if (!line.match(/^\s/)) {
+      } else if (!/^[ \t]/.test(line)) {
         activeListKey = null
       }
     }
@@ -528,9 +541,10 @@ export function serializeSkillMarkdown(skill) {
   const cleanName = escapeSkillScalar(skill.name || skill.id)
   const cleanDesc = escapeSkillScalar(skill.description || '')
 
+  const descLine = cleanDesc ? `description: ${cleanDesc}` : 'description:'
   return `---
 name: ${cleanName}
-description: ${cleanDesc}
+${descLine}
 enabled: ${skill.enabled !== false}
 agents:
 ${agentsYaml}

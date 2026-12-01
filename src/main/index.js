@@ -613,7 +613,7 @@ function parseMarkdownNoteMetadata(rawContent, fallbackTitle, fallbackField) {
     const fmBlock = fmMatch[1]
     body = rawContent.slice(fmMatch[0].length).trim()
 
-    const titleMatch = fmBlock.match(/^title:\s*["']?(.+?)["']?\s*$/m)
+    const titleMatch = fmBlock.match(/^title:[ \t]*["']?([^\r\n]+?)["']?[ \t]*$/m)
     if (titleMatch && titleMatch[1]) {
       title = titleMatch[1].trim()
     }

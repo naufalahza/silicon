@@ -207,6 +207,12 @@ body {
   word-break: break-word;
 }
 
+.note-wysiwyg-prose:focus,
+.note-wysiwyg-prose:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
 .note-wysiwyg-prose.is-empty::before {
   content: attr(data-placeholder);
   color: var(--text-muted);
@@ -752,3 +758,179 @@ body {
   border: 1px solid color-mix(in srgb, var(--inline-skill-color) 34%, transparent);
 }
 
+/* Editor Teks Mentah / Markdown (Warna, Bold, Italic dengan ukuran font seragam) */
+.md-source-editor {
+  position: relative;
+  font-family: var(--font-mono);
+  font-size: var(--ui-font-size, 14px);
+  line-height: 1.75;
+  color: var(--text-primary);
+  outline: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  font-variant-ligatures: none;
+}
+
+.md-source-editor:focus,
+.md-source-editor:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.md-source-editor.is-empty::before {
+  content: attr(data-placeholder);
+  position: absolute;
+  left: 0;
+  top: 0;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.md-src-h1 {
+  color: var(--accent-red);
+  font-weight: 700;
+}
+
+.md-src-h2 {
+  color: var(--accent-yellow);
+  font-weight: 700;
+}
+
+.md-src-h3 {
+  color: var(--accent-green);
+  font-weight: 700;
+}
+
+.md-src-h4,
+.md-src-h5,
+.md-src-h6 {
+  color: var(--accent-blue);
+  font-weight: 700;
+}
+
+.md-src-heading-mark {
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.md-src-bold {
+  color: var(--accent-yellow);
+  font-weight: 700;
+}
+
+.md-src-italic {
+  color: var(--accent-purple);
+  font-style: italic;
+}
+
+.md-src-bold-italic {
+  color: var(--accent-yellow);
+  font-weight: 700;
+  font-style: italic;
+}
+
+.md-src-strike {
+  color: var(--text-muted);
+  text-decoration: line-through;
+}
+
+.md-src-code {
+  color: var(--accent-cyan);
+  background-color: color-mix(in srgb, var(--bg-surface) 75%, transparent);
+  border-radius: 3px;
+}
+
+.md-src-math {
+  color: var(--accent-cyan);
+}
+
+.md-src-math-delim,
+.md-src-fence {
+  color: var(--accent-purple);
+  font-weight: 600;
+}
+
+.md-src-math-cmd {
+  color: var(--accent-blue);
+}
+
+.md-src-quote-mark {
+  color: var(--accent-purple);
+  font-weight: 600;
+}
+
+.md-src-quote {
+  color: var(--text-secondary);
+  font-style: italic;
+}
+
+.md-src-list-mark {
+  color: var(--accent-yellow);
+  font-weight: 600;
+}
+
+.md-src-task-box {
+  color: var(--accent-purple);
+  font-weight: 600;
+}
+
+.md-src-task-done {
+  color: var(--text-muted);
+  text-decoration: line-through;
+}
+
+.md-src-link-label {
+  color: var(--accent-blue);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--accent-blue) 45%, transparent);
+}
+
+.md-src-link-url {
+  color: var(--accent-cyan);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--accent-cyan) 45%, transparent);
+}
+
+.md-src-wikilink {
+  color: var(--accent-purple);
+  font-weight: 500;
+}
+
+.md-src-hr,
+.md-src-pipe,
+.md-src-syntax {
+  color: var(--text-muted);
+  font-weight: 400;
+  font-style: normal;
+}
+
+.md-src-yaml-delim {
+  color: var(--accent-purple);
+  font-weight: 600;
+}
+
+.md-src-yaml-key {
+  color: var(--accent-red);
+  font-weight: 500;
+}
+
+.md-src-yaml-bool,
+.md-src-yaml-num {
+  color: var(--accent-yellow);
+  font-weight: 500;
+}
+
+.md-src-yaml-str {
+  color: var(--accent-green);
+}
+
+.md-src-yaml-bullet {
+  color: var(--accent-cyan);
+  font-weight: 600;
+}
+
+.md-src-yaml-comment {
+  color: var(--text-muted);
+  font-style: italic;
+}

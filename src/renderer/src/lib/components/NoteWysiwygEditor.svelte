@@ -23,13 +23,14 @@
     Pilcrow,
     ListPlus,
     ChevronRight,
+    ChevronDown,
+    Check,
     Scissors,
     ClipboardPaste,
     ClipboardType,
     SquareDashedMousePointer,
     FileText,
     Code2,
-    Save,
     Plus,
     X,
     MoreHorizontal,
@@ -37,7 +38,6 @@
     Copy,
     FolderSync,
     Tag,
-    WandSparkles,
     Hash,
     Terminal,
     AlignLeft,
@@ -60,7 +60,13 @@
   import { renderEnhancedKatexHtml } from '$lib/markdown/mathUtils.js'
   import { getCompactInlineMathHover } from '$lib/stores/mathPreferences.svelte.js'
   import { highlightCodeHtml } from '$lib/code/codeHighlight.js'
-  import { formatCodeSnippet, formatMarkdownCodeBlocks } from '$lib/code/codeFormatter.js'
+  import { formatCodeSnippet } from '$lib/code/codeFormatter.js'
+  import {
+    parseSkillDocumentClient,
+    renderStyledMarkdownSourceHtml,
+    readSourceDomTextAndOffsets,
+    setSourceDomSelectionOffsets
+  } from '$lib/markdown/sourceHighlight.js'
 
   let {
     note,
@@ -77,8 +83,30 @@
     onNotify = () => {}
   } = $props()
 
-  // Mode tampilan: 'visual' (WYSIWYG) | 'source' (Markdown) | 'read' (Pratinjau)
-  let editorMode = $state('visual')
+  // 2 Mode utama ('editor' | 'read') & 3 Mode tampilan editor ('visual' | 'markdown' | 'raw')
+  let mainMode = $state('editor')
+  let viewMode = $state('visual')
+  let editorMode = $derived(
+    mainMode === 'read'
+      ? 'read'
+      : viewMode === 'markdown'
+        ? 'source'
+        : viewMode === 'raw'
+          ? 'raw'
+          : 'visual'
+  )
+  let isViewMenuOpen = $state(false)
+  let viewMenuEl = $state(null)
+  const VIEW_MODE_OPTIONS = [
+    { id: 'visual', label: 'Visual', icon: FileText },
+    { id: 'markdown', label: 'Markdown', icon: Code2 },
+    { id: 'raw', label: 'Mentah', icon: FileCode2 }
+  ]
+  let activeViewOption = $derived(
+    VIEW_MODE_OPTIONS.find((opt) => opt.id === viewMode) || VIEW_MODE_OPTIONS[0]
+  )
+  let rawFileText = $state('')
+  let isSourceComposing = false
 
   // State dokumen yang sedang diedit
   let loadedNotePath = $state(null)
@@ -106,7 +134,7 @@
   let containerEl = $state(null)
   let editorEl = $state(null)
   let editorScrollEl = $state(null)
-  let sourceTextareaEl = $state(null)
+  let sourceEditorEl = $state(null)
   let titleInputEl = $state(null)
   let tagInputEl = $state(null)
 
@@ -254,6 +282,7 @@
       : ''
   )
   let isCanvasEmpty = $derived(!markdownBody.trim())
+  let isSourceCanvasEmpty = $derived(editorMode === 'raw' ? !rawFileText : !markdownBody)
 
   let lastAppliedCompactPref = null
   $effect(() => {
@@ -308,7 +337,7 @@
     })
   }
 
-  function buildFullMarkdown() {
+  function buildSerializedMarkdownFromFields() {
     if (isSkillDoc) {
       const agentsYaml = (skillMeta.agents?.length ? skillMeta.agents : ['TEACHING_AGENT'])
         .map((a) => `  - ${a}`)
@@ -316,9 +345,48 @@
       const toolsYaml = (skillMeta.tools?.length ? skillMeta.tools : ['read_file'])
         .map((t) => `  - ${t}`)
         .join('\n')
-      return `---\nname: ${(frontmatter.title || skillMeta.id || '').trim()}\ndescription: ${skillMeta.description || ''}\nenabled: ${skillMeta.enabled !== false}\nagents:\n${agentsYaml}\ntools:\n${toolsYaml}\n---\n\n${(markdownBody || '').trim()}\n`
+      const cleanDesc = String(skillMeta.description || '').replace(/\r?\n/g, ' ').trim()
+      const descLine = cleanDesc ? `description: ${cleanDesc}` : 'description:'
+      return `---\nname: ${(frontmatter.title || skillMeta.id || '').trim()}\n${descLine}\nenabled: ${skillMeta.enabled !== false}\nagents:\n${agentsYaml}\ntools:\n${toolsYaml}\n---\n\n${(markdownBody || '').trim()}\n`
     }
     return serializeNoteDocument(frontmatter, markdownBody)
+  }
+
+  function buildFullMarkdown() {
+    if (editorMode === 'raw') {
+      return String(rawFileText || '')
+    }
+    return buildSerializedMarkdownFromFields()
+  }
+
+  function syncParsedStateFromRaw(rawTextValue) {
+    const normalized = String(rawTextValue ?? '').replace(/\r\n/g, '\n')
+    if (isSkillDoc) {
+      const parsedSkill = parseSkillDocumentClient(skillMeta.id || note?.skillId || '', normalized)
+      skillMeta = {
+        ...skillMeta,
+        description: parsedSkill.description || '',
+        enabled: parsedSkill.enabled !== false,
+        agents:
+          Array.isArray(parsedSkill.agents) && parsedSkill.agents.length > 0
+            ? parsedSkill.agents
+            : ['TEACHING_AGENT'],
+        tools:
+          Array.isArray(parsedSkill.tools) && parsedSkill.tools.length > 0
+            ? parsedSkill.tools
+            : ['read_file']
+      }
+      frontmatter = {
+        ...frontmatter,
+        title: parsedSkill.name || skillMeta.id || 'Skill'
+      }
+      markdownBody = parsedSkill.instructions || ''
+      return
+    }
+    const fallbackTitle = (note?.fileName || 'Tanpa Judul').replace(/\.md$/i, '')
+    const parsed = parseNoteDocument(normalized, fallbackTitle)
+    frontmatter = parsed.frontmatter
+    markdownBody = parsed.body
   }
 
   // --- Snapshot Undo/Redo Engine (Visual & Source) ---
@@ -449,8 +517,49 @@
     markDirtyAndScheduleSave()
   }
 
-  function resetSourceUndoHistory() {
-    sourceUndoStack = [{ text: markdownBody || '', selStart: 0, selEnd: 0 }]
+  function getActiveSourceText(mode = editorMode) {
+    return mode === 'raw' ? rawFileText : markdownBody
+  }
+
+  function applySourceTextValue(nextText, { mode = editorMode } = {}) {
+    const clean = String(nextText ?? '').replace(/\r\n/g, '\n')
+    if (mode === 'raw') {
+      rawFileText = clean
+      syncParsedStateFromRaw(clean)
+    } else {
+      markdownBody = clean
+    }
+  }
+
+  function renderSourceDomFromText(
+    text,
+    { preserveSelection = false, selStart = null, selEnd = null } = {}
+  ) {
+    if (!sourceEditorEl) return
+    let targetStart = selStart
+    let targetEnd = selEnd
+    if (preserveSelection && (targetStart === null || targetEnd === null)) {
+      const current = readSourceDomTextAndOffsets(sourceEditorEl)
+      targetStart = current.selStart
+      targetEnd = current.selEnd
+    }
+    sourceEditorEl.innerHTML = renderStyledMarkdownSourceHtml(String(text ?? ''), {
+      isRawDocument: editorMode === 'raw'
+    })
+    if (targetStart !== null && targetEnd !== null) {
+      setSourceDomSelectionOffsets(sourceEditorEl, targetStart, targetEnd)
+    }
+  }
+
+  async function hydrateSourceDom() {
+    await tick()
+    if (sourceEditorEl && (editorMode === 'source' || editorMode === 'raw')) {
+      renderSourceDomFromText(getActiveSourceText())
+    }
+  }
+
+  function resetSourceUndoHistory(initialText = getActiveSourceText()) {
+    sourceUndoStack = [{ text: String(initialText ?? ''), selStart: 0, selEnd: 0 }]
     sourceUndoIndex = 0
     lastSourceEditTime = 0
     lastSourceEditKind = 'init'
@@ -495,11 +604,13 @@
     if (!snap) return
     lastSourceEditKind = 'replace'
     lastSourceEditTime = 0
-    markdownBody = snap.text
+    applySourceTextValue(snap.text)
     await tick()
-    resizeSourceTextarea()
-    if (sourceTextareaEl) {
-      sourceTextareaEl.setSelectionRange(snap.selStart, snap.selEnd)
+    if (sourceEditorEl) {
+      renderSourceDomFromText(snap.text, {
+        selStart: snap.selStart,
+        selEnd: snap.selEnd
+      })
     }
     markDirtyAndScheduleSave()
   }
@@ -511,11 +622,13 @@
     if (!snap) return
     lastSourceEditKind = 'replace'
     lastSourceEditTime = 0
-    markdownBody = snap.text
+    applySourceTextValue(snap.text)
     await tick()
-    resizeSourceTextarea()
-    if (sourceTextareaEl) {
-      sourceTextareaEl.setSelectionRange(snap.selStart, snap.selEnd)
+    if (sourceEditorEl) {
+      renderSourceDomFromText(snap.text, {
+        selStart: snap.selStart,
+        selEnd: snap.selEnd
+      })
     }
     markDirtyAndScheduleSave()
   }
@@ -536,38 +649,44 @@
     if (isSkillDoc) {
       const sData = targetNote.skillData || {}
       const sId = sData.id || targetNote.skillId || ''
-      const parsed = parseNoteDocument(targetNote.content || '', sData.name || sId || 'Skill')
-      const resolvedInstructions =
-        targetNote.isDirty
-          ? parsed.body || ''
-          : typeof sData.instructions === 'string'
-            ? sData.instructions
-            : parsed.body || ''
+      const parsedSkill = parseSkillDocumentClient(sId, targetNote.content || '')
+      const useParsed = Boolean(targetNote.isDirty || !targetNote.skillData)
+      const resolvedInstructions = useParsed
+        ? parsedSkill.instructions || ''
+        : typeof sData.instructions === 'string'
+          ? sData.instructions
+          : parsedSkill.instructions || ''
+      const rawAgents = useParsed ? parsedSkill.agents : sData.agents
+      const rawTools = useParsed ? parsedSkill.tools : sData.tools
       skillMeta = {
         id: sId,
-        description: sData.description || '',
-        enabled: sData.enabled !== false,
-        agents: Array.isArray(sData.agents) && sData.agents.length > 0 ? [...sData.agents] : ['TEACHING_AGENT'],
-        tools: Array.isArray(sData.tools) && sData.tools.length > 0 ? [...sData.tools] : ['read_file'],
+        description: (useParsed ? parsedSkill.description : sData.description) || '',
+        enabled: (useParsed ? parsedSkill.enabled : sData.enabled) !== false,
+        agents: Array.isArray(rawAgents) && rawAgents.length > 0 ? [...rawAgents] : ['TEACHING_AGENT'],
+        tools: Array.isArray(rawTools) && rawTools.length > 0 ? [...rawTools] : ['read_file'],
         isBuiltIn: Boolean(sData.isBuiltIn)
       }
       frontmatter = {
-        title: sData.name || sId || 'Skill',
+        title: (useParsed ? parsedSkill.name : sData.name) || sId || 'Skill',
         tags: [],
         links: [],
         extraLines: []
       }
       markdownBody = resolvedInstructions
+      rawFileText = targetNote.content
+        ? String(targetNote.content).replace(/\r\n/g, '\n')
+        : buildSerializedMarkdownFromFields()
       lastSavedContent = buildSkillSnapshot()
       isDirty = Boolean(targetNote.isDirty)
       saveState = isDirty ? 'dirty' : 'saved'
       onDirtyChange(targetNote.path, isDirty)
       closeAllPopovers()
       await hydrateVisualDom()
+      await hydrateSourceDom()
       resetVisualUndoHistory()
       resetSourceUndoHistory()
       const isNewStarterSkill = !skillMeta.isBuiltIn && /^skill-baru(?:-\d+)?$/i.test(sId)
-      if (isNewStarterSkill && editorMode !== 'read') {
+      if (isNewStarterSkill && editorMode !== 'read' && editorMode !== 'raw') {
         await tick()
         titleInputEl?.focus()
         titleInputEl?.select()
@@ -579,12 +698,16 @@
     const parsed = parseNoteDocument(targetNote.content || '', fallbackTitle)
     frontmatter = parsed.frontmatter
     markdownBody = parsed.body
+    rawFileText = targetNote.content
+      ? String(targetNote.content).replace(/\r\n/g, '\n')
+      : buildSerializedMarkdownFromFields()
     lastSavedContent = targetNote.lastSavedContent ?? (targetNote.content || '')
     isDirty = Boolean(targetNote.isDirty)
     saveState = isDirty ? 'dirty' : 'saved'
     onDirtyChange(targetNote.path, isDirty)
     closeAllPopovers()
     await hydrateVisualDom()
+    await hydrateSourceDom()
     resetVisualUndoHistory()
     resetSourceUndoHistory()
     const isUntitledEmpty =
@@ -596,37 +719,9 @@
     }
   }
 
-  function resizeSourceTextarea() {
-    if (!sourceTextareaEl) return
-    const prevScrollTop = editorScrollEl?.scrollTop ?? 0
-    sourceTextareaEl.style.height = 'auto'
-    let availableHeight = 420
-    if (editorScrollEl) {
-      const scrollRect = editorScrollEl.getBoundingClientRect()
-      const taRect = sourceTextareaEl.getBoundingClientRect()
-      const remaining = Math.floor(scrollRect.bottom - taRect.top - 24)
-      availableHeight = Math.max(280, remaining)
-    }
-    sourceTextareaEl.style.height = `${Math.max(availableHeight, sourceTextareaEl.scrollHeight)}px`
-    if (editorScrollEl && editorScrollEl.scrollTop !== prevScrollTop) {
-      editorScrollEl.scrollTop = prevScrollTop
-    }
-  }
-
   $effect(() => {
     if (note?.path && note.path !== loadedNotePath) {
       loadNoteIntoEditor(note)
-    }
-  })
-
-  $effect(() => {
-    if (editorMode === 'source' && sourceTextareaEl) {
-      void markdownBody
-      resizeSourceTextarea()
-      if (!editorScrollEl) return
-      const ro = new ResizeObserver(() => resizeSourceTextarea())
-      ro.observe(editorScrollEl)
-      return () => ro.disconnect()
     }
   })
 
@@ -640,6 +735,7 @@
     slashMenu = { visible: false, top: 0, left: 0, query: '', selectedIndex: 0 }
     wikiMenu = { visible: false, top: 0, left: 0, query: '', selectedIndex: 0 }
     linkPopover = { visible: false, top: 0, left: 0, text: '', url: '' }
+    isViewMenuOpen = false
     isMoreMenuOpen = false
     isConfirmingDelete = false
     closeEditorContextMenu()
@@ -692,6 +788,8 @@
     if (fileSaveMode === 'manual') {
       if (editorMode === 'visual' && editorEl) {
         markdownBody = editorDomToMarkdown(editorEl)
+      } else if (editorMode === 'raw') {
+        syncParsedStateFromRaw(rawFileText)
       }
       if (note?.path) {
         onDraftChange(note.path, buildFullMarkdown(), lastSavedContent)
@@ -707,6 +805,8 @@
 
     if (editorMode === 'visual' && editorEl) {
       markdownBody = editorDomToMarkdown(editorEl)
+    } else if (editorMode === 'raw') {
+      syncParsedStateFromRaw(rawFileText)
     }
 
     if (isSkillDoc) {
@@ -717,16 +817,22 @@
       }
       saveState = 'saving'
       try {
+        const plainAgents = (Array.isArray(skillMeta.agents) ? skillMeta.agents : ['TEACHING_AGENT'])
+          .map((a) => String(a || '').trim())
+          .filter(Boolean)
+        const plainTools = (Array.isArray(skillMeta.tools) ? skillMeta.tools : ['read_file'])
+          .map((t) => String(t || '').trim())
+          .filter(Boolean)
         const res = await window.api?.settings?.saveSkillFile({
-          workspacePath,
-          skillId: skillMeta.id || note.skillId,
-          name: (frontmatter.title || skillMeta.id || '').trim() || skillMeta.id,
-          description: skillMeta.description || '',
+          workspacePath: String(workspacePath || ''),
+          skillId: String(skillMeta.id || note.skillId || ''),
+          name: String((frontmatter.title || skillMeta.id || '').trim() || skillMeta.id || ''),
+          description: String(skillMeta.description || ''),
           enabled: skillMeta.enabled !== false,
-          agents: skillMeta.agents,
-          tools: skillMeta.tools,
-          instructions: markdownBody,
-          renameSlug: renameFile
+          agents: plainAgents.length > 0 ? plainAgents : ['TEACHING_AGENT'],
+          tools: plainTools.length > 0 ? plainTools : ['read_file'],
+          instructions: String(markdownBody || ''),
+          renameSlug: Boolean(renameFile)
         })
         if (res?.skill) {
           const nextTabPath = `skill:${res.skill.id}`
@@ -778,11 +884,11 @@
     saveState = 'saving'
     try {
       const res = await window.api?.workspace?.saveNote({
-        workspacePath,
-        filePath: note.path,
-        content: fullContent,
-        newTitle: frontmatter.title,
-        renameFile
+        workspacePath: String(workspacePath || ''),
+        filePath: String(note.path || ''),
+        content: String(fullContent || ''),
+        newTitle: String(frontmatter.title || ''),
+        renameFile: Boolean(renameFile)
       })
       if (res?.note) {
         lastSavedContent = fullContent
@@ -808,19 +914,41 @@
     }
   }
 
-  async function switchMode(nextMode) {
-    if (nextMode === editorMode) return
-    if (editorMode === 'visual' && editorEl) {
+  async function finalizeModeTransition(prevEditorMode, prevViewMode) {
+    if (prevEditorMode === 'visual' && editorEl) {
       markdownBody = editorDomToMarkdown(editorEl)
+    } else if (prevEditorMode === 'raw') {
+      syncParsedStateFromRaw(rawFileText)
     }
     closeAllPopovers()
-    editorMode = nextMode
-    if (nextMode === 'visual') {
+    if (editorMode === 'raw' && prevViewMode !== 'raw') {
+      rawFileText = buildSerializedMarkdownFromFields()
+    }
+    if (editorMode === 'visual') {
       await hydrateVisualDom()
       resetVisualUndoHistory()
-    } else if (nextMode === 'source') {
-      resetSourceUndoHistory()
+    } else if (editorMode === 'source' || editorMode === 'raw') {
+      await hydrateSourceDom()
+      resetSourceUndoHistory(getActiveSourceText())
     }
+  }
+
+  async function switchMainMode(nextMain) {
+    if (nextMain === mainMode) return
+    const prevEditorMode = editorMode
+    const prevViewMode = viewMode
+    mainMode = nextMain
+    await finalizeModeTransition(prevEditorMode, prevViewMode)
+  }
+
+  async function switchViewMode(nextView) {
+    isViewMenuOpen = false
+    if (nextView === viewMode && mainMode === 'editor') return
+    const prevEditorMode = editorMode
+    const prevViewMode = viewMode
+    viewMode = nextView
+    mainMode = 'editor'
+    await finalizeModeTransition(prevEditorMode, prevViewMode)
   }
 
   // =========================================================================
@@ -1330,6 +1458,9 @@
   function handleWindowMouseDown(e) {
     const target = e.target
     if (!(target instanceof Node)) return
+    if (isViewMenuOpen && !viewMenuEl?.contains(target)) {
+      isViewMenuOpen = false
+    }
     if (editorContextMenu.visible && !editorContextMenuEl?.contains(target)) {
       closeEditorContextMenu()
     }
@@ -1343,6 +1474,11 @@
     if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') {
       e.preventDefault()
       persistNote(false)
+      return
+    }
+    if (e.key === 'Escape' && isViewMenuOpen) {
+      e.preventDefault()
+      isViewMenuOpen = false
       return
     }
     if (e.key === 'Escape' && editorContextMenu.visible) {
@@ -2288,28 +2424,6 @@
     }
   }
 
-  async function handleFormatSourceCodeBlocks() {
-    const res = await formatMarkdownCodeBlocks(markdownBody)
-    if (res.formattedBlockCount > 0) {
-      markdownBody = res.formatted
-      recordSourceUndoSnapshot(
-        markdownBody,
-        sourceTextareaEl?.selectionStart ?? 0,
-        sourceTextareaEl?.selectionEnd ?? 0,
-        'replace',
-        true
-      )
-      await tick()
-      resizeSourceTextarea()
-      markDirtyAndScheduleSave()
-      onNotify('Kode dirapikan', `${res.formattedBlockCount} blok kode telah diformat.`)
-    } else if (res.errors && res.errors.length > 0) {
-      onNotify('Sebagian kode gagal diformat', res.errors[0])
-    } else {
-      onNotify('Format kode sudah rapi', 'Tidak ada perubahan format pada blok kode Markdown.')
-    }
-  }
-
   function handleEditorFocusOut(e) {
     if (editorMode !== 'visual') return
     const target = e.target
@@ -2531,6 +2645,56 @@
     e.preventDefault()
   }
 
+  function replaceSourceSelectionWithText(insertText, { forceSnapshot = true } = {}) {
+    if (!sourceEditorEl) return
+    const { text, selStart, selEnd } = readSourceDomTextAndOffsets(sourceEditorEl)
+    const normalizedInsert = String(insertText ?? '').replace(/\r\n/g, '\n')
+    const nextText = text.slice(0, selStart) + normalizedInsert + text.slice(selEnd)
+    const nextCaret = selStart + normalizedInsert.length
+    const prev = sourceUndoStack[sourceUndoIndex]?.text ?? ''
+    const kind = nextText.length >= prev.length ? 'insert' : 'delete'
+    applySourceTextValue(nextText)
+    renderSourceDomFromText(nextText, { selStart: nextCaret, selEnd: nextCaret })
+    recordSourceUndoSnapshot(nextText, nextCaret, nextCaret, kind, forceSnapshot)
+    markDirtyAndScheduleSave()
+  }
+
+  function handleSourceDomInput(e) {
+    if (!sourceEditorEl || (editorMode !== 'source' && editorMode !== 'raw')) return
+    if (isSourceComposing || e?.isComposing) {
+      const { text } = readSourceDomTextAndOffsets(sourceEditorEl)
+      applySourceTextValue(text.replace(/\r\n/g, '\n'))
+      markDirtyAndScheduleSave()
+      return
+    }
+    const { text, selStart, selEnd } = readSourceDomTextAndOffsets(sourceEditorEl)
+    const clean = text.replace(/\r\n/g, '\n')
+    const prev = sourceUndoStack[sourceUndoIndex]?.text ?? ''
+    const kind = clean.length >= prev.length ? 'insert' : 'delete'
+    applySourceTextValue(clean)
+    renderSourceDomFromText(clean, { selStart, selEnd })
+    recordSourceUndoSnapshot(clean, selStart, selEnd, kind, false)
+    markDirtyAndScheduleSave()
+  }
+
+  function handleSourceCompositionEnd() {
+    isSourceComposing = false
+    if (!sourceEditorEl || (editorMode !== 'source' && editorMode !== 'raw')) return
+    const { text, selStart, selEnd } = readSourceDomTextAndOffsets(sourceEditorEl)
+    const clean = text.replace(/\r\n/g, '\n')
+    applySourceTextValue(clean)
+    renderSourceDomFromText(clean, { selStart, selEnd })
+    recordSourceUndoSnapshot(clean, selStart, selEnd, 'insert', true)
+    markDirtyAndScheduleSave()
+  }
+
+  function handleSourcePaste(e) {
+    if (editorMode !== 'source' && editorMode !== 'raw') return
+    e.preventDefault()
+    const plain = (e.clipboardData?.getData('text/plain') || '').replace(/\r\n/g, '\n')
+    replaceSourceSelectionWithText(plain, { forceSnapshot: true })
+  }
+
   function handleSourceKeydown(e) {
     if ((e.ctrlKey || e.metaKey) && !e.altKey) {
       const key = e.key.toLowerCase()
@@ -2550,9 +2714,44 @@
         return
       }
     }
-    if (e.shiftKey && e.altKey && e.key.toLowerCase() === 'f') {
+    if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault()
-      handleFormatSourceCodeBlocks()
+      replaceSourceSelectionWithText('\n', { forceSnapshot: true })
+      return
+    }
+    if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey && sourceEditorEl) {
+      e.preventDefault()
+      const { text, selStart, selEnd } = readSourceDomTextAndOffsets(sourceEditorEl)
+      if (selStart === selEnd && !e.shiftKey) {
+        replaceSourceSelectionWithText('  ', { forceSnapshot: true })
+        return
+      }
+      const lineStart = text.lastIndexOf('\n', Math.max(0, selStart - 1)) + 1
+      const lineEndIdx = text.indexOf('\n', selEnd)
+      const blockEnd = lineEndIdx === -1 ? text.length : lineEndIdx
+      const block = text.slice(lineStart, blockEnd)
+      const lines = block.split('\n')
+      let deltaFirst = 0
+      let deltaTotal = 0
+      const updated = lines.map((ln, idx) => {
+        if (!e.shiftKey) {
+          if (idx === 0) deltaFirst = 2
+          deltaTotal += 2
+          return '  ' + ln
+        }
+        const m = ln.match(/^ {1,2}|^\t/)
+        const removed = m ? m[0].length : 0
+        if (idx === 0) deltaFirst = -removed
+        deltaTotal -= removed
+        return ln.slice(removed)
+      })
+      const nextText = text.slice(0, lineStart) + updated.join('\n') + text.slice(blockEnd)
+      const nextStart = Math.max(lineStart, selStart + deltaFirst)
+      const nextEnd = Math.max(nextStart, selEnd + deltaTotal)
+      applySourceTextValue(nextText)
+      renderSourceDomFromText(nextText, { selStart: nextStart, selEnd: nextEnd })
+      recordSourceUndoSnapshot(nextText, nextStart, nextEnd, 'replace', true)
+      markDirtyAndScheduleSave()
     }
   }
 
@@ -2560,6 +2759,8 @@
     isMoreMenuOpen = false
     if (editorMode === 'visual' && editorEl) {
       markdownBody = editorDomToMarkdown(editorEl)
+    } else if (editorMode === 'raw') {
+      syncParsedStateFromRaw(rawFileText)
     }
     await navigator.clipboard?.writeText(buildFullMarkdown())
     onNotify(
@@ -2615,6 +2816,8 @@
       if (fileSaveMode === 'manual') {
         if (editorMode === 'visual' && editorEl) {
           markdownBody = editorDomToMarkdown(editorEl)
+        } else if (editorMode === 'raw') {
+          syncParsedStateFromRaw(rawFileText)
         }
         if (note?.path) {
           onDraftChange(note.path, buildFullMarkdown(), lastSavedContent)
@@ -2631,79 +2834,77 @@
 <div bind:this={containerEl} onfocusout={handleContainerFocusOut} class="flex-1 h-full flex flex-col bg-[var(--bg-primary)] text-[var(--text-primary)] min-w-0 min-h-0 relative">
   <!-- 1. Top Mode & Document Action Bar -->
   <div class="h-10 px-3 border-b border-[var(--border-color)]/80 bg-[var(--bg-primary)] flex items-center justify-between gap-2 shrink-0 select-none">
-    <!-- Left: Subtle Mode Label -->
-    <div class="flex items-center gap-2 min-w-0">
-      <span class="px-1.5 text-[11px] font-sans text-[var(--text-secondary)] truncate">
-        {#if editorMode === 'visual'}
-          Mode Visual
-        {:else if editorMode === 'source'}
-          Mode Sumber Markdown
-        {:else}
-          Mode Baca (Pratinjau)
-        {/if}
-      </span>
+    <!-- Left: Combobox Mode Tampilan (Tanpa border, hover background) -->
+    <div bind:this={viewMenuEl} class="relative flex items-center min-w-0">
+      <button
+        type="button"
+        onclick={() => (isViewMenuOpen = !isViewMenuOpen)}
+        aria-haspopup="listbox"
+        aria-expanded={isViewMenuOpen}
+        class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-sans transition-colors {isViewMenuOpen
+          ? 'bg-[var(--bg-hover)] text-[var(--text-primary)]'
+          : 'bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
+      >
+        <span>{activeViewOption.label}</span>
+        <ChevronDown class="w-3.5 h-3.5 opacity-70 transition-transform {isViewMenuOpen ? 'rotate-180' : ''}" />
+      </button>
+
+      {#if isViewMenuOpen}
+        <div
+          role="listbox"
+          aria-label="Mode Tampilan Editor"
+          class="absolute left-0 top-full mt-1 w-44 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] py-1 shadow-2xl z-40"
+        >
+          {#each VIEW_MODE_OPTIONS as opt (opt.id)}
+            {@const OptionIcon = opt.icon}
+            <button
+              type="button"
+              role="option"
+              aria-selected={viewMode === opt.id}
+              onclick={() => switchViewMode(opt.id)}
+              class="w-full px-3 py-1.5 text-left text-xs font-sans flex items-center justify-between gap-2 transition-colors {viewMode === opt.id
+                ? 'bg-[var(--bg-hover)] text-[var(--text-primary)] font-medium'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
+            >
+              <span class="inline-flex items-center gap-2">
+                <OptionIcon class="w-3.5 h-3.5 opacity-80" />
+                <span>{opt.label}</span>
+              </span>
+              {#if viewMode === opt.id}
+                <Check class="w-3.5 h-3.5 text-[var(--accent-blue)]" />
+              {/if}
+            </button>
+          {/each}
+        </div>
+      {/if}
     </div>
 
-    <!-- Right: Mode Switcher, Save & More Menu -->
+    <!-- Right: Menubar Mode Utama (Editor | Baca) & More Menu -->
     <div class="flex items-center gap-2 shrink-0">
-      <!-- Segmented Mode Switcher -->
-      <div class="inline-flex items-center rounded-lg border border-[var(--border-color)] bg-[var(--bg-secondary)] p-0.5 text-[11px] font-sans">
+      <div role="menubar" aria-label="Mode Utama" class="inline-flex items-center gap-1 text-xs font-sans">
         <button
           type="button"
-          onclick={() => switchMode('visual')}
-          class="inline-flex items-center gap-1 px-2 py-1 rounded-md transition-colors {editorMode === 'visual'
-            ? 'bg-[var(--bg-surface)] text-[var(--accent-blue)] font-medium shadow-sm'
-            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
+          role="menuitemradio"
+          aria-checked={mainMode === 'editor'}
+          onclick={() => switchMainMode('editor')}
+          class="px-2.5 py-1 rounded-md transition-colors {mainMode === 'editor'
+            ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] font-medium'
+            : 'bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
         >
-          <FileText class="w-3 h-3" />
-          <span>Visual</span>
+          Editor
         </button>
         <button
           type="button"
-          onclick={() => switchMode('source')}
-          class="inline-flex items-center gap-1 px-2 py-1 rounded-md transition-colors {editorMode === 'source'
-            ? 'bg-[var(--bg-surface)] text-[var(--accent-blue)] font-medium shadow-sm'
-            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
+          role="menuitemradio"
+          aria-checked={mainMode === 'read'}
+          onclick={() => switchMainMode('read')}
+          class="px-2.5 py-1 rounded-md transition-colors {mainMode === 'read'
+            ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] font-medium'
+            : 'bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
         >
-          <Code2 class="w-3 h-3" />
-          <span>Markdown</span>
-        </button>
-        <button
-          type="button"
-          onclick={() => switchMode('read')}
-          class="inline-flex items-center gap-1 px-2 py-1 rounded-md transition-colors {editorMode === 'read'
-            ? 'bg-[var(--bg-surface)] text-[var(--accent-blue)] font-medium shadow-sm'
-            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
-        >
-          <Eye class="w-3 h-3" />
-          <span>Baca</span>
+          Baca
         </button>
       </div>
-
-      {#if editorMode === 'source'}
-        <button
-          type="button"
-          onclick={handleFormatSourceCodeBlocks}
-          title="Rapikan semua blok kode dalam Markdown (Shift+Alt+F)"
-          class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-sans font-medium border border-[var(--border-color)] bg-[var(--bg-secondary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
-        >
-          <WandSparkles class="w-3 h-3 text-[var(--accent-purple)]" />
-          <span>Rapikan Kode</span>
-        </button>
-      {/if}
-
-      <!-- Save Button (hanya muncul bila ada perubahan / sedang menyimpan / gagal) -->
-      {#if isDirty || saveState === 'saving' || saveState === 'error'}
-        <button
-          type="button"
-          onclick={() => persistNote(false)}
-          title={isSkillDoc ? 'Simpan Skill (Ctrl+S)' : 'Simpan Catatan (Ctrl+S)'}
-          class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-sans font-medium border transition-colors border-[var(--accent-blue)]/50 bg-[var(--accent-blue)]/15 text-[var(--accent-blue)] hover:bg-[var(--accent-blue)]/25"
-        >
-          <Save class="w-3 h-3 {saveState === 'saving' ? 'animate-pulse' : ''}" />
-          <span>{saveState === 'saving' ? 'Menyimpan...' : 'Simpan'}</span>
-        </button>
-      {/if}
 
       <!-- More Actions Popover -->
       <div class="relative">
@@ -2798,6 +2999,7 @@
     class="flex-1 overflow-y-auto relative min-h-0 flex flex-col"
   >
     <div class="w-full max-w-[780px] mx-auto px-8 sm:px-12 pt-9 pb-12 flex-1 shrink-0 flex flex-col">
+      {#if editorMode !== 'raw'}
       <!-- Document Title (Obsidian-style borderless heading) -->
       {#if editorMode === 'read'}
         <h1 class="text-3xl font-sans font-bold tracking-tight text-[var(--text-primary)] leading-tight select-text">
@@ -3028,7 +3230,9 @@
         {/if}
       </div>
 
-      <!-- 3. Editor Canvas: Visual WYSIWYG / Markdown Source / Read Preview -->
+      {/if}
+
+      <!-- 3. Editor Canvas: Visual WYSIWYG / Markdown Source / Mentah / Read Preview -->
       {#if editorMode === 'visual'}
         <!-- svelte-ignore a11y_click_events_have_key_events -->
         <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -3050,25 +3254,36 @@
           onmouseup={handleSelectionCheck}
           onkeyup={handleSelectionCheck}
           oncontextmenu={handleEditorContextMenu}
-          class="note-wysiwyg-prose is-editor-mode flex-1 min-h-[280px] pb-12 relative {isCanvasEmpty ? 'is-empty' : ''}"
+          class="note-wysiwyg-prose is-editor-mode flex-1 min-h-[280px] pb-12 relative focus:outline-none {isCanvasEmpty ? 'is-empty' : ''}"
         ></div>
-      {:else if editorMode === 'source'}
-        <textarea
-          bind:this={sourceTextareaEl}
-          bind:value={markdownBody}
-          oninput={(e) => {
-            const ta = e.currentTarget
-            const prev = sourceUndoStack[sourceUndoIndex]?.text ?? ''
-            const kind = markdownBody.length >= prev.length ? 'insert' : 'delete'
-            recordSourceUndoSnapshot(markdownBody, ta.selectionStart, ta.selectionEnd, kind, false)
-            resizeSourceTextarea()
-            markDirtyAndScheduleSave()
-          }}
-          onkeydown={handleSourceKeydown}
+      {:else if editorMode === 'source' || editorMode === 'raw'}
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div
+          bind:this={sourceEditorEl}
+          contenteditable="plaintext-only"
+          role="textbox"
+          tabindex="0"
+          aria-multiline="true"
+          aria-label={editorMode === 'raw'
+            ? 'Editor teks mentah file lengkap'
+            : isSkillDoc
+              ? 'Instruksi skill dalam format Markdown'
+              : 'Isi catatan dalam format Markdown'}
           spellcheck="false"
-          placeholder={isSkillDoc ? 'Tulis pedoman & instruksi skill dalam format Markdown...' : 'Tulis isi catatan dalam format Markdown...'}
-          class="w-full flex-1 min-h-[280px] bg-transparent border-0 rounded-none p-0 pb-12 font-mono text-[13.5px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none resize-none overflow-hidden select-text"
-        ></textarea>
+          data-placeholder={editorMode === 'raw'
+            ? 'Tulis seluruh isi file Markdown termasuk properti YAML...'
+            : isSkillDoc
+              ? 'Tulis pedoman & instruksi skill dalam format Markdown...'
+              : 'Tulis isi catatan dalam format Markdown...'}
+          oninput={handleSourceDomInput}
+          oncompositionstart={() => {
+            isSourceComposing = true
+          }}
+          oncompositionend={handleSourceCompositionEnd}
+          onpaste={handleSourcePaste}
+          onkeydown={handleSourceKeydown}
+          class="md-source-editor w-full flex-1 min-h-[280px] pb-12 relative focus:outline-none {isSourceCanvasEmpty ? 'is-empty' : ''}"
+        ></div>
       {:else}
         <!-- svelte-ignore a11y_click_events_have_key_events -->
         <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -3819,7 +4034,6 @@
     <div class="flex items-center gap-3 font-mono text-[10.5px] text-[var(--text-muted)] shrink-0">
       <span>{noteStats.words} kata</span>
       <span>{noteStats.chars} karakter</span>
-      <span class="hidden sm:inline">~{noteStats.readingMinutes} mnt baca</span>
     </div>
   </footer>
 </div>
