@@ -39,7 +39,9 @@
     Layers,
     Map as MapIcon,
     HelpCircle,
-    Loader2
+    Loader2,
+    Code2,
+    ClipboardCheck
   } from 'lucide-svelte'
   import FileTreeItem from './FileTreeItem.svelte'
   import AiFieldCreationChat from './AiFieldCreationChat.svelte'
@@ -49,6 +51,8 @@
   import CreateNoteModal from './CreateNoteModal.svelte'
   import NoteWysiwygEditor from './NoteWysiwygEditor.svelte'
   import PracticeHubView from './practice/PracticeHubView.svelte'
+  import CodingPracticeWorkspace from './practice/CodingPracticeWorkspace.svelte'
+  import QuestionPracticeSolver from './practice/QuestionPracticeSolver.svelte'
   import AcpRegistryView from './AcpRegistryView.svelte'
   import AcpAgentIcon from './AcpAgentIcon.svelte'
   import { resolveFieldColor } from '../fieldColors.js'
@@ -421,22 +425,25 @@
   })
   let activeRoadmapField = $state(null)
 
-  // Mode tampilan tengah: 'graph' | 'field-menu' | 'roadmap' | 'note' | 'practice' | 'acp-registry'
+  // Mode tampilan tengah: 'graph' | 'field-menu' | 'roadmap' | 'note' | 'practice' | 'practice-item' | 'acp-registry'
   let activeMainPane = $state('graph')
   let aiChatRef = $state(null)
   let noteEditorRef = $state(null)
   let fieldRoadmapRef = $state(null)
   let practiceHubRef = $state(null)
+  let codingWorkspaceRefs = $state({})
 
   // Tab Terpadu Workspace (Catatan, Roadmap Bidang, Skill, Latihan, & ACP Registry)
   let workspaceTabs = $state([])
   let openNoteTabs = $derived(workspaceTabs.filter((t) => t.kind === 'note'))
+  let openPracticeItemTabs = $derived(workspaceTabs.filter((t) => t.kind === 'practice-item'))
   let hasPracticeTab = $derived(workspaceTabs.some((t) => t.kind === 'practice'))
   let practiceNavigatorPosition = $derived(
     appSettings?.appearance?.practiceNavigatorPosition === 'right' ? 'right' : 'left'
   )
   let activeNotePath = $state(null)
   let activeNoteTab = $derived(openNoteTabs.find((t) => t.path === activeNotePath) || null)
+  let activePracticePath = $state(null)
   let activeSkillId = $state(null)
   let activeSkillTab = $derived(
     workspaceTabs.find((t) => t.kind === 'skill' && t.skillId === activeSkillId) || null
@@ -844,6 +851,17 @@
       if (t.kind === 'practice') {
         return { kind: 'practice', title: t.title || 'Latihan' }
       }
+      if (t.kind === 'practice-item') {
+        return {
+          kind: 'practice-item',
+          path: t.path,
+          relativePath: t.relativePath || '',
+          title: t.title || '',
+          category: t.category || 'questions',
+          language: t.language || '',
+          codingMode: t.codingMode || ''
+        }
+      }
       if (t.kind === 'acp-registry') {
         return { kind: 'acp-registry' }
       }
@@ -860,6 +878,7 @@
     return {
       activeMainPane,
       activeNotePath,
+      activePracticePath,
       activeRoadmapField,
       activeSkillId,
       tabs,
@@ -918,6 +937,7 @@
       try {
         await noteEditorRef?.flushSave?.()
         fieldRoadmapRef?.flushPendingPersist?.()
+        await flushActiveCodingPracticeSave()
       } catch {
         // Lanjutkan menyimpan snapshot sesi
       }
@@ -1039,6 +1059,28 @@
             title: t.title || 'Latihan'
           }
         }
+        if (t.kind === 'practice-item' && t.path) {
+          try {
+            const doc = await window.api?.practice?.read?.({
+              workspacePath: targetWs,
+              filePath: t.path
+            })
+            if (!doc?.path) return null
+            return {
+              id: `practice-item:${doc.path}`,
+              kind: 'practice-item',
+              path: doc.path,
+              relativePath: doc.relativePath || t.relativePath || '',
+              title: doc.meta?.title || t.title || 'Latihan',
+              category: doc.category || t.category || 'questions',
+              language: doc.meta?.language || t.language || '',
+              codingMode: doc.spec?.codingMode || t.codingMode || '',
+              item: doc
+            }
+          } catch {
+            return null
+          }
+        }
         if (t.kind === 'acp-registry') {
           return { id: 'acp-registry', kind: 'acp-registry' }
         }
@@ -1052,6 +1094,7 @@
 
     let resolvedPane = session.activeMainPane || 'graph'
     let resolvedNotePath = null
+    let resolvedPracticePath = null
     let resolvedRoadmapField = null
     let resolvedSkillId = null
 
@@ -1087,6 +1130,15 @@
       if (!validTabs.some((t) => t.kind === 'practice')) {
         resolvedPane = 'graph'
       }
+    } else if (resolvedPane === 'practice-item') {
+      const targetPractice =
+        validTabs.find((t) => t.kind === 'practice-item' && t.path === session.activePracticePath) ||
+        validTabs.find((t) => t.kind === 'practice-item')
+      if (targetPractice) {
+        resolvedPracticePath = targetPractice.path
+      } else {
+        resolvedPane = 'graph'
+      }
     } else if (resolvedPane === 'acp-registry') {
       if (!validTabs.some((t) => t.kind === 'acp-registry')) {
         resolvedPane = 'graph'
@@ -1096,6 +1148,8 @@
     }
 
     activeNotePath = resolvedNotePath || validTabs.find((t) => t.kind === 'note')?.path || null
+    activePracticePath =
+      resolvedPracticePath || validTabs.find((t) => t.kind === 'practice-item')?.path || null
     activeSkillId = resolvedSkillId || validTabs.find((t) => t.kind === 'skill')?.skillId || null
     activeRoadmapField = resolvedRoadmapField || validTabs.find((t) => t.kind === 'roadmap')?.fieldName || null
     activeMainPane = resolvedPane
@@ -1204,6 +1258,7 @@
   async function openFieldRoadmapPage(fieldName = null) {
     await noteEditorRef?.flushSave?.()
     fieldRoadmapRef?.flushPendingPersist?.()
+    await flushActiveCodingPracticeSave()
     isAiChatExpanded = false
     const cleanField = String(fieldName || '').trim()
     if (!cleanField) {
@@ -1330,6 +1385,7 @@
       if (activeNotePath !== existing.path || activeMainPane !== 'note') {
         await noteEditorRef?.flushSave?.()
         fieldRoadmapRef?.flushPendingPersist?.()
+        await flushActiveCodingPracticeSave()
       }
       if (latestRequestedNotePath === filePath) {
         activeNotePath = existing.path
@@ -1349,6 +1405,7 @@
     try {
       await noteEditorRef?.flushSave?.()
       fieldRoadmapRef?.flushPendingPersist?.()
+      await flushActiveCodingPracticeSave()
       const readRes = await window.api?.workspace?.readNote({
         workspacePath: workspace.path,
         filePath
@@ -1418,9 +1475,7 @@
   }
 
   async function openPracticeFileFromTree(filePath) {
-    await openPracticeTab()
-    await tick()
-    practiceHubRef?.openPracticeFile?.(filePath)
+    await openPracticeItemTab(filePath)
   }
 
   async function openPracticeFromRoadmap({
@@ -1432,11 +1487,10 @@
     subtopic = ''
   } = {}) {
     await noteEditorRef?.flushSave?.()
+    await flushActiveCodingPracticeSave()
     isAiChatExpanded = false
     if (filePath) {
-      await openPracticeTab()
-      await tick()
-      practiceHubRef?.openPracticeFile?.(filePath)
+      await openPracticeItemTab(filePath)
     } else if (action === 'browse') {
       await openPracticeTab()
       await tick()
@@ -1546,18 +1600,28 @@
     }
 
     let updatedActivePath = activeNotePath
+    let updatedActivePracticePath = activePracticePath
     workspaceTabs = workspaceTabs.map((tab) => {
-      if (tab.kind !== 'note') return tab
+      if (tab.kind !== 'note' && tab.kind !== 'practice-item') return tab
       const tabNorm = normalizeSlashes(tab.path)
+      const idPrefix = tab.kind === 'practice-item' ? 'practice-item' : 'note'
       if (!isDirectory && tabNorm === oldNorm) {
-        if (activeNotePath === tab.path) updatedActivePath = newPath
-        return {
-          ...tab,
-          id: `note:${newPath}`,
-          path: newPath,
-          relativePath: newRelativePath,
-          fileName: newFileName || tab.fileName
+        if (tab.kind === 'note' && activeNotePath === tab.path) updatedActivePath = newPath
+        if (tab.kind === 'practice-item' && activePracticePath === tab.path) {
+          updatedActivePracticePath = newPath
         }
+        const nextTab = {
+          ...tab,
+          id: `${idPrefix}:${newPath}`,
+          path: newPath,
+          relativePath: newRelativePath
+        }
+        if (tab.kind === 'note') {
+          nextTab.fileName = newFileName || tab.fileName
+        } else if (tab.item) {
+          nextTab.item = { ...tab.item, path: newPath, relativePath: newRelativePath }
+        }
+        return nextTab
       }
       if (isDirectory && tabNorm.startsWith(`${oldNorm}/`)) {
         const suffix = tab.path.slice(oldPath.length)
@@ -1566,17 +1630,24 @@
         const nextRelPath = tabRelNorm.startsWith(`${oldRelNorm}/`)
           ? `${newRelNorm}${tabRelNorm.slice(oldRelNorm.length)}`
           : tab.relativePath
-        if (activeNotePath === tab.path) updatedActivePath = nextTabPath
+        if (tab.kind === 'note' && activeNotePath === tab.path) updatedActivePath = nextTabPath
+        if (tab.kind === 'practice-item' && activePracticePath === tab.path) {
+          updatedActivePracticePath = nextTabPath
+        }
         return {
           ...tab,
-          id: `note:${nextTabPath}`,
+          id: `${idPrefix}:${nextTabPath}`,
           path: nextTabPath,
-          relativePath: nextRelPath
+          relativePath: nextRelPath,
+          item: tab.kind === 'practice-item' && tab.item
+            ? { ...tab.item, path: nextTabPath, relativePath: nextRelPath }
+            : tab.item
         }
       }
       return tab
     })
     activeNotePath = updatedActivePath
+    activePracticePath = updatedActivePracticePath
 
     if (
       oldRelNorm.toLowerCase().startsWith('practice/') ||
@@ -1709,6 +1780,12 @@
     ) {
       fieldRoadmapRef?.flushPendingPersist?.()
     }
+    if (
+      activeMainPane === 'practice-item' &&
+      (tab.kind !== 'practice-item' || tab.path !== activePracticePath)
+    ) {
+      await flushActiveCodingPracticeSave()
+    }
     isAiChatExpanded = false
     if (tab.kind === 'note') {
       activeNotePath = tab.path
@@ -1721,6 +1798,9 @@
       activeMainPane = 'roadmap'
     } else if (tab.kind === 'practice') {
       activeMainPane = 'practice'
+    } else if (tab.kind === 'practice-item') {
+      activePracticePath = tab.path
+      activeMainPane = 'practice-item'
     } else if (tab.kind === 'acp-registry') {
       activeMainPane = 'acp-registry'
     }
@@ -1741,11 +1821,15 @@
         activeMainPane = 'roadmap'
       } else if (fallback.kind === 'practice') {
         activeMainPane = 'practice'
+      } else if (fallback.kind === 'practice-item') {
+        activePracticePath = fallback.path
+        activeMainPane = 'practice-item'
       } else if (fallback.kind === 'acp-registry') {
         activeMainPane = 'acp-registry'
       }
     } else {
       activeNotePath = null
+      activePracticePath = null
       activeSkillId = null
       activeRoadmapField = null
       activeMainPane = 'graph'
@@ -1757,6 +1841,7 @@
     if (targetWsPath && targetWsPath.toLowerCase() !== workspace.path.toLowerCase()) return
     await noteEditorRef?.flushSave?.()
     fieldRoadmapRef?.flushPendingPersist?.()
+    await flushActiveCodingPracticeSave()
     isAiChatExpanded = false
     try {
       const res = await window.api?.settings?.readSkillFile({
@@ -1862,10 +1947,22 @@
     onNotify('Skill dihapus', 'Definisi skill telah dihapus dari workspace.')
   }
 
+  async function flushActiveCodingPracticeSave() {
+    if (activeMainPane === 'practice-item' && activePracticePath) {
+      try {
+        await codingWorkspaceRefs[activePracticePath]?.flushSave?.()
+      } catch {
+        // Abaikan error flush coding draft
+      }
+    }
+  }
+
   export async function openPracticeTab() {
     await noteEditorRef?.flushSave?.()
     fieldRoadmapRef?.flushPendingPersist?.()
+    await flushActiveCodingPracticeSave()
     isAiChatExpanded = false
+    practiceHubRef?.clearActiveItem?.()
     if (!workspaceTabs.some((t) => t.kind === 'practice')) {
       workspaceTabs = [
         ...workspaceTabs,
@@ -1886,19 +1983,171 @@
     }
   }
 
-  function handlePracticeActiveItemChange(item) {
-    const nextTitle = item?.meta?.title ? `Latihan · ${item.meta.title}` : 'Latihan'
-    const currentTabs = untrack(() => workspaceTabs)
-    const needsUpdate = currentTabs.some((t) => t.kind === 'practice' && t.title !== nextTitle)
-    if (!needsUpdate) return
-    workspaceTabs = currentTabs.map((t) =>
-      t.kind === 'practice' && t.title !== nextTitle ? { ...t, title: nextTitle } : t
+  export async function openPracticeItemTab(filePathOrItem) {
+    if (!workspace?.path || !filePathOrItem) return
+    const prefetchedDoc =
+      typeof filePathOrItem === 'object' && filePathOrItem?.path ? filePathOrItem : null
+    const targetPath = prefetchedDoc ? prefetchedDoc.path : String(filePathOrItem || '').trim()
+    if (!targetPath) return
+
+    await noteEditorRef?.flushSave?.()
+    fieldRoadmapRef?.flushPendingPersist?.()
+    await flushActiveCodingPracticeSave()
+    isAiChatExpanded = false
+
+    const targetNorm = normalizeSlashes(targetPath).toLowerCase()
+    const existingIdx = workspaceTabs.findIndex(
+      (t) => t.kind === 'practice-item' && normalizeSlashes(t.path).toLowerCase() === targetNorm
     )
+    if (existingIdx !== -1) {
+      const existing = workspaceTabs[existingIdx]
+      if (prefetchedDoc) {
+        const nextTabs = [...workspaceTabs]
+        nextTabs[existingIdx] = {
+          ...existing,
+          title: prefetchedDoc.meta?.title || existing.title || 'Latihan',
+          category: prefetchedDoc.category || existing.category || 'questions',
+          language: prefetchedDoc.meta?.language || '',
+          codingMode: prefetchedDoc.spec?.codingMode || existing.codingMode || '',
+          item: prefetchedDoc
+        }
+        workspaceTabs = nextTabs
+      }
+      activePracticePath = existing.path
+      activeMainPane = 'practice-item'
+      return
+    }
+
+    if (!window.api?.practice?.read && !prefetchedDoc) return
+    try {
+      const doc =
+        prefetchedDoc ||
+        (await window.api.practice.read({
+          workspacePath: workspace.path,
+          filePath: targetPath
+        }))
+      if (!doc?.path) return
+      const docNorm = normalizeSlashes(doc.path).toLowerCase()
+      const raceIdx = workspaceTabs.findIndex(
+        (t) => t.kind === 'practice-item' && normalizeSlashes(t.path).toLowerCase() === docNorm
+      )
+      const nextTab = {
+        id: `practice-item:${doc.path}`,
+        kind: 'practice-item',
+        path: doc.path,
+        relativePath: doc.relativePath || '',
+        title: doc.meta?.title || 'Latihan',
+        category: doc.category || 'questions',
+        language: doc.meta?.language || '',
+        codingMode: doc.spec?.codingMode || '',
+        item: doc
+      }
+      if (raceIdx !== -1) {
+        const nextTabs = [...workspaceTabs]
+        nextTabs[raceIdx] = nextTab
+        workspaceTabs = nextTabs
+      } else {
+        workspaceTabs = [...workspaceTabs, nextTab]
+      }
+      activePracticePath = doc.path
+      activeMainPane = 'practice-item'
+    } catch (err) {
+      onNotify('Gagal membuka latihan', err?.message || 'Berkas latihan tidak dapat dimuat.')
+    }
+  }
+
+  async function closePracticeItemTab(tabPath, e) {
+    e?.stopPropagation()
+    const isCurrent =
+      activeMainPane === 'practice-item' &&
+      normalizeSlashes(activePracticePath).toLowerCase() === normalizeSlashes(tabPath).toLowerCase()
+    if (isCurrent) {
+      try {
+        await codingWorkspaceRefs[tabPath]?.flushSave?.()
+      } catch {
+        // Abaikan error flush saat menutup tab latihan
+      }
+    }
+    const targetNorm = normalizeSlashes(tabPath).toLowerCase()
+    const idx = workspaceTabs.findIndex(
+      (t) => t.kind === 'practice-item' && normalizeSlashes(t.path).toLowerCase() === targetNorm
+    )
+    if (idx === -1) return
+    const removedTab = workspaceTabs[idx]
+    const nextTabs = workspaceTabs.filter(
+      (t) => !(t.kind === 'practice-item' && normalizeSlashes(t.path).toLowerCase() === targetNorm)
+    )
+    workspaceTabs = nextTabs
+    delete codingWorkspaceRefs[removedTab.path]
+    if (
+      activePracticePath &&
+      normalizeSlashes(activePracticePath).toLowerCase() === targetNorm
+    ) {
+      const nextPractice = nextTabs.find((t) => t.kind === 'practice-item')
+      activePracticePath = nextPractice ? nextPractice.path : null
+    }
+    if (isCurrent) {
+      activateFallbackTabAfterClose(idx, nextTabs)
+    }
+  }
+
+  function handlePracticeItemUpdated(nextItem, nextList) {
+    if (nextItem?.path) {
+      const targetNorm = normalizeSlashes(nextItem.path).toLowerCase()
+      workspaceTabs = workspaceTabs.map((t) =>
+        t.kind === 'practice-item' && normalizeSlashes(t.path).toLowerCase() === targetNorm
+          ? {
+              ...t,
+              title: nextItem.meta?.title || t.title || 'Latihan',
+              category: nextItem.category || t.category || 'questions',
+              language: nextItem.meta?.language || '',
+              codingMode: nextItem.spec?.codingMode || t.codingMode || '',
+              item: nextItem
+            }
+          : t
+      )
+    }
+    if (Array.isArray(nextList)) {
+      practiceHubRef?.syncList?.(nextList)
+    } else {
+      practiceHubRef?.refreshList?.()
+    }
+    refreshWorkspaceRoadmapsAndTree()
+  }
+
+  function handlePracticeItemDeleted(deletedPath) {
+    if (!deletedPath) return
+    const targetNorm = normalizeSlashes(deletedPath).toLowerCase()
+    const idx = workspaceTabs.findIndex(
+      (t) => t.kind === 'practice-item' && normalizeSlashes(t.path).toLowerCase() === targetNorm
+    )
+    if (idx === -1) return
+    const removedTab = workspaceTabs[idx]
+    const wasCurrent =
+      activeMainPane === 'practice-item' &&
+      activePracticePath &&
+      normalizeSlashes(activePracticePath).toLowerCase() === targetNorm
+    const nextTabs = workspaceTabs.filter(
+      (t) => !(t.kind === 'practice-item' && normalizeSlashes(t.path).toLowerCase() === targetNorm)
+    )
+    workspaceTabs = nextTabs
+    delete codingWorkspaceRefs[removedTab.path]
+    if (
+      activePracticePath &&
+      normalizeSlashes(activePracticePath).toLowerCase() === targetNorm
+    ) {
+      const nextPractice = nextTabs.find((t) => t.kind === 'practice-item')
+      activePracticePath = nextPractice ? nextPractice.path : null
+    }
+    if (wasCurrent) {
+      activateFallbackTabAfterClose(idx, nextTabs)
+    }
   }
 
   export async function openAcpRegistryTab() {
     await noteEditorRef?.flushSave?.()
     fieldRoadmapRef?.flushPendingPersist?.()
+    await flushActiveCodingPracticeSave()
     isAiChatExpanded = false
     if (!workspaceTabs.some((t) => t.kind === 'acp-registry')) {
       workspaceTabs = [...workspaceTabs, { id: 'acp-registry', kind: 'acp-registry' }]
@@ -2141,21 +2390,35 @@
         const isDir = Boolean(res.isDirectory)
 
         const remainingTabs = workspaceTabs.filter((t) => {
-          if (t.kind !== 'note') return true
+          if (t.kind !== 'note' && t.kind !== 'practice-item') return true
           const tNorm = normalizeSlashes(t.path)
           return isDir ? tNorm !== delNorm && !tNorm.startsWith(`${delNorm}/`) : tNorm !== delNorm
         })
         if (remainingTabs.length !== workspaceTabs.length) {
-          const activeWasRemoved =
+          const activeNoteWasRemoved =
             activeNotePath &&
             !remainingTabs.some((t) => t.kind === 'note' && t.path === activeNotePath)
+          const activePracticeWasRemoved =
+            activePracticePath &&
+            !remainingTabs.some((t) => t.kind === 'practice-item' && t.path === activePracticePath)
+          if (activePracticeWasRemoved) {
+            delete codingWorkspaceRefs[activePracticePath]
+          }
           workspaceTabs = remainingTabs
-          if (activeWasRemoved) {
+          if (activeNoteWasRemoved) {
             if (activeMainPane === 'note') {
               activateFallbackTabAfterClose(0, remainingTabs)
             } else {
               const nextNote = remainingTabs.find((t) => t.kind === 'note')
               activeNotePath = nextNote ? nextNote.path : null
+            }
+          }
+          if (activePracticeWasRemoved) {
+            if (activeMainPane === 'practice-item') {
+              activateFallbackTabAfterClose(0, remainingTabs)
+            } else {
+              const nextPractice = remainingTabs.find((t) => t.kind === 'practice-item')
+              activePracticePath = nextPractice ? nextPractice.path : null
             }
           }
         }
@@ -2268,6 +2531,7 @@
     if (actionId === 'graph-view') {
       await noteEditorRef?.flushSave?.()
       fieldRoadmapRef?.flushPendingPersist?.()
+      await flushActiveCodingPracticeSave()
       isAiChatExpanded = false
       activeMainPane = 'graph'
     } else if (actionId === 'file-tree') {
@@ -2275,6 +2539,7 @@
     } else if (actionId === 'topic-menu') {
       await noteEditorRef?.flushSave?.()
       fieldRoadmapRef?.flushPendingPersist?.()
+      await flushActiveCodingPracticeSave()
       isAiChatExpanded = false
       if (activeMainPane === 'field-menu') {
         activeMainPane = 'graph'
@@ -2284,11 +2549,7 @@
       }
     } else if (actionId === 'practice') {
       isAiChatExpanded = false
-      if (activeMainPane === 'practice') {
-        activeMainPane = 'graph'
-      } else {
-        await openPracticeTab()
-      }
+      await openPracticeTab()
     }
   }
 
@@ -2805,7 +3066,9 @@
       isFieldFilterDropdownOpen = false
       fieldFilterSearchQuery = ''
       workspaceTabs = []
+      codingWorkspaceRefs = {}
       activeNotePath = null
+      activePracticePath = null
       activeRoadmapField = null
       activeSkillId = null
       activeMainPane = 'graph'
@@ -2829,6 +3092,7 @@
     // Amati seluruh properti sesi workspace untuk auto-save
     void activeMainPane
     void activeNotePath
+    void activePracticePath
     void activeRoadmapField
     void activeSkillId
     void workspaceTabs
@@ -3126,7 +3390,11 @@
           {#each fileTree as item (item.relativePath)}
             <FileTreeItem
               {item}
-              activeOpenPath={activeMainPane === 'note' ? activeNoteTab?.relativePath || null : null}
+              activeOpenPath={activeMainPane === 'note'
+                ? activeNoteTab?.relativePath || null
+                : activeMainPane === 'practice-item'
+                  ? openPracticeItemTabs.find((t) => t.path === activePracticePath)?.relativePath || null
+                  : null}
               selectedPath={selectedTreePath}
               renamingPath={renamingTreePath}
               draggedItem={draggedTreeItem}
@@ -3350,6 +3618,51 @@
                 <X class="w-3 h-3" />
               </button>
             </div>
+          {:else if tab.kind === 'practice-item'}
+            {@const isPracticeItemActive =
+              activeMainPane === 'practice-item' && activePracticePath === tab.path}
+            <div
+              role="tab"
+              tabindex="0"
+              aria-selected={isPracticeItemActive}
+              onclick={() => activateWorkspaceTab(tab)}
+              onkeydown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault()
+                  activateWorkspaceTab(tab)
+                }
+              }}
+              onauxclick={(e) => {
+                if (e.button === 1) closePracticeItemTab(tab.path, e)
+              }}
+              class="group inline-flex items-center gap-2 pl-3 pr-2 border-r border-[var(--border-color)] text-xs font-sans cursor-pointer transition-colors shrink-0 max-w-[260px] {isPracticeItemActive
+                ? 'bg-[var(--bg-primary)] text-[var(--text-primary)] font-medium border-t-2 border-t-[var(--accent-blue)]'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/60 border-t-2 border-t-transparent'}"
+            >
+              {#if tab.category === 'coding'}
+                <Code2
+                  class="w-3.5 h-3.5 shrink-0 {isPracticeItemActive
+                    ? 'text-[var(--accent-blue)]'
+                    : 'text-[var(--text-muted)]'}"
+                />
+              {:else}
+                <ClipboardCheck
+                  class="w-3.5 h-3.5 shrink-0 {isPracticeItemActive
+                    ? 'text-[var(--accent-blue)]'
+                    : 'text-[var(--text-muted)]'}"
+                />
+              {/if}
+              <span class="truncate" title={tab.title || 'Latihan'}>{tab.title || 'Latihan'}</span>
+              <button
+                type="button"
+                onclick={(e) => closePracticeItemTab(tab.path, e)}
+                title="Tutup tab latihan"
+                aria-label="Tutup tab {tab.title || 'Latihan'}"
+                class="p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors shrink-0"
+              >
+                <X class="w-3 h-3" />
+              </button>
+            </div>
           {:else if tab.kind === 'acp-registry'}
             {@const isRegistryActive = activeMainPane === 'acp-registry'}
             <div
@@ -3487,7 +3800,8 @@
               lastPracticeSessionState = st
               scheduleSessionSave()
             }}
-            onActiveItemChange={handlePracticeActiveItemChange}
+            onOpenPracticeItem={(filePathOrItem) => openPracticeItemTab(filePathOrItem)}
+            onPracticeDeleted={(deletedPath) => handlePracticeItemDeleted(deletedPath)}
             onFileTreeUpdated={(nextTree) => {
               fileTree = nextTree
             }}
@@ -3497,6 +3811,44 @@
           />
         </div>
       {/if}
+
+      {#each openPracticeItemTabs as pTab (pTab.path)}
+        <div
+          class="flex-1 h-full min-h-0 min-w-0 {activeMainPane === 'practice-item' &&
+          activePracticePath === pTab.path
+            ? 'flex'
+            : 'hidden'}"
+        >
+          {#if pTab.category === 'coding'}
+            <CodingPracticeWorkspace
+              bind:this={codingWorkspaceRefs[pTab.path]}
+              item={pTab.item}
+              workspacePath={workspace?.path || ''}
+              {selectedModel}
+              {selectedThinking}
+              {selectedExternalAgentId}
+              editorSettings={appSettings?.editor || null}
+              onBack={() => openPracticeTab()}
+              onItemUpdated={handlePracticeItemUpdated}
+              {onOpenSettings}
+              onNotify={handlePracticeNotify}
+            />
+          {:else}
+            <QuestionPracticeSolver
+              item={pTab.item}
+              workspacePath={workspace?.path || ''}
+              {selectedModel}
+              {selectedThinking}
+              {selectedExternalAgentId}
+              navigatorPosition={practiceNavigatorPosition}
+              onBack={() => openPracticeTab()}
+              onItemUpdated={handlePracticeItemUpdated}
+              {onOpenSettings}
+              onNotify={handlePracticeNotify}
+            />
+          {/if}
+        </div>
+      {/each}
 
       <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
       <div

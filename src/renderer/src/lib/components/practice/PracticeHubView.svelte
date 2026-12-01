@@ -17,7 +17,8 @@
     RotateCcw,
     ArrowUp,
     ArrowDown,
-    Sparkles
+    Sparkles,
+    Globe
   } from 'lucide-svelte'
   import QuestionPracticeSolver from './QuestionPracticeSolver.svelte'
   import CodingPracticeWorkspace from './CodingPracticeWorkspace.svelte'
@@ -26,7 +27,8 @@
   import {
     CODING_LANGUAGES,
     getDifficultyMeta,
-    getFieldBadgeStyle
+    getFieldBadgeStyle,
+    stripBorderCss
   } from './practiceUtils.js'
 
   let {
@@ -40,9 +42,11 @@
     editorSettings = null,
     initialSessionState = null,
     onStateChange = () => {},
+    onOpenPracticeItem = null,
     onActiveItemChange = () => {},
     onFileTreeUpdated = () => {},
     onPracticeUpdated = () => {},
+    onPracticeDeleted = () => {},
     onOpenSettings = () => {},
     onNotify = () => {}
   } = $props()
@@ -51,6 +55,9 @@
   let isLoadingList = $state(false)
   let activeItem = $state(null)
   let isLoadingItem = $state(false)
+
+  // Halaman terpisah: 'questions' (Latihan Soal) | 'coding' (Latihan Coding)
+  let activeCatalogPage = $state('questions')
 
   // Filter & Sort state
   let searchQuery = $state('')
@@ -77,13 +84,10 @@
   let isApplyingSessionState = false
   let lastReportedSessionJson = ''
 
-  function stripBorderCss(styleStr = '') {
-    return `${String(styleStr || '').replace(/border-color:[^;]+;?/gi, '')}; border: none;`
-  }
-
   function buildSessionStateSnapshot() {
     return {
       activeFilePath: activeItem?.path || null,
+      activeCatalogPage,
       searchQuery,
       sortBy,
       sortDir,
@@ -106,6 +110,9 @@
     if (!state || typeof state !== 'object') return
     isApplyingSessionState = true
     try {
+      if (state.activeCatalogPage === 'questions' || state.activeCatalogPage === 'coding') {
+        activeCatalogPage = state.activeCatalogPage
+      }
       if (typeof state.searchQuery === 'string') {
         searchQuery = state.searchQuery
       }
@@ -131,7 +138,7 @@
             value: String(r.value ?? '')
           }))
       }
-      if (state.activeFilePath && targetWs && window.api?.practice?.read) {
+      if (!onOpenPracticeItem && state.activeFilePath && targetWs && window.api?.practice?.read) {
         try {
           const doc = await window.api.practice.read({
             workspacePath: targetWs,
@@ -143,6 +150,8 @@
         } catch {
           if (workspacePath === targetWs) activeItem = null
         }
+      } else {
+        activeItem = null
       }
     } finally {
       isApplyingSessionState = false
@@ -189,6 +198,19 @@
     })
   })
 
+  export function syncList(nextList) {
+    if (Array.isArray(nextList)) {
+      items = nextList
+      needsListSync = false
+    } else {
+      needsListSync = true
+    }
+  }
+
+  export function clearActiveItem() {
+    activeItem = null
+  }
+
   export async function refreshList({ force = false } = {}) {
     if (!workspacePath || !window.api?.practice?.list) return
     if (!force && inFlightListPromise && inFlightListWorkspace === workspacePath) {
@@ -219,7 +241,13 @@
   }
 
   export async function openPracticeFile(filePath) {
-    if (!workspacePath || !filePath || !window.api?.practice?.read) return
+    if (!workspacePath || !filePath) return
+    if (onOpenPracticeItem) {
+      showImportModal = false
+      await onOpenPracticeItem(filePath)
+      return
+    }
+    if (!window.api?.practice?.read) return
     showImportModal = false
     isLoadingItem = true
     try {
@@ -249,9 +277,14 @@
     ]
   }
 
-  export function openBrowseWithFilter({ field = '', search = '' } = {}) {
+  export function openBrowseWithFilter({ field = '', category = '', search = '' } = {}) {
     activeItem = null
     showImportModal = false
+    if (category === 'coding') {
+      activeCatalogPage = 'coding'
+    } else if (category === 'questions') {
+      activeCatalogPage = 'questions'
+    }
     searchQuery = search || ''
     if (field) {
       filterMatchMode = 'all'
@@ -291,6 +324,8 @@
       const targetVal = String(rule.value || '').toLowerCase()
       if (targetVal === 'free') {
         match = item.category === 'coding' && item.languageMode === 'free'
+      } else if (targetVal === 'agnostik') {
+        match = item.category !== 'coding' && !String(item.language || '').trim()
       } else {
         const allowed = Array.isArray(item.allowedLanguages)
           ? item.allowedLanguages.map((l) => String(l || '').toLowerCase())
@@ -307,13 +342,16 @@
     return rule.operator === 'is_not' ? !match : match
   }
 
+  const allQuestionItems = $derived(items.filter((item) => item.category !== 'coding'))
+  const allCodingItems = $derived(items.filter((item) => item.category === 'coding'))
+
   const filteredAndSortedItems = $derived.by(() => {
     const q = searchQuery.trim().toLowerCase()
     const activeRules = filterRules.filter((r) => Boolean(r.value) && r.field !== 'category')
 
     const filtered = items.filter((item) => {
       if (q) {
-        const hay = `${item.title || ''} ${item.field || ''} ${item.subtopic || ''} ${item.language || ''} ${item.category === 'coding' ? (item.codingMode === 'debugging' ? 'debugging' : 'implementasi') : ''} ${item.languageMode === 'free' ? 'bebas' : ''} ${(item.allowedLanguages || []).join(' ')}`.toLowerCase()
+        const hay = `${item.title || ''} ${item.field || ''} ${item.subtopic || ''} ${item.language || ''} ${item.category !== 'coding' && !item.language ? 'agnostik' : ''} ${item.category === 'coding' ? (item.codingMode === 'debugging' ? 'debugging' : 'implementasi') : ''} ${item.languageMode === 'free' ? 'bebas' : ''} ${(item.allowedLanguages || []).join(' ')}`.toLowerCase()
         if (!hay.includes(q)) return false
       }
 
@@ -359,9 +397,16 @@
     filteredAndSortedItems.filter((item) => item.category === 'coding')
   )
 
+  const currentPageAllItems = $derived(
+    activeCatalogPage === 'coding' ? allCodingItems : allQuestionItems
+  )
+  const currentPageItems = $derived(
+    activeCatalogPage === 'coding' ? codingItems : questionItems
+  )
+
   const solvedSummary = $derived.by(() => {
-    const solved = items.filter((i) => i.status === 'solved').length
-    const total = items.length
+    const solved = currentPageAllItems.filter((i) => i.status === 'solved').length
+    const total = currentPageAllItems.length
     const pct = total > 0 ? Math.round((solved / total) * 100) : 0
     return { solved, total, pct }
   })
@@ -430,7 +475,8 @@
       '3': 'Level 3 (Sedang)',
       '4': 'Level 4 (Menantang)',
       '5': 'Level 5 (Sulit)',
-      free: 'Bahasa Bebas'
+      free: 'Bahasa Bebas',
+      agnostik: 'Agnostik'
     }
     const op = rule.operator === 'is_not' ? '≠' : '='
     return `${fieldLabels[rule.field] || rule.field} ${op} ${valLabels[rule.value] || rule.value}`
@@ -444,7 +490,14 @@
       needsListSync = true
     }
     if (fileTree) onFileTreeUpdated(fileTree)
-    if (item) activeItem = item
+    if (item) {
+      activeCatalogPage = item.category === 'coding' ? 'coding' : 'questions'
+      if (onOpenPracticeItem) {
+        onOpenPracticeItem(item)
+      } else {
+        activeItem = item
+      }
+    }
     onPracticeUpdated()
     onNotify({
       type: 'success',
@@ -475,19 +528,22 @@
   async function confirmDeleteItem() {
     if (!pendingDeleteItem || isDeleting || !window.api?.practice?.delete) return
     isDeleting = true
+    const targetPath = pendingDeleteItem.path
+    const targetTitle = pendingDeleteItem.title
     try {
       const res = await window.api.practice.delete({
         workspacePath,
-        filePath: pendingDeleteItem.path
+        filePath: targetPath
       })
       if (Array.isArray(res?.list)) {
         items = res.list
         needsListSync = false
       }
       if (res?.fileTree) onFileTreeUpdated(res.fileTree)
-      if (activeItem?.path === pendingDeleteItem.path) activeItem = null
+      if (activeItem?.path === targetPath) activeItem = null
+      onPracticeDeleted(targetPath)
       onPracticeUpdated()
-      onNotify({ type: 'info', message: `Latihan "${pendingDeleteItem.title}" telah dihapus.` })
+      onNotify({ type: 'info', message: `Latihan "${targetTitle}" telah dihapus.` })
       pendingDeleteItem = null
     } catch (err) {
       onNotify({ type: 'error', message: err?.message || 'Gagal menghapus latihan.' })
@@ -515,7 +571,7 @@
       <Loader2 class="w-5 h-5 animate-spin text-[var(--accent-blue)]" />
       <span>Membuka latihan...</span>
     </div>
-  {:else if activeItem}
+  {:else if activeItem && !onOpenPracticeItem}
     {#if activeItem.category === 'coding'}
       <CodingPracticeWorkspace
         item={activeItem}
@@ -544,7 +600,7 @@
       />
     {/if}
   {:else}
-    <!-- Katalog Latihan Utama -->
+    <!-- Katalog Latihan Utama (Halaman Terpisah: Latihan Soal & Latihan Coding) -->
     <div class="flex-1 flex flex-col min-h-0 overflow-hidden">
       <!-- Header Katalog -->
       <header class="shrink-0 px-6 pt-5 pb-4 border-b border-[var(--border-color)] bg-[var(--bg-secondary)]/55">
@@ -552,10 +608,12 @@
           <div class="flex flex-wrap items-start justify-between gap-4">
             <div class="space-y-1">
               <h1 class="text-lg font-semibold text-[var(--text-primary)] tracking-tight">
-                Latihan
+                {activeCatalogPage === 'coding' ? 'Latihan Coding' : 'Latihan Soal'}
               </h1>
               <p class="text-xs text-[var(--text-secondary)]">
-                Uji pemahaman konsep dan selesaikan tantangan coding berbasis catatan belajarmu.
+                {activeCatalogPage === 'coding'
+                  ? 'Selesaikan tantangan implementasi dan debugging kode berbasis catatan belajarmu.'
+                  : 'Uji pemahaman konsep, analisis, dan pembuktian berbasis catatan belajarmu.'}
               </p>
             </div>
 
@@ -583,6 +641,63 @@
               >
                 <Upload class="w-3.5 h-3.5" />
                 <span>Impor Soal</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Navigasi Halaman: Latihan Soal vs Latihan Coding -->
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div
+              role="tablist"
+              aria-label="Kategori Latihan"
+              class="inline-flex items-center gap-1 p-1 rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)]/75"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeCatalogPage === 'questions'}
+                onclick={() => (activeCatalogPage = 'questions')}
+                class="inline-flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-medium transition-colors {activeCatalogPage === 'questions'
+                  ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/60'}"
+              >
+                <ClipboardCheck
+                  class="w-3.5 h-3.5 {activeCatalogPage === 'questions'
+                    ? 'text-[var(--accent-blue)]'
+                    : 'text-[var(--text-muted)]'}"
+                />
+                <span>Latihan Soal</span>
+                <span
+                  class="px-1.5 py-0.2 rounded-full text-[10.5px] font-mono {activeCatalogPage === 'questions'
+                    ? 'bg-[var(--accent-blue)]/15 text-[var(--accent-blue)]'
+                    : 'bg-[var(--bg-secondary)] text-[var(--text-muted)]'}"
+                >
+                  {questionItems.length}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeCatalogPage === 'coding'}
+                onclick={() => (activeCatalogPage = 'coding')}
+                class="inline-flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-medium transition-colors {activeCatalogPage === 'coding'
+                  ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/60'}"
+              >
+                <Code2
+                  class="w-3.5 h-3.5 {activeCatalogPage === 'coding'
+                    ? 'text-[var(--accent-cyan)]'
+                    : 'text-[var(--text-muted)]'}"
+                />
+                <span>Latihan Coding</span>
+                <span
+                  class="px-1.5 py-0.2 rounded-full text-[10.5px] font-mono {activeCatalogPage === 'coding'
+                    ? 'bg-[var(--accent-cyan)]/15 text-[var(--accent-cyan)]'
+                    : 'bg-[var(--bg-secondary)] text-[var(--text-muted)]'}"
+                >
+                  {codingItems.length}
+                </span>
               </button>
             </div>
           </div>
@@ -782,6 +897,7 @@
                               <option value={String(opt.lv)}>{opt.label}</option>
                             {/each}
                           {:else if rule.field === 'language'}
+                            <option value="agnostik">Agnostik</option>
                             <option value="free">Bahasa Bebas</option>
                             {#each CODING_LANGUAGES as lang (lang)}
                               <option value={lang}>{lang}</option>
@@ -853,16 +969,16 @@
         </div>
       </header>
 
-      <!-- Tabel Katalog Latihan Terpisah (Latihan Soal & Latihan Coding) -->
+      <!-- Area Konten Halaman Aktif (Latihan Soal ATAU Latihan Coding) -->
       <div class="flex-1 overflow-y-auto px-6 py-5">
-        <div class="max-w-6xl mx-auto space-y-7">
+        <div class="max-w-6xl mx-auto">
           {#if isLoadingList}
             <div class="py-16 flex flex-col items-center justify-center gap-2 text-xs text-[var(--text-secondary)]">
               <Loader2 class="w-5 h-5 animate-spin text-[var(--accent-blue)]" />
               <span>Memuat katalog latihan...</span>
             </div>
-          {:else if items.length === 0}
-            <!-- Empty State Awal -->
+          {:else if currentPageAllItems.length === 0}
+            <!-- Empty State Kategori Aktif -->
             <div
               class="my-8 rounded-2xl border border-dashed border-[var(--border-color)] bg-[var(--bg-secondary)]/45 p-10 text-center max-w-lg mx-auto space-y-4"
             >
@@ -873,13 +989,15 @@
               </div>
               <div class="space-y-1.5">
                 <h2 class="text-sm font-semibold text-[var(--text-primary)]">
-                  Belum Ada Latihan di Workspace Ini
+                  {activeCatalogPage === 'coding'
+                    ? 'Belum Ada Latihan Coding di Workspace Ini'
+                    : 'Belum Ada Latihan Soal di Workspace Ini'}
                 </h2>
                 <p class="text-xs text-[var(--text-secondary)] leading-relaxed">
-                  Gunakan perintah <code class="px-1.5 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-color)] font-mono text-[11px] text-[var(--accent-blue)]">/create-soal</code> di Chat AI untuk menyusun latihan baru, atau impor berkas soal yang sudah kamu miliki.
+                  Gunakan perintah <code class="px-1.5 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-color)] font-mono text-[11px] text-[var(--accent-blue)]">/create-soal</code> di Chat AI untuk menyusun {activeCatalogPage === 'coding' ? 'latihan coding' : 'latihan soal'} baru, atau impor berkas soal yang sudah kamu miliki.
                 </p>
               </div>
-              <div class="flex items-center justify-center gap-2.5 pt-1">
+              <div class="flex flex-wrap items-center justify-center gap-2.5 pt-1">
                 <button
                   type="button"
                   onclick={() => (showImportModal = true)}
@@ -888,9 +1006,28 @@
                   <Upload class="w-3.5 h-3.5" />
                   <span>Impor Soal</span>
                 </button>
+                {#if activeCatalogPage === 'questions' && allCodingItems.length > 0}
+                  <button
+                    type="button"
+                    onclick={() => (activeCatalogPage = 'coding')}
+                    class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                  >
+                    <Code2 class="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
+                    <span>Buka Latihan Coding ({allCodingItems.length})</span>
+                  </button>
+                {:else if activeCatalogPage === 'coding' && allQuestionItems.length > 0}
+                  <button
+                    type="button"
+                    onclick={() => (activeCatalogPage = 'questions')}
+                    class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                  >
+                    <ClipboardCheck class="w-3.5 h-3.5 text-[var(--accent-blue)]" />
+                    <span>Buka Latihan Soal ({allQuestionItems.length})</span>
+                  </button>
+                {/if}
               </div>
             </div>
-          {:else if filteredAndSortedItems.length === 0}
+          {:else if currentPageItems.length === 0}
             <!-- Empty State Filter -->
             <div
               class="my-8 rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)]/40 p-10 text-center space-y-3"
@@ -907,256 +1044,253 @@
                 <span>Reset Semua Filter</span>
               </button>
             </div>
+          {:else if activeCatalogPage === 'questions'}
+            <!-- Halaman Latihan Soal -->
+            <section class="space-y-2.5" data-practice-section="questions">
+              <div class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)]/60 overflow-hidden">
+                <div class="overflow-x-auto">
+                  <table class="w-full text-left border-collapse">
+                    <thead>
+                      <tr
+                        class="border-b border-[var(--border-color)] bg-[var(--bg-surface)]/45 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]"
+                      >
+                        <th class="py-2.5 pl-4 pr-2 w-10"></th>
+                        <th class="py-2.5 px-3">Judul</th>
+                        {#if showFieldTags}
+                          <th class="py-2.5 px-3 w-44">Bidang</th>
+                        {/if}
+                        <th class="py-2.5 px-3 w-40">Bahasa Pmrgmn.</th>
+                        <th class="py-2.5 px-3 w-28">Kesulitan</th>
+                        <th class="py-2.5 pl-2 pr-4 w-12 text-right"></th>
+                      </tr>
+                    </thead>
+                    <tbody class="divide-y divide-[var(--border-subtle)] text-xs">
+                      {#each questionItems as item (item.id)}
+                        {@const diff = getDifficultyMeta(item.difficulty)}
+                        {@const qLang = String(item.language || '').trim()}
+                        <tr
+                          onclick={() => openPracticeFile(item.path)}
+                          style="content-visibility: auto; contain-intrinsic-size: auto 48px;"
+                          class="group cursor-pointer hover:bg-[var(--bg-hover)]/80 transition-colors"
+                        >
+                          <!-- Status -->
+                          <td class="py-3 pl-4 pr-2 align-middle">
+                            {#if item.status === 'solved'}
+                              <span title="Selesai">
+                                <CheckCircle2 class="w-4 h-4 text-[var(--accent-green)]" />
+                              </span>
+                            {:else if item.status === 'attempted'}
+                              <span title="Dicoba">
+                                <CircleDot class="w-4 h-4 text-[var(--accent-yellow)]" />
+                              </span>
+                            {:else}
+                              <span title="Belum Dijawab">
+                                <Circle class="w-4 h-4 text-[var(--text-muted)]/55" />
+                              </span>
+                            {/if}
+                          </td>
+
+                          <!-- Judul -->
+                          <td class="py-3 px-3 align-middle">
+                            <span
+                              class="block font-medium text-[13px] text-[var(--text-primary)] group-hover:text-[var(--accent-blue)] transition-colors truncate"
+                            >
+                              {item.title}
+                            </span>
+                          </td>
+
+                          <!-- Bidang -->
+                          {#if showFieldTags}
+                            <td class="py-3 px-3 align-middle">
+                              <span
+                                class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium border-0 max-w-[160px] truncate"
+                                style={stripBorderCss(getFieldBadgeStyle(item.field))}
+                                title={item.field}
+                              >
+                                {item.field || 'Umum'}
+                              </span>
+                            </td>
+                          {/if}
+
+                          <!-- Bahasa Pemrograman -->
+                          <td class="py-3 px-3 align-middle">
+                            {#if qLang}
+                              <span
+                                class="inline-flex items-center gap-1.5 text-[11px] font-mono text-[var(--text-secondary)] border-0 bg-transparent"
+                                title={`Bahasa: ${qLang}`}
+                              >
+                                <ProgrammingLanguageIcon language={qLang} sizeClass="w-3.5 h-3.5" />
+                                <span>{qLang}</span>
+                              </span>
+                            {:else}
+                              <span
+                                class="inline-flex items-center gap-1.5 text-[11px] font-mono text-[var(--text-muted)] border-0 bg-transparent"
+                                title="Tidak terikat bahasa pemrograman tertentu"
+                              >
+                                <Globe class="w-3.5 h-3.5 opacity-75 shrink-0" />
+                                <span>Agnostik</span>
+                              </span>
+                            {/if}
+                          </td>
+
+                          <!-- Kesulitan -->
+                          <td class="py-3 px-3 align-middle">
+                            <span
+                              class="inline-flex items-center justify-center min-w-[24px] px-2 py-0.5 rounded-full text-[11px] font-mono font-semibold border-0"
+                              style={stripBorderCss(diff.badgeStyle)}
+                              title={`${diff.label} (${diff.mode === 'masokis' ? 'Masokis' : 'Normal'})`}
+                            >
+                              {diff.level}
+                            </span>
+                          </td>
+
+                          <!-- Hapus -->
+                          <td class="py-3 pl-2 pr-4 align-middle text-right">
+                            <button
+                              type="button"
+                              title="Hapus latihan"
+                              onclick={(e) => {
+                                e.stopPropagation()
+                                pendingDeleteItem = item
+                              }}
+                              class="p-1 rounded-md text-[var(--text-muted)] opacity-0 group-hover:opacity-100 hover:text-[var(--accent-red)] hover:bg-[var(--accent-red)]/12 transition-opacity"
+                            >
+                              <Trash2 class="w-3.5 h-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      {/each}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </section>
           {:else}
-            {#if questionItems.length > 0}
-              <section class="space-y-2.5" data-practice-section="questions">
-                <div class="flex items-center justify-between px-0.5">
-                  <div class="flex items-center gap-2">
-                    <ClipboardCheck class="w-4 h-4 text-[var(--accent-blue)]" />
-                    <h2 class="text-xs font-semibold uppercase tracking-wider text-[var(--text-primary)]">
-                      Latihan Soal
-                    </h2>
-                    <span class="text-[11px] font-mono text-[var(--text-muted)]">
-                      {questionItems.length}
-                    </span>
-                  </div>
-                </div>
-
-                <div class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)]/60 overflow-hidden">
-                  <div class="overflow-x-auto">
-                    <table class="w-full text-left border-collapse">
-                      <thead>
+            <!-- Halaman Latihan Coding -->
+            <section class="space-y-2.5" data-practice-section="coding">
+              <div class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)]/60 overflow-hidden">
+                <div class="overflow-x-auto">
+                  <table class="w-full text-left border-collapse">
+                    <thead>
+                      <tr
+                        class="border-b border-[var(--border-color)] bg-[var(--bg-surface)]/45 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]"
+                      >
+                        <th class="py-2.5 pl-4 pr-2 w-10"></th>
+                        <th class="py-2.5 px-3">Judul</th>
+                        {#if showFieldTags}
+                          <th class="py-2.5 px-3 w-44">Bidang</th>
+                        {/if}
+                        <th class="py-2.5 px-3 w-40">Bahasa Pmrgmn.</th>
+                        <th class="py-2.5 px-3 w-28">Kesulitan</th>
+                        <th class="py-2.5 pl-2 pr-4 w-12 text-right"></th>
+                      </tr>
+                    </thead>
+                    <tbody class="divide-y divide-[var(--border-subtle)] text-xs">
+                      {#each codingItems as item (item.id)}
+                        {@const diff = getDifficultyMeta(item.difficulty)}
+                        {@const langText =
+                          item.languageMode === 'free'
+                            ? 'Bebas'
+                            : item.allowedLanguages?.length > 1
+                              ? item.allowedLanguages.join(' / ')
+                              : item.language || ''}
+                        {@const iconLang =
+                          item.languageMode === 'free'
+                            ? 'free'
+                            : item.allowedLanguages?.[0] || item.language || ''}
                         <tr
-                          class="border-b border-[var(--border-color)] bg-[var(--bg-surface)]/45 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]"
+                          onclick={() => openPracticeFile(item.path)}
+                          style="content-visibility: auto; contain-intrinsic-size: auto 48px;"
+                          class="group cursor-pointer hover:bg-[var(--bg-hover)]/80 transition-colors"
                         >
-                          <th class="py-2.5 pl-4 pr-2 w-10"></th>
-                          <th class="py-2.5 px-3">Judul</th>
-                          {#if showFieldTags}
-                            <th class="py-2.5 px-3 w-44">Bidang</th>
-                          {/if}
-                          <th class="py-2.5 px-3 w-28">Kesulitan</th>
-                          <th class="py-2.5 pl-2 pr-4 w-12 text-right"></th>
-                        </tr>
-                      </thead>
-                      <tbody class="divide-y divide-[var(--border-subtle)] text-xs">
-                        {#each questionItems as item (item.id)}
-                          {@const diff = getDifficultyMeta(item.difficulty)}
-                          <tr
-                            onclick={() => openPracticeFile(item.path)}
-                            style="content-visibility: auto; contain-intrinsic-size: auto 48px;"
-                            class="group cursor-pointer hover:bg-[var(--bg-hover)]/80 transition-colors"
-                          >
-                            <!-- Status -->
-                            <td class="py-3 pl-4 pr-2 align-middle">
-                              {#if item.status === 'solved'}
-                                <span title="Selesai">
-                                  <CheckCircle2 class="w-4 h-4 text-[var(--accent-green)]" />
-                                </span>
-                              {:else if item.status === 'attempted'}
-                                <span title="Dicoba">
-                                  <CircleDot class="w-4 h-4 text-[var(--accent-yellow)]" />
-                                </span>
-                              {:else}
-                                <span title="Belum Dijawab">
-                                  <Circle class="w-4 h-4 text-[var(--text-muted)]/55" />
-                                </span>
-                              {/if}
-                            </td>
-
-                            <!-- Judul -->
-                            <td class="py-3 px-3 align-middle">
-                              <span
-                                class="block font-medium text-[13px] text-[var(--text-primary)] group-hover:text-[var(--accent-blue)] transition-colors truncate"
-                              >
-                                {item.title}
+                          <!-- Status -->
+                          <td class="py-3 pl-4 pr-2 align-middle">
+                            {#if item.status === 'solved'}
+                              <span title="Selesai">
+                                <CheckCircle2 class="w-4 h-4 text-[var(--accent-green)]" />
                               </span>
-                            </td>
-
-                            <!-- Bidang -->
-                            {#if showFieldTags}
-                              <td class="py-3 px-3 align-middle">
-                                <span
-                                  class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium border-0 max-w-[160px] truncate"
-                                  style={stripBorderCss(getFieldBadgeStyle(item.field))}
-                                  title={item.field}
-                                >
-                                  {item.field || 'Umum'}
-                                </span>
-                              </td>
+                            {:else if item.status === 'attempted'}
+                              <span title="Dicoba">
+                                <CircleDot class="w-4 h-4 text-[var(--accent-yellow)]" />
+                              </span>
+                            {:else}
+                              <span title="Belum Dijawab">
+                                <Circle class="w-4 h-4 text-[var(--text-muted)]/55" />
+                              </span>
                             {/if}
+                          </td>
 
-                            <!-- Kesulitan -->
-                            <td class="py-3 px-3 align-middle">
-                              <span
-                                class="inline-flex items-center justify-center min-w-[24px] px-2 py-0.5 rounded-full text-[11px] font-mono font-semibold border-0"
-                                style={stripBorderCss(diff.badgeStyle)}
-                                title={`${diff.label} (${diff.mode === 'masokis' ? 'Masokis' : 'Normal'})`}
-                              >
-                                {diff.level}
-                              </span>
-                            </td>
+                          <!-- Judul -->
+                          <td class="py-3 px-3 align-middle">
+                            <span
+                              class="block font-medium text-[13px] text-[var(--text-primary)] group-hover:text-[var(--accent-blue)] transition-colors truncate"
+                            >
+                              {item.title}
+                            </span>
+                          </td>
 
-                            <!-- Hapus -->
-                            <td class="py-3 pl-2 pr-4 align-middle text-right">
-                              <button
-                                type="button"
-                                title="Hapus latihan"
-                                onclick={(e) => {
-                                  e.stopPropagation()
-                                  pendingDeleteItem = item
-                                }}
-                                class="p-1 rounded-md text-[var(--text-muted)] opacity-0 group-hover:opacity-100 hover:text-[var(--accent-red)] hover:bg-[var(--accent-red)]/12 transition-opacity"
-                              >
-                                <Trash2 class="w-3.5 h-3.5" />
-                              </button>
-                            </td>
-                          </tr>
-                        {/each}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              </section>
-            {/if}
-
-            {#if codingItems.length > 0}
-              <section class="space-y-2.5" data-practice-section="coding">
-                <div class="flex items-center justify-between px-0.5">
-                  <div class="flex items-center gap-2">
-                    <Code2 class="w-4 h-4 text-[var(--accent-cyan)]" />
-                    <h2 class="text-xs font-semibold uppercase tracking-wider text-[var(--text-primary)]">
-                      Latihan Coding
-                    </h2>
-                    <span class="text-[11px] font-mono text-[var(--text-muted)]">
-                      {codingItems.length}
-                    </span>
-                  </div>
-                </div>
-
-                <div class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)]/60 overflow-hidden">
-                  <div class="overflow-x-auto">
-                    <table class="w-full text-left border-collapse">
-                      <thead>
-                        <tr
-                          class="border-b border-[var(--border-color)] bg-[var(--bg-surface)]/45 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]"
-                        >
-                          <th class="py-2.5 pl-4 pr-2 w-10"></th>
-                          <th class="py-2.5 px-3">Judul</th>
+                          <!-- Bidang -->
                           {#if showFieldTags}
-                            <th class="py-2.5 px-3 w-44">Bidang</th>
+                            <td class="py-3 px-3 align-middle">
+                              <span
+                                class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium border-0 max-w-[160px] truncate"
+                                style={stripBorderCss(getFieldBadgeStyle(item.field))}
+                                title={item.field}
+                              >
+                                {item.field || 'Umum'}
+                              </span>
+                            </td>
                           {/if}
-                          <th class="py-2.5 px-3 w-40">Bahasa Pmrgmn.</th>
-                          <th class="py-2.5 px-3 w-28">Kesulitan</th>
-                          <th class="py-2.5 pl-2 pr-4 w-12 text-right"></th>
-                        </tr>
-                      </thead>
-                      <tbody class="divide-y divide-[var(--border-subtle)] text-xs">
-                        {#each codingItems as item (item.id)}
-                          {@const diff = getDifficultyMeta(item.difficulty)}
-                          {@const langText =
-                            item.languageMode === 'free'
-                              ? 'Bebas'
-                              : item.allowedLanguages?.length > 1
-                                ? item.allowedLanguages.join(' / ')
-                                : item.language || ''}
-                          {@const iconLang =
-                            item.languageMode === 'free'
-                              ? 'free'
-                              : item.allowedLanguages?.[0] || item.language || ''}
-                          <tr
-                            onclick={() => openPracticeFile(item.path)}
-                            style="content-visibility: auto; contain-intrinsic-size: auto 48px;"
-                            class="group cursor-pointer hover:bg-[var(--bg-hover)]/80 transition-colors"
-                          >
-                            <!-- Status -->
-                            <td class="py-3 pl-4 pr-2 align-middle">
-                              {#if item.status === 'solved'}
-                                <span title="Selesai">
-                                  <CheckCircle2 class="w-4 h-4 text-[var(--accent-green)]" />
-                                </span>
-                              {:else if item.status === 'attempted'}
-                                <span title="Dicoba">
-                                  <CircleDot class="w-4 h-4 text-[var(--accent-yellow)]" />
-                                </span>
-                              {:else}
-                                <span title="Belum Dijawab">
-                                  <Circle class="w-4 h-4 text-[var(--text-muted)]/55" />
-                                </span>
-                              {/if}
-                            </td>
 
-                            <!-- Judul -->
-                            <td class="py-3 px-3 align-middle">
+                          <!-- Bahasa Pemrograman -->
+                          <td class="py-3 px-3 align-middle">
+                            {#if langText}
                               <span
-                                class="block font-medium text-[13px] text-[var(--text-primary)] group-hover:text-[var(--accent-blue)] transition-colors truncate"
+                                class="inline-flex items-center gap-1.5 text-[11px] font-mono text-[var(--text-secondary)] border-0 bg-transparent"
+                                title={item.languageMode === 'free'
+                                  ? 'Bebas memilih bahasa pemrograman apa pun'
+                                  : `Bahasa: ${(item.allowedLanguages?.length ? item.allowedLanguages : [item.language]).join(', ')}`}
                               >
-                                {item.title}
+                                <ProgrammingLanguageIcon language={iconLang} mode={item.languageMode || 'restricted'} sizeClass="w-3.5 h-3.5" />
+                                <span>{langText}</span>
                               </span>
-                            </td>
-
-                            <!-- Bidang -->
-                            {#if showFieldTags}
-                              <td class="py-3 px-3 align-middle">
-                                <span
-                                  class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium border-0 max-w-[160px] truncate"
-                                  style={stripBorderCss(getFieldBadgeStyle(item.field))}
-                                  title={item.field}
-                                >
-                                  {item.field || 'Umum'}
-                                </span>
-                              </td>
+                            {:else}
+                              <span class="text-[var(--text-muted)]">—</span>
                             {/if}
+                          </td>
 
-                            <!-- Bahasa Pemrograman (tanpa border & tanpa background, dengan ikon thesvg.org) -->
-                            <td class="py-3 px-3 align-middle">
-                              {#if langText}
-                                <span
-                                  class="inline-flex items-center gap-1.5 text-[11px] font-mono text-[var(--text-secondary)] border-0 bg-transparent"
-                                  title={item.languageMode === 'free'
-                                    ? 'Bebas memilih bahasa pemrograman apa pun'
-                                    : `Bahasa: ${(item.allowedLanguages?.length ? item.allowedLanguages : [item.language]).join(', ')}`}
-                                >
-                                  <ProgrammingLanguageIcon language={iconLang} mode={item.languageMode || 'restricted'} sizeClass="w-3.5 h-3.5" />
-                                  <span>{langText}</span>
-                                </span>
-                              {:else}
-                                <span class="text-[var(--text-muted)]">—</span>
-                              {/if}
-                            </td>
+                          <!-- Kesulitan -->
+                          <td class="py-3 px-3 align-middle">
+                            <span
+                              class="inline-flex items-center justify-center min-w-[24px] px-2 py-0.5 rounded-full text-[11px] font-mono font-semibold border-0"
+                              style={stripBorderCss(diff.badgeStyle)}
+                              title={`${diff.label} (${diff.mode === 'masokis' ? 'Masokis' : 'Normal'})`}
+                            >
+                              {diff.level}
+                            </span>
+                          </td>
 
-                            <!-- Kesulitan -->
-                            <td class="py-3 px-3 align-middle">
-                              <span
-                                class="inline-flex items-center justify-center min-w-[24px] px-2 py-0.5 rounded-full text-[11px] font-mono font-semibold border-0"
-                                style={stripBorderCss(diff.badgeStyle)}
-                                title={`${diff.label} (${diff.mode === 'masokis' ? 'Masokis' : 'Normal'})`}
-                              >
-                                {diff.level}
-                              </span>
-                            </td>
-
-                            <!-- Hapus -->
-                            <td class="py-3 pl-2 pr-4 align-middle text-right">
-                              <button
-                                type="button"
-                                title="Hapus latihan"
-                                onclick={(e) => {
-                                  e.stopPropagation()
-                                  pendingDeleteItem = item
-                                }}
-                                class="p-1 rounded-md text-[var(--text-muted)] opacity-0 group-hover:opacity-100 hover:text-[var(--accent-red)] hover:bg-[var(--accent-red)]/12 transition-opacity"
-                              >
-                                <Trash2 class="w-3.5 h-3.5" />
-                              </button>
-                            </td>
-                          </tr>
-                        {/each}
-                      </tbody>
-                    </table>
-                  </div>
+                          <!-- Hapus -->
+                          <td class="py-3 pl-2 pr-4 align-middle text-right">
+                            <button
+                              type="button"
+                              title="Hapus latihan"
+                              onclick={(e) => {
+                                e.stopPropagation()
+                                pendingDeleteItem = item
+                              }}
+                              class="p-1 rounded-md text-[var(--text-muted)] opacity-0 group-hover:opacity-100 hover:text-[var(--accent-red)] hover:bg-[var(--accent-red)]/12 transition-opacity"
+                            >
+                              <Trash2 class="w-3.5 h-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      {/each}
+                    </tbody>
+                  </table>
                 </div>
-              </section>
-            {/if}
+              </div>
+            </section>
           {/if}
         </div>
       </div>

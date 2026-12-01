@@ -115,6 +115,10 @@ export function getDifficultyMeta(level) {
   return DIFFICULTY_META[n] || DIFFICULTY_META[2]
 }
 
+export function stripBorderCss(styleStr = '') {
+  return `${String(styleStr || '').replace(/border-color:[^;]+;?/gi, '')}; border: none;`
+}
+
 export function getStatusMeta(status) {
   const s = String(status || 'unanswered').toLowerCase()
   if (s === 'solved') {
@@ -122,8 +126,8 @@ export function getStatusMeta(status) {
       key: 'solved',
       label: 'Selesai',
       textClass: 'text-[var(--accent-green)]',
-      badgeClass:
-        'bg-[var(--accent-green)]/12 text-[var(--accent-green)] border-[var(--accent-green)]/30'
+      badgeClass: 'bg-[var(--accent-green)]/12 text-[var(--accent-green)]',
+      borderClass: 'border-[var(--accent-green)]/30'
     }
   }
   if (s === 'attempted') {
@@ -131,15 +135,16 @@ export function getStatusMeta(status) {
       key: 'attempted',
       label: 'Dicoba',
       textClass: 'text-[var(--accent-yellow)]',
-      badgeClass:
-        'bg-[var(--accent-yellow)]/12 text-[var(--accent-yellow)] border-[var(--accent-yellow)]/30'
+      badgeClass: 'bg-[var(--accent-yellow)]/12 text-[var(--accent-yellow)]',
+      borderClass: 'border-[var(--accent-yellow)]/30'
     }
   }
   return {
     key: 'unanswered',
     label: 'Belum Dijawab',
     textClass: 'text-[var(--text-muted)]',
-    badgeClass: 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-color)]'
+    badgeClass: 'bg-[var(--bg-surface)] text-[var(--text-secondary)]',
+    borderClass: 'border-[var(--border-color)]'
   }
 }
 

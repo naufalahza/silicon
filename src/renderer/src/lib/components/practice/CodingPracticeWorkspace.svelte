@@ -35,10 +35,12 @@
     getDifficultyMeta,
     getFieldBadgeStyle,
     getStatusMeta,
+    stripBorderCss,
     renderPracticeMarkdown,
     renderInlineMarkdown
   } from './practiceUtils.js'
   import MonacoEditor from '../MonacoEditor.svelte'
+  import ProgrammingLanguageIcon from '../ProgrammingLanguageIcon.svelte'
   import { formatCodeSnippet } from '$lib/code/codeFormatter.js'
 
   let {
@@ -222,6 +224,17 @@
     if (isBugGateActive) return
     if (saveTimer) clearTimeout(saveTimer)
     persistDraft(code)
+  }
+
+  export async function flushSave() {
+    if (isBugGateActive) return
+    if (saveTimer) {
+      clearTimeout(saveTimer)
+      saveTimer = null
+    }
+    if (saveState === 'dirty') {
+      await persistDraft(code)
+    }
   }
 
   async function handleSwitchLanguage(nextLang) {
@@ -579,37 +592,47 @@
     ? 'select-none cursor-row-resize'
     : ''}"
 >
-  <!-- Header Bar Latihan Coding (Breadcrumb Katalog rapi di atas judul, selaras dengan Latihan Soal) -->
+  <!-- Header Bar Latihan Coding (selaras dengan Latihan Soal: Katalog -> Judul -> Tag tanpa border) -->
   <header
-    class="shrink-0 px-5 py-3 border-b border-[var(--border-color)] bg-[var(--bg-secondary)]"
+    class="shrink-0 px-6 py-3.5 border-b border-[var(--border-color)] bg-[var(--bg-secondary)]"
   >
     <div class="flex flex-wrap items-end justify-between gap-4">
       <div class="min-w-0 flex-1">
-        <!-- Baris 1: Tombol Kembali ke Katalog & Breadcrumb Mode -->
-        <div class="flex items-center gap-2 text-xs font-mono text-[var(--text-muted)]">
-          <button
-            type="button"
-            onclick={onBack}
-            class="inline-flex items-center gap-1.5 text-xs font-mono text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-          >
-            <ArrowLeft class="w-3.5 h-3.5" />
-            <span>Katalog</span>
-          </button>
-          <span class="opacity-45">/</span>
-          <span class="text-[11px] font-sans text-[var(--text-muted)]">
-            Latihan Coding · {codingModeMeta.label}
-          </span>
-        </div>
+        <button
+          type="button"
+          onclick={onBack}
+          class="inline-flex items-center gap-1.5 text-xs font-mono text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+        >
+          <ArrowLeft class="w-3.5 h-3.5" />
+          <span>Katalog</span>
+        </button>
 
-        <!-- Baris 2: Judul & Metadata Ringkas -->
-        <div class="mt-1.5 flex flex-wrap items-center gap-2 min-w-0">
-          <h1 class="text-base font-semibold text-[var(--text-primary)] truncate max-w-[440px]">
-            {item?.meta?.title || 'Latihan Coding'}
-          </h1>
+        <h1 class="mt-1.5 text-base font-semibold text-[var(--text-primary)] truncate">
+          {item?.meta?.title || 'Latihan Coding'}
+        </h1>
+
+        <div class="flex flex-wrap items-center gap-2 mt-1.5">
+          {#if item?.meta?.field}
+            <span
+              class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium"
+              style={stripBorderCss(fieldStyle)}
+            >
+              {item.meta.field}
+            </span>
+          {/if}
 
           <span
-            class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border"
-            style={codingModeMeta.badgeStyle}
+            class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium"
+            style={stripBorderCss(difficultyMeta.badgeStyle)}
+            title={`${difficultyMeta.label} (Level ${difficultyMeta.level})`}
+          >
+            <span class="font-mono font-semibold">Level {difficultyMeta.level}</span>
+            <span class="opacity-85">· {difficultyMeta.shortLabel}</span>
+          </span>
+
+          <span
+            class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium"
+            style={stripBorderCss(codingModeMeta.badgeStyle)}
             title={codingModeMeta.description}
           >
             {#if isDebugging}
@@ -620,39 +643,19 @@
             <span>{codingModeMeta.label}</span>
           </span>
 
-          <span
-            class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border"
-            style={languageModeMeta.badgeStyle}
-            title={languageModeMeta.description}
-          >
-            {#if languageModeMeta.isFree}
+          {#if languageModeMeta.isFree}
+            <span
+              class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium"
+              style={stripBorderCss(languageModeMeta.badgeStyle)}
+              title={languageModeMeta.description}
+            >
               <Globe class="w-3 h-3" />
               <span>Bahasa Bebas</span>
-            {:else}
-              <Lock class="w-3 h-3" />
-              <span>{languageModeMeta.shortLabel}</span>
-            {/if}
-          </span>
-
-          {#if item?.meta?.field}
-            <span
-              class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium border"
-              style={fieldStyle}
-            >
-              {item.meta.field}
             </span>
           {/if}
 
           <span
-            class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border"
-            style={difficultyMeta.badgeStyle}
-            title={`${difficultyMeta.label} (Level ${difficultyMeta.level})`}
-          >
-            <span class="font-mono font-semibold">Level {difficultyMeta.level}/{difficultyMeta.level > 5 ? 10 : 5}</span>
-          </span>
-
-          <span
-            class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium border {statusMeta.badgeClass}"
+            class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium {statusMeta.badgeClass}"
           >
             {statusMeta.label}
           </span>
@@ -1323,10 +1326,9 @@
               <span class="truncate">{solutionFileName}</span>
             </div>
             <span
-              class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10.5px] font-sans border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)] shrink-0"
-              title={`Bahasa pemrograman dikunci pada ${language}`}
+              class="inline-flex items-center gap-1.5 text-[11px] font-mono text-[var(--text-secondary)] shrink-0"
             >
-              <Lock class="w-2.5 h-2.5" />
+              <ProgrammingLanguageIcon {language} sizeClass="w-3.5 h-3.5" />
               <span>{language}</span>
             </span>
           {/if}

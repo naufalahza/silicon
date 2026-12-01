@@ -1124,7 +1124,7 @@ const AI_TOOLS = [
         },
         language: {
           type: 'string',
-          description: 'Wajib untuk category="coding": bahasa pemrograman aktif awal (Python, JavaScript, TypeScript, C++, C, Go, Java, Rust).'
+          description: 'Wajib untuk category="coding": bahasa pemrograman aktif awal (Python, JavaScript, TypeScript, C++, C, Go, Java, Rust). Opsional untuk category="questions": isi nama bahasa pemrograman bila soal spesifik menguji bahasa tersebut, atau kosongkan "" bila agnostik bahasa.'
         },
         description_markdown: {
           type: 'string',
@@ -1132,7 +1132,7 @@ const AI_TOOLS = [
         },
         starter_code: {
           type: 'string',
-          description: 'Wajib untuk category="coding": kerangka kode awal (untuk mode implementation, tanpa solusi) ATAU kode bermasalah yang mengandung 1-2 bug tersembunyi (untuk mode debugging).'
+          description: 'Wajib untuk category="coding": kerangka kode awal (untuk mode implementation, tanpa solusi) ATAU kode bermasalah yang mengandung 1-2 bug tersembunyi (untuk mode debugging). WAJIB menyertakan komentar penanda bagian yang tidak boleh diubah (seperti "# Jangan ubah bagian di atas baris ini" / "# Jangan ubah bagian di bawah baris ini" untuk Python, atau "// ..." untuk bahasa bergaya C) dan type hint eksplisit pada fungsi, parameter, return type, dan variabel kunci (mis. Python nama_variabel: tipe_data, JavaScript JSDoc @param/@returns), terutama untuk bahasa dynamically-typed.'
         },
         bug_identification: {
           type: 'object',
@@ -2153,6 +2153,8 @@ Ikuti alur interaktif berikut secara ketat:
      * Latihan Coding (\`coding\`):
        - Mode Coding: **Implementasi** (\`implementation\` — melengkapi kerangka kode untuk algoritma/struktur data/desain + test case) atau **Debugging** (\`debugging\` — mengidentifikasi akar bug pada Tahap 1 sebelum editor terbuka untuk memperbaiki kode)
        - Kebijakan Bahasa: **Bebas** (\`free\`, cocok untuk uji algoritma/struktur data agnostik bahasa) atau **Dibatasi** (\`restricted\`, cocok jika melatih bahasa pemrograman tertentu & otomatis untuk Debugging)
+       - Syarat Template (\`starter_code\`): WAJIB sertakan komentar penanda bagian yang tidak boleh diubah oleh pelajar (contoh: \`# Jangan ubah bagian di atas baris ini\` & \`# Jangan ubah bagian di bawah baris ini\` untuk Python, atau \`// Jangan ubah bagian di atas baris ini\` & \`// Jangan ubah bagian di bawah baris ini\` untuk bahasa bergaya C) di sekitar boilerplate I/O/helper, serta **type hint eksplisit** pada parameter fungsi, return type, dan variabel kunci (mis. Python \`nama_variabel: tipe_data\`, JavaScript JSDoc \`@param\`/\`@returns\`), terutama untuk bahasa *dynamically-typed*.
+     * Untuk Latihan Soal (\`questions\`), isi parameter \`language\` HANYA jika soal membahas bahasa pemrograman spesifik; kosongkan \`""\` jika soal bersifat agnostik bahasa.
    - **Tipe Jawaban** (khusus Latihan Soal — pilih salah satu atau campuran untuk soal bersub-soal):
      1. **Pilihan Ganda** (\`multiple_choice\`): WAJIB tepat **5 opsi jawaban (A, B, C, D, E)**
      2. **Isian Bilangan** (\`numeric\`): jawaban berupa bilangan (bulat/desimal)
@@ -3462,7 +3464,7 @@ async function executeInteractiveToolCall({
         allowedLanguages: Array.isArray(args?.allowed_languages || args?.allowedLanguages)
           ? args?.allowed_languages || args?.allowedLanguages
           : [],
-        language: args?.language || 'Python',
+        language: args?.category === 'coding' ? (args?.language || 'Python') : (args?.language || ''),
         descriptionMarkdown: args?.description_markdown || args?.descriptionMarkdown || '',
         starterCode: args?.starter_code || args?.starterCode || '',
         starterCodeByLanguage: args?.starter_code_by_language || args?.starterCodeByLanguage || null,

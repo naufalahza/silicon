@@ -14,11 +14,13 @@
   } from 'lucide-svelte'
   import AnswerInputSection from './AnswerInputSection.svelte'
   import SubQuestionTreeNode from './SubQuestionTreeNode.svelte'
+  import ProgrammingLanguageIcon from '../ProgrammingLanguageIcon.svelte'
   import {
     getDifficultyMeta,
     getFieldBadgeStyle,
     getAnswerTypeMeta,
     getQuestionStyleMeta,
+    stripBorderCss,
     isValidNumericInput,
     flattenQuestionAnswerTargets,
     flattenSubQuestionOutline,
@@ -365,16 +367,16 @@
         <div class="flex flex-wrap items-center gap-2 mt-1.5">
           {#if item?.meta?.field || question?.field}
             <span
-              class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium border"
-              style={fieldStyle}
+              class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium"
+              style={stripBorderCss(fieldStyle)}
             >
               {item?.meta?.field || question?.field}
             </span>
           {/if}
 
           <span
-            class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border"
-            style={difficultyMeta.badgeStyle}
+            class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium"
+            style={stripBorderCss(difficultyMeta.badgeStyle)}
             title={`${difficultyMeta.label} (Level ${difficultyMeta.level})`}
           >
             <span class="font-mono font-semibold">Level {difficultyMeta.level}</span>
@@ -382,18 +384,27 @@
           </span>
 
           <span
-            class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium border"
-            style={styleMeta.badgeStyle}
+            class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium"
+            style={stripBorderCss(styleMeta.badgeStyle)}
           >
             {styleMeta.label}
           </span>
 
           {#if directAnswerTypeMeta}
             <span
-              class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium border"
-              style={directAnswerTypeMeta.badgeStyle}
+              class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium"
+              style={stripBorderCss(directAnswerTypeMeta.badgeStyle)}
             >
               {directAnswerTypeMeta.label}
+            </span>
+          {/if}
+
+          {#if item?.meta?.language}
+            <span
+              class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-[var(--bg-surface)] text-[var(--text-secondary)]"
+            >
+              <ProgrammingLanguageIcon language={item.meta.language} sizeClass="w-3 h-3" />
+              <span>{item.meta.language}</span>
             </span>
           {/if}
 
@@ -406,7 +417,7 @@
               {#each sourceNotes.slice(0, 3) as notePath (notePath)}
                 {@const shortName = notePath.split('/').pop()?.replace(/\.md$/i, '') || notePath}
                 <span
-                  class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-secondary)] max-w-[160px] truncate"
+                  class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] bg-[var(--bg-surface)] text-[var(--text-secondary)] max-w-[160px] truncate"
                   title={notePath}
                 >
                   <FileText class="w-3 h-3 shrink-0" />
@@ -443,23 +454,23 @@
         {:else if stats.totalParts === 1}
           {#if stats.correctParts === 1}
             <span
-              class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border"
-              style="background-color: color-mix(in srgb, var(--accent-green) 14%, transparent); color: var(--accent-green); border-color: color-mix(in srgb, var(--accent-green) 34%, transparent);"
+              class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium"
+              style="background-color: color-mix(in srgb, var(--accent-green) 14%, transparent); color: var(--accent-green);"
             >
               <CheckCircle2 class="w-3.5 h-3.5" />
               <span>Selesai</span>
             </span>
           {:else if stats.incorrectParts === 1}
             <span
-              class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border"
-              style="background-color: color-mix(in srgb, var(--accent-red) 14%, transparent); color: var(--accent-red); border-color: color-mix(in srgb, var(--accent-red) 34%, transparent);"
+              class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium"
+              style="background-color: color-mix(in srgb, var(--accent-red) 14%, transparent); color: var(--accent-red);"
             >
               <XCircle class="w-3.5 h-3.5" />
               <span>Perlu Diperbaiki</span>
             </span>
           {:else}
             <span
-              class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-secondary)]"
+              class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-[var(--bg-surface)] text-[var(--text-secondary)]"
             >
               Belum Dijawab
             </span>

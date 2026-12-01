@@ -105,25 +105,169 @@ const FILE_NAME_TO_LANGUAGE = {
   'main.rs': 'Rust'
 }
 
+export function normalizeQuestionLanguageLabel(rawLang = '') {
+  const trimmed = String(rawLang || '').trim()
+  if (!trimmed) return ''
+  const lower = trimmed.toLowerCase()
+  if (['agnostik', 'agnostic', 'bebas', 'free', 'none', 'null', 'umum', 'general', 'n/a', '-'].includes(lower)) {
+    return ''
+  }
+  return normalizeCodingLanguageLabel(trimmed, trimmed)
+}
+
+function getCommentPrefixForLanguage(language = 'Python') {
+  const label = normalizeCodingLanguageLabel(language, 'Python')
+  return label === 'Python' ? '#' : '//'
+}
+
+export function ensureCodingSectionMarkers(rawCode = '', language = 'Python') {
+  const code = String(rawCode || '').replace(/\r\n/g, '\n').trim()
+  if (!code) return ''
+  if (/jangan\s+ubah\s+bagian/i.test(code)) {
+    return code
+  }
+
+  const label = normalizeCodingLanguageLabel(language, 'Python')
+  const comment = getCommentPrefixForLanguage(label)
+  const topMarker = `${comment} Jangan ubah bagian di atas baris ini`
+  const bottomMarker = `${comment} Jangan ubah bagian di bawah baris ini`
+
+  const lines = code.split('\n')
+  let topInsertIdx = 0
+
+  if (label === 'Python') {
+    let parenDepth = 0
+    for (let i = 0; i < lines.length; i++) {
+      const t = lines[i].trim()
+      if (parenDepth > 0) {
+        parenDepth += (t.match(/\(/g) || []).length - (t.match(/\)/g) || []).length
+        topInsertIdx = i + 1
+        continue
+      }
+      if (!t || t.startsWith('#')) {
+        topInsertIdx = i + 1
+        continue
+      }
+      if (t.startsWith('import ') || t.startsWith('from ')) {
+        parenDepth += (t.match(/\(/g) || []).length - (t.match(/\)/g) || []).length
+        topInsertIdx = i + 1
+        continue
+      }
+      break
+    }
+  } else if (label === 'Go') {
+    let inImportParen = false
+    for (let i = 0; i < lines.length; i++) {
+      const t = lines[i].trim()
+      if (inImportParen) {
+        topInsertIdx = i + 1
+        if (t.includes(')')) inImportParen = false
+        continue
+      }
+      if (!t || t.startsWith('//') || t.startsWith('package ')) {
+        topInsertIdx = i + 1
+        continue
+      }
+      if (t.startsWith('import (')) {
+        inImportParen = !t.includes(')')
+        topInsertIdx = i + 1
+        continue
+      }
+      if (t.startsWith('import ')) {
+        topInsertIdx = i + 1
+        continue
+      }
+      break
+    }
+  } else {
+    for (let i = 0; i < lines.length; i++) {
+      const t = lines[i].trim()
+      if (
+        !t ||
+        t.startsWith('//') ||
+        t === "'use strict'" ||
+        t === '"use strict"' ||
+        t === "'use strict';" ||
+        t === '"use strict";' ||
+        t.startsWith('import ') ||
+        t.startsWith('#include') ||
+        t.startsWith('using ') ||
+        t.startsWith('package ') ||
+        t.startsWith('use ') ||
+        /^const\s+\w+\s*=\s*require\s*\(/.test(t)
+      ) {
+        topInsertIdx = i + 1
+        continue
+      }
+      break
+    }
+  }
+
+  let bottomInsertIdx = -1
+  const entryPatterns = {
+    Python: [/^if\s+__name__\s*==\s*["']__main__["']\s*:/, /^def\s+main\s*\(/],
+    JavaScript: [/^const\s+rawInput\b/, /^const\s+\w+\s*=\s*fs\.readFileSync/],
+    TypeScript: [/^const\s+rawInput\b/, /^const\s+\w+\s*[:=].*fs\.readFileSync/],
+    'C++': [/^int\s+main\s*\(/],
+    C: [/^int\s+main\s*\(/],
+    Go: [/^func\s+main\s*\(/],
+    Java: [/^\s*public\s+static\s+void\s+main\s*\(/],
+    Rust: [/^fn\s+main\s*\(/]
+  }
+  const patterns = entryPatterns[label] || []
+  for (let i = Math.max(topInsertIdx + 1, 1); i < lines.length; i++) {
+    const rawLine = lines[i]
+    const matchesEntry = patterns.some((re) => re.test(label === 'Java' ? rawLine : rawLine.trim()))
+    if (matchesEntry) {
+      bottomInsertIdx = i
+      break
+    }
+  }
+
+  const out = [...lines]
+  if (bottomInsertIdx > topInsertIdx && bottomInsertIdx < out.length) {
+    const indent = (out[bottomInsertIdx].match(/^(\s*)/) || ['', ''])[1]
+    out.splice(bottomInsertIdx, 0, `${indent}${bottomMarker}`)
+  }
+  if (topInsertIdx <= 0) {
+    out.unshift(topMarker, '')
+  } else if (topInsertIdx >= out.length) {
+    out.push(topMarker)
+  } else {
+    out.splice(topInsertIdx, 0, topMarker)
+  }
+
+  return out.join('\n').trim()
+}
+
 export function buildDefaultStarterTemplate(language = 'Python', title = 'Solusi') {
   const label = normalizeCodingLanguageLabel(language, 'Python')
   const safeTitle = String(title || 'Solusi').replace(/[\r\n]+/g, ' ').trim()
   if (label === 'Python') {
     return [
       'import sys',
+      'from typing import Any',
+      '# Jangan ubah bagian di atas baris ini',
       '',
       '',
-      'def solve() -> None:',
-      `    """${safeTitle} — Baca input dari stdin dan cetak hasil ke stdout."""`,
-      '    data = sys.stdin.read().strip()',
-      '    if not data:',
-      '        return',
+      'def solve(raw_input: str) -> Any:',
+      `    """${safeTitle} — Olah parameter bertipe str dan cetak/kembalikan hasil."""`,
       '    # TODO: Implementasikan solusi kamu di sini',
-      '    pass',
+      '    return None',
+      '',
+      '',
+      '# Jangan ubah bagian di bawah baris ini',
+      'def main() -> None:',
+      '    raw_input: str = sys.stdin.read().strip()',
+      '    if not raw_input:',
+      '        return',
+      '    result: Any = solve(raw_input)',
+      '    if result is not None:',
+      '        print(result)',
       '',
       '',
       'if __name__ == "__main__":',
-      '    solve()',
+      '    main()',
       ''
     ].join('\n')
   }
@@ -132,14 +276,26 @@ export function buildDefaultStarterTemplate(language = 'Python', title = 'Solusi
       "'use strict'",
       '',
       "const fs = require('fs')",
+      '// Jangan ubah bagian di atas baris ini',
       '',
-      'function solve(input) {',
-      `  // ${safeTitle} — Implementasikan solusi kamu di sini`,
+      '/**',
+      ` * ${safeTitle}`,
+      ' * @param {string} rawInput',
+      ' * @returns {string | number | void}',
+      ' */',
+      'function solve(rawInput) {',
+      '  // TODO: Implementasikan solusi kamu di sini',
       '}',
       '',
+      '// Jangan ubah bagian di bawah baris ini',
+      '/** @type {string} */',
       "const rawInput = fs.readFileSync(0, 'utf8').trim()",
       'if (rawInput.length > 0) {',
-      '  solve(rawInput)',
+      '  /** @type {string | number | void} */',
+      '  const result = solve(rawInput)',
+      '  if (result !== undefined && result !== null) {',
+      '    console.log(result)',
+      '  }',
       '}',
       ''
     ].join('\n')
@@ -147,14 +303,19 @@ export function buildDefaultStarterTemplate(language = 'Python', title = 'Solusi
   if (label === 'TypeScript') {
     return [
       "import * as fs from 'node:fs'",
+      '// Jangan ubah bagian di atas baris ini',
       '',
-      'function solve(input: string): void {',
-      `  // ${safeTitle} — Implementasikan solusi kamu di sini`,
+      'function solve(rawInput: string): string | number | void {',
+      `  // TODO: ${safeTitle} — Implementasikan solusi kamu di sini`,
       '}',
       '',
+      '// Jangan ubah bagian di bawah baris ini',
       "const rawInput: string = fs.readFileSync(0, 'utf8').trim()",
       'if (rawInput.length > 0) {',
-      '  solve(rawInput)',
+      '  const result: string | number | void = solve(rawInput)',
+      '  if (result !== undefined && result !== null) {',
+      '    console.log(result)',
+      '  }',
       '}',
       ''
     ].join('\n')
@@ -163,12 +324,17 @@ export function buildDefaultStarterTemplate(language = 'Python', title = 'Solusi
     return [
       '#include <bits/stdc++.h>',
       'using namespace std;',
+      '// Jangan ubah bagian di atas baris ini',
       '',
+      'void solve() {',
+      `    // TODO: ${safeTitle} — Implementasikan solusi kamu di sini`,
+      '}',
+      '',
+      '// Jangan ubah bagian di bawah baris ini',
       'int main() {',
       '    ios::sync_with_stdio(false);',
       '    cin.tie(nullptr);',
-      '',
-      `    // ${safeTitle} — Implementasikan solusi kamu di sini`,
+      '    solve();',
       '    return 0;',
       '}',
       ''
@@ -178,9 +344,15 @@ export function buildDefaultStarterTemplate(language = 'Python', title = 'Solusi
     return [
       '#include <stdio.h>',
       '#include <stdlib.h>',
+      '// Jangan ubah bagian di atas baris ini',
       '',
+      'void solve(void) {',
+      `    /* TODO: ${safeTitle} — Implementasikan solusi kamu di sini */`,
+      '}',
+      '',
+      '// Jangan ubah bagian di bawah baris ini',
       'int main(void) {',
-      `    /* ${safeTitle} — Implementasikan solusi kamu di sini */`,
+      '    solve();',
       '    return 0;',
       '}',
       ''
@@ -195,12 +367,18 @@ export function buildDefaultStarterTemplate(language = 'Python', title = 'Solusi
       '\t"fmt"',
       '\t"os"',
       ')',
+      '// Jangan ubah bagian di atas baris ini',
       '',
-      'func main() {',
-      '\treader := bufio.NewReader(os.Stdin)',
+      'func solve(reader *bufio.Reader) {',
       '\t_ = reader',
       '\t_ = fmt.Println',
-      `\t// ${safeTitle} — Implementasikan solusi kamu di sini`,
+      `\t// TODO: ${safeTitle} — Implementasikan solusi kamu di sini`,
+      '}',
+      '',
+      '// Jangan ubah bagian di bawah baris ini',
+      'func main() {',
+      '\treader := bufio.NewReader(os.Stdin)',
+      '\tsolve(reader)',
       '}',
       ''
     ].join('\n')
@@ -209,11 +387,17 @@ export function buildDefaultStarterTemplate(language = 'Python', title = 'Solusi
     return [
       'import java.io.*;',
       'import java.util.*;',
+      '// Jangan ubah bagian di atas baris ini',
       '',
       'public class Main {',
+      '    static void solve(BufferedReader br) throws Exception {',
+      `        // TODO: ${safeTitle} — Implementasikan solusi kamu di sini`,
+      '    }',
+      '',
+      '    // Jangan ubah bagian di bawah baris ini',
       '    public static void main(String[] args) throws Exception {',
       '        BufferedReader br = new BufferedReader(new InputStreamReader(System.in));',
-      `        // ${safeTitle} — Implementasikan solusi kamu di sini`,
+      '        solve(br);',
       '    }',
       '}',
       ''
@@ -222,16 +406,23 @@ export function buildDefaultStarterTemplate(language = 'Python', title = 'Solusi
   if (label === 'Rust') {
     return [
       'use std::io::{self, Read};',
+      '// Jangan ubah bagian di atas baris ini',
       '',
+      'fn solve(raw_input: &str) {',
+      '    let _ = raw_input;',
+      `    // TODO: ${safeTitle} — Implementasikan solusi kamu di sini`,
+      '}',
+      '',
+      '// Jangan ubah bagian di bawah baris ini',
       'fn main() {',
-      '    let mut input = String::new();',
-      '    io::stdin().read_to_string(&mut input).unwrap();',
-      `    // ${safeTitle} — Implementasikan solusi kamu di sini`,
+      '    let mut raw_input: String = String::new();',
+      '    io::stdin().read_to_string(&mut raw_input).unwrap();',
+      '    solve(&raw_input);',
       '}',
       ''
     ].join('\n')
   }
-  return `// ${safeTitle}\n`
+  return `// Jangan ubah bagian di atas baris ini\n// ${safeTitle}\n`
 }
 
 async function listSavedCodingLanguages(solutionDir) {
@@ -691,7 +882,7 @@ export async function listPracticeItems(workspacePath) {
               title: parsed.meta.title || fallbackTitle,
               field: parsed.meta.field || 'Umum',
               subtopic: parsed.meta.subtopic || '',
-              language: parsed.meta.language || '',
+              language: normalizeQuestionLanguageLabel(parsed.meta.language),
               style: parsed.style || 'to_the_point',
               difficulty: parsed.meta.difficulty || 2,
               status: parsed.meta.status || 'unanswered',
@@ -841,6 +1032,7 @@ export async function generateQuestionPractice({
   workspacePath,
   field = '',
   subtopic = '',
+  language = '',
   selectedNotePaths = [],
   goal = '',
   extraInstructions = '',
@@ -920,6 +1112,7 @@ Jika soal LANGSUNG (to_the_point, tanpa sub-soal):
 {
   "title": "Judul soal yang ringkas, spesifik, dan jelas",
   "field": "${field || 'Software Engineering'}",
+  "language": "Kosongkan \"\" jika agnostik bahasa, atau isi nama bahasa pemrograman jika soal spesifik membahas bahasa tertentu (mis. \"Python\")",
   "style": "to_the_point",
   "difficulty": ${cleanDiff},
   "prompt": "Pernyataan soal langsung (mendukung Markdown & $...$ langsung tanpa backtick)",
@@ -940,6 +1133,7 @@ Jika soal TEKS PANJANG / BERTINGKAT (long_form, dengan 1 atau beberapa lapis sub
 {
   "title": "Judul soal yang ringkas, spesifik, dan jelas",
   "field": "${field || 'Software Engineering'}",
+  "language": "Kosongkan \"\" jika agnostik bahasa, atau isi nama bahasa pemrograman jika soal spesifik membahas bahasa tertentu (mis. \"Python\")",
   "style": "long_form",
   "difficulty": ${cleanDiff},
   "prompt": "Paragraf konteks/pernyataan masalah utama (mendukung Markdown & $...$)",
@@ -1013,7 +1207,7 @@ Pastikan setiap leaf sub-soal memiliki "answer" yang valid (dan jika "multiple_c
       style: questionTree.style,
       field: resolvedField,
       subtopic: subtopic || '',
-      language: '',
+      language: normalizeQuestionLanguageLabel(parsed?.language || language),
       difficulty: cleanDiff,
       status: 'unanswered',
       goal: goal || '',
@@ -1086,6 +1280,10 @@ export async function generateCodingPractice({
       ? `Bahasa pemrograman BEBAS (language-agnostic). Deskripsi masalah HARUS fokus pada algoritma, struktur data, atau desain yang dapat dikerjakan dengan bahasa apa pun. Sediakan starterCode awal dalam bahasa ${effectiveLangMeta.label} sebagai default.`
       : `Bahasa pemrograman DIBATASI pada: ${cleanAllowed.join(', ')} (bahasa aktif awal: ${effectiveLangMeta.label}). Sesuaikan soal agar relevan menguji pemahaman pada bahasa tersebut.`
 
+  const commentPrefix = getCommentPrefixForLanguage(effectiveLangMeta.label)
+  const templateQualityRules = `- Penanda Bagian Terkunci: WAJIB pisahkan boilerplate/import/parsing I/O atau kerangka yang tidak boleh disentuh pelajar dengan komentar penanda eksplisit: "${commentPrefix} Jangan ubah bagian di atas baris ini" dan/atau "${commentPrefix} Jangan ubah bagian di bawah baris ini" (sesuai sintaks komentar bahasa ${effectiveLangMeta.label}).
+- Type Hints Eksplisit: WAJIB sertakan type hint/anotasi tipe yang jelas pada parameter fungsi, return type, dan variabel kunci dalam starterCode — terutama untuk bahasa dynamically-typed seperti Python (gunakan anotasi tipe mis. \`def solve(nama_variabel: tipe_data) -> tipe_return:\`, variabel \`hasil: tipe_data = ...\`, serta \`from typing import ...\` bila perlu) dan JavaScript (gunakan JSDoc \`@param {tipe} nama_variabel\` & \`@returns {tipe}\`).`
+
   const systemPrompt = isDebugging
     ? `Kamu adalah Mentor & Perancang Tantangan Debugging Software Engineering.
 Gunakan Bahasa Indonesia yang jelas, presisi, dan profesional.
@@ -1093,15 +1291,18 @@ Aturan Penting:
 1. Rancang tantangan Debugging berbasis Standard Input (stdin) dan Standard Output (stdout) dalam bahasa ${effectiveLangMeta.label}.
 2. starterCode WAJIB berupa implementasi yang hampir lengkap namun mengandung 1-2 bug realistis dan non-trivial sehingga minimal sebagian test case GAGAL sampai bug diperbaiki.
 3. JANGAN membocorkan letak atau perbaikan bug pada descriptionMarkdown maupun komentar kode!
-4. Sertakan objek bugIdentification untuk Tahap 1 agar pelajar HARUS mengidentifikasi akar penyebab bug sebelum editor terbuka untuk mengedit kode. Tipe bisa "markdown_text", "short_text", atau "multiple_choice" (WAJIB tepat 5 opsi A-E bila pilihan ganda).
-5. Pastikan seluruh test case memiliki input dan expectedOutput 100% akurat sesuai perilaku program yang BENAR setelah bug diperbaiki.
-6. Keluarkan HANYA satu objek JSON valid tanpa teks tambahan di luar JSON.${skillsText}`
+4. Sertakan penanda bagian yang tidak boleh diubah serta type hint eksplisit pada starterCode:
+${templateQualityRules}
+5. Sertakan objek bugIdentification untuk Tahap 1 agar pelajar HARUS mengidentifikasi akar penyebab bug sebelum editor terbuka untuk mengedit kode. Tipe bisa "markdown_text", "short_text", atau "multiple_choice" (WAJIB tepat 5 opsi A-E bila pilihan ganda).
+6. Pastikan seluruh test case memiliki input dan expectedOutput 100% akurat sesuai perilaku program yang BENAR setelah bug diperbaiki.
+7. Keluarkan HANYA satu objek JSON valid tanpa teks tambahan di luar JSON.${skillsText}`
     : `Kamu adalah Mentor & Perancang Tantangan Implementasi Kode (Algoritma, Struktur Data, & Rekayasa Perangkat Lunak).
 Gunakan Bahasa Indonesia yang jelas, presisi, dan profesional.
 Aturan Penting:
 1. Rancang tantangan pemrograman berbasis Standard Input (stdin) dan Standard Output (stdout) agar solusi dapat dieksekusi langsung dan diverifikasi secara otomatis dengan test case deterministik!
 2. ${languageDirective}
-3. starterCode harus berupa kerangka kode bersih dalam bahasa ${effectiveLangMeta.label} yang membaca input atau menyiapkan fungsi utama tanpa membocorkan solusi akhir.
+3. starterCode WAJIB berupa kerangka kode bersih dalam bahasa ${effectiveLangMeta.label} tanpa membocorkan solusi akhir, serta memenuhi syarat struktur berikut:
+${templateQualityRules}
 4. Pastikan seluruh test case memiliki "input" dan "expectedOutput" yang 100% akurat dan terverifikasi secara matematis/logis.
 5. Keluarkan HANYA satu objek JSON valid tanpa teks tambahan di luar JSON.${skillsText}`
 
@@ -1143,7 +1344,7 @@ Kembalikan HANYA JSON valid dengan struktur tepat berikut:
   "codingMode": "${cleanCodingMode}",
   "languageMode": "${cleanLangMode}",
   "descriptionMarkdown": "Deskripsi lengkap masalah dalam Markdown (Latar Belakang/Spesifikasi Perilaku yang Diharapkan, Format Input, Format Output, Batasan/Constraints, serta 2 Contoh I/O beserta penjelasannya). Boleh memakai $...$ langsung tanpa backtick.",
-  "starterCode": "${isDebugging ? `Kode bermasalah (buggy code) dalam bahasa ${effectiveLangMeta.label} yang membaca stdin dan mencetak ke stdout serta memiliki bug tersembunyi` : `Kode kerangka awal siap jalan dalam bahasa ${effectiveLangMeta.label} yang membaca stdin dan mencetak ke stdout (tanpa solusi akhir)`}"${bugIdSchemaSnippet},
+  "starterCode": "${isDebugging ? `Kode bermasalah (buggy code) dalam bahasa ${effectiveLangMeta.label} dengan penanda '${commentPrefix} Jangan ubah bagian di atas/bawah baris ini' pada bagian I/O/helper serta type hint eksplisit (mis. nama_variabel: tipe_data di Python)` : `Kode kerangka awal siap jalan dalam bahasa ${effectiveLangMeta.label} dengan penanda '${commentPrefix} Jangan ubah bagian di atas/bawah baris ini' untuk area boilerplate & signature, serta type hint eksplisit pada fungsi, parameter, return type, dan variabel (mis. nama_variabel: tipe_data di Python)`}"${bugIdSchemaSnippet},
   "hints": [
     "Petunjuk 1 tanpa membocorkan solusi penuh",
     "Petunjuk 2 terkait edge case atau analisis logika"
@@ -1189,9 +1390,10 @@ Pastikan minimal ada 4 testCases (2 visible isHidden: false, dan 2 hidden isHidd
   const solutionDir = join(codingDir, '_solutions', slug)
   await fs.mkdir(solutionDir, { recursive: true })
   const solutionFilePath = join(solutionDir, effectiveLangMeta.fileName)
-  const starterCode =
+  const rawStarterCode =
     String(parsed.starterCode || '').trim() ||
     buildDefaultStarterTemplate(effectiveLangMeta.label, title).trim()
+  const starterCode = ensureCodingSectionMarkers(rawStarterCode, effectiveLangMeta.label)
   await fs.writeFile(solutionFilePath, starterCode ? `${starterCode}\n` : '', 'utf-8')
   const solutionRelPath = relative(workspacePath, solutionFilePath).replace(/\\/g, '/')
 
@@ -1348,9 +1550,10 @@ export async function createPracticeFromStructuredData({
     const solutionDir = join(codingDir, '_solutions', slug)
     await fs.mkdir(solutionDir, { recursive: true })
     const solutionFilePath = join(solutionDir, langMeta.fileName)
-    const cleanStarter =
+    const rawCleanStarter =
       String(starterCode || '').trim() ||
       buildDefaultStarterTemplate(langMeta.label, resolvedTitle).trim()
+    const cleanStarter = ensureCodingSectionMarkers(rawCleanStarter, langMeta.label)
     await fs.writeFile(solutionFilePath, cleanStarter ? `${cleanStarter}\n` : '', 'utf-8')
     const solutionRelPath = relative(workspacePath, solutionFilePath).replace(/\\/g, '/')
 
@@ -1461,7 +1664,7 @@ export async function createPracticeFromStructuredData({
       style: questionTree.style,
       field: resolvedField,
       subtopic: cleanSubtopic,
-      language: '',
+      language: normalizeQuestionLanguageLabel(language),
       difficulty: cleanDiff,
       status: 'unanswered',
       goal: cleanGoal,
