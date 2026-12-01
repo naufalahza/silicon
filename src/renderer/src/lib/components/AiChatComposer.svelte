@@ -1093,7 +1093,7 @@
             onfocus={syncInputCursorPos}
             onkeydown={handleKeydown}
             onwheel={(e) => e.stopPropagation()}
-            class="composer-ce w-full bg-transparent py-1 text-sm font-sans text-[var(--text-primary)] leading-relaxed focus:outline-none min-h-[30px] max-h-40 overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere] break-words cursor-text {isBusy
+            class="composer-ce w-full bg-transparent py-1 text-sm font-sans text-[var(--text-primary)] leading-relaxed focus:outline-none min-h-[30px] max-h-40 overflow-y-auto whitespace-pre-wrap break-words cursor-text {isBusy
               ? 'opacity-60 pointer-events-none'
               : ''}"
           ></div>
