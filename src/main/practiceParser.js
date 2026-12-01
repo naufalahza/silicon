@@ -23,12 +23,31 @@ function unquoteYaml(val) {
     if (s.startsWith("'")) {
       return inner.replace(/''/g, "'")
     }
-    return inner
-      .replace(/\\n/g, '\n')
-      .replace(/\\r/g, '\r')
-      .replace(/\\t/g, '\t')
-      .replace(/\\"/g, '"')
-      .replace(/\\\\/g, '\\')
+    return inner.replace(/\\(\\|"|n|r|t|b|f|\/|u[0-9a-fA-F]{4})/g, (match, esc) => {
+      switch (esc) {
+        case '\\':
+          return '\\'
+        case '"':
+          return '"'
+        case 'n':
+          return '\n'
+        case 'r':
+          return '\r'
+        case 't':
+          return '\t'
+        case 'b':
+          return '\b'
+        case 'f':
+          return '\f'
+        case '/':
+          return '/'
+        default:
+          if (esc.startsWith('u')) {
+            return String.fromCharCode(parseInt(esc.slice(1), 16))
+          }
+          return match
+      }
+    })
   }
   return s
 }
@@ -57,6 +76,9 @@ function escapeYamlScalar(value) {
   if (!str) return '""'
   if (
     str.includes('\n') ||
+    str.includes('\r') ||
+    str.includes('\t') ||
+    str.includes('\\') ||
     /[:#[\]{}&*!|>'"%@`,?]/.test(str) ||
     /^\s|\s$/.test(str) ||
     /^(true|false|null|~|-?\d+(\.\d+)?)$/i.test(str) ||
@@ -66,7 +88,8 @@ function escapeYamlScalar(value) {
       .replace(/\\/g, '\\\\')
       .replace(/"/g, '\\"')
       .replace(/\r/g, '\\r')
-      .replace(/\n/g, '\\n')}"`
+      .replace(/\n/g, '\\n')
+      .replace(/\t/g, '\\t')}"`
   }
   return str
 }

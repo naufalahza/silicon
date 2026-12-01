@@ -118,23 +118,23 @@
     {
       id: 'google',
       name: 'Google',
-      subtitle: 'Gemini 4 & Gemini 3.8 Flash',
+      subtitle: 'Gemini 2.5 Pro, Flash & Flash-Lite',
       placeholder: 'AIza...',
-      models: ['Gemini 4 Neon', 'Gemini 4 Argon', 'Gemini 4 Hydrogen', 'Gemini 3.8 Flash']
+      models: ['Gemini 2.5 Pro', 'Gemini 2.5 Flash', 'Gemini 2.5 Flash-Lite']
     },
     {
       id: 'anthropic',
       name: 'Anthropic',
-      subtitle: 'Claude Opus 5.5 & Claude Sonnet 5.5',
+      subtitle: 'Claude Opus 4.1, Sonnet 4.5 & Haiku 4.5',
       placeholder: 'sk-ant-...',
-      models: ['Claude Opus 5.5', 'Claude Sonnet 5.5']
+      models: ['Claude Opus 4.1', 'Claude Sonnet 4.5', 'Claude Haiku 4.5']
     },
     {
       id: 'openai',
       name: 'OpenAI',
-      subtitle: 'GPT-4o & seri penalaran o-series',
+      subtitle: 'GPT-4.1, GPT-4o & seri penalaran o-series',
       placeholder: 'sk-...',
-      models: ['GPT-4o', 'GPT-4.1', 'o3-mini']
+      models: ['GPT-4.1', 'GPT-4o', 'o4-mini']
     }
   ]
 
@@ -203,8 +203,8 @@
         openChatByDefault: false,
         openThreadByDefault: false,
         providers: {
-          google: { enabled: true, defaultModel: 'Gemini 3.8 Flash' },
-          anthropic: { enabled: false, defaultModel: 'Claude Sonnet 5.5' },
+          google: { enabled: true, defaultModel: 'Gemini 2.5 Flash' },
+          anthropic: { enabled: false, defaultModel: 'Claude Sonnet 4.5' },
           openai: { enabled: false, defaultModel: 'GPT-4o' },
           ollama: { enabled: false, baseUrl: 'http://localhost:11434', defaultModel: 'llama3.3' },
           llamaCpp: { enabled: false, baseUrl: 'http://localhost:8080', defaultModel: 'local-model' }

@@ -641,7 +641,7 @@
                   onclick={() => openNewWorkspaceView(tpl)}
                   class="group text-left rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] hover:border-[var(--accent-blue)]/60 p-4 flex flex-col justify-between transition-all duration-150 focus:outline-none focus:ring-1 focus:ring-[var(--accent-blue)]"
                 >
-                  <!-- Skeleton Box Placeholder for Template Illustration -->
+                  <!-- Template Career Visual Emblem -->
                   <div class="mb-4">
                     <TemplateIcon type={tpl.id} />
                   </div>

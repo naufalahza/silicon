@@ -161,8 +161,8 @@ export const DEFAULT_APP_SETTINGS = {
     openChatByDefault: false,
     openThreadByDefault: true,
     providers: {
-      google: { enabled: true, defaultModel: 'Gemini 3.8 Flash' },
-      anthropic: { enabled: false, defaultModel: 'Claude Sonnet 5.5' },
+      google: { enabled: true, defaultModel: 'Gemini 2.5 Flash' },
+      anthropic: { enabled: false, defaultModel: 'Claude Sonnet 4.5' },
       openai: { enabled: false, defaultModel: 'GPT-4o' },
       ollama: { enabled: false, baseUrl: 'http://localhost:11434', defaultModel: 'llama3.3' },
       llamaCpp: { enabled: false, baseUrl: 'http://localhost:8080', defaultModel: 'local-model' }
@@ -181,6 +181,29 @@ function getAppSettingsPath() {
 
 function getCredentialsPath() {
   return join(app.getPath('userData'), 'ai-credentials.json')
+}
+
+const LEGACY_MODEL_MIGRATION_MAP = {
+  'gemini 4 neon': 'Gemini 2.5 Pro',
+  'gemini-4-neon': 'Gemini 2.5 Pro',
+  'gemini 4 argon': 'Gemini 2.5 Pro',
+  'gemini-4-argon': 'Gemini 2.5 Pro',
+  'gemini 4 hydrogen': 'Gemini 2.5 Flash',
+  'gemini-4-hydrogen': 'Gemini 2.5 Flash',
+  'gemini 3.8 flash': 'Gemini 2.5 Flash',
+  'gemini-3.8-flash': 'Gemini 2.5 Flash',
+  'claude opus 5.5': 'Claude Opus 4.1',
+  'claude-opus-5-5': 'Claude Opus 4.1',
+  'claude sonnet 5.5': 'Claude Sonnet 4.5',
+  'claude-sonnet-5-5': 'Claude Sonnet 4.5',
+  'claude haiku 5.5': 'Claude Haiku 4.5',
+  'claude-haiku-5-5': 'Claude Haiku 4.5'
+}
+
+export function migrateLegacyModelName(modelName, fallback = 'Gemini 2.5 Flash') {
+  const clean = String(modelName || '').trim()
+  if (!clean) return fallback
+  return LEGACY_MODEL_MIGRATION_MAP[clean.toLowerCase()] || clean
 }
 
 function mergeAppSettings(raw = {}) {
@@ -271,11 +294,19 @@ function mergeAppSettings(raw = {}) {
       providers: {
         google: {
           ...DEFAULT_APP_SETTINGS.ai.providers.google,
-          ...(rawProviders.google || {})
+          ...(rawProviders.google || {}),
+          defaultModel: migrateLegacyModelName(
+            rawProviders.google?.defaultModel,
+            DEFAULT_APP_SETTINGS.ai.providers.google.defaultModel
+          )
         },
         anthropic: {
           ...DEFAULT_APP_SETTINGS.ai.providers.anthropic,
-          ...(rawProviders.anthropic || {})
+          ...(rawProviders.anthropic || {}),
+          defaultModel: migrateLegacyModelName(
+            rawProviders.anthropic?.defaultModel,
+            DEFAULT_APP_SETTINGS.ai.providers.anthropic.defaultModel
+          )
         },
         openai: {
           ...DEFAULT_APP_SETTINGS.ai.providers.openai,
@@ -648,6 +679,9 @@ export async function readWorkspaceSettingsCached(workspacePath, forceRefresh = 
   }
   try {
     const parsed = JSON.parse(await fs.readFile(wsSettingsPath, 'utf-8'))
+    if (parsed?.aiDefaults?.model && !String(parsed.aiDefaults.model).toLowerCase().startsWith('acp:')) {
+      parsed.aiDefaults.model = migrateLegacyModelName(parsed.aiDefaults.model, 'Gemini 2.5 Flash')
+    }
     cachedWorkspaceSettingsMap.set(key, parsed)
     return parsed
   } catch {
@@ -915,10 +949,12 @@ export async function saveWorkspaceAiDefaults(workspacePath, { model, thinkingLe
 
   const prevDefaults = existing.aiDefaults || {}
   const cleanModel = String(model || '').trim()
-  const nextModel =
+  const nextModel = migrateLegacyModelName(
     cleanModel && !cleanModel.toLowerCase().startsWith('acp:')
       ? cleanModel
-      : prevDefaults.model || 'Gemini 3.8 Flash'
+      : prevDefaults.model || 'Gemini 2.5 Flash',
+    'Gemini 2.5 Flash'
+  )
   const cleanThinking = String(thinkingLevel || '').trim()
   const nextThinking = cleanThinking || prevDefaults.thinkingLevel || 'Medium'
 

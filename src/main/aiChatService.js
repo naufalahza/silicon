@@ -571,8 +571,8 @@ export async function createTopicCreationThread(
     mode === 'create-field' ? 'create-field' : mode === 'create-soal' ? 'create-soal' : 'general'
   const cleanModel =
     typeof model === 'string' && !model.toLowerCase().startsWith('acp:') && model.trim()
-      ? model.trim()
-      : 'Gemini 3.8 Flash'
+      ? normalizeCloudModelName(model.trim())
+      : DEFAULT_CLOUD_MODEL
   const agentEntry = externalAgentId
     ? await getInstalledAcpAgentById(externalAgentId).catch(() => null)
     : null
@@ -650,8 +650,8 @@ export async function getOrCreateTopicThread(
   const noteCount = Array.isArray(fieldNodes) ? fieldNodes.length : 0
   const cleanModel =
     typeof model === 'string' && !model.toLowerCase().startsWith('acp:') && model.trim()
-      ? model.trim()
-      : 'Gemini 3.8 Flash'
+      ? normalizeCloudModelName(model.trim())
+      : DEFAULT_CLOUD_MODEL
   const thread = {
     id: generateId('thread'),
     topicName,
@@ -2488,55 +2488,97 @@ ${pedagogicalRule}
 // 4. RESOLUSI MODEL & MULTI-PROVIDER LLM ADAPTER
 // =============================================================================
 
+export const DEFAULT_CLOUD_MODEL = 'Gemini 2.5 Flash'
+
 export const CLOUD_MODEL_CATALOG = [
-  'Gemini 4 Neon',
-  'Gemini 4 Argon',
-  'Gemini 4 Hydrogen',
-  'Gemini 3.8 Flash',
-  'Claude Opus 5.5',
-  'Claude Sonnet 5.5'
+  'Gemini 2.5 Pro',
+  'Gemini 2.5 Flash',
+  'Gemini 2.5 Flash-Lite',
+  'Claude Opus 4.1',
+  'Claude Sonnet 4.5',
+  'Claude Haiku 4.5',
+  'GPT-4.1',
+  'GPT-4o',
+  'o4-mini'
 ]
 
+const LEGACY_CLOUD_MODEL_ALIASES = {
+  'gemini 4 neon': 'Gemini 2.5 Pro',
+  'gemini-4-neon': 'Gemini 2.5 Pro',
+  'gemini 4 argon': 'Gemini 2.5 Pro',
+  'gemini-4-argon': 'Gemini 2.5 Pro',
+  'gemini 4 hydrogen': 'Gemini 2.5 Flash',
+  'gemini-4-hydrogen': 'Gemini 2.5 Flash',
+  'gemini 3.8 flash': 'Gemini 2.5 Flash',
+  'gemini-3.8-flash': 'Gemini 2.5 Flash',
+  'claude opus 5.5': 'Claude Opus 4.1',
+  'claude-opus-5-5': 'Claude Opus 4.1',
+  'claude sonnet 5.5': 'Claude Sonnet 4.5',
+  'claude-sonnet-5-5': 'Claude Sonnet 4.5',
+  'claude haiku 5.5': 'Claude Haiku 4.5',
+  'claude-haiku-5-5': 'Claude Haiku 4.5'
+}
+
+export function normalizeCloudModelName(modelName) {
+  const clean = String(modelName || '').trim()
+  if (!clean) return DEFAULT_CLOUD_MODEL
+  return LEGACY_CLOUD_MODEL_ALIASES[clean.toLowerCase()] || clean
+}
+
 const CLOUD_MODEL_CONFIGS = {
-  'gemini 4 neon': {
+  'gemini 2.5 pro': {
     providerId: 'google',
     providerLabel: 'Google Gemini',
-    apiModel: 'gemini-4-neon',
-    supportsThinkingLevel: true,
-    omitTemperature: true
-  },
-  'gemini 4 argon': {
-    providerId: 'google',
-    providerLabel: 'Google Gemini',
-    apiModel: 'gemini-4-argon',
-    supportsThinkingLevel: true,
-    omitTemperature: true
-  },
-  'gemini 4 hydrogen': {
-    providerId: 'google',
-    providerLabel: 'Google Gemini',
-    apiModel: 'gemini-4-hydrogen',
-    supportsThinkingLevel: true,
-    omitTemperature: true
-  },
-  'gemini 3.8 flash': {
-    providerId: 'google',
-    providerLabel: 'Google Gemini',
-    apiModel: 'gemini-3.8-flash',
-    supportsThinkingLevel: true,
+    apiModel: 'gemini-2.5-pro',
+    supportsThinkingBudget: true,
     omitTemperature: false
   },
-  'claude opus 5.5': {
-    providerId: 'anthropic',
-    providerLabel: 'Anthropic Claude',
-    apiModel: 'claude-opus-5-5',
-    supportsAdaptiveEffort: true
+  'gemini 2.5 flash': {
+    providerId: 'google',
+    providerLabel: 'Google Gemini',
+    apiModel: 'gemini-2.5-flash',
+    supportsThinkingBudget: true,
+    omitTemperature: false
   },
-  'claude sonnet 5.5': {
+  'gemini 2.5 flash-lite': {
+    providerId: 'google',
+    providerLabel: 'Google Gemini',
+    apiModel: 'gemini-2.5-flash-lite',
+    supportsThinkingBudget: true,
+    omitTemperature: false
+  },
+  'claude opus 4.1': {
     providerId: 'anthropic',
     providerLabel: 'Anthropic Claude',
-    apiModel: 'claude-sonnet-5-5',
-    supportsAdaptiveEffort: true
+    apiModel: 'claude-opus-4-1',
+    supportsAdaptiveEffort: false
+  },
+  'claude sonnet 4.5': {
+    providerId: 'anthropic',
+    providerLabel: 'Anthropic Claude',
+    apiModel: 'claude-sonnet-4-5',
+    supportsAdaptiveEffort: false
+  },
+  'claude haiku 4.5': {
+    providerId: 'anthropic',
+    providerLabel: 'Anthropic Claude',
+    apiModel: 'claude-haiku-4-5',
+    supportsAdaptiveEffort: false
+  },
+  'gpt-4.1': {
+    providerId: 'openai',
+    providerLabel: 'OpenAI',
+    apiModel: 'gpt-4.1'
+  },
+  'gpt-4o': {
+    providerId: 'openai',
+    providerLabel: 'OpenAI',
+    apiModel: 'gpt-4o'
+  },
+  'o4-mini': {
+    providerId: 'openai',
+    providerLabel: 'OpenAI',
+    apiModel: 'o4-mini'
   }
 }
 
@@ -2652,11 +2694,11 @@ export async function detectAvailableModels(options = {}) {
 }
 
 async function resolveProviderConfig(modelDisplayName, appSettings) {
-  const name = String(modelDisplayName || 'Gemini 3.8 Flash').trim()
+  const name = normalizeCloudModelName(modelDisplayName || DEFAULT_CLOUD_MODEL)
   const lower = name.toLowerCase()
   const providers = appSettings?.ai?.providers || {}
 
-  // 1. Cocokkan katalog model cloud resmi (Gemini 4 / Gemini 3.8 / Claude 5.5)
+  // 1. Cocokkan katalog model cloud produksi resmi
   if (CLOUD_MODEL_CONFIGS[lower]) {
     return { ...CLOUD_MODEL_CONFIGS[lower] }
   }
@@ -2666,53 +2708,47 @@ async function resolveProviderConfig(modelDisplayName, appSettings) {
     return { ...detectedLocalModelMap.get(lower) }
   }
 
-  // 3. Fallback untuk nama model cloud yang diketik langsung atau legacy dari setelan lama
+  // 3. Resolusi nama model cloud yang diketik langsung
   if (lower.includes('gemini')) {
-    let apiModel = 'gemini-3.8-flash'
-    let omitTemperature = false
-    if (lower.includes('4 neon') || lower === 'gemini-4-neon') {
-      apiModel = 'gemini-4-neon'
-      omitTemperature = true
-    } else if (lower.includes('4 argon') || lower === 'gemini-4-argon' || lower.includes('2.5 pro')) {
-      apiModel = 'gemini-4-argon'
-      omitTemperature = true
-    } else if (lower.includes('4 hydrogen') || lower === 'gemini-4-hydrogen') {
-      apiModel = 'gemini-4-hydrogen'
-      omitTemperature = true
-    } else if (lower.includes('3.8 flash') || lower === 'gemini-3.8-flash') {
-      apiModel = 'gemini-3.8-flash'
+    let apiModel = 'gemini-2.5-flash'
+    if (lower.includes('flash-lite') || lower.includes('flash lite')) {
+      apiModel = 'gemini-2.5-flash-lite'
+    } else if (lower.includes('2.5 pro') || lower.includes('pro')) {
+      apiModel = 'gemini-2.5-pro'
+    } else if (lower.includes('2.5 flash') || lower.includes('flash')) {
+      apiModel = 'gemini-2.5-flash'
     } else if (lower.startsWith('gemini-')) {
       apiModel = name
-      omitTemperature = lower.startsWith('gemini-4')
     }
 
     return {
       providerId: 'google',
       providerLabel: 'Google Gemini',
       apiModel,
-      supportsThinkingLevel: true,
-      omitTemperature
+      supportsThinkingBudget: apiModel.startsWith('gemini-2.5'),
+      omitTemperature: false
     }
   }
 
   if (lower.includes('claude')) {
-    let apiModel = 'claude-sonnet-5-5'
-    if (lower.includes('opus')) apiModel = 'claude-opus-5-5'
-    else if (lower.includes('sonnet')) apiModel = 'claude-sonnet-5-5'
-    else if (lower.includes('haiku')) apiModel = 'claude-haiku-5-5'
-    else if (lower.startsWith('claude-')) apiModel = name
+    let apiModel = 'claude-sonnet-4-5'
+    if (lower.startsWith('claude-')) apiModel = name
+    else if (lower.includes('opus')) apiModel = 'claude-opus-4-1'
+    else if (lower.includes('haiku')) apiModel = 'claude-haiku-4-5'
+    else if (lower.includes('sonnet')) apiModel = 'claude-sonnet-4-5'
 
     return {
       providerId: 'anthropic',
       providerLabel: 'Anthropic Claude',
       apiModel,
-      supportsAdaptiveEffort: apiModel.includes('5-5')
+      supportsAdaptiveEffort: false
     }
   }
 
   if (lower.includes('gpt') || lower.startsWith('o1') || lower.startsWith('o3') || lower.startsWith('o4')) {
     let apiModel = 'gpt-4o'
     if (lower.includes('4.1')) apiModel = 'gpt-4.1'
+    else if (lower.includes('o4-mini')) apiModel = 'o4-mini'
     else if (lower.includes('o3-mini')) apiModel = 'o3-mini'
     else if (lower.includes('4o-mini')) apiModel = 'gpt-4o-mini'
     else if (lower.includes('4o')) apiModel = 'gpt-4o'
@@ -2751,8 +2787,8 @@ async function resolveProviderConfig(modelDisplayName, appSettings) {
     return { ...detectedLocalModelMap.get(lower) }
   }
 
-  // Default aman ke Gemini 3.8 Flash bila nama benar-benar tidak dikenali
-  return { ...CLOUD_MODEL_CONFIGS['gemini 3.8 flash'] }
+  // Default aman ke Gemini 2.5 Flash bila nama benar-benar tidak dikenali
+  return { ...CLOUD_MODEL_CONFIGS['gemini 2.5 flash'] }
 }
 
 function handleHttpErrorStatus(status, providerLabel, rawBody = '') {
@@ -2819,10 +2855,17 @@ function normalizeThinkingLevelString(thinkingLevel) {
   return 'medium'
 }
 
+function resolveGeminiThinkingBudget(thinkingLevel) {
+  const level = normalizeThinkingLevelString(thinkingLevel)
+  if (level === 'high') return 8192
+  if (level === 'low') return 1024
+  return 4096
+}
+
 async function callGoogleGemini({
   apiKey,
   apiModel,
-  supportsThinkingLevel = true,
+  supportsThinkingBudget = true,
   omitTemperature = false,
   thinkingLevel,
   temperature = 0.45,
@@ -2894,9 +2937,9 @@ async function callGoogleGemini({
   if (!omitTemperature && Number.isFinite(Number(temperature))) {
     generationConfig.temperature = Math.min(1.5, Math.max(0, Number(temperature)))
   }
-  if (supportsThinkingLevel) {
+  if (supportsThinkingBudget) {
     generationConfig.thinkingConfig = {
-      thinkingLevel: normalizeThinkingLevelString(thinkingLevel),
+      thinkingBudget: resolveGeminiThinkingBudget(thinkingLevel),
       includeThoughts: true
     }
   }
@@ -2996,7 +3039,7 @@ async function callGoogleGemini({
   }
 }
 
-async function callAnthropic({ apiKey, apiModel, supportsAdaptiveEffort = true, thinkingLevel, temperature = 0.45, systemPrompt, llmHistory, tools = AI_TOOLS, signal }) {
+async function callAnthropic({ apiKey, apiModel, supportsAdaptiveEffort = false, thinkingLevel, temperature = 0.45, systemPrompt, llmHistory, tools = AI_TOOLS, signal }) {
   const messages = []
   let i = 0
   while (i < llmHistory.length) {
@@ -3521,7 +3564,7 @@ async function invokeProviderModel({ modelDisplayName, thinkingLevel, temperatur
         return await callGoogleGemini({
           apiKey,
           apiModel: resolved.apiModel,
-          supportsThinkingLevel: resolved.supportsThinkingLevel !== false,
+          supportsThinkingBudget: resolved.supportsThinkingBudget !== false,
           omitTemperature: Boolean(resolved.omitTemperature),
           thinkingLevel,
           temperature,
@@ -3535,7 +3578,7 @@ async function invokeProviderModel({ modelDisplayName, thinkingLevel, temperatur
         return await callAnthropic({
           apiKey,
           apiModel: resolved.apiModel,
-          supportsAdaptiveEffort: resolved.supportsAdaptiveEffort !== false,
+          supportsAdaptiveEffort: Boolean(resolved.supportsAdaptiveEffort),
           thinkingLevel,
           temperature,
           systemPrompt,
@@ -4004,9 +4047,9 @@ async function runAgentLoop({
   turnToken: externalTurnToken = null
 }) {
   if (model && !String(model).toLowerCase().startsWith('acp:')) {
-    thread.model = model
+    thread.model = normalizeCloudModelName(model)
   }
-  thread.model = thread.model || 'Gemini 3.8 Flash'
+  thread.model = normalizeCloudModelName(thread.model || DEFAULT_CLOUD_MODEL)
   thread.thinkingLevel = thinkingLevel || thread.thinkingLevel || 'Medium'
 
   const ownsToken = !externalTurnToken
@@ -4357,9 +4400,9 @@ async function executeExternalAcpTurn({
   onAuthProgress = () => {}
 }) {
   if (model && !String(model).toLowerCase().startsWith('acp:')) {
-    thread.model = model
+    thread.model = normalizeCloudModelName(model)
   }
-  thread.model = thread.model || 'Gemini 3.8 Flash'
+  thread.model = normalizeCloudModelName(thread.model || DEFAULT_CLOUD_MODEL)
   thread.thinkingLevel = thinkingLevel || thread.thinkingLevel || 'Medium'
 
   const beforeSnapshot = workspaceCallbacks?.reloadWorkspaceData
@@ -5099,10 +5142,11 @@ export async function confirmAndLinkTopicFromThread({
   const createdRes = await workspaceCallbacks.createFieldWithNotes({
     workspacePath,
     fieldName: targetName,
-    model:
+    model: normalizeCloudModelName(
       (typeof model === 'string' && !model.toLowerCase().startsWith('acp:') && model) ||
-      thread.model ||
-      'Gemini 3.8 Flash',
+        thread.model ||
+        DEFAULT_CLOUD_MODEL
+    ),
     thinkingLevel: thinkingLevel || thread.thinkingLevel || 'Medium',
     notes: [],
     roadmapPlan: plan || null
@@ -5171,10 +5215,11 @@ export async function runStructuredAiCompletion({
 
   const wsSettings = workspacePath ? await readWorkspaceSettingsCached(workspacePath) : null
   const wsDefaults = wsSettings?.aiDefaults || {}
-  const resolvedModel =
+  const resolvedModel = normalizeCloudModelName(
     (typeof model === 'string' && !model.toLowerCase().startsWith('acp:') && model.trim()) ||
-    wsDefaults.model ||
-    'Gemini 3.8 Flash'
+      wsDefaults.model ||
+      DEFAULT_CLOUD_MODEL
+  )
   const resolvedThinking = thinkingLevel || wsDefaults.thinkingLevel || 'Medium'
 
   const acpAgent = await resolveActiveAcpAgent({

@@ -147,7 +147,7 @@
     fileTree = [],
     isSidebarMode = false,
     isExpanded = false,
-    selectedModel = $bindable('Gemini 3.8 Flash'),
+    selectedModel = $bindable('Gemini 2.5 Flash'),
     selectedThinking = $bindable('Medium'),
     selectedExternalAgentId = $bindable(null),
     aiModels = [],

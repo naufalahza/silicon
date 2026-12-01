@@ -462,7 +462,15 @@
             ></div>
           </div>
         {:else if stats.totalParts === 1}
-          {#if stats.incorrectParts === 1}
+          {#if stats.correctParts === 1}
+            <span
+              class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium"
+              style="background-color: color-mix(in srgb, var(--accent-green) 14%, transparent); color: var(--accent-green);"
+            >
+              <CheckCircle2 class="w-3.5 h-3.5" />
+              <span>Terjawab Benar</span>
+            </span>
+          {:else if stats.incorrectParts === 1}
             <span
               class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium"
               style="background-color: color-mix(in srgb, var(--accent-red) 14%, transparent); color: var(--accent-red);"

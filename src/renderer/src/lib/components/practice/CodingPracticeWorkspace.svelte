@@ -98,6 +98,8 @@
   let hasUserResizedConsole = false
 
   let saveTimer = null
+  let pendingDraft = null // { workspacePath, filePath, language, code }
+  let draftSaveSeq = 0
 
   const spec = $derived(item?.spec || {})
   const codingMode = $derived(spec?.codingMode || item?.meta?.coding_mode || 'implementation')
@@ -147,6 +149,16 @@
     return `solution (${language})`
   })
 
+  function clearScheduledSave(clearPending = false) {
+    if (saveTimer) {
+      clearTimeout(saveTimer)
+      saveTimer = null
+    }
+    if (clearPending) {
+      pendingDraft = null
+    }
+  }
+
   // Sesuaikan tinggi awal konsol secara proporsional (sekitar 40% tinggi panel kanan, min 280px, max 390px)
   onMount(() => {
     if (rightPaneEl && !hasUserResizedConsole) {
@@ -155,14 +167,27 @@
         consoleHeightPx = Math.round(Math.min(390, Math.max(280, h * 0.40)))
       }
     }
+    return () => {
+      const draftToFlush = pendingDraft
+      clearScheduledSave(true)
+      if (draftToFlush) {
+        void persistDraft(draftToFlush)
+      }
+    }
   })
 
   // Inisialisasi kode & state saat membuka file latihan coding baru atau berpindah bahasa
   $effect(() => {
     const id = item?.id || item?.path || ''
-    const langKey = `${id}::${item?.meta?.language || item?.spec?.language || 'Python'}`
+    const nextLang = item?.meta?.language || item?.spec?.language || 'Python'
+    const langKey = `${id}::${nextLang}`
 
     if (id && id !== loadedFileId) {
+      const prevDraft = pendingDraft
+      clearScheduledSave(true)
+      if (prevDraft && prevDraft.filePath !== item?.path) {
+        void persistDraft(prevDraft)
+      }
       loadedFileId = id
       loadedLangKey = langKey
       code = item?.studentCode ?? item?.spec?.starterCode ?? ''
@@ -184,6 +209,11 @@
       bugPreviewMode = 'write'
       bugEvalError = null
     } else if (id && langKey !== loadedLangKey) {
+      const prevDraft = pendingDraft
+      clearScheduledSave(true)
+      if (prevDraft && (prevDraft.filePath !== item?.path || prevDraft.language !== nextLang)) {
+        void persistDraft(prevDraft)
+      }
       loadedLangKey = langKey
       code = item?.studentCode ?? item?.spec?.starterCode ?? ''
       saveState = 'saved'
@@ -193,26 +223,66 @@
   })
 
   function scheduleSaveDraft(nextCode) {
+    if (!item?.path) return
+    const snapshot = {
+      workspacePath,
+      filePath: item.path,
+      language,
+      code: nextCode
+    }
+    pendingDraft = snapshot
     saveState = 'dirty'
-    if (saveTimer) clearTimeout(saveTimer)
+    clearScheduledSave(false)
     saveTimer = setTimeout(async () => {
-      await persistDraft(nextCode)
+      saveTimer = null
+      await persistDraft(snapshot)
     }, 850)
   }
 
-  async function persistDraft(codeToSave = code) {
-    if (!window.api?.practice?.saveCodingDraft || !item?.path) return
-    saveState = 'saving'
+  async function persistDraft(draftInput = null) {
+    if (!window.api?.practice?.saveCodingDraft) return
+    const snapshot =
+      draftInput && typeof draftInput === 'object'
+        ? draftInput
+        : {
+            workspacePath,
+            filePath: item?.path,
+            language,
+            code: typeof draftInput === 'string' ? draftInput : code
+          }
+    if (!snapshot.filePath) return
+
+    const isStillActiveTarget = () =>
+      snapshot.filePath === item?.path && snapshot.language === language
+
+    if (
+      pendingDraft &&
+      pendingDraft.filePath === snapshot.filePath &&
+      pendingDraft.language === snapshot.language &&
+      pendingDraft.code === snapshot.code
+    ) {
+      pendingDraft = null
+    }
+
+    const seq = ++draftSaveSeq
+    if (isStillActiveTarget()) {
+      saveState = 'saving'
+    }
     try {
       await window.api.practice.saveCodingDraft({
-        workspacePath,
-        filePath: item.path,
-        code: codeToSave,
-        language
+        workspacePath: snapshot.workspacePath,
+        filePath: snapshot.filePath,
+        code: snapshot.code,
+        language: snapshot.language
       })
-      saveState = 'saved'
+      if (seq === draftSaveSeq && isStillActiveTarget()) {
+        saveState = 'saved'
+      }
     } catch {
-      saveState = 'dirty'
+      if (seq === draftSaveSeq && isStillActiveTarget()) {
+        pendingDraft = snapshot
+        saveState = 'dirty'
+      }
     }
   }
 
@@ -223,19 +293,29 @@
   }
 
   function handleSaveDraftNow() {
-    if (isBugGateActive) return
-    if (saveTimer) clearTimeout(saveTimer)
-    persistDraft(code)
+    if (isBugGateActive || !item?.path) return
+    clearScheduledSave(true)
+    persistDraft({
+      workspacePath,
+      filePath: item.path,
+      language,
+      code
+    })
   }
 
   export async function flushSave() {
     if (isBugGateActive) return
-    if (saveTimer) {
-      clearTimeout(saveTimer)
-      saveTimer = null
-    }
-    if (saveState === 'dirty') {
-      await persistDraft(code)
+    const draftToFlush = pendingDraft
+    clearScheduledSave(true)
+    if (draftToFlush) {
+      await persistDraft(draftToFlush)
+    } else if (saveState === 'dirty' && item?.path) {
+      await persistDraft({
+        workspacePath,
+        filePath: item.path,
+        language,
+        code
+      })
     }
   }
 
@@ -252,15 +332,18 @@
       return
     }
 
-    if (saveTimer) clearTimeout(saveTimer)
+    const targetPath = item.path
+    const currentCode = code
+    clearScheduledSave(true)
     isSwitchingLanguage = true
     try {
       const res = await window.api.practice.switchCodingLanguage({
         workspacePath,
-        filePath: item.path,
+        filePath: targetPath,
         targetLanguage: nextLang,
-        currentCode: code
+        currentCode
       })
+      if (item?.path !== targetPath) return
       if (!res?.ok) {
         onNotify({
           type: 'error',
@@ -269,6 +352,7 @@
         return
       }
       if (res.item) {
+        draftSaveSeq += 1
         loadedLangKey = `${res.item.id || res.item.path}::${res.item.meta?.language || nextLang}`
         code = res.item.studentCode ?? res.item.spec?.starterCode ?? ''
         saveState = 'saved'
@@ -403,7 +487,10 @@
 
   async function handleRunVisibleTests() {
     if (isRunning || isSubmitting || !window.api?.practice?.runCodingTests || !item?.path) return
-    if (saveTimer) clearTimeout(saveTimer)
+    const targetPath = item.path
+    const targetLang = language
+    const submittedCode = code
+    clearScheduledSave(true)
     isRunning = true
     consoleExpanded = true
     consoleTab = 'tests'
@@ -411,11 +498,14 @@
     try {
       const res = await window.api.practice.runCodingTests({
         workspacePath,
-        filePath: item.path,
-        code,
+        filePath: targetPath,
+        code: submittedCode,
         includeHidden: false
       })
-      saveState = 'saved'
+      if (item?.path !== targetPath) return
+      if (code === submittedCode && language === targetLang) {
+        saveState = 'saved'
+      }
       activeRunResult = res
       selectedCaseIdx = 0
       if (!res?.ok) {
@@ -435,7 +525,10 @@
 
   async function handleRunCustomInput() {
     if (isRunning || isSubmitting || !window.api?.practice?.runCodingTests || !item?.path) return
-    if (saveTimer) clearTimeout(saveTimer)
+    const targetPath = item.path
+    const targetLang = language
+    const submittedCode = code
+    clearScheduledSave(true)
     isRunning = true
     consoleExpanded = true
     consoleTab = 'custom'
@@ -443,11 +536,14 @@
     try {
       const res = await window.api.practice.runCodingTests({
         workspacePath,
-        filePath: item.path,
-        code,
+        filePath: targetPath,
+        code: submittedCode,
         customInput
       })
-      saveState = 'saved'
+      if (item?.path !== targetPath) return
+      if (code === submittedCode && language === targetLang) {
+        saveState = 'saved'
+      }
       customRunResult = res
       if (!res?.ok) {
         activeRunResult = res
@@ -473,7 +569,10 @@
       return
     }
     if (isRunning || isSubmitting || !window.api?.practice?.submitCoding || !item?.path) return
-    if (saveTimer) clearTimeout(saveTimer)
+    const targetPath = item.path
+    const targetLang = language
+    const submittedCode = code
+    clearScheduledSave(true)
     isSubmitting = true
     lastAiError = null
     consoleExpanded = true
@@ -481,13 +580,16 @@
     try {
       const res = await window.api.practice.submitCoding({
         workspacePath,
-        filePath: item.path,
-        code,
+        filePath: targetPath,
+        code: submittedCode,
         model: selectedModel,
         thinkingLevel: selectedThinking,
         externalAgentId: selectedExternalAgentId
       })
-      saveState = 'saved'
+      if (item?.path !== targetPath) return
+      if (code === submittedCode && language === targetLang) {
+        saveState = 'saved'
+      }
 
       if (!res?.ok) {
         lastAiError = res?.error || {

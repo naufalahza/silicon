@@ -166,8 +166,10 @@
     top: 0,
     left: 0,
     query: '',
-    selectedIndex: 0
+    selectedIndex: 0,
+    fromToolbar: false
   })
+  let wikiSearchInputEl = $state(null)
 
   // Interactive KaTeX Math Popover (Live Editor)
   let mathPopover = $state({
@@ -735,7 +737,7 @@
     }
     bubbleMenu = { visible: false, top: 0, left: 0 }
     slashMenu = { visible: false, top: 0, left: 0, query: '', selectedIndex: 0 }
-    wikiMenu = { visible: false, top: 0, left: 0, query: '', selectedIndex: 0 }
+    wikiMenu = { visible: false, top: 0, left: 0, query: '', selectedIndex: 0, fromToolbar: false }
     linkPopover = { visible: false, top: 0, left: 0, text: '', url: '' }
     isViewMenuOpen = false
     isMoreMenuOpen = false
@@ -1664,7 +1666,7 @@
     pill.after(space)
     placeCaretAfterNode(space)
 
-    wikiMenu = { visible: false, top: 0, left: 0, query: '', selectedIndex: 0 }
+    wikiMenu = { visible: false, top: 0, left: 0, query: '', selectedIndex: 0, fromToolbar: false }
     syncMarkdownFromDom()
   }
 
@@ -1682,8 +1684,12 @@
       top: coords.top,
       left: coords.left,
       query: '',
-      selectedIndex: 0
+      selectedIndex: 0,
+      fromToolbar: true
     }
+    tick().then(() => {
+      wikiSearchInputEl?.focus()
+    })
   }
 
   // =========================================================================
@@ -1970,7 +1976,8 @@
         top: coords.top,
         left: coords.left,
         query: wikiMatch[1],
-        selectedIndex: 0
+        selectedIndex: 0,
+        fromToolbar: false
       }
       slashMenu = { ...slashMenu, visible: false }
       return
@@ -2072,11 +2079,6 @@
       if (((key === 'z' && e.shiftKey) || key === 'y') && !e.altKey) {
         e.preventDefault()
         performVisualRedo()
-        return
-      }
-      if (key === 's') {
-        e.preventDefault()
-        persistNote(false)
         return
       }
       if (key === 'b') {
@@ -2720,11 +2722,6 @@
       if ((key === 'z' && e.shiftKey) || key === 'y') {
         e.preventDefault()
         performSourceRedo()
-        return
-      }
-      if (key === 's') {
-        e.preventDefault()
-        persistNote(false)
         return
       }
     }
@@ -3438,18 +3435,34 @@
           </button>
         </div>
 
-        {#if !wikiMenu.query}
+        {#if wikiMenu.fromToolbar}
           <div class="px-2.5 pb-1.5">
             <input
+              bind:this={wikiSearchInputEl}
               type="text"
               bind:value={wikiMenu.query}
+              oninput={() => {
+                wikiMenu.selectedIndex = 0
+              }}
               placeholder="Cari atau ketik judul catatan..."
               onkeydown={(e) => {
-                if (e.key === 'Enter' && wikiMenu.query.trim()) {
+                const totalItems = filteredWikiNotes.length + (wikiMenu.query.trim() ? 1 : 0)
+                if (e.key === 'ArrowDown' && totalItems > 0) {
                   e.preventDefault()
-                  insertWikilinkNode(wikiMenu.query.trim())
+                  wikiMenu = { ...wikiMenu, selectedIndex: (wikiMenu.selectedIndex + 1) % totalItems }
+                } else if (e.key === 'ArrowUp' && totalItems > 0) {
+                  e.preventDefault()
+                  wikiMenu = { ...wikiMenu, selectedIndex: (wikiMenu.selectedIndex - 1 + totalItems) % totalItems }
+                } else if (e.key === 'Enter') {
+                  e.preventDefault()
+                  if (wikiMenu.selectedIndex < filteredWikiNotes.length) {
+                    insertWikilinkNode(filteredWikiNotes[wikiMenu.selectedIndex].title)
+                  } else if (wikiMenu.query.trim()) {
+                    insertWikilinkNode(wikiMenu.query.trim())
+                  }
                 } else if (e.key === 'Escape') {
-                  wikiMenu = { ...wikiMenu, visible: false }
+                  e.preventDefault()
+                  wikiMenu = { ...wikiMenu, visible: false, fromToolbar: false }
                 }
               }}
               class="w-full px-2.5 py-1 rounded-md border border-[var(--border-color)] bg-[var(--bg-primary)] text-xs font-sans text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)] select-text"

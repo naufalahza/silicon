@@ -456,7 +456,7 @@ async function scaffoldWorkspaceStructure(workspacePath, options = {}) {
         fontMono: 'Cascadia Code'
       },
       aiDefaults: {
-        model: 'Gemini 3.8 Flash',
+        model: 'Gemini 2.5 Flash',
         thinkingLevel: 'Medium'
       },
       fields: initialFields
@@ -1445,7 +1445,7 @@ app.whenReady().then(() => {
   async function createFieldWithNotesInWorkspace({
     workspacePath,
     fieldName,
-    model = 'Gemini 3.8 Flash',
+    model = 'Gemini 2.5 Flash',
     thinkingLevel = 'Medium',
     roadmapPlan = null,
     isEmpty = false,
