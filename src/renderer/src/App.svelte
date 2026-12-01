@@ -3,6 +3,7 @@
   import 'katex/dist/katex.min.css'
   import {
     ChevronDown,
+    ChevronRight,
     Search,
     Minus,
     Square,
@@ -56,12 +57,17 @@
   let activeView = $state('home')
   let activeWorkspace = $state(null)
   let isAppMenuOpen = $state(false)
+  let isOtherWorkspacesMenuOpen = $state(false)
   let workspaceGraphRef = $state(null)
   let isStartupResolving = $state(true)
 
   let appSettings = $state(null)
   let selectedTemplateForCreate = $state(null)
   let activeNotification = $state(null)
+
+  let otherWorkspaces = $derived(
+    recentWorkspaces.filter((w) => w.path !== activeWorkspace?.path)
+  )
 
   let filteredWorkspaces = $derived(
     recentWorkspaces.filter((ws) => {
@@ -114,6 +120,7 @@
 
   async function openSettingsWindow(tab = 'general') {
     isAppMenuOpen = false
+    isOtherWorkspacesMenuOpen = false
     try {
       await window.api?.settings?.openWindow({
         workspacePath: activeView === 'workspace' && activeWorkspace ? activeWorkspace.path : null,
@@ -178,6 +185,7 @@
     activeWorkspace = workspaceObj
     activeView = 'workspace'
     isAppMenuOpen = false
+    isOtherWorkspacesMenuOpen = false
     window.api?.workspace?.setActive({
       path: workspaceObj.path,
       name: workspaceObj.name
@@ -194,7 +202,9 @@
 
   async function returnToWorkspaceHome() {
     isAppMenuOpen = false
+    isOtherWorkspacesMenuOpen = false
     await flushCurrentWorkspaceBeforeLeave()
+    activeWorkspace = null
     activeView = 'home'
     window.api?.workspace?.setActive(null)
   }
@@ -204,10 +214,12 @@
     selectedTemplateForCreate = template
     activeView = 'create-workspace'
     isAppMenuOpen = false
+    isOtherWorkspacesMenuOpen = false
   }
 
   async function handleOpenExistingFolder() {
     isAppMenuOpen = false
+    isOtherWorkspacesMenuOpen = false
     try {
       const res = await window.api?.workspace?.openDialog()
       if (res && res.workspace) {
@@ -377,7 +389,10 @@
       {#if activeView === 'workspace' && activeWorkspace}
         <button
           type="button"
-          onclick={() => (isAppMenuOpen = !isAppMenuOpen)}
+          onclick={() => {
+            isAppMenuOpen = !isAppMenuOpen
+            isOtherWorkspacesMenuOpen = false
+          }}
           class="w-6 h-6 rounded flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
           aria-label="Menu Workspace"
           title="Menu Workspace"
@@ -399,7 +414,10 @@
           <!-- svelte-ignore a11y_click_events_have_key_events -->
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div
-            onclick={() => (isAppMenuOpen = false)}
+            onclick={() => {
+              isAppMenuOpen = false
+              isOtherWorkspacesMenuOpen = false
+            }}
             class="fixed inset-0 z-40"
           ></div>
           <div
@@ -407,6 +425,7 @@
           >
             <button
               type="button"
+              onmouseenter={() => (isOtherWorkspacesMenuOpen = false)}
               onclick={returnToWorkspaceHome}
               class="w-full px-2.5 py-1 text-left text-[11px] font-sans flex items-center gap-2 whitespace-nowrap text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
             >
@@ -415,34 +434,68 @@
             </button>
             <button
               type="button"
+              onmouseenter={() => (isOtherWorkspacesMenuOpen = false)}
               onclick={() => openNewWorkspaceView(null)}
               class="w-full px-2.5 py-1 text-left text-[11px] font-sans flex items-center gap-2 whitespace-nowrap text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
             >
               <Plus class="w-3 h-3 text-[var(--text-secondary)] shrink-0" />
               <span>Workspace Baru...</span>
             </button>
-            <button
-              type="button"
-              onclick={handleOpenExistingFolder}
-              class="w-full px-2.5 py-1 text-left text-[11px] font-sans flex items-center gap-2 whitespace-nowrap text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+            <!-- svelte-ignore a11y_no_static_element_interactions -->
+            <div
+              class="relative"
+              onmouseenter={() => (isOtherWorkspacesMenuOpen = true)}
+              onmouseleave={() => (isOtherWorkspacesMenuOpen = false)}
             >
-              <FolderOpen class="w-3 h-3 text-[var(--text-secondary)] shrink-0" />
-              <span>Buka Workspace Lain...</span>
-            </button>
+              <button
+                type="button"
+                onclick={() => (isOtherWorkspacesMenuOpen = !isOtherWorkspacesMenuOpen)}
+                class="w-full px-2.5 py-1 text-left text-[11px] font-sans flex items-center justify-between gap-2 whitespace-nowrap text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors {isOtherWorkspacesMenuOpen ? 'bg-[var(--bg-hover)]' : ''}"
+              >
+                <span class="flex items-center gap-2 min-w-0">
+                  <FolderOpen class="w-3 h-3 text-[var(--text-secondary)] shrink-0" />
+                  <span class="truncate">Buka Workspace Lain...</span>
+                </span>
+                <ChevronRight class="w-3 h-3 text-[var(--text-muted)] shrink-0" />
+              </button>
+
+              {#if isOtherWorkspacesMenuOpen}
+                <div class="absolute left-full top-0 pl-1 z-50">
+                  <div class="w-64 max-h-72 overflow-y-auto rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] py-1 shadow-2xl">
+                    {#if otherWorkspaces.length > 0}
+                      {#each otherWorkspaces as ws (ws.path)}
+                        <button
+                          type="button"
+                          onclick={() => handleSelectWorkspaceItem(ws)}
+                          title={ws.path}
+                          class="w-full px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] transition-colors flex flex-col gap-0.5"
+                        >
+                          <span class="text-[11px] font-sans font-medium text-[var(--text-primary)] truncate">
+                            {ws.name}
+                          </span>
+                          <span class="text-[10px] font-mono text-[var(--text-muted)] truncate">
+                            {ws.path}
+                          </span>
+                        </button>
+                      {/each}
+                      <div class="my-1 border-t border-[var(--border-color)]/70"></div>
+                    {/if}
+                    <button
+                      type="button"
+                      onclick={handleOpenExistingFolder}
+                      class="w-full px-2.5 py-1.5 text-left text-[11px] font-sans flex items-center gap-2 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+                    >
+                      <FolderOpen class="w-3 h-3 text-[var(--text-secondary)] shrink-0" />
+                      <span>Pilih Folder Lain...</span>
+                    </button>
+                  </div>
+                </div>
+              {/if}
+            </div>
             <div class="my-0.5 border-t border-[var(--border-color)]/70"></div>
             <button
               type="button"
-              onclick={() => {
-                isAppMenuOpen = false
-                workspaceGraphRef?.openAcpRegistryTab?.()
-              }}
-              class="w-full px-2.5 py-1 text-left text-[11px] font-sans flex items-center gap-2 whitespace-nowrap text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
-            >
-              <Plug class="w-3 h-3 text-[var(--text-secondary)] shrink-0" />
-              <span>ACP Registry...</span>
-            </button>
-            <button
-              type="button"
+              onmouseenter={() => (isOtherWorkspacesMenuOpen = false)}
               onclick={() => openSettingsWindow('general')}
               class="w-full px-2.5 py-1 text-left text-[11px] font-sans flex items-center justify-between gap-2 whitespace-nowrap text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
             >
@@ -543,7 +596,12 @@
       {#if activeView === 'create-workspace'}
         <CreateWorkspaceModal
           initialTemplate={selectedTemplateForCreate}
-          onBack={() => (activeView = activeWorkspace ? 'workspace' : 'home')}
+          onBack={() => {
+            activeWorkspace = null
+            selectedTemplateForCreate = null
+            activeView = 'home'
+            window.api?.workspace?.setActive(null)
+          }}
           onCreated={handleWorkspaceCreated}
         />
       {:else}
@@ -622,6 +680,16 @@
                 class="px-4 py-2 text-xs font-sans font-medium rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
               >
                 Buka
+              </button>
+
+              <button
+                type="button"
+                onclick={() => openSettingsWindow('general')}
+                title="Buka Setelan Aplikasi"
+                class="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-sans font-medium rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+              >
+                <Settings class="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+                <span>Setelan</span>
               </button>
             </div>
           </div>

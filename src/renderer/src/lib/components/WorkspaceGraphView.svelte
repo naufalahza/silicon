@@ -1933,6 +1933,19 @@
     )
   }
 
+  function handleSkillDraftChange(tabPath, content, lastSavedContent) {
+    workspaceTabs = workspaceTabs.map((t) =>
+      t.kind === 'skill' && t.path === tabPath
+        ? {
+            ...t,
+            content,
+            lastSavedContent: t.lastSavedContent ?? lastSavedContent,
+            isDirty: true
+          }
+        : t
+    )
+  }
+
   function handleSkillDeleted({ deletedPath }) {
     const idx = workspaceTabs.findIndex((t) => t.kind === 'skill' && t.path === deletedPath)
     const nextTabs = workspaceTabs.filter((t) => !(t.kind === 'skill' && t.path === deletedPath))
@@ -2237,6 +2250,20 @@
     workspaceTabs = workspaceTabs.map((t) =>
       t.kind === 'note' && t.path === tabPath
         ? { ...t, isDirty: dirty, isPreview: dirty ? false : t.isPreview }
+        : t
+    )
+  }
+
+  function handleNoteDraftChange(tabPath, content, lastSavedContent) {
+    workspaceTabs = workspaceTabs.map((t) =>
+      t.kind === 'note' && t.path === tabPath
+        ? {
+            ...t,
+            content,
+            lastSavedContent: t.lastSavedContent ?? lastSavedContent,
+            isDirty: true,
+            isPreview: false
+          }
         : t
     )
   }
@@ -2708,6 +2735,9 @@
 
   // Canvas Mouse Interactions (Pan, Zoom, Node Drag)
   function handleCanvasWheel(e) {
+    if (e.target instanceof Element && e.target.closest('[data-graph-overlay]')) {
+      return
+    }
     e.preventDefault()
     if (!canvasContainer) return
     const rect = canvasContainer.getBoundingClientRect()
@@ -2724,6 +2754,9 @@
 
   function handleCanvasMouseDown(e) {
     if (e.button !== 0) return
+    if (e.target instanceof Element && e.target.closest('[data-graph-overlay]')) {
+      return
+    }
     isFieldFilterDropdownOpen = false
     isPanning = true
     panStart = { x: e.clientX - panX, y: e.clientY - panY }
@@ -3742,8 +3775,10 @@
           workspacePath={workspace?.path || ''}
           {fields}
           allNotes={rawNodes}
+          fileSaveMode={appSettings?.general?.fileSaveMode || 'onChange'}
           onSaved={handleNoteSaved}
           onDirtyChange={handleNoteDirtyChange}
+          onDraftChange={handleNoteDraftChange}
           onOpenWikilink={(targetTitle, fieldHint) =>
             openOrCreateNoteByTitle({ title: targetTitle, field: fieldHint })}
           onDeleted={handleNoteDeleted}
@@ -3757,8 +3792,10 @@
           workspacePath={workspace?.path || ''}
           {fields}
           allNotes={rawNodes}
+          fileSaveMode={appSettings?.general?.fileSaveMode || 'onChange'}
           onSaved={handleSkillSaved}
           onDirtyChange={handleSkillDirtyChange}
+          onDraftChange={handleSkillDraftChange}
           onDeleted={handleSkillDeleted}
           {onNotify}
         />
@@ -4052,11 +4089,13 @@
 
     <!-- 6. Top-Right Canvas Controls -->
     <div
+      data-graph-overlay
       onmousedown={(e) => e.stopPropagation()}
+      onwheel={(e) => e.stopPropagation()}
       role="toolbar"
       tabindex="-1"
       aria-label="Kontrol Kanvas Graf"
-      class="absolute top-3.5 right-4 z-20 flex items-center gap-2"
+      class="absolute top-3.5 right-4 z-20 flex items-center gap-2 cursor-default"
     >
       <!-- Combobox Filter Bidang -->
       <div class="relative" data-graph-field-combobox>
@@ -4248,8 +4287,10 @@
     <!-- 7. Floating AI Prompt Bar (Seragam dengan Chat AI, default skill /create-field) -->
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
+      data-graph-overlay
       onmousedown={(e) => e.stopPropagation()}
-      class="absolute bottom-5 left-1/2 -translate-x-1/2 z-30 w-full max-w-[650px] px-4"
+      onwheel={(e) => e.stopPropagation()}
+      class="absolute bottom-5 left-1/2 -translate-x-1/2 z-30 w-full max-w-[650px] px-4 cursor-default"
     >
       <AiChatComposer
         bind:this={graphComposerRef}
@@ -4440,8 +4481,8 @@
           {@const isCurrent = thread.id === activeAiThreadId}
           <div
             class="group relative rounded-xl transition-colors {isCurrent
-              ? 'bg-[var(--accent-blue)]/12'
-              : 'bg-transparent hover:bg-[var(--bg-hover)]/75'}"
+              ? 'bg-[color-mix(in_srgb,var(--accent-blue)_14%,transparent)] hover:bg-[color-mix(in_srgb,var(--accent-blue)_22%,transparent)]'
+              : 'bg-transparent hover:bg-[var(--bg-hover)]'}"
           >
             <button
               type="button"

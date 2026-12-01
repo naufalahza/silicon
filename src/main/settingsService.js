@@ -43,6 +43,13 @@ function sanitizeEditorRenderWhitespace(value) {
   return ['none', 'selection', 'all'].includes(clean) ? clean : 'selection'
 }
 
+function sanitizeFileSaveMode(value, legacyAutoSave) {
+  const clean = String(value || '').trim()
+  if (['manual', 'onBlur', 'onChange'].includes(clean)) return clean
+  if (legacyAutoSave === false) return 'manual'
+  return 'onChange'
+}
+
 function sanitizeDockPosition(pos, fallback = 'right') {
   const clean = String(pos || '').trim().toLowerCase()
   if (clean === 'left' || clean === 'right') return clean
@@ -57,6 +64,7 @@ function sanitizeOptionalHexColor(value) {
 export const DEFAULT_APP_SETTINGS = {
   general: {
     autoSaveNotes: true,
+    fileSaveMode: 'onChange',
     confirmBeforeDelete: true,
     defaultWorkspaceView: 'graph',
     language: 'id'
@@ -82,7 +90,8 @@ export const DEFAULT_APP_SETTINGS = {
     autoClosingBrackets: 'always',
     renderWhitespace: 'selection',
     smoothScrolling: true,
-    fontLigatures: true
+    fontLigatures: true,
+    cursorSmoothCaretAnimation: false
   },
   ai: {
     chatButtonPosition: 'right',
@@ -130,10 +139,14 @@ function mergeAppSettings(raw = {}) {
     migratedActiveAgentId = rawAi.defaultModel.slice(4).trim() || null
   }
 
+  const resolvedFileSaveMode = sanitizeFileSaveMode(rawGeneral.fileSaveMode, rawGeneral.autoSaveNotes)
+
   return {
     general: {
       ...DEFAULT_APP_SETTINGS.general,
-      ...rawGeneral
+      ...rawGeneral,
+      fileSaveMode: resolvedFileSaveMode,
+      autoSaveNotes: resolvedFileSaveMode !== 'manual'
     },
     appearance: {
       ...DEFAULT_APP_SETTINGS.appearance,
@@ -169,7 +182,11 @@ function mergeAppSettings(raw = {}) {
       fontLigatures:
         typeof rawEditor.fontLigatures === 'boolean'
           ? rawEditor.fontLigatures
-          : DEFAULT_APP_SETTINGS.editor.fontLigatures
+          : DEFAULT_APP_SETTINGS.editor.fontLigatures,
+      cursorSmoothCaretAnimation:
+        typeof rawEditor.cursorSmoothCaretAnimation === 'boolean'
+          ? rawEditor.cursorSmoothCaretAnimation
+          : DEFAULT_APP_SETTINGS.editor.cursorSmoothCaretAnimation
     },
     ai: {
       chatButtonPosition: sanitizeDockPosition(

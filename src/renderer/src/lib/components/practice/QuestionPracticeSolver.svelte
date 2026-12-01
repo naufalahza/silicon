@@ -87,6 +87,7 @@
   const progressPct = $derived(
     stats.totalParts > 0 ? Math.round((stats.correctParts / stats.totalParts) * 100) : 0
   )
+  const isCompleted = $derived(stats.totalParts > 0 && stats.correctParts === stats.totalParts)
 
   const normalizedNavigatorPosition = $derived(
     navigatorPosition === 'right' ? 'right' : 'left'
@@ -362,9 +363,16 @@
           <span>Katalog</span>
         </button>
 
-        <h1 class="mt-1.5 text-base font-semibold text-[var(--text-primary)] truncate">
-          {item?.meta?.title || 'Latihan Soal'}
-        </h1>
+        <div class="mt-1.5 flex items-center gap-2 min-w-0">
+          {#if isCompleted}
+            <span title="Selesai" class="inline-flex shrink-0">
+              <CheckCircle2 class="w-4 h-4 text-[var(--accent-green)]" />
+            </span>
+          {/if}
+          <h1 class="text-base font-semibold text-[var(--text-primary)] truncate">
+            {item?.meta?.title || 'Latihan Soal'}
+          </h1>
+        </div>
 
         <div class="flex flex-wrap items-center gap-2 mt-1.5">
           {#if item?.meta?.field || question?.field}
@@ -454,15 +462,7 @@
             ></div>
           </div>
         {:else if stats.totalParts === 1}
-          {#if stats.correctParts === 1}
-            <span
-              class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium"
-              style="background-color: color-mix(in srgb, var(--accent-green) 14%, transparent); color: var(--accent-green);"
-            >
-              <CheckCircle2 class="w-3.5 h-3.5" />
-              <span>Selesai</span>
-            </span>
-          {:else if stats.incorrectParts === 1}
+          {#if stats.incorrectParts === 1}
             <span
               class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium"
               style="background-color: color-mix(in srgb, var(--accent-red) 14%, transparent); color: var(--accent-red);"

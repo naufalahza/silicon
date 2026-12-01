@@ -609,9 +609,16 @@
           <span>Katalog</span>
         </button>
 
-        <h1 class="mt-1.5 text-base font-semibold text-[var(--text-primary)] truncate">
-          {item?.meta?.title || 'Latihan Coding'}
-        </h1>
+        <div class="mt-1.5 flex items-center gap-2 min-w-0">
+          {#if statusMeta.key === 'solved'}
+            <span title="Selesai" class="inline-flex shrink-0">
+              <CheckCircle2 class="w-4 h-4 text-[var(--accent-green)]" />
+            </span>
+          {/if}
+          <h1 class="text-base font-semibold text-[var(--text-primary)] truncate">
+            {item?.meta?.title || 'Latihan Coding'}
+          </h1>
+        </div>
 
         <div class="flex flex-wrap items-center gap-2 mt-1.5">
           {#if item?.meta?.field}
@@ -656,11 +663,13 @@
             </span>
           {/if}
 
-          <span
-            class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium {statusMeta.badgeClass}"
-          >
-            {statusMeta.label}
-          </span>
+          {#if statusMeta.key !== 'solved'}
+            <span
+              class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium {statusMeta.badgeClass}"
+            >
+              {statusMeta.label}
+            </span>
+          {/if}
         </div>
       </div>
 
@@ -1359,15 +1368,13 @@
               <Lock class="w-3 h-3" />
               <span>Mode Baca</span>
             </span>
-          {:else}
+          {:else if saveState !== 'saved'}
             <span
-              class={saveState === 'saved'
-                ? 'text-[var(--accent-green)]'
-                : saveState === 'saving'
-                  ? 'text-[var(--accent-blue)]'
-                  : 'text-[var(--accent-yellow)]'}
+              class={saveState === 'saving'
+                ? 'text-[var(--accent-blue)]'
+                : 'text-[var(--accent-yellow)]'}
             >
-              {saveState === 'saved' ? 'Tersimpan' : saveState === 'saving' ? 'Menyimpan...' : 'Belum disimpan'}
+              {saveState === 'saving' ? 'Menyimpan...' : 'Belum disimpan'}
             </span>
           {/if}
         </div>

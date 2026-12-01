@@ -281,6 +281,15 @@
 
   function serializeEditorDom(rootEl) {
     if (!rootEl) return ''
+    // Browser contenteditable menyisipkan satu <br> sentinel saat kosong setelah teks dihapus
+    if (
+      !rootEl.querySelector('[data-inline-token]') &&
+      String(rootEl.textContent || '').replace(/[\u200B\r\n]/g, '') === '' &&
+      rootEl.querySelectorAll('br').length <= 1 &&
+      rootEl.querySelectorAll('div, p').length <= 1
+    ) {
+      return ''
+    }
     let out = ''
     const walk = (parent) => {
       const children = Array.from(parent.childNodes || [])
@@ -553,6 +562,75 @@
       .join('|')
   }
 
+  let undoStack = [{ text: '', cursor: 0 }]
+  let undoIndex = 0
+  let lastEditGroupTime = 0
+  let lastEditKind = 'init'
+
+  function resetUndoHistory() {
+    undoStack = [{ text: '', cursor: 0 }]
+    undoIndex = 0
+    lastEditGroupTime = 0
+    lastEditKind = 'init'
+  }
+
+  function recordUndoSnapshot(nextText, nextCursor, kind = 'replace', forceNew = false) {
+    const snap = {
+      text: String(nextText || ''),
+      cursor: Math.max(0, Number(nextCursor) || 0)
+    }
+    const cur = undoStack[undoIndex]
+    if (cur && cur.text === snap.text) {
+      cur.cursor = snap.cursor
+      return
+    }
+    const now = Date.now()
+    if (undoIndex < undoStack.length - 1) {
+      undoStack = undoStack.slice(0, undoIndex + 1)
+    }
+    const canMerge =
+      !forceNew &&
+      undoIndex > 0 &&
+      lastEditKind === kind &&
+      (kind === 'insert' || kind === 'delete') &&
+      now - lastEditGroupTime < 700
+    if (canMerge) {
+      undoStack[undoIndex] = snap
+    } else {
+      undoStack.push(snap)
+      if (undoStack.length > 120) {
+        undoStack.shift()
+      }
+      undoIndex = undoStack.length - 1
+    }
+    lastEditGroupTime = now
+    lastEditKind = kind
+  }
+
+  function performUndo() {
+    if (undoIndex <= 0) {
+      if (inputText) {
+        renderDomFromText('', 0)
+      }
+      return
+    }
+    undoIndex -= 1
+    const snap = undoStack[undoIndex] || { text: '', cursor: 0 }
+    lastEditKind = 'replace'
+    lastEditGroupTime = 0
+    renderDomFromText(snap.text, snap.cursor)
+  }
+
+  function performRedo() {
+    if (undoIndex >= undoStack.length - 1) return
+    undoIndex += 1
+    const snap = undoStack[undoIndex]
+    if (!snap) return
+    lastEditKind = 'replace'
+    lastEditGroupTime = 0
+    renderDomFromText(snap.text, snap.cursor)
+  }
+
   export function resetDraft() {
     inputText = ''
     draftMentionPool = []
@@ -564,6 +642,7 @@
     isExternalAgentDropdownOpen = false
     isModelDropdownOpen = false
     isThinkingDropdownOpen = false
+    resetUndoHistory()
     if (inputEl) {
       inputEl.innerHTML = ''
     }
@@ -592,6 +671,7 @@
 
   function handleInput() {
     if (!inputEl) return
+    const prevText = String(inputText || '')
     const serialized = serializeEditorDom(inputEl)
     if (!serialized) {
       inputEl.innerHTML = ''
@@ -599,12 +679,15 @@
       inputCursorPos = 0
       mentionDismissedAt = -1
       slashDismissedAt = -1
+      recordUndoSnapshot('', 0, 'delete', prevText.length > 0)
       return
     }
 
     const cursorPos = getCursorOffsetFromDom(inputEl)
+    const editKind = serialized.length >= prevText.length ? 'insert' : 'delete'
     inputText = serialized
     inputCursorPos = cursorPos
+    recordUndoSnapshot(serialized, cursorPos, editKind, false)
 
     const before = serialized.slice(0, cursorPos)
     if (mentionDismissedAt >= 0 && !before.includes('@')) {
@@ -665,6 +748,7 @@
     }
     const nextText = serializeEditorDom(inputEl)
     const nextCursor = getCursorOffsetFromDom(inputEl)
+    recordUndoSnapshot(nextText, nextCursor, 'replace', true)
     renderDomFromText(nextText, nextCursor)
   }
 
@@ -689,6 +773,7 @@
 
     activeSlashIndex = 0
     slashDismissedAt = -1
+    recordUndoSnapshot(nextText, nextCursor, 'replace', true)
     tick().then(() => {
       renderDomFromText(nextText, nextCursor)
       inputEl?.focus?.()
@@ -710,6 +795,7 @@
     const nextCursor = beforeAt.length + token.length + 1
     activeMentionIndex = 0
     mentionDismissedAt = -1
+    recordUndoSnapshot(nextText, nextCursor, 'replace', true)
     tick().then(() => {
       renderDomFromText(nextText, nextCursor)
       inputEl?.focus?.()
@@ -718,6 +804,19 @@
   }
 
   function handleKeydown(e) {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+      const k = e.key.toLowerCase()
+      if (k === 'z' && !e.shiftKey) {
+        e.preventDefault()
+        performUndo()
+        return
+      }
+      if ((k === 'z' && e.shiftKey) || k === 'y') {
+        e.preventDefault()
+        performRedo()
+        return
+      }
+    }
     if (mentionSuggestions.length > 0 && mentionQueryState) {
       if (e.key === 'ArrowDown') {
         e.preventDefault()
@@ -782,6 +881,7 @@
       const text = String(inputText || '')
       const pos = getCursorOffsetFromDom(inputEl)
       const nextText = `${text.slice(0, pos)}\n${text.slice(pos)}`
+      recordUndoSnapshot(nextText, pos + 1, 'replace', true)
       renderDomFromText(nextText, pos + 1)
       return
     }
@@ -858,7 +958,7 @@
   }}
 />
 
-<div class="w-full flex flex-col gap-2">
+<div class="w-full flex flex-col gap-2 cursor-default" onwheel={(e) => e.stopPropagation()}>
   {#if showInputBox}
   <!-- Input Bar with @ Mention & Inline Slash Command Suggestions -->
   <div class="relative flex flex-col gap-1.5">
@@ -866,7 +966,8 @@
       <div
         role="listbox"
         aria-label="Referensi Konteks Workspace"
-        class="absolute left-0 right-0 bottom-full mb-2 rounded-xl bg-[var(--bg-surface)] py-1.5 shadow-2xl z-40 max-h-60 overflow-y-auto"
+        onwheel={(e) => e.stopPropagation()}
+        class="absolute left-0 right-0 bottom-full mb-2 rounded-xl bg-[var(--bg-surface)] py-1.5 shadow-2xl z-40 max-h-60 overflow-y-auto cursor-default"
       >
         <div
           class="px-3 py-1 flex items-center justify-between gap-2 text-[10px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)]"
@@ -916,7 +1017,8 @@
       <div
         role="listbox"
         aria-label="Perintah Skill AI"
-        class="absolute left-0 right-0 bottom-full mb-2 rounded-xl bg-[var(--bg-surface)] py-1.5 shadow-2xl z-40 max-h-60 overflow-y-auto"
+        onwheel={(e) => e.stopPropagation()}
+        class="absolute left-0 right-0 bottom-full mb-2 rounded-xl bg-[var(--bg-surface)] py-1.5 shadow-2xl z-40 max-h-60 overflow-y-auto cursor-default"
       >
         <div
           class="px-3 py-1 flex items-center justify-between gap-2 text-[10px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)]"
@@ -966,26 +1068,36 @@
       <div
         class="flex items-end gap-2 rounded-xl bg-[var(--bg-secondary)] backdrop-blur-md shadow-lg transition-colors pl-3.5 pr-2 py-2"
       >
-        <div
-          bind:this={inputEl}
-          role="textbox"
-          tabindex={isBusy ? -1 : 0}
-          aria-multiline="true"
-          aria-label={placeholder}
-          aria-disabled={isBusy}
-          contenteditable={isBusy ? 'false' : 'true'}
-          spellcheck="false"
-          data-placeholder={placeholder}
-          oninput={handleInput}
-          onpaste={handlePaste}
-          onclick={syncInputCursorPos}
-          onkeyup={syncInputCursorPos}
-          onfocus={syncInputCursorPos}
-          onkeydown={handleKeydown}
-          class="composer-ce flex-1 min-w-0 w-full bg-transparent py-1 text-sm font-sans text-[var(--text-primary)] leading-relaxed focus:outline-none min-h-[30px] max-h-40 overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere] break-words {isBusy
-            ? 'opacity-60 pointer-events-none'
-            : ''}"
-        ></div>
+        <div class="relative flex-1 min-w-0">
+          {#if !inputText}
+            <span
+              aria-hidden="true"
+              class="pointer-events-none absolute inset-x-0 top-1 text-sm font-sans text-[var(--text-secondary)] leading-relaxed truncate select-none"
+            >
+              {placeholder}
+            </span>
+          {/if}
+          <div
+            bind:this={inputEl}
+            role="textbox"
+            tabindex={isBusy ? -1 : 0}
+            aria-multiline="true"
+            aria-label={placeholder}
+            aria-disabled={isBusy}
+            contenteditable={isBusy ? 'false' : 'true'}
+            spellcheck="false"
+            oninput={handleInput}
+            onpaste={handlePaste}
+            onclick={syncInputCursorPos}
+            onkeyup={syncInputCursorPos}
+            onfocus={syncInputCursorPos}
+            onkeydown={handleKeydown}
+            onwheel={(e) => e.stopPropagation()}
+            class="composer-ce w-full bg-transparent py-1 text-sm font-sans text-[var(--text-primary)] leading-relaxed focus:outline-none min-h-[30px] max-h-40 overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere] break-words cursor-text {isBusy
+              ? 'opacity-60 pointer-events-none'
+              : ''}"
+          ></div>
+        </div>
         <div class="relative group/chat-action shrink-0 self-end flex items-center">
           {#if isThinking}
             <button
@@ -1065,7 +1177,8 @@
 
         {#if isExternalAgentDropdownOpen}
           <div
-            class="absolute left-0 bottom-full mb-2 w-60 max-h-72 overflow-y-auto rounded-xl bg-[var(--bg-surface)] py-1.5 shadow-2xl z-50"
+            onwheel={(e) => e.stopPropagation()}
+            class="absolute left-0 bottom-full mb-2 w-60 max-h-72 overflow-y-auto rounded-xl bg-[var(--bg-surface)] py-1.5 shadow-2xl z-50 cursor-default"
           >
             <div class="px-3 py-1 text-[10px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)]">
               Agen Eksekutor
@@ -1176,7 +1289,8 @@
 
         {#if isModelDropdownOpen}
           <div
-            class="absolute right-0 bottom-full mb-2 w-64 max-h-72 overflow-y-auto rounded-xl bg-[var(--bg-surface)] py-1.5 shadow-2xl z-50"
+            onwheel={(e) => e.stopPropagation()}
+            class="absolute right-0 bottom-full mb-2 w-64 max-h-72 overflow-y-auto rounded-xl bg-[var(--bg-surface)] py-1.5 shadow-2xl z-50 cursor-default"
           >
             {#if activeExternalAgent}
               <div class="px-3 py-1 flex items-center justify-between gap-2">
@@ -1317,7 +1431,8 @@
 
           {#if isThinkingDropdownOpen}
             <div
-              class="absolute right-0 bottom-full mb-2 w-36 rounded-xl bg-[var(--bg-surface)] py-1.5 shadow-2xl z-50"
+              onwheel={(e) => e.stopPropagation()}
+              class="absolute right-0 bottom-full mb-2 w-36 rounded-xl bg-[var(--bg-surface)] py-1.5 shadow-2xl z-50 cursor-default"
             >
               <div class="px-3 py-1 text-[10px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                 Thinking Level
@@ -1355,9 +1470,10 @@
 </div>
 
 <style>
-  .composer-ce:empty::before {
-    content: attr(data-placeholder);
-    color: var(--text-secondary);
-    pointer-events: none;
+  .composer-ce {
+    cursor: text;
+  }
+  .composer-ce :global([data-inline-token]) {
+    cursor: default;
   }
 </style>

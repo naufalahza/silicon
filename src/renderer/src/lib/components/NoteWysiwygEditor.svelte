@@ -30,7 +30,6 @@
     FileText,
     Code2,
     Save,
-    Check,
     Plus,
     X,
     MoreHorizontal,
@@ -69,8 +68,10 @@
     workspacePath = '',
     fields = [],
     allNotes = [],
+    fileSaveMode = 'onChange',
     onSaved = () => {},
     onDirtyChange = () => {},
+    onDraftChange = () => {},
     onOpenWikilink = () => {},
     onDeleted = () => {},
     onNotify = () => {}
@@ -102,6 +103,7 @@
   let lastSavedContent = $state('')
 
   // Element refs
+  let containerEl = $state(null)
   let editorEl = $state(null)
   let editorScrollEl = $state(null)
   let sourceTextareaEl = $state(null)
@@ -319,6 +321,205 @@
     return serializeNoteDocument(frontmatter, markdownBody)
   }
 
+  // --- Snapshot Undo/Redo Engine (Visual & Source) ---
+  let visualUndoStack = []
+  let visualUndoIndex = -1
+  let lastVisualEditTime = 0
+  let lastVisualEditKind = 'init'
+
+  let sourceUndoStack = []
+  let sourceUndoIndex = -1
+  let lastSourceEditTime = 0
+  let lastSourceEditKind = 'init'
+
+  function getVisualCaretOffset(rootEl) {
+    if (!rootEl) return 0
+    const sel = window.getSelection()
+    if (!sel || sel.rangeCount === 0) return 0
+    const range = sel.getRangeAt(0)
+    if (!rootEl.contains(range.endContainer)) return 0
+    try {
+      const pre = range.cloneRange()
+      pre.selectNodeContents(rootEl)
+      pre.setEnd(range.endContainer, range.endOffset)
+      return pre.toString().length
+    } catch {
+      return 0
+    }
+  }
+
+  function setVisualCaretOffset(rootEl, targetOffset) {
+    if (!rootEl) return
+    const sel = window.getSelection()
+    if (!sel) return
+    const clamped = Math.max(0, Number(targetOffset) || 0)
+    const walker = document.createTreeWalker(rootEl, NodeFilter.SHOW_TEXT, null)
+    let pos = 0
+    let node = walker.nextNode()
+    while (node) {
+      const len = node.nodeValue?.length || 0
+      if (pos + len >= clamped) {
+        const r = document.createRange()
+        r.setStart(node, Math.max(0, Math.min(len, clamped - pos)))
+        r.collapse(true)
+        sel.removeAllRanges()
+        sel.addRange(r)
+        return
+      }
+      pos += len
+      node = walker.nextNode()
+    }
+    const r = document.createRange()
+    if (clamped === 0 && rootEl.firstElementChild) {
+      r.setStart(rootEl.firstElementChild, 0)
+      r.collapse(true)
+    } else {
+      r.selectNodeContents(rootEl)
+      r.collapse(false)
+    }
+    sel.removeAllRanges()
+    sel.addRange(r)
+  }
+
+  function resetVisualUndoHistory() {
+    const html = editorEl ? editorEl.innerHTML : ''
+    visualUndoStack = [{ html, markdown: markdownBody || '', caret: 0 }]
+    visualUndoIndex = 0
+    lastVisualEditTime = 0
+    lastVisualEditKind = 'init'
+  }
+
+  function recordVisualUndoSnapshot(kind = 'replace', forceNew = false) {
+    if (!editorEl || editorMode !== 'visual') return
+    const html = editorEl.innerHTML
+    const md = editorDomToMarkdown(editorEl)
+    const caret = getVisualCaretOffset(editorEl)
+    const cur = visualUndoStack[visualUndoIndex]
+    if (cur && cur.html === html && cur.markdown === md) {
+      cur.caret = caret
+      return
+    }
+    const now = Date.now()
+    if (visualUndoIndex < visualUndoStack.length - 1) {
+      visualUndoStack = visualUndoStack.slice(0, visualUndoIndex + 1)
+    }
+    const canMerge =
+      !forceNew &&
+      visualUndoIndex > 0 &&
+      lastVisualEditKind === kind &&
+      (kind === 'insert' || kind === 'delete') &&
+      now - lastVisualEditTime < 700
+    const snap = { html, markdown: md, caret }
+    if (canMerge) {
+      visualUndoStack[visualUndoIndex] = snap
+    } else {
+      visualUndoStack.push(snap)
+      if (visualUndoStack.length > 150) {
+        visualUndoStack.shift()
+      }
+      visualUndoIndex = visualUndoStack.length - 1
+    }
+    lastVisualEditTime = now
+    lastVisualEditKind = kind
+  }
+
+  function performVisualUndo() {
+    if (!editorEl || visualUndoIndex <= 0) return
+    visualUndoIndex -= 1
+    const snap = visualUndoStack[visualUndoIndex]
+    if (!snap) return
+    lastVisualEditKind = 'replace'
+    lastVisualEditTime = 0
+    editorEl.innerHTML = snap.html
+    markdownBody = snap.markdown
+    setVisualCaretOffset(editorEl, snap.caret)
+    markDirtyAndScheduleSave()
+  }
+
+  function performVisualRedo() {
+    if (!editorEl || visualUndoIndex >= visualUndoStack.length - 1) return
+    visualUndoIndex += 1
+    const snap = visualUndoStack[visualUndoIndex]
+    if (!snap) return
+    lastVisualEditKind = 'replace'
+    lastVisualEditTime = 0
+    editorEl.innerHTML = snap.html
+    markdownBody = snap.markdown
+    setVisualCaretOffset(editorEl, snap.caret)
+    markDirtyAndScheduleSave()
+  }
+
+  function resetSourceUndoHistory() {
+    sourceUndoStack = [{ text: markdownBody || '', selStart: 0, selEnd: 0 }]
+    sourceUndoIndex = 0
+    lastSourceEditTime = 0
+    lastSourceEditKind = 'init'
+  }
+
+  function recordSourceUndoSnapshot(text, selStart = 0, selEnd = 0, kind = 'replace', forceNew = false) {
+    const clean = String(text || '')
+    const cur = sourceUndoStack[sourceUndoIndex]
+    if (cur && cur.text === clean) {
+      cur.selStart = selStart
+      cur.selEnd = selEnd
+      return
+    }
+    const now = Date.now()
+    if (sourceUndoIndex < sourceUndoStack.length - 1) {
+      sourceUndoStack = sourceUndoStack.slice(0, sourceUndoIndex + 1)
+    }
+    const canMerge =
+      !forceNew &&
+      sourceUndoIndex > 0 &&
+      lastSourceEditKind === kind &&
+      (kind === 'insert' || kind === 'delete') &&
+      now - lastSourceEditTime < 700
+    const snap = { text: clean, selStart, selEnd }
+    if (canMerge) {
+      sourceUndoStack[sourceUndoIndex] = snap
+    } else {
+      sourceUndoStack.push(snap)
+      if (sourceUndoStack.length > 150) {
+        sourceUndoStack.shift()
+      }
+      sourceUndoIndex = sourceUndoStack.length - 1
+    }
+    lastSourceEditTime = now
+    lastSourceEditKind = kind
+  }
+
+  async function performSourceUndo() {
+    if (sourceUndoIndex <= 0) return
+    sourceUndoIndex -= 1
+    const snap = sourceUndoStack[sourceUndoIndex]
+    if (!snap) return
+    lastSourceEditKind = 'replace'
+    lastSourceEditTime = 0
+    markdownBody = snap.text
+    await tick()
+    resizeSourceTextarea()
+    if (sourceTextareaEl) {
+      sourceTextareaEl.setSelectionRange(snap.selStart, snap.selEnd)
+    }
+    markDirtyAndScheduleSave()
+  }
+
+  async function performSourceRedo() {
+    if (sourceUndoIndex >= sourceUndoStack.length - 1) return
+    sourceUndoIndex += 1
+    const snap = sourceUndoStack[sourceUndoIndex]
+    if (!snap) return
+    lastSourceEditKind = 'replace'
+    lastSourceEditTime = 0
+    markdownBody = snap.text
+    await tick()
+    resizeSourceTextarea()
+    if (sourceTextareaEl) {
+      sourceTextareaEl.setSelectionRange(snap.selStart, snap.selEnd)
+    }
+    markDirtyAndScheduleSave()
+  }
+
   async function hydrateVisualDom() {
     await tick()
     if (editorEl && editorMode === 'visual') {
@@ -337,7 +538,11 @@
       const sId = sData.id || targetNote.skillId || ''
       const parsed = parseNoteDocument(targetNote.content || '', sData.name || sId || 'Skill')
       const resolvedInstructions =
-        typeof sData.instructions === 'string' ? sData.instructions : parsed.body || ''
+        targetNote.isDirty
+          ? parsed.body || ''
+          : typeof sData.instructions === 'string'
+            ? sData.instructions
+            : parsed.body || ''
       skillMeta = {
         id: sId,
         description: sData.description || '',
@@ -354,11 +559,13 @@
       }
       markdownBody = resolvedInstructions
       lastSavedContent = buildSkillSnapshot()
-      isDirty = false
-      saveState = 'saved'
-      onDirtyChange(targetNote.path, false)
+      isDirty = Boolean(targetNote.isDirty)
+      saveState = isDirty ? 'dirty' : 'saved'
+      onDirtyChange(targetNote.path, isDirty)
       closeAllPopovers()
       await hydrateVisualDom()
+      resetVisualUndoHistory()
+      resetSourceUndoHistory()
       const isNewStarterSkill = !skillMeta.isBuiltIn && /^skill-baru(?:-\d+)?$/i.test(sId)
       if (isNewStarterSkill && editorMode !== 'read') {
         await tick()
@@ -372,12 +579,14 @@
     const parsed = parseNoteDocument(targetNote.content || '', fallbackTitle)
     frontmatter = parsed.frontmatter
     markdownBody = parsed.body
-    lastSavedContent = targetNote.content || ''
-    isDirty = false
-    saveState = 'saved'
-    onDirtyChange(targetNote.path, false)
+    lastSavedContent = targetNote.lastSavedContent ?? (targetNote.content || '')
+    isDirty = Boolean(targetNote.isDirty)
+    saveState = isDirty ? 'dirty' : 'saved'
+    onDirtyChange(targetNote.path, isDirty)
     closeAllPopovers()
     await hydrateVisualDom()
+    resetVisualUndoHistory()
+    resetSourceUndoHistory()
     const isUntitledEmpty =
       !parsed.body.trim() && /^Catatan Baru(\s+\d+)?$/i.test(parsed.frontmatter.title || '')
     if (isUntitledEmpty && editorMode !== 'read') {
@@ -391,7 +600,14 @@
     if (!sourceTextareaEl) return
     const prevScrollTop = editorScrollEl?.scrollTop ?? 0
     sourceTextareaEl.style.height = 'auto'
-    sourceTextareaEl.style.height = `${Math.max(420, sourceTextareaEl.scrollHeight)}px`
+    let availableHeight = 420
+    if (editorScrollEl) {
+      const scrollRect = editorScrollEl.getBoundingClientRect()
+      const taRect = sourceTextareaEl.getBoundingClientRect()
+      const remaining = Math.floor(scrollRect.bottom - taRect.top - 24)
+      availableHeight = Math.max(280, remaining)
+    }
+    sourceTextareaEl.style.height = `${Math.max(availableHeight, sourceTextareaEl.scrollHeight)}px`
     if (editorScrollEl && editorScrollEl.scrollTop !== prevScrollTop) {
       editorScrollEl.scrollTop = prevScrollTop
     }
@@ -407,6 +623,10 @@
     if (editorMode === 'source' && sourceTextareaEl) {
       void markdownBody
       resizeSourceTextarea()
+      if (!editorScrollEl) return
+      const ro = new ResizeObserver(() => resizeSourceTextarea())
+      ro.observe(editorScrollEl)
+      return () => ro.disconnect()
     }
   })
 
@@ -432,21 +652,53 @@
     onDirtyChange(note.path, true)
 
     clearTimeout(autoSaveTimer)
-    autoSaveTimer = setTimeout(() => {
-      persistNote(false)
-    }, 900)
+    if (fileSaveMode === 'onChange') {
+      autoSaveTimer = setTimeout(() => {
+        persistNote(false)
+      }, 900)
+    }
   }
 
-  function syncMarkdownFromDom() {
+  function handleContainerFocusOut() {
+    setTimeout(() => {
+      if (
+        fileSaveMode === 'onBlur' &&
+        isDirty &&
+        containerEl &&
+        !containerEl.contains(document.activeElement)
+      ) {
+        persistNote(false)
+      }
+    }, 0)
+  }
+
+  function syncMarkdownFromDom({ editKind = 'replace', forceNewSnapshot = false } = {}) {
     if (!editorEl || editorMode !== 'visual') return
-    markdownBody = editorDomToMarkdown(editorEl)
+    const prevBody = String(markdownBody || '')
+    const nextBody = editorDomToMarkdown(editorEl)
+    const inferredKind =
+      editKind !== 'replace'
+        ? editKind
+        : nextBody.length >= prevBody.length
+          ? 'insert'
+          : 'delete'
+    markdownBody = nextBody
+    recordVisualUndoSnapshot(inferredKind, forceNewSnapshot)
     markDirtyAndScheduleSave()
   }
 
   export async function flushSave() {
-    if (isDirty) {
-      await persistNote(false)
+    if (!isDirty) return
+    if (fileSaveMode === 'manual') {
+      if (editorMode === 'visual' && editorEl) {
+        markdownBody = editorDomToMarkdown(editorEl)
+      }
+      if (note?.path) {
+        onDraftChange(note.path, buildFullMarkdown(), lastSavedContent)
+      }
+      return
     }
+    await persistNote(false)
   }
 
   async function persistNote(renameFile = false) {
@@ -565,6 +817,9 @@
     editorMode = nextMode
     if (nextMode === 'visual') {
       await hydrateVisualDom()
+      resetVisualUndoHistory()
+    } else if (nextMode === 'source') {
+      resetSourceUndoHistory()
     }
   }
 
@@ -584,6 +839,7 @@
   }
 
   function handleTitleBlur() {
+    if (fileSaveMode === 'manual') return
     const cleanTitle = (frontmatter.title || '').trim()
     if (
       cleanTitle &&
@@ -597,13 +853,15 @@
   function handleTitleKeydown(e) {
     if (e.key === 'Enter') {
       e.preventDefault()
-      const cleanTitle = (frontmatter.title || '').trim()
-      if (
-        cleanTitle &&
-        isDefaultUntitledFile() &&
-        !(isSkillDoc ? /^skill-baru(?:-\d+)?$/i : /^Catatan Baru(\s+\d+)?$/i).test(cleanTitle)
-      ) {
-        persistNote(true)
+      if (fileSaveMode !== 'manual') {
+        const cleanTitle = (frontmatter.title || '').trim()
+        if (
+          cleanTitle &&
+          isDefaultUntitledFile() &&
+          !(isSkillDoc ? /^skill-baru(?:-\d+)?$/i : /^Catatan Baru(\s+\d+)?$/i).test(cleanTitle)
+        ) {
+          persistNote(true)
+        }
       }
       if (editorMode === 'visual' && editorEl) {
         editorEl.focus()
@@ -1082,6 +1340,11 @@
   }
 
   function handleWindowKeydown(e) {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') {
+      e.preventDefault()
+      persistNote(false)
+      return
+    }
     if (e.key === 'Escape' && editorContextMenu.visible) {
       e.preventDefault()
       closeEditorContextMenu()
@@ -1586,11 +1849,9 @@
   function handleEditorInput() {
     if (editorMode !== 'visual' || !editorEl) return
     const didBlock = tryApplyBlockMarkdownShortcut()
-    if (!didBlock) {
-      tryApplyInlineMarkdownShortcut()
-    }
+    const didInline = !didBlock ? tryApplyInlineMarkdownShortcut() : false
     detectSlashOrWikiTrigger()
-    syncMarkdownFromDom()
+    syncMarkdownFromDom({ forceNewSnapshot: didBlock || didInline })
   }
 
   function handleEditorKeydown(e) {
@@ -1650,9 +1911,19 @@
       }
     }
 
-    // Pintasan keyboard pemformatan
+    // Pintasan keyboard undo/redo & pemformatan
     if (e.ctrlKey || e.metaKey) {
       const key = e.key.toLowerCase()
+      if (key === 'z' && !e.shiftKey && !e.altKey) {
+        e.preventDefault()
+        performVisualUndo()
+        return
+      }
+      if (((key === 'z' && e.shiftKey) || key === 'y') && !e.altKey) {
+        e.preventDefault()
+        performVisualRedo()
+        return
+      }
       if (key === 's') {
         e.preventDefault()
         persistNote(false)
@@ -2021,6 +2292,13 @@
     const res = await formatMarkdownCodeBlocks(markdownBody)
     if (res.formattedBlockCount > 0) {
       markdownBody = res.formatted
+      recordSourceUndoSnapshot(
+        markdownBody,
+        sourceTextareaEl?.selectionStart ?? 0,
+        sourceTextareaEl?.selectionEnd ?? 0,
+        'replace',
+        true
+      )
       await tick()
       resizeSourceTextarea()
       markDirtyAndScheduleSave()
@@ -2254,10 +2532,23 @@
   }
 
   function handleSourceKeydown(e) {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-      e.preventDefault()
-      persistNote(false)
-      return
+    if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+      const key = e.key.toLowerCase()
+      if (key === 'z' && !e.shiftKey) {
+        e.preventDefault()
+        performSourceUndo()
+        return
+      }
+      if ((key === 'z' && e.shiftKey) || key === 'y') {
+        e.preventDefault()
+        performSourceRedo()
+        return
+      }
+      if (key === 's') {
+        e.preventDefault()
+        persistNote(false)
+        return
+      }
     }
     if (e.shiftKey && e.altKey && e.key.toLowerCase() === 'f') {
       e.preventDefault()
@@ -2321,14 +2612,23 @@
       }
     }
     if (isDirty) {
-      persistNote(false)
+      if (fileSaveMode === 'manual') {
+        if (editorMode === 'visual' && editorEl) {
+          markdownBody = editorDomToMarkdown(editorEl)
+        }
+        if (note?.path) {
+          onDraftChange(note.path, buildFullMarkdown(), lastSavedContent)
+        }
+      } else {
+        persistNote(false)
+      }
     }
   })
 </script>
 
 <svelte:window onmousedown={handleWindowMouseDown} onkeydown={handleWindowKeydown} />
 
-<div class="flex-1 h-full flex flex-col bg-[var(--bg-primary)] text-[var(--text-primary)] min-w-0 min-h-0 relative">
+<div bind:this={containerEl} onfocusout={handleContainerFocusOut} class="flex-1 h-full flex flex-col bg-[var(--bg-primary)] text-[var(--text-primary)] min-w-0 min-h-0 relative">
   <!-- 1. Top Mode & Document Action Bar -->
   <div class="h-10 px-3 border-b border-[var(--border-color)]/80 bg-[var(--bg-primary)] flex items-center justify-between gap-2 shrink-0 select-none">
     <!-- Left: Subtle Mode Label -->
@@ -2392,26 +2692,18 @@
         </button>
       {/if}
 
-      <!-- Save Button -->
-      <button
-        type="button"
-        onclick={() => persistNote(false)}
-        title={isSkillDoc ? 'Simpan Skill (Ctrl+S)' : 'Simpan Catatan (Ctrl+S)'}
-        class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-sans font-medium border transition-colors {isDirty
-          ? 'border-[var(--accent-blue)]/50 bg-[var(--accent-blue)]/15 text-[var(--accent-blue)] hover:bg-[var(--accent-blue)]/25'
-          : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
-      >
-        {#if saveState === 'saving'}
-          <Save class="w-3 h-3 animate-pulse" />
-          <span>Menyimpan...</span>
-        {:else if !isDirty}
-          <Check class="w-3 h-3 text-[var(--accent-green)]" />
-          <span>Tersimpan</span>
-        {:else}
-          <Save class="w-3 h-3" />
-          <span>Simpan</span>
-        {/if}
-      </button>
+      <!-- Save Button (hanya muncul bila ada perubahan / sedang menyimpan / gagal) -->
+      {#if isDirty || saveState === 'saving' || saveState === 'error'}
+        <button
+          type="button"
+          onclick={() => persistNote(false)}
+          title={isSkillDoc ? 'Simpan Skill (Ctrl+S)' : 'Simpan Catatan (Ctrl+S)'}
+          class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-sans font-medium border transition-colors border-[var(--accent-blue)]/50 bg-[var(--accent-blue)]/15 text-[var(--accent-blue)] hover:bg-[var(--accent-blue)]/25"
+        >
+          <Save class="w-3 h-3 {saveState === 'saving' ? 'animate-pulse' : ''}" />
+          <span>{saveState === 'saving' ? 'Menyimpan...' : 'Simpan'}</span>
+        </button>
+      {/if}
 
       <!-- More Actions Popover -->
       <div class="relative">
@@ -2503,9 +2795,9 @@
     onscroll={() => {
       if (editorContextMenu.visible) closeEditorContextMenu()
     }}
-    class="flex-1 overflow-y-auto relative min-h-0"
+    class="flex-1 overflow-y-auto relative min-h-0 flex flex-col"
   >
-    <div class="max-w-[780px] mx-auto px-8 sm:px-12 pt-9 pb-28">
+    <div class="w-full max-w-[780px] mx-auto px-8 sm:px-12 pt-9 pb-12 flex-1 shrink-0 flex flex-col">
       <!-- Document Title (Obsidian-style borderless heading) -->
       {#if editorMode === 'read'}
         <h1 class="text-3xl font-sans font-bold tracking-tight text-[var(--text-primary)] leading-tight select-text">
@@ -2758,25 +3050,29 @@
           onmouseup={handleSelectionCheck}
           onkeyup={handleSelectionCheck}
           oncontextmenu={handleEditorContextMenu}
-          class="note-wysiwyg-prose is-editor-mode min-h-[420px] relative {isCanvasEmpty ? 'is-empty' : ''}"
+          class="note-wysiwyg-prose is-editor-mode flex-1 min-h-[280px] pb-12 relative {isCanvasEmpty ? 'is-empty' : ''}"
         ></div>
       {:else if editorMode === 'source'}
         <textarea
           bind:this={sourceTextareaEl}
           bind:value={markdownBody}
-          oninput={() => {
+          oninput={(e) => {
+            const ta = e.currentTarget
+            const prev = sourceUndoStack[sourceUndoIndex]?.text ?? ''
+            const kind = markdownBody.length >= prev.length ? 'insert' : 'delete'
+            recordSourceUndoSnapshot(markdownBody, ta.selectionStart, ta.selectionEnd, kind, false)
             resizeSourceTextarea()
             markDirtyAndScheduleSave()
           }}
           onkeydown={handleSourceKeydown}
           spellcheck="false"
           placeholder={isSkillDoc ? 'Tulis pedoman & instruksi skill dalam format Markdown...' : 'Tulis isi catatan dalam format Markdown...'}
-          class="w-full min-h-[420px] bg-transparent border-0 rounded-none p-0 font-mono text-[13.5px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none resize-none overflow-hidden select-text"
+          class="w-full flex-1 min-h-[280px] bg-transparent border-0 rounded-none p-0 pb-12 font-mono text-[13.5px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none resize-none overflow-hidden select-text"
         ></textarea>
       {:else}
         <!-- svelte-ignore a11y_click_events_have_key_events -->
         <!-- svelte-ignore a11y_no_static_element_interactions -->
-        <div onclick={handleReadModeClick} oncopy={handleReadModeCopy} class="note-wysiwyg-prose is-read-mode min-h-[420px]">
+        <div onclick={handleReadModeClick} oncopy={handleReadModeCopy} class="note-wysiwyg-prose is-read-mode flex-1 min-h-[280px] pb-12">
           {#if readHtml}
             {@html readHtml}
           {:else}
@@ -3496,27 +3792,25 @@
   <!-- 3. Subtle Bottom Status Bar (Obsidian / Zed Style) -->
   <footer class="h-7 px-3.5 border-t border-[var(--border-color)]/80 bg-[var(--bg-secondary)] flex items-center justify-between gap-4 text-[11px] text-[var(--text-secondary)] shrink-0 select-none">
     <div class="flex items-center gap-2.5 min-w-0">
-      <span class="inline-flex items-center gap-1.5 shrink-0">
-        <span
-          class="w-1.5 h-1.5 rounded-full {saveState === 'saving'
-            ? 'bg-[var(--accent-yellow)] animate-pulse'
-            : saveState === 'error'
-              ? 'bg-[var(--accent-red)]'
-              : isDirty
-                ? 'bg-[var(--accent-blue)]'
-                : 'bg-[var(--accent-green)]'}"
-        ></span>
-        <span class="font-sans">
-          {saveState === 'saving'
-            ? 'Menyimpan...'
-            : saveState === 'error'
-              ? 'Gagal menyimpan'
-              : isDirty
-                ? 'Perubahan belum tersimpan'
-                : 'Tersimpan'}
+      {#if isDirty || saveState === 'saving' || saveState === 'error'}
+        <span class="inline-flex items-center gap-1.5 shrink-0">
+          <span
+            class="w-1.5 h-1.5 rounded-full {saveState === 'saving'
+              ? 'bg-[var(--accent-yellow)] animate-pulse'
+              : saveState === 'error'
+                ? 'bg-[var(--accent-red)]'
+                : 'bg-[var(--accent-blue)]'}"
+          ></span>
+          <span class="font-sans">
+            {saveState === 'saving'
+              ? 'Menyimpan...'
+              : saveState === 'error'
+                ? 'Gagal menyimpan'
+                : 'Belum disimpan'}
+          </span>
         </span>
-      </span>
-      <span class="text-[var(--border-color)]">·</span>
+        <span class="text-[var(--border-color)]">·</span>
+      {/if}
       <span class="font-mono text-[var(--text-muted)] truncate" title={note?.relativePath || note?.fileName}>
         {note?.relativePath || note?.fileName || ''}
       </span>

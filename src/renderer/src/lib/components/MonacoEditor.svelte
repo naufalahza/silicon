@@ -209,7 +209,7 @@
       automaticLayout: true,
       renderLineHighlight: 'line',
       cursorBlinking: 'smooth',
-      cursorSmoothCaretAnimation: 'on',
+      cursorSmoothCaretAnimation: cfg.cursorSmoothCaretAnimation === true ? 'on' : 'off',
       padding: { top: 12, bottom: 12 },
       overviewRulerBorder: false,
       hideCursorInOverviewRuler: true,

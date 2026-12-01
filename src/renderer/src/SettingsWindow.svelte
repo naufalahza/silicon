@@ -26,14 +26,16 @@
     Plug,
     Layers,
     ChevronDown,
-    Code2
+    Code2,
+    FileText
   } from 'lucide-svelte'
   import ExternalAgentsSettingsSection from './lib/components/ExternalAgentsSettingsSection.svelte'
 
   const NAV_TABS = [
-    { id: 'general', label: 'General', icon: SlidersHorizontal, subtitle: 'Umum & Workspace' },
-    { id: 'appearance', label: 'Appearance', icon: Palette, subtitle: 'Tema & Tipografi' },
-    { id: 'editor', label: 'Editor', icon: Code2, subtitle: 'Editor Kode Latihan' },
+    { id: 'general', label: 'Umum', icon: SlidersHorizontal, subtitle: 'Umum & Workspace' },
+    { id: 'appearance', label: 'Tampilan', icon: Palette, subtitle: 'Tema & Tipografi' },
+    { id: 'editor', label: 'Editor', icon: FileText, subtitle: 'Penyimpanan & Penulisan' },
+    { id: 'code-editor', label: 'Editor Kode', icon: Code2, subtitle: 'Editor Latihan Coding' },
     {
       id: 'ai',
       label: 'AI',
@@ -65,6 +67,24 @@
   const THEME_OPTIONS = [
     { id: 'atom-one-dark', label: 'Atom One Dark' },
     { id: 'atom-one-light', label: 'Atom One Light' }
+  ]
+
+  const FILE_SAVE_MODE_OPTIONS = [
+    {
+      id: 'onChange',
+      label: 'Tiap ada perubahan',
+      description: 'Menyimpan perubahan catatan secara otomatis sesaat setelah selesai mengetik.'
+    },
+    {
+      id: 'onBlur',
+      label: 'Di luar fokus',
+      description: 'Menyimpan perubahan saat kursor keluar dari area editor atau saat berpindah tab.'
+    },
+    {
+      id: 'manual',
+      label: 'Manual dengan keybind',
+      description: 'Menyimpan hanya saat Anda menekan Ctrl+S atau mengklik tombol Simpan.'
+    }
   ]
 
   const ROADMAP_EDGE_MODE_OPTIONS = [
@@ -138,6 +158,7 @@
     return {
       general: {
         autoSaveNotes: true,
+        fileSaveMode: 'onChange',
         confirmBeforeDelete: true,
         defaultWorkspaceView: 'graph',
         language: 'id'
@@ -163,7 +184,8 @@
         autoClosingBrackets: 'always',
         renderWhitespace: 'selection',
         smoothScrolling: true,
-        fontLigatures: true
+        fontLigatures: true,
+        cursorSmoothCaretAnimation: false
       },
       ai: {
         chatButtonPosition: 'right',
@@ -261,15 +283,15 @@
       generalWorkspace:
         Boolean(workspacePath) && match('workspace', 'nama workspace', 'deskripsi', 'jalur belajar'),
       generalPrefs: match(
+        'umum',
         'general',
-        'simpan otomatis',
-        'auto save',
         'konfirmasi hapus',
         'tampilan awal',
         'bahasa'
       ),
-      appearanceTheme: match('appearance', 'tema', 'theme', 'dark', 'light', 'atom one', 'warna'),
+      appearanceTheme: match('tampilan', 'appearance', 'tema', 'theme', 'dark', 'light', 'atom one', 'warna'),
       appearanceFont: match(
+        'tampilan',
         'appearance',
         'font',
         'tipografi',
@@ -280,6 +302,7 @@
         'ukuran teks'
       ),
       appearanceMath: match(
+        'tampilan',
         'appearance',
         'matematika',
         'math',
@@ -291,6 +314,7 @@
         'rumus'
       ),
       appearanceRoadmap: match(
+        'tampilan',
         'appearance',
         'roadmap',
         'edge',
@@ -303,6 +327,7 @@
         'tetangga'
       ),
       appearancePractice: match(
+        'tampilan',
         'appearance',
         'latihan',
         'practice',
@@ -315,6 +340,7 @@
         'posisi'
       ),
       appearanceInlineTokens: match(
+        'tampilan',
         'appearance',
         'chat',
         'inline',
@@ -326,15 +352,12 @@
         'badge',
         'penanda'
       ),
-      editorSettings: match(
-        'editor',
-        'monaco',
-        'kode',
-        'coding',
+      appearanceCodeEditor: match(
+        'tampilan',
+        'appearance',
+        'editor kode',
         'font size',
         'ukuran font',
-        'tab',
-        'indentasi',
         'word wrap',
         'wrap',
         'minimap',
@@ -344,9 +367,34 @@
         'kurung',
         'whitespace',
         'spasi',
-        'smooth scrolling',
         'ligatures',
         'ligatur'
+      ),
+      editorSettings: match(
+        'editor',
+        'simpan',
+        'penyimpanan',
+        'save',
+        'manual',
+        'fokus',
+        'blur',
+        'perubahan',
+        'keybind',
+        'ctrl+s',
+        'auto save'
+      ),
+      codeEditorBehavior: match(
+        'editor kode',
+        'kode',
+        'coding',
+        'kursor',
+        'caret',
+        'animasi',
+        'tab',
+        'indentasi',
+        'kurung otomatis',
+        'auto closing',
+        'smooth scrolling'
       ),
       aiGeneral: match(
         'ai',
@@ -488,8 +536,20 @@
 
   function applyLoadedSettingsPayload(res) {
     if (res?.appSettings) {
+      const loadedGeneral = res.appSettings.general || {}
+      const resolvedFileSaveMode = ['onChange', 'onBlur', 'manual'].includes(loadedGeneral.fileSaveMode)
+        ? loadedGeneral.fileSaveMode
+        : loadedGeneral.autoSaveNotes === false
+          ? 'manual'
+          : 'onChange'
       settings = {
         ...res.appSettings,
+        general: {
+          ...createDefaultSettings().general,
+          ...loadedGeneral,
+          fileSaveMode: resolvedFileSaveMode,
+          autoSaveNotes: resolvedFileSaveMode !== 'manual'
+        },
         appearance: {
           ...createDefaultSettings().appearance,
           ...(res.appSettings.appearance || {})
@@ -699,8 +759,23 @@
     monoFontFilter = ''
   }
 
-  function resetEditorDefaults() {
-    settings.editor = { ...createDefaultSettings().editor }
+  function resetCodeEditorVisualDefaults() {
+    const def = createDefaultSettings().editor
+    settings.editor.fontSize = def.fontSize
+    settings.editor.lineNumbers = def.lineNumbers
+    settings.editor.wordWrap = def.wordWrap
+    settings.editor.minimap = def.minimap
+    settings.editor.bracketPairColorization = def.bracketPairColorization
+    settings.editor.renderWhitespace = def.renderWhitespace
+    settings.editor.fontLigatures = def.fontLigatures
+  }
+
+  function resetCodeEditorBehaviorDefaults() {
+    const def = createDefaultSettings().editor
+    settings.editor.cursorSmoothCaretAnimation = def.cursorSmoothCaretAnimation
+    settings.editor.tabSize = def.tabSize
+    settings.editor.autoClosingBrackets = def.autoClosingBrackets
+    settings.editor.smoothScrolling = def.smoothScrolling
   }
 
   async function handleSaveProviderKey(providerId) {
@@ -1201,7 +1276,7 @@
               Tidak ada setelan yang cocok
             </p>
             <p class="text-xs text-[var(--text-muted)]">
-              Coba kata kunci lain seperti "tema", "font", "editor", "roadmap", "provider", "ollama", atau "skill".
+              Coba kata kunci lain seperti "tema", "font", "simpan", "kursor", "roadmap", "provider", atau "skill".
             </p>
           </div>
         {:else}
@@ -1273,42 +1348,13 @@
                     Preferensi Aplikasi
                   </h2>
                   <p class="text-xs text-[var(--text-muted)] mt-0.5">
-                    Perilaku penyimpanan catatan, konfirmasi tindakan, dan alur kerja harian.
+                    Konfirmasi tindakan, tampilan awal, dan preferensi bahasa antarmuka.
                   </p>
                 </div>
 
                 <div
                   class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] divide-y divide-[var(--border-color)]/60"
                 >
-                  <!-- Auto Save -->
-                  <div class="p-4 flex items-center justify-between gap-4">
-                    <div>
-                      <div class="text-xs font-medium text-[var(--text-primary)]">
-                        Simpan Catatan Otomatis
-                      </div>
-                      <div class="text-[11px] text-[var(--text-muted)] mt-0.5">
-                        Menyimpan perubahan catatan Markdown secara otomatis saat mengetik.
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={settings.general.autoSaveNotes}
-                      aria-label="Simpan Catatan Otomatis"
-                      onclick={() =>
-                        (settings.general.autoSaveNotes = !settings.general.autoSaveNotes)}
-                      class="w-9 h-5 rounded-full transition-colors p-0.5 shrink-0 {settings.general.autoSaveNotes
-                        ? 'bg-[var(--accent-blue)]'
-                        : 'bg-[var(--border-color)]'}"
-                    >
-                      <span
-                        class="block w-4 h-4 rounded-full bg-white shadow transition-transform {settings.general.autoSaveNotes
-                          ? 'translate-x-4'
-                          : 'translate-x-0'}"
-                      ></span>
-                    </button>
-                  </div>
-
                   <!-- Confirm Delete -->
                   <div class="p-4 flex items-center justify-between gap-4">
                     <div>
@@ -1384,7 +1430,7 @@
           <!-- =========================================================
                SECTION: APPEARANCE
           ========================================================== -->
-          {#if (!searchQuery.trim() && activeTab === 'appearance') || searchMatches?.appearanceTheme || searchMatches?.appearanceFont || searchMatches?.appearanceMath || searchMatches?.appearanceRoadmap || searchMatches?.appearancePractice || searchMatches?.appearanceInlineTokens}
+          {#if (!searchQuery.trim() && activeTab === 'appearance') || searchMatches?.appearanceTheme || searchMatches?.appearanceFont || searchMatches?.appearanceMath || searchMatches?.appearanceRoadmap || searchMatches?.appearancePractice || searchMatches?.appearanceInlineTokens || searchMatches?.appearanceCodeEditor}
             {#if !searchQuery.trim() || searchMatches?.appearanceTheme}
               <div class="space-y-3">
                 <div>
@@ -1820,35 +1866,29 @@
                 </div>
               </div>
             {/if}
-          {/if}
 
-          <!-- =========================================================
-               SECTION: EDITOR
-          ========================================================== -->
-          {#if (!searchQuery.trim() && activeTab === 'editor') || searchMatches?.editorSettings}
-            <div class="space-y-4">
-              <div class="flex items-start justify-between gap-3">
-                <div>
-                  <h2 class="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                    Editor Kode
-                  </h2>
-                  <p class="text-xs text-[var(--text-muted)] mt-0.5">
-                    Sesuaikan kenyamanan, keterbacaan, dan perilaku editor kode pada halaman Latihan Coding.
-                  </p>
+            {#if !searchQuery.trim() || searchMatches?.appearanceCodeEditor}
+              <div class="space-y-3">
+                <div class="flex items-start justify-between gap-3">
+                  <div>
+                    <h2 class="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                      Tampilan Editor Kode
+                    </h2>
+                    <p class="text-xs text-[var(--text-muted)] mt-0.5">
+                      Sesuaikan visual editor kode pada halaman Latihan Coding.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onclick={resetCodeEditorVisualDefaults}
+                    class="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] rounded-md border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors shrink-0"
+                  >
+                    <RotateCcw class="w-3 h-3" />
+                    <span>Reset Default</span>
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onclick={resetEditorDefaults}
-                  class="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] rounded-md border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors shrink-0"
-                >
-                  <RotateCcw class="w-3 h-3" />
-                  <span>Reset Default</span>
-                </button>
-              </div>
 
-              <div
-                class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] divide-y divide-[var(--border-color)]/60"
-              >
+                <div class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] divide-y divide-[var(--border-color)]/60">
                 <!-- Font Size -->
                 <div class="p-4 grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
                   <div>
@@ -1875,29 +1915,6 @@
                     >
                       {settings.editor.fontSize || 14}px
                     </span>
-                  </div>
-                </div>
-
-                <!-- Tab Size -->
-                <div class="p-4 flex items-center justify-between gap-4">
-                  <div>
-                    <div class="text-xs font-medium text-[var(--text-primary)]">Lebar Tab (Indentasi)</div>
-                    <div class="text-[11px] text-[var(--text-muted)] mt-0.5">
-                      Jumlah spasi per level indentasi saat menekan tombol Tab.
-                    </div>
-                  </div>
-                  <div class="inline-flex items-center rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] p-0.5 shrink-0">
-                    {#each [2, 4] as size (size)}
-                      <button
-                        type="button"
-                        onclick={() => (settings.editor.tabSize = size)}
-                        class="px-3 py-1 rounded-md text-xs font-mono transition-colors {Number(settings.editor.tabSize) === size
-                          ? 'bg-[var(--accent-blue)] text-[#21252B] font-semibold'
-                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
-                      >
-                        {size} spasi
-                      </button>
-                    {/each}
                   </div>
                 </div>
 
@@ -2005,27 +2022,6 @@
                   </button>
                 </div>
 
-                <!-- Auto Closing Brackets -->
-                <div class="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div>
-                    <label for="editor-auto-closing-brackets" class="text-xs font-medium text-[var(--text-primary)]">
-                      Penutup Kurung Otomatis
-                    </label>
-                    <div class="text-[11px] text-[var(--text-muted)] mt-0.5">
-                      Menyisipkan pasangan kurung atau tanda kutip secara otomatis saat mengetik.
-                    </div>
-                  </div>
-                  <select
-                    id="editor-auto-closing-brackets"
-                    bind:value={settings.editor.autoClosingBrackets}
-                    class="px-3 py-1.5 text-xs rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)] shrink-0"
-                  >
-                    <option value="always">Selalu Aktif</option>
-                    <option value="languageDefined">Sesuai Bahasa</option>
-                    <option value="never">Nonaktif</option>
-                  </select>
-                </div>
-
                 <!-- Render Whitespace -->
                 <div class="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
@@ -2044,6 +2040,182 @@
                     <option value="selection">Hanya Saat Diseleksi</option>
                     <option value="all">Selalu Tampilkan</option>
                     <option value="none">Sembunyikan</option>
+                  </select>
+                </div>
+
+                <!-- Font Ligatures -->
+                <div class="p-4 flex items-center justify-between gap-4">
+                  <div>
+                    <div class="text-xs font-medium text-[var(--text-primary)]">Font Ligatures</div>
+                    <div class="text-[11px] text-[var(--text-muted)] mt-0.5">
+                      Menggabungkan simbol operator seperti !=, ===, dan =&gt; jika font monospace mendukung ligatur.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={settings.editor.fontLigatures !== false}
+                    aria-label="Font Ligatures"
+                    onclick={() =>
+                      (settings.editor.fontLigatures = settings.editor.fontLigatures === false)}
+                    class="w-9 h-5 rounded-full transition-colors p-0.5 shrink-0 {settings.editor.fontLigatures !== false
+                      ? 'bg-[var(--accent-blue)]'
+                      : 'bg-[var(--border-color)]'}"
+                  >
+                    <span
+                      class="block w-4 h-4 rounded-full bg-white shadow transition-transform {settings.editor.fontLigatures !== false
+                        ? 'translate-x-4'
+                        : 'translate-x-0'}"
+                    ></span>
+                  </button>
+                </div>
+                </div>
+              </div>
+            {/if}
+          {/if}
+
+          <!-- =========================================================
+               SECTION: EDITOR
+          ========================================================== -->
+          {#if (!searchQuery.trim() && activeTab === 'editor') || searchMatches?.editorSettings}
+            {@const activeSaveMode = FILE_SAVE_MODE_OPTIONS.find((o) => o.id === (settings.general.fileSaveMode || 'onChange')) || FILE_SAVE_MODE_OPTIONS[0]}
+            <div class="space-y-4">
+              <div>
+                <h2 class="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                  Penyimpanan File
+                </h2>
+                <p class="text-xs text-[var(--text-muted)] mt-0.5">
+                  Atur kapan perubahan pada file catatan disimpan ke disk.
+                </p>
+              </div>
+
+              <div class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-4">
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
+                  <div class="sm:col-span-2">
+                    <label for="file-save-mode-combobox" class="text-xs font-medium text-[var(--text-primary)]">
+                      Cara Menyimpan File
+                    </label>
+                    <p class="text-[11px] text-[var(--text-muted)] mt-0.5 leading-relaxed">
+                      {activeSaveMode.description}
+                    </p>
+                  </div>
+                  <div class="sm:col-span-1 flex sm:justify-end">
+                    <select
+                      id="file-save-mode-combobox"
+                      value={settings.general.fileSaveMode || 'onChange'}
+                      onchange={(e) => {
+                        const mode = e.currentTarget.value
+                        settings.general.fileSaveMode = mode
+                        settings.general.autoSaveNotes = mode !== 'manual'
+                      }}
+                      class="w-full px-3 py-1.5 text-xs rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)]"
+                    >
+                      {#each FILE_SAVE_MODE_OPTIONS as opt (opt.id)}
+                        <option value={opt.id}>{opt.label}</option>
+                      {/each}
+                    </select>
+                  </div>
+                </div>
+              </div>
+            </div>
+          {/if}
+
+          <!-- =========================================================
+               SECTION: EDITOR KODE
+          ========================================================== -->
+          {#if (!searchQuery.trim() && activeTab === 'code-editor') || searchMatches?.codeEditorBehavior}
+            <div class="space-y-4">
+              <div class="flex items-start justify-between gap-3">
+                <div>
+                  <h2 class="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                    Perilaku Editor Kode
+                  </h2>
+                  <p class="text-xs text-[var(--text-muted)] mt-0.5">
+                    Preferensi pengetikan, kursor, dan navigasi editor kode pada Latihan Coding.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onclick={resetCodeEditorBehaviorDefaults}
+                  class="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] rounded-md border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors shrink-0"
+                >
+                  <RotateCcw class="w-3 h-3" />
+                  <span>Reset Default</span>
+                </button>
+              </div>
+
+              <div class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] divide-y divide-[var(--border-color)]/60">
+                <!-- Cursor Smooth Caret Animation -->
+                <div class="p-4 flex items-center justify-between gap-4">
+                  <div>
+                    <div class="text-xs font-medium text-[var(--text-primary)]">
+                      Animasi Pergerakan Kursor
+                    </div>
+                    <div class="text-[11px] text-[var(--text-muted)] mt-0.5">
+                      Mengaktifkan gerakan meluncur halus pada kursor saat berpindah posisi mengetik.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={settings.editor.cursorSmoothCaretAnimation === true}
+                    aria-label="Animasi Pergerakan Kursor"
+                    onclick={() =>
+                      (settings.editor.cursorSmoothCaretAnimation =
+                        settings.editor.cursorSmoothCaretAnimation !== true)}
+                    class="w-9 h-5 rounded-full transition-colors p-0.5 shrink-0 {settings.editor.cursorSmoothCaretAnimation === true
+                      ? 'bg-[var(--accent-blue)]'
+                      : 'bg-[var(--border-color)]'}"
+                  >
+                    <span
+                      class="block w-4 h-4 rounded-full bg-white shadow transition-transform {settings.editor.cursorSmoothCaretAnimation === true
+                        ? 'translate-x-4'
+                        : 'translate-x-0'}"
+                    ></span>
+                  </button>
+                </div>
+
+                <!-- Tab Size -->
+                <div class="p-4 flex items-center justify-between gap-4">
+                  <div>
+                    <div class="text-xs font-medium text-[var(--text-primary)]">Lebar Tab (Indentasi)</div>
+                    <div class="text-[11px] text-[var(--text-muted)] mt-0.5">
+                      Jumlah spasi per level indentasi saat menekan tombol Tab.
+                    </div>
+                  </div>
+                  <div class="inline-flex items-center rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] p-0.5 shrink-0">
+                    {#each [2, 4] as size (size)}
+                      <button
+                        type="button"
+                        onclick={() => (settings.editor.tabSize = size)}
+                        class="px-3 py-1 rounded-md text-xs font-mono transition-colors {Number(settings.editor.tabSize) === size
+                          ? 'bg-[var(--accent-blue)] text-[#21252B] font-semibold'
+                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
+                      >
+                        {size} spasi
+                      </button>
+                    {/each}
+                  </div>
+                </div>
+
+                <!-- Auto Closing Brackets -->
+                <div class="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <label for="editor-auto-closing-brackets" class="text-xs font-medium text-[var(--text-primary)]">
+                      Penutup Kurung Otomatis
+                    </label>
+                    <div class="text-[11px] text-[var(--text-muted)] mt-0.5">
+                      Menyisipkan pasangan kurung atau tanda kutip secara otomatis saat mengetik.
+                    </div>
+                  </div>
+                  <select
+                    id="editor-auto-closing-brackets"
+                    bind:value={settings.editor.autoClosingBrackets}
+                    class="px-3 py-1.5 text-xs rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)] shrink-0"
+                  >
+                    <option value="always">Selalu Aktif</option>
+                    <option value="languageDefined">Sesuai Bahasa</option>
+                    <option value="never">Nonaktif</option>
                   </select>
                 </div>
 
@@ -2074,32 +2246,6 @@
                   </button>
                 </div>
 
-                <!-- Font Ligatures -->
-                <div class="p-4 flex items-center justify-between gap-4">
-                  <div>
-                    <div class="text-xs font-medium text-[var(--text-primary)]">Font Ligatures</div>
-                    <div class="text-[11px] text-[var(--text-muted)] mt-0.5">
-                      Menggabungkan simbol operator seperti !=, ===, dan =&gt; jika font monospace mendukung ligatur.
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={settings.editor.fontLigatures !== false}
-                    aria-label="Font Ligatures"
-                    onclick={() =>
-                      (settings.editor.fontLigatures = settings.editor.fontLigatures === false)}
-                    class="w-9 h-5 rounded-full transition-colors p-0.5 shrink-0 {settings.editor.fontLigatures !== false
-                      ? 'bg-[var(--accent-blue)]'
-                      : 'bg-[var(--border-color)]'}"
-                  >
-                    <span
-                      class="block w-4 h-4 rounded-full bg-white shadow transition-transform {settings.editor.fontLigatures !== false
-                        ? 'translate-x-4'
-                        : 'translate-x-0'}"
-                    ></span>
-                  </button>
-                </div>
               </div>
             </div>
           {/if}
@@ -2111,7 +2257,7 @@
               <div class="space-y-3">
                 <div>
                   <h2 class="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                    General
+                    Umum
                   </h2>
                   <p class="text-xs text-[var(--text-muted)] mt-0.5">
                     Atur posisi tombol akses Chat AI dan Thread pada bilah samping serta panel yang terbuka saat membuka workspace.
@@ -2230,7 +2376,7 @@
                 <div class="flex items-start justify-between gap-2">
                   <div>
                     <h2 class="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                      LLM Provider
+                      Provider LLM
                     </h2>
                     <p class="text-xs text-[var(--text-muted)] mt-0.5">
                       Konfigurasi model provider cloud maupun mesin inferensi lokal.
