@@ -137,7 +137,5 @@ npm run preview
 
 ## Roadmap Pengembangan
 
-- **Active Recall (Blurting):** Mode lembar ingatan sementara dengan evaluasi AI terhadap catatan acuan.
-- **Field Performance Dashboard:** Visualisasi **Radar Chart** performa penguasaan materi menggunakan `plotly.js`.
 - **Project-Based Learning (`projects/`):** Rekomendasi dan bimbingan proyek perangkat lunak terarah tanpa menuliskan keseluruhan kode proyek.
 - **Study Cases & Rich Assets (`practice/study_cases/`, `assets/`):** Dukungan penuh latihan studi kasus, plotting data interaktif, dan viewer model 3D.
