@@ -5,3 +5,5 @@ dist/
 *.log
 
 notebook-app/
+
+scripts/__pycache__/

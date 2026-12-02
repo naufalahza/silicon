@@ -700,6 +700,14 @@
     })
   }
 
+  function getLinkCoord(linkEnd, axis, _tick) {
+    return linkEnd && typeof linkEnd === 'object' ? linkEnd[axis] ?? 0 : 0
+  }
+
+  function getNodeCoord(node, axis, _tick) {
+    return node ? node[axis] || 0 : 0
+  }
+
   function initOrUpdateForceSimulation(nodesData, linksData, fieldList) {
     cancelPendingGraphTick()
     if (simulation) {
@@ -4128,15 +4136,13 @@
 
         <!-- Layer 2: Garis Koneksi Antar-Node (Edges) -->
         {#each simLinks as link (link.id)}
-          {@const src = typeof link.source === 'object' ? link.source : null}
-          {@const tgt = typeof link.target === 'object' ? link.target : null}
           {@const isIncident = hoverContext.active && hoverContext.incidentLinks.has(link.id)}
           {@const isDimmed = hoverContext.active && !isIncident}
           <line
-            x1={(simTickVersion, src ? src.x : 0)}
-            y1={src ? src.y : 0}
-            x2={tgt ? tgt.x : 0}
-            y2={tgt ? tgt.y : 0}
+            x1={getLinkCoord(link.source, 'x', simTickVersion)}
+            y1={getLinkCoord(link.source, 'y', simTickVersion)}
+            x2={getLinkCoord(link.target, 'x', simTickVersion)}
+            y2={getLinkCoord(link.target, 'y', simTickVersion)}
             stroke={isIncident ? 'var(--accent-blue)' : 'var(--text-secondary)'}
             stroke-width={isIncident ? 2.4 : 1.75}
             stroke-opacity={isIncident ? 0.95 : isDimmed ? 0.2 : 0.65}
@@ -4151,7 +4157,7 @@
           {@const isDimmed = hoverContext.active && !isNeighbor}
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <g
-            transform="translate({(simTickVersion, node.x || 0)}, {node.y || 0})"
+            transform="translate({getNodeCoord(node, 'x', simTickVersion)}, {getNodeCoord(node, 'y', simTickVersion)})"
             onmousedown={(e) => handleNodeMouseDown(e, node)}
             onmouseenter={() => {
               if (!draggedNodeId) hoveredNodeId = node.id

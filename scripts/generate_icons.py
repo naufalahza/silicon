@@ -207,6 +207,7 @@ def render_with_electron(
             capture_output=True,
             text=True,
             timeout=60,
+            check=False,
             shell=(os.name == "nt" and electron_bin.suffix.lower() == ".cmd"),
         )
         if proc.returncode != 0 or not out_json.is_file():
@@ -250,7 +251,7 @@ def generate_icons(
         raise FileNotFoundError(f"File SVG sumber tidak ditemukan: {source_svg}")
 
     svg_text = source_svg.read_text(encoding="utf-8")
-    all_sizes = sorted(set([*ICO_SIZES, PNG_SIZE]))
+    all_sizes = sorted({*ICO_SIZES, PNG_SIZE})
 
     electron_bin = find_electron_bin(root)
     png_map: dict[int, bytes] | None = None
