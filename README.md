@@ -144,14 +144,14 @@ npm run preview
 ---
 
 ### Credits dan Inspirasi
-Konsep Aplikasi
+#### Konsep Aplikasi
 - [Agent Harness for Learning Things](https://youtu.be/nfTDljFG2g0?si=6XRmJVimMxPDhQbu)
 - [NeetCode](https://neetcode.io/)
 - [getcracked](https://getcracked.io/)
-UI
+#### UI
 - [Obsidian](https://obsidian.md/)
 - [Zed](https://zed.dev/)
 - [JetBrains IDE](https://www.jetbrains.com/)
-Referensi Belajar dan Kurikulum
+#### Referensi Belajar dan Kurikulum
 - [MIT OCW](https://ocw.mit.edu/)
 - [freeCodeCamp](https://www.youtube.com/@freecodecamp)
