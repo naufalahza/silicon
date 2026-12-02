@@ -1543,7 +1543,7 @@
                 </span>
               {/if}
               <div
-                class="{isSidebarMode ? 'max-w-[92%]' : 'max-w-[82%] min-w-[180px]'} rounded-xl bg-[var(--bg-surface)] px-4 py-3 text-sm font-mono text-[var(--text-primary)] shadow-sm leading-relaxed whitespace-pre-wrap break-words"
+                class="w-fit {isSidebarMode ? 'max-w-[92%]' : 'max-w-[82%]'} rounded-xl bg-[var(--bg-surface)] px-3.5 py-2.5 text-sm font-mono text-[var(--text-primary)] shadow-sm leading-relaxed whitespace-pre-wrap break-words"
               >{@render inlineUserText(msg.text, msg.mentions)}</div>
             </div>
           {:else}
@@ -1844,7 +1844,7 @@
               </span>
             {/if}
             <div
-              class="{isSidebarMode ? 'max-w-[92%]' : 'max-w-[82%] min-w-[180px]'} rounded-xl bg-[var(--bg-surface)] px-4 py-3 text-sm font-mono text-[var(--text-primary)] shadow-sm leading-relaxed whitespace-pre-wrap break-words"
+              class="w-fit {isSidebarMode ? 'max-w-[92%]' : 'max-w-[82%]'} rounded-xl bg-[var(--bg-surface)] px-3.5 py-2.5 text-sm font-mono text-[var(--text-primary)] shadow-sm leading-relaxed whitespace-pre-wrap break-words"
             >{@render inlineUserText(optimisticUserMsg.text, optimisticUserMsg.mentions)}</div>
           </div>
         {/if}

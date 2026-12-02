@@ -375,6 +375,15 @@
   )
 
   // Activity Rail & Sidebar states
+  const RAIL_WIDTH = 44
+  const SASH_WIDTH = 4
+  const MIN_CENTER_WORKSPACE_WIDTH = 120
+  const FILE_TREE_MIN_WIDTH = 170
+  const FILE_TREE_MAX_WIDTH = 400
+  const AI_SIDEBAR_MIN_WIDTH = 280
+  const AI_SIDEBAR_MAX_WIDTH = 820
+
+  let viewportWidth = $state(typeof window !== 'undefined' ? window.innerWidth : 1280)
   let isFileTreeOpen = $state(false)
   let fileTreeWidth = $state(230)
   let isChatPanelOpen = $state(false)
@@ -410,6 +419,57 @@
     chatButtonPosition === 'right' &&
       (isChatPanelOpen || (isThreadsPanelOpen && threadButtonPosition === 'right'))
   )
+  let hasLeftDockedPanel = $derived(
+    leftActivePanel !== null && !isLeftExpandedChat && !isRightExpandedChat
+  )
+  let hasRightDockedPanel = $derived(
+    rightActivePanel !== null && !isRightExpandedChat && !isLeftExpandedChat
+  )
+  let sidebarBudgetInfo = $derived.by(() => {
+    const fixedChrome =
+      RAIL_WIDTH +
+      (hasRightRailButtons ? RAIL_WIDTH : 0) +
+      (hasLeftDockedPanel ? SASH_WIDTH : 0) +
+      (hasRightDockedPanel ? SASH_WIDTH : 0)
+    const totalBudget = Math.max(0, viewportWidth - fixedChrome - MIN_CENTER_WORKSPACE_WIDTH)
+    const rawLeft = leftActivePanel === 'file-tree' ? fileTreeWidth : leftAiSidebarWidth
+    const rawRight = rightAiSidebarWidth
+
+    if (!hasLeftDockedPanel && !hasRightDockedPanel) {
+      return { totalBudget, left: rawLeft, right: rawRight }
+    }
+    if (hasLeftDockedPanel && !hasRightDockedPanel) {
+      return { totalBudget, left: Math.max(0, Math.min(rawLeft, totalBudget)), right: rawRight }
+    }
+    if (!hasLeftDockedPanel && hasRightDockedPanel) {
+      return { totalBudget, left: rawLeft, right: Math.max(0, Math.min(rawRight, totalBudget)) }
+    }
+
+    if (rawLeft + rawRight <= totalBudget) {
+      return { totalBudget, left: rawLeft, right: rawRight }
+    }
+
+    const leftMin = leftActivePanel === 'file-tree' ? FILE_TREE_MIN_WIDTH : AI_SIDEBAR_MIN_WIDTH
+    const rightMin = AI_SIDEBAR_MIN_WIDTH
+
+    if (leftMin + rightMin >= totalBudget) {
+      const ratio = totalBudget / Math.max(1, rawLeft + rawRight)
+      const left = Math.floor(rawLeft * ratio)
+      const right = Math.max(0, totalBudget - left)
+      return { totalBudget, left, right }
+    }
+
+    const extraBudget = totalBudget - leftMin - rightMin
+    const leftExcess = Math.max(0, rawLeft - leftMin)
+    const rightExcess = Math.max(0, rawRight - rightMin)
+    const totalExcess = leftExcess + rightExcess
+    if (totalExcess <= 0) {
+      return { totalBudget, left: leftMin, right: rightMin }
+    }
+    const left = Math.floor(leftMin + extraBudget * (leftExcess / totalExcess))
+    const right = Math.max(rightMin, totalBudget - left)
+    return { totalBudget, left, right }
+  })
 
   // Daftar semua thread AI pada workspace
   let workspaceThreads = $state([])
@@ -2781,16 +2841,34 @@
 
   function handleGlobalMouseMove(e) {
     if (activeResizer === 'filetree') {
-      fileTreeWidth = Math.min(400, Math.max(170, e.clientX - 44))
+      const rightReserved = hasRightDockedPanel ? sidebarBudgetInfo.right : 0
+      const maxWidth = Math.min(
+        FILE_TREE_MAX_WIDTH,
+        Math.max(FILE_TREE_MIN_WIDTH, sidebarBudgetInfo.totalBudget - rightReserved)
+      )
+      fileTreeWidth = Math.min(maxWidth, Math.max(FILE_TREE_MIN_WIDTH, e.clientX - RAIL_WIDTH))
       return
     }
     if (activeResizer === 'leftai') {
-      leftAiSidebarWidth = Math.min(820, Math.max(320, e.clientX - 44))
+      const rightReserved = hasRightDockedPanel ? sidebarBudgetInfo.right : 0
+      const maxWidth = Math.min(
+        AI_SIDEBAR_MAX_WIDTH,
+        Math.max(AI_SIDEBAR_MIN_WIDTH, sidebarBudgetInfo.totalBudget - rightReserved)
+      )
+      leftAiSidebarWidth = Math.min(maxWidth, Math.max(AI_SIDEBAR_MIN_WIDTH, e.clientX - RAIL_WIDTH))
       return
     }
     if (activeResizer === 'rightai') {
-      const rightRailOffset = hasRightRailButtons ? 44 : 0
-      rightAiSidebarWidth = Math.min(820, Math.max(320, window.innerWidth - e.clientX - rightRailOffset))
+      const rightRailOffset = hasRightRailButtons ? RAIL_WIDTH : 0
+      const leftReserved = hasLeftDockedPanel ? sidebarBudgetInfo.left : 0
+      const maxWidth = Math.min(
+        AI_SIDEBAR_MAX_WIDTH,
+        Math.max(AI_SIDEBAR_MIN_WIDTH, sidebarBudgetInfo.totalBudget - leftReserved)
+      )
+      rightAiSidebarWidth = Math.min(
+        maxWidth,
+        Math.max(AI_SIDEBAR_MIN_WIDTH, viewportWidth - e.clientX - rightRailOffset)
+      )
       return
     }
 
@@ -3205,6 +3283,7 @@
 </script>
 
 <svelte:window
+  bind:innerWidth={viewportWidth}
   onbeforeunload={() => flushSessionState({ sync: true })}
   onmousemove={handleGlobalMouseMove}
   onmouseup={handleGlobalMouseUp}
@@ -3382,12 +3461,12 @@
           : 'Pohon File Workspace'}
       style={isLeftExpandedChat
         ? ''
-        : `width: ${leftActivePanel === 'file-tree' ? fileTreeWidth : leftAiSidebarWidth}px`}
+        : `width: ${sidebarBudgetInfo.left}px`}
       class="{isLeftExpandedChat
         ? 'flex-1 min-w-0'
         : leftActivePanel === null
           ? 'hidden'
-          : 'shrink-0 border-r border-[var(--border-color)]'} h-full {leftActivePanel === 'file-tree'
+          : 'shrink-0 border-r border-[var(--border-color)]'} h-full min-w-0 overflow-hidden {leftActivePanel === 'file-tree'
         ? 'bg-[var(--bg-secondary)] select-none'
         : 'bg-[var(--bg-primary)]'} flex flex-col z-20"
     >
@@ -3489,7 +3568,7 @@
       {/if}
 
       {#if shouldMountLeftChat}
-        <div class={leftActivePanel === 'chat' || isLeftExpandedChat ? 'flex-1 min-h-0 flex flex-col' : 'hidden'}>
+        <div class={leftActivePanel === 'chat' || isLeftExpandedChat ? 'flex-1 min-w-0 min-h-0 flex flex-col' : 'hidden'}>
           {@render aiChatSidebarContent()}
         </div>
       {/if}
@@ -4655,15 +4734,15 @@
 
     <section
       aria-label={rightActivePanel === 'threads' && !isRightExpandedChat ? 'Sidebar Semua Thread' : 'Sidebar Chat AI'}
-      style={isRightExpandedChat ? '' : `width: ${rightAiSidebarWidth}px`}
+      style={isRightExpandedChat ? '' : `width: ${sidebarBudgetInfo.right}px`}
       class="{isRightExpandedChat
         ? 'flex-1 min-w-0'
         : rightActivePanel === null
           ? 'hidden'
-          : 'shrink-0 border-l border-[var(--border-color)]'} h-full flex flex-col z-20 bg-[var(--bg-primary)]"
+          : 'shrink-0 border-l border-[var(--border-color)]'} h-full min-w-0 overflow-hidden flex flex-col z-20 bg-[var(--bg-primary)]"
     >
       {#if shouldMountRightChat}
-        <div class={rightActivePanel === 'chat' || isRightExpandedChat ? 'flex-1 min-h-0 flex flex-col' : 'hidden'}>
+        <div class={rightActivePanel === 'chat' || isRightExpandedChat ? 'flex-1 min-w-0 min-h-0 flex flex-col' : 'hidden'}>
           {@render aiChatSidebarContent()}
         </div>
       {/if}
