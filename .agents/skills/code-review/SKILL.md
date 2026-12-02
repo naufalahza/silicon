@@ -1,5 +1,5 @@
 ---
-name: notebook-code-review
+name: code-review
 description: Melakukan code review iteratif dan transparan khusus untuk proyek Notebook (Electron + electron-vite + Svelte 5 Runes + Tailwind CSS + Monaco + Svelte Flow + d3-force + ACP/MCP + Markdown/KaTeX). Gunakan skill ini saat diminta mereview PR/perubahan kode, mengaudit keamanan/performa/arsitektur, memverifikasi kesesuaian dengan spesifikasi di notebook-app/, atau memeriksa kualitas sebelum rilis.
 ---
 

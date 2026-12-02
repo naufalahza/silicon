@@ -14,6 +14,7 @@
   let {
     item,
     depth = 0,
+    siblingItems = [],
     activeOpenPath = null,
     selectedPath = null,
     renamingPath = null,
@@ -31,6 +32,9 @@
     onDragLeaveTarget = () => {},
     onDropOnTarget = () => {}
   } = $props()
+
+  const WINDOWS_RESERVED_NAME_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i
+  const INVALID_NAME_CHARS_RE = /[<>:"/\\|?*\x00-\x1f]/
 
   let userToggled = $state(null)
   let isExpanded = $derived(
@@ -58,6 +62,44 @@
     )
   )
 
+  let renameWarning = $derived.by(() => {
+    if (!isRenaming) return ''
+    const trimmed = renameValue.trim()
+    if (!trimmed || trimmed === item.name) return ''
+
+    if (trimmed === '.' || trimmed === '..' || INVALID_NAME_CHARS_RE.test(trimmed)) {
+      return 'Nama tidak boleh mengandung karakter khusus atau pemisah folder'
+    }
+    if (/[. ]$/.test(trimmed)) {
+      return 'Nama tidak boleh diakhiri dengan titik atau spasi'
+    }
+    if (WINDOWS_RESERVED_NAME_RE.test(trimmed)) {
+      return 'Nama tersebut dicadangkan oleh sistem'
+    }
+    if (trimmed.replace(/[. ]+$/, '').toLowerCase() === '.app') {
+      return 'Nama tersebut tidak dapat digunakan'
+    }
+
+    const targetLower = trimmed.toLowerCase()
+    const conflict = (Array.isArray(siblingItems) ? siblingItems : []).find((sib) => {
+      if (!sib) return false
+      if (sib.relativePath === item.relativePath || sib.path === item.path) return false
+      return String(sib.name || '').toLowerCase() === targetLower
+    })
+
+    if (conflict) {
+      if (conflict.type === 'directory' && item.type === 'directory') {
+        return 'Sudah ada folder dengan nama yang sama'
+      }
+      if (conflict.type === 'file' && item.type === 'file') {
+        return 'Sudah ada file dengan nama yang sama'
+      }
+      return 'Sudah ada file atau folder dengan nama yang sama'
+    }
+
+    return ''
+  })
+
   $effect(() => {
     if (isRenaming) {
       renameValue = item.name
@@ -83,6 +125,10 @@
 
   function submitRename() {
     if (renameHandled) return
+    if (renameWarning) {
+      renameInputEl?.focus()
+      return
+    }
     renameHandled = true
     const trimmed = renameValue.trim()
     if (!trimmed || trimmed === item.name) {
@@ -90,6 +136,15 @@
       return
     }
     onCommitRename(item, trimmed)
+  }
+
+  function handleRenameBlur() {
+    if (renameHandled) return
+    if (renameWarning) {
+      abortRename()
+      return
+    }
+    submitRename()
   }
 
   function abortRename() {
@@ -213,6 +268,36 @@
   }
 </script>
 
+{#snippet renameInputField()}
+  <div class="relative flex-1 min-w-0">
+    <input
+      bind:this={renameInputEl}
+      bind:value={renameValue}
+      type="text"
+      aria-invalid={Boolean(renameWarning)}
+      onclick={(e) => e.stopPropagation()}
+      ondblclick={(e) => e.stopPropagation()}
+      onkeydown={handleRenameKeydown}
+      onblur={handleRenameBlur}
+      class="w-full px-1.5 py-0.5 text-xs font-sans rounded border {renameWarning
+        ? 'border-[var(--accent-red)] ring-1 ring-[var(--accent-red)]'
+        : 'border-[var(--accent-blue)]'} bg-[var(--bg-primary)] text-[var(--text-primary)] focus:outline-none select-text"
+    />
+    {#if renameWarning}
+      <div
+        role="alert"
+        class="pointer-events-none absolute left-1/2 -translate-x-1/2 top-full mt-1.5 z-50 w-max max-w-[172px] rounded-md bg-[var(--accent-red)] px-2.5 py-1.5 text-center text-[11px] font-medium leading-snug text-white shadow-lg"
+      >
+        <span
+          aria-hidden="true"
+          class="absolute -top-1 left-1/2 -translate-x-1/2 h-2 w-2 rotate-45 bg-[var(--accent-red)]"
+        ></span>
+        <span class="relative block whitespace-normal">{renameWarning}</span>
+      </div>
+    {/if}
+  </div>
+{/snippet}
+
 <div class="select-none">
   <div
     role="treeitem"
@@ -268,16 +353,7 @@
         {/if}
       </span>
       {#if isRenaming}
-        <input
-          bind:this={renameInputEl}
-          bind:value={renameValue}
-          type="text"
-          onclick={(e) => e.stopPropagation()}
-          ondblclick={(e) => e.stopPropagation()}
-          onkeydown={handleRenameKeydown}
-          onblur={submitRename}
-          class="flex-1 min-w-0 px-1.5 py-0.5 text-xs font-sans rounded border border-[var(--accent-blue)] bg-[var(--bg-primary)] text-[var(--text-primary)] focus:outline-none select-text"
-        />
+        {@render renameInputField()}
       {:else}
         <span class="truncate">{item.name}</span>
       {/if}
@@ -297,16 +373,7 @@
         {/if}
       </span>
       {#if isRenaming}
-        <input
-          bind:this={renameInputEl}
-          bind:value={renameValue}
-          type="text"
-          onclick={(e) => e.stopPropagation()}
-          ondblclick={(e) => e.stopPropagation()}
-          onkeydown={handleRenameKeydown}
-          onblur={submitRename}
-          class="flex-1 min-w-0 px-1.5 py-0.5 text-xs font-sans rounded border border-[var(--accent-blue)] bg-[var(--bg-primary)] text-[var(--text-primary)] focus:outline-none select-text"
-        />
+        {@render renameInputField()}
       {:else}
         <span class="truncate">{item.name}</span>
       {/if}
@@ -319,6 +386,7 @@
         <FileTreeItem
           item={child}
           depth={depth + 1}
+          siblingItems={item.children}
           {activeOpenPath}
           {selectedPath}
           {renamingPath}

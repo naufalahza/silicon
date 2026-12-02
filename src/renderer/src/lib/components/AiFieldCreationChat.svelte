@@ -1321,19 +1321,6 @@
           <Loader2 class="w-4 h-4 text-[var(--accent-blue)] animate-spin" />
           <span>Memuat riwayat percakapan...</span>
         </div>
-      {:else if messages.length === 0 && !optimisticUserMsg && !isThinking}
-        <!-- Clean Idle State -->
-        <div class="flex-1 flex flex-col items-center justify-center text-center px-4 py-10 select-none">
-          <div class="w-10 h-10 rounded-xl bg-[var(--bg-surface)] flex items-center justify-center mb-3 shadow-sm">
-            <Sparkles class="w-5 h-5 text-[var(--accent-blue)]" />
-          </div>
-          <h3 class="text-base font-mono font-semibold text-[var(--text-primary)]">
-            Asisten Belajar AI
-          </h3>
-          <p class="mt-2 text-sm font-sans text-[var(--text-secondary)] max-w-[400px] leading-relaxed">
-            Tanyakan konsep Software Engineering, bedah kode, buat bidang belajar, atau rancang latihan soal interaktif.
-          </p>
-        </div>
       {:else}
         {#snippet probingResultCard(res)}
           {@const outcome = res.outcome || 'answered'}

@@ -437,9 +437,10 @@
   let rawLinks = $state.raw([])
   let roadmaps = $state({})
 
-  // Graph Simulation State (d3-force) — menggunakan $state.raw agar tick 60fps bebas overhead deep proxy
+  // Graph Simulation State (d3-force) — menggunakan $state.raw + simTickVersion agar posisi node/edge reaktif 60fps tanpa kloning array
   let simNodes = $state.raw([])
   let simLinks = $state.raw([])
+  let simTickVersion = $state(0)
   let simulation = null
   let graphTickRafId = null
 
@@ -610,14 +611,15 @@
   /**
    * Menghitung geometri aura klaster Field (elips miring yang membungkus node-node dalam Field tersebut)
    */
-  let fieldClusters = $derived.by(() =>
-    computeFieldClusters({
+  let fieldClusters = $derived.by(() => {
+    void simTickVersion
+    return computeFieldClusters({
       fields,
       simNodes,
       selectedFieldFilter,
       getFieldColor
     })
-  )
+  })
 
   function cancelPendingGraphTick() {
     if (graphTickRafId !== null && typeof cancelAnimationFrame === 'function') {
@@ -629,14 +631,12 @@
   function scheduleGraphFrameSync() {
     if (graphTickRafId !== null) return
     if (typeof requestAnimationFrame !== 'function') {
-      simNodes = [...simNodes]
-      simLinks = [...simLinks]
+      simTickVersion += 1
       return
     }
     graphTickRafId = requestAnimationFrame(() => {
       graphTickRafId = null
-      simNodes = [...simNodes]
-      simLinks = [...simLinks]
+      simTickVersion += 1
     })
   }
 
@@ -655,6 +655,7 @@
 
     simNodes = preparedNodes
     simLinks = preparedLinks
+    simTickVersion += 1
 
     simulation = forceSimulation(simNodes)
       .force(
@@ -2774,9 +2775,6 @@
     if (e.button !== 0) return
     draggedNodeId = node.id
     nodeDragOrigin = { x: e.clientX, y: e.clientY, moved: false }
-    if (simulation) {
-      simulation.alphaTarget(0.25).restart()
-    }
     node.fx = node.x
     node.fy = node.y
   }
@@ -2799,18 +2797,27 @@
     if (draggedNodeId && canvasContainer) {
       if (
         !nodeDragOrigin.moved &&
-        Math.hypot(e.clientX - nodeDragOrigin.x, e.clientY - nodeDragOrigin.y) > 5
+        Math.hypot(e.clientX - nodeDragOrigin.x, e.clientY - nodeDragOrigin.y) > 4
       ) {
         nodeDragOrigin.moved = true
+        if (simulation) {
+          simulation.alphaTarget(0.25).restart()
+        }
       }
-      const node = simNodes.find((n) => n.id === draggedNodeId)
-      if (node) {
-        const rect = canvasContainer.getBoundingClientRect()
-        const mouseX = e.clientX - rect.left
-        const mouseY = e.clientY - rect.top
-        node.fx = (mouseX - panX) / scale
-        node.fy = (mouseY - panY) / scale
-        simNodes = [...simNodes]
+      if (nodeDragOrigin.moved) {
+        const node = simNodes.find((n) => n.id === draggedNodeId)
+        if (node) {
+          const rect = canvasContainer.getBoundingClientRect()
+          const mouseX = e.clientX - rect.left
+          const mouseY = e.clientY - rect.top
+          const worldX = (mouseX - panX) / scale
+          const worldY = (mouseY - panY) / scale
+          node.fx = worldX
+          node.fy = worldY
+          node.x = worldX
+          node.y = worldY
+          scheduleGraphFrameSync()
+        }
       }
       return
     }
@@ -2832,7 +2839,7 @@
         node.fx = null
         node.fy = null
       }
-      if (simulation) {
+      if (simulation && nodeDragOrigin.moved) {
         simulation.alphaTarget(0)
       }
       draggedNodeId = null
@@ -3454,6 +3461,7 @@
           {#each fileTree as item (item.relativePath)}
             <FileTreeItem
               {item}
+              siblingItems={fileTree}
               activeOpenPath={activeMainPane === 'note'
                 ? activeNoteTab?.relativePath || null
                 : activeMainPane === 'practice-item'
@@ -4041,17 +4049,15 @@
 
         <!-- Layer 2: Garis Koneksi Antar-Node (Edges) -->
         {#each simLinks as link (link.id)}
-          {@const sx = typeof link.source === 'object' ? link.source.x : 0}
-          {@const sy = typeof link.source === 'object' ? link.source.y : 0}
-          {@const tx = typeof link.target === 'object' ? link.target.x : 0}
-          {@const ty = typeof link.target === 'object' ? link.target.y : 0}
+          {@const src = typeof link.source === 'object' ? link.source : null}
+          {@const tgt = typeof link.target === 'object' ? link.target : null}
           {@const isIncident = hoverContext.active && hoverContext.incidentLinks.has(link.id)}
           {@const isDimmed = hoverContext.active && !isIncident}
           <line
-            x1={sx}
-            y1={sy}
-            x2={tx}
-            y2={ty}
+            x1={(simTickVersion, src ? src.x : 0)}
+            y1={src ? src.y : 0}
+            x2={tgt ? tgt.x : 0}
+            y2={tgt ? tgt.y : 0}
             stroke={isIncident ? 'var(--accent-blue)' : 'var(--text-secondary)'}
             stroke-width={isIncident ? 2.4 : 1.75}
             stroke-opacity={isIncident ? 0.95 : isDimmed ? 0.2 : 0.65}
@@ -4066,11 +4072,13 @@
           {@const isDimmed = hoverContext.active && !isNeighbor}
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <g
-            transform="translate({node.x || 0}, {node.y || 0})"
+            transform="translate({(simTickVersion, node.x || 0)}, {node.y || 0})"
             onmousedown={(e) => handleNodeMouseDown(e, node)}
-            onmouseenter={() => (hoveredNodeId = node.id)}
+            onmouseenter={() => {
+              if (!draggedNodeId) hoveredNodeId = node.id
+            }}
             onmouseleave={() => {
-              if (hoveredNodeId === node.id) hoveredNodeId = null
+              if (!draggedNodeId && hoveredNodeId === node.id) hoveredNodeId = null
             }}
             class="cursor-pointer transition-opacity duration-150"
             style="opacity: {isDimmed ? 0.25 : 1}"
