@@ -76,7 +76,7 @@
     if (WINDOWS_RESERVED_NAME_RE.test(trimmed)) {
       return 'Nama tersebut dicadangkan oleh sistem'
     }
-    if (trimmed.replace(/[. ]+$/, '').toLowerCase() === '.app') {
+    if (trimmed.replace(/[. ]+$/, '').toLowerCase() === '.silicon') {
       return 'Nama tersebut tidak dapat digunakan'
     }
 

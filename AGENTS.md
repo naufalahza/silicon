@@ -5,12 +5,12 @@
 > - Identitas aplikasi: **Silicon** — ikon resmi di [`resources/silicon.svg`](./resources/silicon.svg) (sumber asli: [`notebook-app/silicon.svg`](./notebook-app/silicon.svg); aset window icon di `resources/icon.ico` & `resources/icon.png`; komponen UI di [`SiliconIcon.svelte`](./src/renderer/src/lib/components/SiliconIcon.svelte)).
 > - Spesifikasi fungsional & domain: [`notebook-app/app-spec.md`](./notebook-app/app-spec.md), [`notebook-app/syntax.md`](./notebook-app/syntax.md), dan [`notebook-app/ui.md`](./notebook-app/ui.md).
 > - **Catatan Status Dokumen:** [`notebook-app/functional-requirements.md`](./notebook-app/functional-requirements.md) berstatus **`deprecated`** (arsip historis saja). Gambar di `notebook-app/_assets/wireframe/` sudah **tua** — gunakan **source code terbaru** di `src/` beserta aturan di [`.rules/`](./.rules/) sebagai acuan desain UI terkini.
-> - **Skill Code Review Proyek:** Untuk setiap audit kode, PR review, atau refactoring besar, ikuti panduan iteratif di [`.agents/skills/notebook-code-review/SKILL.md`](./.agents/skills/notebook-code-review/SKILL.md).
+> - **Skill Code Review Proyek:** Untuk setiap audit kode, PR review, atau refactoring besar, ikuti panduan iteratif di [`.agents/skills/code-review/SKILL.md`](./.agents/skills/code-review/SKILL.md).
 
 > [!CAUTION]
 > **1. LARANGAN MUTLAK MENAMPILKAN DATA INTERNAL SISTEM & KODE REQUIREMENT (`FR-XX-XX`) DI UI PENGGUNA!**
 > Aplikasi yang di-deliver ke pengguna **WAJIB BUTA (blind) terhadap metadata spesifikasi & detail internal developer**:
-> - **DILARANG KERAS** merender kode `FR-XX-XX`, nama file wireframe (`*.png`), path tersembunyi (`.app/`, `settings.json`), nama file definisi agen (`TEACHING_AGENT.md`, `RESEARCH_AGENT.md`), sintaks mentah (`~~~question`), atau identifier internal mentah (`oauth-personal`, `selectedNode.id`, `step.toolName` mentah) di teks UI, badge, tombol, tooltip, placeholder, toast, maupun pesan error.
+> - **DILARANG KERAS** merender kode `FR-XX-XX`, nama file wireframe (`*.png`), path tersembunyi (`.silicon/`, `settings.json`), nama file definisi agen (`TEACHING_AGENT.md`, `RESEARCH_AGENT.md`), sintaks mentah (`~~~question`), atau identifier internal mentah (`oauth-personal`, `selectedNode.id`, `step.toolName` mentah) di teks UI, badge, tombol, tooltip, placeholder, toast, maupun pesan error.
 >
 > **2. LARANGAN PLACEHOLDER WIREFRAME / SKELETON MENTAH!**
 > - **DILARANG KERAS** membiarkan kotak kosong bergaris putus-putus (`border-dashed`), border hitam tebal `2px solid black`, teks placeholder mentah, atau gambar statis `roadmap.sh` di UI produksi.
@@ -26,7 +26,7 @@
 **Silicon** adalah aplikasi desktop berbasis **Electron + Electron Vite + Svelte 5 (Runes) + Tailwind CSS** untuk melatih pemahaman berbagai bidang *Software Engineering*:
 
 1. **Workspace, Graph View (`d3-force`), & Field:**
-   - Pelajar membuat **Workspace** kosong atau dari template **SE Career Learning Path** (**Backend Engineer**, **DevOps**, **Quantitative Developer**, **AI Engineer**).
+   - Pelajar memulai dari **Workspace** kosong untuk mengelola ruang belajar lokal.
    - **Field** (mirip mata kuliah perguruan tinggi) dikaitkan otomatis oleh AI dengan *Software Engineering*. Setiap Field memiliki **Roadmap DAG interaktif** berbasis **Svelte Flow (`@xyflow/svelte`)** dengan target **minimum 50 node topik ilmu**.
    - Saat pembuatan Field, AI melakukan **Probing awal 6–10 soal dasar** untuk memetakan pemahaman awal dan lubang pengetahuan (*knowledge gaps*).
 2. **Note Taking & Discovery-Based Learning:**
@@ -69,7 +69,7 @@
 
 ```text
 Nama_Workspace/
-├── .app/                         # TERSEMBUNYI dari File Tree & pencarian user
+├── .silicon/                     # TERSEMBUNYI dari File Tree & pencarian user
 │   ├── settings.json             # Metadata workspace, mirror appearance, aiDefaults, fields[]
 │   ├── session.json              # State sesi UI (tab terbuka, dock, kamera graf, filter)
 │   ├── roadmaps.json             # Peta DAG kurikulum per Field (schema v4)
@@ -93,7 +93,7 @@ Nama_Workspace/
 
 Setiap perubahan kode di repo ini **wajib** mematuhi batas keamanan dan kualitas berikut (detail lengkap ada di `.rules/05-security-performance-and-code-quality.md`):
 
-1. **Path Guard Tunggal & Aman di Windows:** Gunakan satu fungsi path guard terpusat yang memeriksa `fs.realpath()`, `fs.lstat()`, **`path.isAbsolute(rel)`** (anti cross-drive bypass `D:\` -> `C:\`), dan blokir segmen `.app` (case-insensitive + trailing dot NTFS). Jangan pernah izinkan operasi file saat `workspacePath` kosong.
+1. **Path Guard Tunggal & Aman di Windows:** Gunakan satu fungsi path guard terpusat yang memeriksa `fs.realpath()`, `fs.lstat()`, **`path.isAbsolute(rel)`** (anti cross-drive bypass `D:\` -> `C:\`), dan blokir segmen `.silicon` (case-insensitive + trailing dot NTFS). Jangan pernah izinkan operasi file saat `workspacePath` kosong.
 2. **Validasi URL Ketat & Anti-RCE:**
    - Validasi `new URL()` hanya `http:`/`https:` pada `setWindowOpenHandler`, `will-navigate`, `will-redirect`, `openExternal`, `md.validateLink`, dan ikon/registry eksternal.
    - **Dilarang keras** menggunakan `node:vm`, `eval()`, atau `new Function()` pada output AI (ganti dengan parser matematika murni berbasis AST).
@@ -120,4 +120,4 @@ Setiap perubahan kode di repo ini **wajib** mematuhi batas keamanan dan kualitas
 - [`.rules/03-markdown-and-content-rendering.md`](./.rules/03-markdown-and-content-rendering.md) — Pipeline terpusat `markdown-it` + KaTeX + `highlight.js`, anti-XSS WYSIWYG, YAML round-trip aman LaTeX, serta skema `~~~question` (4 tipe jawaban + `sub_questions`) & `~~~coding-spec`.
 - [`.rules/04-ai-agents-skills-and-tools.md`](./.rules/04-ai-agents-skills-and-tools.md) — Arsitektur Dual-Mode (Direct LLM + ACP/MCP), 4 AI Agents, built-in & custom `SKILL.md`, status AI Tools, katalog model nyata, Zero-Fallback, dan keamanan ACP/MCP.
 - [`.rules/05-security-performance-and-code-quality.md`](./.rules/05-security-performance-and-code-quality.md) — Daftar periksa keamanan non-negotiable, integritas data & konkurensi Svelte 5/Electron, anggaran performa & bundle, batas ukuran file, serta gerbang verifikasi.
-- [`.agents/skills/notebook-code-review/SKILL.md`](./.agents/skills/notebook-code-review/SKILL.md) — Skill code review iteratif 5-pass khusus proyek Silicon.
+- [`.agents/skills/code-review/SKILL.md`](./.agents/skills/code-review/SKILL.md) — Skill code review iteratif 5-pass khusus proyek Silicon.

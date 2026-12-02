@@ -110,11 +110,12 @@ export function buildMentionCandidates({
 
   for (const n of Array.isArray(allNotes) ? allNotes : []) {
     const rel = String(n?.relativePath || '').replace(/\\/g, '/').trim()
+    const relLower = rel.toLowerCase()
     const title = String(n?.title || n?.fileName || '').trim()
-    if (!title || !rel || rel.toLowerCase().startsWith('.app')) continue
-    seenFilePaths.add(rel.toLowerCase())
+    if (!title || !rel || relLower === '.silicon' || relLower.startsWith('.silicon/')) continue
+    seenFilePaths.add(relLower)
     addItem({
-      key: `note:${rel.toLowerCase()}`,
+      key: `note:${relLower}`,
       type: 'note',
       typeLabel: 'Catatan',
       label: title,
@@ -131,7 +132,7 @@ export function buildMentionCandidates({
       if (!node) continue
       const rel = String(node.relativePath || node.name || '').replace(/\\/g, '/').trim()
       const relLower = rel.toLowerCase()
-      if (relLower === '.app' || relLower.startsWith('.app/')) continue
+      if (relLower === '.silicon' || relLower.startsWith('.silicon/')) continue
       if (node.type === 'file') {
         if (!seenFilePaths.has(relLower) && rel) {
           seenFilePaths.add(relLower)

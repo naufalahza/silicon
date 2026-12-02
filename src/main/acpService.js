@@ -2591,7 +2591,7 @@ export async function runAcpPromptTurn({
     str = String(str || '').replace(/\s+/g, ' ').trim()
     if (!str) return ''
     if (/FR-\d{2}-\d{2}/i.test(str) || /(TEACHING|RESEARCH|CODING|EVALUATION)_AGENT/i.test(str)) return ''
-    if (/\.app(?:[/\\]|$)/i.test(str)) return ''
+    if (/\.silicon(?:[/\\]|$)/i.test(str)) return ''
     return str.length > maxLen ? `${str.slice(0, maxLen - 1)}…` : str
   }
 
@@ -2600,14 +2600,14 @@ export async function runAcpPromptTurn({
     const firstPath = locations.find((l) => l?.path || typeof l === 'string')
     if (firstPath) {
       const rawP = typeof firstPath === 'string' ? firstPath : firstPath.path
-      if (rawP && !String(rawP).includes('.app')) {
+      if (rawP && !String(rawP).toLowerCase().includes('.silicon')) {
         return String(rawP).split(/[/\\]/).slice(-2).join('/')
       }
     }
     const rawInput = update?.rawInput && typeof update.rawInput === 'object' ? update.rawInput : null
     if (rawInput) {
       const candidate = rawInput.path || rawInput.file_path || rawInput.relative_path || rawInput.query || rawInput.command || rawInput.url || ''
-      if (candidate && !String(candidate).includes('.app')) return sanitizeAcpText(candidate, 64)
+      if (candidate && !String(candidate).toLowerCase().includes('.silicon')) return sanitizeAcpText(candidate, 64)
     }
     if (update?.kind && typeof update.kind === 'string' && update.kind !== 'other') {
       return sanitizeAcpText(update.kind, 40)
@@ -2620,7 +2620,7 @@ export async function runAcpPromptTurn({
     const locations = Array.isArray(update?.locations) ? update.locations : []
     const locPaths = locations
       .map((l) => (typeof l === 'string' ? l : l?.path))
-      .filter((p) => p && !String(p).includes('.app'))
+      .filter((p) => p && !String(p).toLowerCase().includes('.silicon'))
       .slice(0, 2)
       .map((p) => String(p).split(/[/\\]/).slice(-2).join('/'))
     if (locPaths.length > 0) parts.push(`path: ${locPaths.join(', ')}`)

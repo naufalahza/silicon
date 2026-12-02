@@ -216,7 +216,7 @@ function readSavedWindowStateSync() {
 }
 
 function getWorkspaceSessionFilePath(workspacePath) {
-  return join(workspacePath, '.app', 'session.json')
+  return join(workspacePath, '.silicon', 'session.json')
 }
 
 function sanitizeWorkspaceSession(raw) {
@@ -363,7 +363,7 @@ async function writeWorkspaceSession(workspacePath, session) {
   if (!workspacePath) return { ok: false }
   const clean = sanitizeWorkspaceSession(session)
   if (!clean) return { ok: false }
-  await fs.mkdir(join(workspacePath, '.app'), { recursive: true })
+  await fs.mkdir(join(workspacePath, '.silicon'), { recursive: true })
   await fs.writeFile(getWorkspaceSessionFilePath(workspacePath), JSON.stringify(clean, null, 2), 'utf-8')
   return { ok: true, session: clean }
 }
@@ -418,22 +418,22 @@ function sanitizeFileName(rawName) {
 async function scaffoldWorkspaceStructure(workspacePath, options = {}) {
   const { name = basename(workspacePath), description = '' } = options
 
-  // Workspace baru cukup diinisialisasi dengan direktori .app saja (data kosong)
+  // Workspace baru cukup diinisialisasi dengan direktori .silicon saja (data kosong)
   const directories = [
-    join(workspacePath, '.app'),
-    join(workspacePath, '.app', 'ai', 'skills', 'pseudocode'),
-    join(workspacePath, '.app', 'ai', 'skills', 'interactive-design'),
-    join(workspacePath, '.app', 'ai', 'skills', 'create-field'),
-    join(workspacePath, '.app', 'ai', 'skills', 'create-soal'),
-    join(workspacePath, '.app', 'ai', 'agents')
+    join(workspacePath, '.silicon'),
+    join(workspacePath, '.silicon', 'ai', 'skills', 'pseudocode'),
+    join(workspacePath, '.silicon', 'ai', 'skills', 'interactive-design'),
+    join(workspacePath, '.silicon', 'ai', 'skills', 'create-field'),
+    join(workspacePath, '.silicon', 'ai', 'skills', 'create-soal'),
+    join(workspacePath, '.silicon', 'ai', 'agents')
   ]
 
   for (const dir of directories) {
     await fs.mkdir(dir, { recursive: true })
   }
 
-  // .app/settings.json
-  const settingsPath = join(workspacePath, '.app', 'settings.json')
+  // .silicon/settings.json
+  const settingsPath = join(workspacePath, '.silicon', 'settings.json')
   let settings = null
   if (existsSync(settingsPath)) {
     try {
@@ -463,8 +463,8 @@ async function scaffoldWorkspaceStructure(workspacePath, options = {}) {
     await fs.writeFile(settingsPath, JSON.stringify(settings, null, 2), 'utf-8')
   }
 
-  // .app/ai/skills/
-  const pseudocodeSkillPath = join(workspacePath, '.app', 'ai', 'skills', 'pseudocode', 'SKILL.md')
+  // .silicon/ai/skills/
+  const pseudocodeSkillPath = join(workspacePath, '.silicon', 'ai', 'skills', 'pseudocode', 'SKILL.md')
   let shouldWritePseudocodeSkill = !existsSync(pseudocodeSkillPath)
   if (!shouldWritePseudocodeSkill) {
     try {
@@ -486,7 +486,7 @@ async function scaffoldWorkspaceStructure(workspacePath, options = {}) {
 
   const interactiveDesignSkillPath = join(
     workspacePath,
-    '.app',
+    '.silicon',
     'ai',
     'skills',
     'interactive-design',
@@ -502,7 +502,7 @@ async function scaffoldWorkspaceStructure(workspacePath, options = {}) {
 
   const createFieldSkillPath = join(
     workspacePath,
-    '.app',
+    '.silicon',
     'ai',
     'skills',
     'create-field',
@@ -518,7 +518,7 @@ async function scaffoldWorkspaceStructure(workspacePath, options = {}) {
 
   const createSoalSkillPath = join(
     workspacePath,
-    '.app',
+    '.silicon',
     'ai',
     'skills',
     'create-soal',
@@ -532,7 +532,7 @@ async function scaffoldWorkspaceStructure(workspacePath, options = {}) {
     )
   }
 
-  // .app/ai/agents/
+  // .silicon/ai/agents/
   const agents = [
     {
       file: 'TEACHING_AGENT.md',
@@ -553,7 +553,7 @@ async function scaffoldWorkspaceStructure(workspacePath, options = {}) {
   ]
 
   for (const agent of agents) {
-    const agentPath = join(workspacePath, '.app', 'ai', 'agents', agent.file)
+    const agentPath = join(workspacePath, '.silicon', 'ai', 'agents', agent.file)
     if (!existsSync(agentPath)) {
       await fs.writeFile(agentPath, agent.content, 'utf-8')
     }
@@ -571,13 +571,13 @@ async function scaffoldWorkspaceStructure(workspacePath, options = {}) {
 }
 
 /**
- * Membaca pohon direktori Workspace dengan menyembunyikan folder .app/ (FR-02-02 & Rule 01)
+ * Membaca pohon direktori Workspace dengan menyembunyikan folder .silicon/ (FR-02-02 & Rule 01)
  */
 async function readWorkspaceFileTree(workspacePath, currentDir = workspacePath) {
   if (!existsSync(currentDir)) return []
   const entries = await fs.readdir(currentDir, { withFileTypes: true })
 
-  // Sembunyikan .app (case-insensitive & trailing dot), file sistem, dan symlink
+  // Sembunyikan .silicon (case-insensitive & trailing dot), file sistem, dan symlink
   const visibleEntries = entries.filter(
     (entry) => !entry.isSymbolicLink() && !isHiddenAppEntryName(entry.name) && !entry.name.startsWith('.DS_Store')
   )
@@ -684,7 +684,7 @@ function parseMarkdownNoteMetadata(rawContent, fallbackTitle, fallbackField) {
  * Mengindeks seluruh Field dan Node catatan di dalam notes/ untuk dirender pada Graph View (FR-02-03)
  */
 async function buildWorkspaceGraphData(workspacePath) {
-  const settingsPath = join(workspacePath, '.app', 'settings.json')
+  const settingsPath = join(workspacePath, '.silicon', 'settings.json')
   let settings = {}
   if (existsSync(settingsPath)) {
     try {
@@ -1403,7 +1403,7 @@ app.whenReady().then(() => {
       const { workspacePath, session } = payload || {}
       const clean = workspacePath ? sanitizeWorkspaceSession(session) : null
       if (clean) {
-        mkdirSync(join(workspacePath, '.app'), { recursive: true })
+        mkdirSync(join(workspacePath, '.silicon'), { recursive: true })
         writeFileSync(getWorkspaceSessionFilePath(workspacePath), JSON.stringify(clean, null, 2), 'utf8')
         event.returnValue = { ok: true }
         return
@@ -1421,7 +1421,7 @@ app.whenReady().then(() => {
     return updated
   })
 
-  // Memuat data lengkap Workspace untuk halaman Graph View (File Tree tanpa .app + Graph Nodes/Links + Roadmaps)
+  // Memuat data lengkap Workspace untuk halaman Graph View (File Tree tanpa .silicon + Graph Nodes/Links + Roadmaps)
   ipcMain.handle('workspace:load-data', async (_event, workspacePath) => {
     if (!workspacePath) {
       throw new Error('Path workspace wajib disertakan.')
@@ -1454,7 +1454,7 @@ app.whenReady().then(() => {
       throw new Error('Nama bidang yang ingin dipelajari wajib diisi.')
     }
     const cleanField = sanitizeFileName(fieldName.trim())
-    const settingsPath = join(workspacePath, '.app', 'settings.json')
+    const settingsPath = join(workspacePath, '.silicon', 'settings.json')
     let settings = {}
     if (existsSync(settingsPath)) {
       try {

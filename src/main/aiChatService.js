@@ -94,7 +94,7 @@ function generateId(prefix = 'id') {
 }
 
 function getThreadsDir(workspacePath) {
-  return join(workspacePath, '.app', 'ai', 'threads')
+  return join(workspacePath, '.silicon', 'ai', 'threads')
 }
 
 function getThreadsIndexPath(workspacePath) {
@@ -1792,7 +1792,7 @@ function truncateStepText(val, maxLen = 140) {
 function sanitizeStepText(val, maxLen = 140) {
   const str = truncateStepText(val, maxLen)
   if (!str) return ''
-  if (/\.app(?:[/\\]|$)/i.test(str) || /FR-\d{2}-\d{2}/i.test(str)) return ''
+  if (/\.silicon(?:[/\\]|$)/i.test(str) || /FR-\d{2}-\d{2}/i.test(str)) return ''
   return str
 }
 

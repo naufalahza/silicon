@@ -654,7 +654,7 @@ export async function readWorkspaceSettingsCached(workspacePath, forceRefresh = 
   if (!forceRefresh && cachedWorkspaceSettingsMap.has(key)) {
     return cachedWorkspaceSettingsMap.get(key)
   }
-  const wsSettingsPath = join(workspacePath, '.app', 'settings.json')
+  const wsSettingsPath = join(workspacePath, '.silicon', 'settings.json')
   if (!existsSync(wsSettingsPath)) {
     cachedWorkspaceSettingsMap.set(key, null)
     return null
@@ -677,7 +677,7 @@ export async function listWorkspaceSkills(workspacePath, forceRefresh = false) {
   if (!forceRefresh && cachedWorkspaceSkillsMap.has(key)) {
     return cachedWorkspaceSkillsMap.get(key)
   }
-  const skillsRoot = join(workspacePath, '.app', 'ai', 'skills')
+  const skillsRoot = join(workspacePath, '.silicon', 'ai', 'skills')
   if (!existsSync(skillsRoot)) {
     cachedWorkspaceSkillsMap.set(key, [])
     return []
@@ -711,7 +711,7 @@ export async function readWorkspaceSkillFile(workspacePath, skillId) {
   if (!slug) {
     throw new Error('Identitas skill tidak valid.')
   }
-  const skillFile = join(workspacePath, '.app', 'ai', 'skills', slug, 'SKILL.md')
+  const skillFile = join(workspacePath, '.silicon', 'ai', 'skills', slug, 'SKILL.md')
   if (!existsSync(skillFile)) {
     throw new Error('Skill tidak ditemukan di workspace ini.')
   }
@@ -724,7 +724,7 @@ export async function createWorkspaceSkillFile(workspacePath) {
   if (!workspacePath) {
     throw new Error('Buka workspace terlebih dahulu untuk membuat skill baru.')
   }
-  const skillsRoot = join(workspacePath, '.app', 'ai', 'skills')
+  const skillsRoot = join(workspacePath, '.silicon', 'ai', 'skills')
   await fs.mkdir(skillsRoot, { recursive: true })
 
   let slug = 'skill-baru'
@@ -781,7 +781,7 @@ export async function saveWorkspaceSkillMarkdown(
     throw new Error('Identitas skill tidak valid.')
   }
 
-  const skillsRoot = join(workspacePath, '.app', 'ai', 'skills')
+  const skillsRoot = join(workspacePath, '.silicon', 'ai', 'skills')
   await fs.mkdir(skillsRoot, { recursive: true })
 
   const isBuiltIn = BUILT_IN_SKILL_IDS.has(currentSlug)
@@ -836,7 +836,7 @@ export async function saveWorkspaceSkill(workspacePath, skillInput) {
     throw new Error('Nama skill wajib diisi menggunakan huruf, angka, atau tanda hubung.')
   }
 
-  const skillDir = join(workspacePath, '.app', 'ai', 'skills', slug)
+  const skillDir = join(workspacePath, '.silicon', 'ai', 'skills', slug)
   await fs.mkdir(skillDir, { recursive: true })
 
   const content = serializeSkillMarkdown({
@@ -860,7 +860,7 @@ export async function toggleWorkspaceSkill(workspacePath, skillId, enabled) {
     throw new Error('Parameter skill tidak valid.')
   }
   const slug = sanitizeSkillSlug(skillId)
-  const skillFile = join(workspacePath, '.app', 'ai', 'skills', slug, 'SKILL.md')
+  const skillFile = join(workspacePath, '.silicon', 'ai', 'skills', slug, 'SKILL.md')
   if (!existsSync(skillFile)) {
     throw new Error('Skill tidak ditemukan di workspace ini.')
   }
@@ -879,7 +879,7 @@ export async function deleteWorkspaceSkill(workspacePath, skillId) {
   if (BUILT_IN_SKILL_IDS.has(slug)) {
     throw new Error('Skill bawaan tidak dapat dihapus.')
   }
-  const skillDir = join(workspacePath, '.app', 'ai', 'skills', slug)
+  const skillDir = join(workspacePath, '.silicon', 'ai', 'skills', slug)
   if (existsSync(skillDir)) {
     await fs.rm(skillDir, { recursive: true, force: true })
   }
@@ -921,7 +921,7 @@ export async function saveWorkspaceAiDefaults(workspacePath, { model, thinkingLe
   if (!workspacePath) {
     throw new Error('Path workspace wajib disertakan.')
   }
-  const wsDir = join(workspacePath, '.app')
+  const wsDir = join(workspacePath, '.silicon')
   await fs.mkdir(wsDir, { recursive: true })
   const wsSettingsPath = join(wsDir, 'settings.json')
   let existing = (await readWorkspaceSettingsCached(workspacePath)) || {}
@@ -958,7 +958,7 @@ export async function saveAllSettings({ workspacePath = null, appSettings, works
   let savedWorkspace = null
 
   if (workspacePath) {
-    const wsDir = join(workspacePath, '.app')
+    const wsDir = join(workspacePath, '.silicon')
     await fs.mkdir(wsDir, { recursive: true })
     const wsSettingsPath = join(wsDir, 'settings.json')
     let existing = (await readWorkspaceSettingsCached(workspacePath)) || {}

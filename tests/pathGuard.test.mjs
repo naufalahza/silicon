@@ -11,25 +11,25 @@ import {
   assertSafeEntryName
 } from '../src/main/utils/pathGuard.js'
 
-test('pathGuard: identifies .app hidden segments including case and Windows NTFS trailing dots', () => {
-  assert.equal(isHiddenAppEntryName('.app'), true)
-  assert.equal(isHiddenAppEntryName('.APP'), true)
-  assert.equal(isHiddenAppEntryName('.app.'), true)
-  assert.equal(isHiddenAppEntryName('.app   '), true)
+test('pathGuard: identifies .silicon hidden segments including case and Windows NTFS trailing dots', () => {
+  assert.equal(isHiddenAppEntryName('.silicon'), true)
+  assert.equal(isHiddenAppEntryName('.SILICON'), true)
+  assert.equal(isHiddenAppEntryName('.silicon.'), true)
+  assert.equal(isHiddenAppEntryName('.silicon   '), true)
   assert.equal(isHiddenAppEntryName('notes'), false)
-  assert.equal(isHiddenAppPath('notes/.APP./secret.json'), true)
-  assert.equal(isHiddenAppPath('notes/app/readme.md'), false)
-  assert.throws(() => assertSafeEntryName('.app'))
+  assert.equal(isHiddenAppPath('notes/.SILICON./secret.json'), true)
+  assert.equal(isHiddenAppPath('notes/silicon/readme.md'), false)
+  assert.throws(() => assertSafeEntryName('.silicon'))
   assert.throws(() => assertSafeEntryName('../evil'))
   assert.equal(assertSafeEntryName('Catatan Baru.md'), 'Catatan Baru.md')
 })
 
-test('pathGuard: allows legitimate workspace paths and blocks traversal, cross-drive, sibling prefix, .app, and symlinks', async () => {
+test('pathGuard: allows legitimate workspace paths and blocks traversal, cross-drive, sibling prefix, .silicon, and symlinks', async () => {
   const tmpBase = await fs.mkdtemp(path.join(os.tmpdir(), 'notebook-pathguard-'))
   const wsDir = path.join(tmpBase, 'workspace')
   const siblingDir = path.join(tmpBase, 'workspace-evil')
   await fs.mkdir(path.join(wsDir, 'notes', 'Algo'), { recursive: true })
-  await fs.mkdir(path.join(wsDir, '.app'), { recursive: true })
+  await fs.mkdir(path.join(wsDir, '.silicon'), { recursive: true })
   await fs.mkdir(siblingDir, { recursive: true })
   await fs.writeFile(path.join(wsDir, 'notes', 'Algo', 'tree.md'), '# Tree\n', 'utf-8')
   await fs.writeFile(path.join(siblingDir, 'leak.txt'), 'secret', 'utf-8')
@@ -60,10 +60,10 @@ test('pathGuard: allows legitimate workspace paths and blocks traversal, cross-d
       await assert.rejects(() => resolveSafeWorkspacePath(wsDir, otherDrive))
     }
 
-    // 6. Tolak akses ke direktori .app dalam segala varian
-    await assert.rejects(() => resolveSafeWorkspacePath(wsDir, '.app/settings.json'))
-    await assert.rejects(() => resolveSafeWorkspacePath(wsDir, '.APP/settings.json'))
-    await assert.rejects(() => resolveSafeWorkspacePath(wsDir, '.app./settings.json'))
+    // 6. Tolak akses ke direktori .silicon dalam segala varian
+    await assert.rejects(() => resolveSafeWorkspacePath(wsDir, '.silicon/settings.json'))
+    await assert.rejects(() => resolveSafeWorkspacePath(wsDir, '.SILICON/settings.json'))
+    await assert.rejects(() => resolveSafeWorkspacePath(wsDir, '.silicon./settings.json'))
 
     // 7. Tolak symlink/junction escape ke luar workspace
     const linkPath = path.join(wsDir, 'notes', 'escape-link')

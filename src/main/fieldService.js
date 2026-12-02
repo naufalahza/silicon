@@ -57,8 +57,8 @@ export async function deleteFieldResources(workspacePath, fieldName) {
     folderCandidates.push(sanitizedField)
   }
 
-  // 1. Hapus dari .app/settings.json (settings.fields)
-  const settingsPath = join(workspacePath, '.app', 'settings.json')
+  // 1. Hapus dari .silicon/settings.json (settings.fields)
+  const settingsPath = join(workspacePath, '.silicon', 'settings.json')
   if (existsSync(settingsPath)) {
     try {
       const raw = await fs.readFile(settingsPath, 'utf-8')
@@ -78,8 +78,8 @@ export async function deleteFieldResources(workspacePath, fieldName) {
     }
   }
 
-  // 2. Hapus dari .app/roadmaps.json
-  const roadmapsPath = join(workspacePath, '.app', 'roadmaps.json')
+  // 2. Hapus dari .silicon/roadmaps.json
+  const roadmapsPath = join(workspacePath, '.silicon', 'roadmaps.json')
   if (existsSync(roadmapsPath)) {
     try {
       const raw = await fs.readFile(roadmapsPath, 'utf-8')
@@ -101,8 +101,8 @@ export async function deleteFieldResources(workspacePath, fieldName) {
     }
   }
 
-  // 3. Putuskan tautan topik dari .app/ai/threads/index.json & thread terkait
-  const threadsDir = join(workspacePath, '.app', 'ai', 'threads')
+  // 3. Putuskan tautan topik dari .silicon/ai/threads/index.json & thread terkait
+  const threadsDir = join(workspacePath, '.silicon', 'ai', 'threads')
   const threadsIndexPath = join(threadsDir, 'index.json')
   if (existsSync(threadsIndexPath)) {
     try {

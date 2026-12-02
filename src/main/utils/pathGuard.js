@@ -3,17 +3,18 @@ import fs from 'fs/promises'
 import fsSync from 'fs'
 
 const WINDOWS_RESERVED_NAMES = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i
+export const WORKSPACE_META_DIR = '.silicon'
 
 /**
- * Memeriksa apakah path relatif mengandung segmen folder internal `.app`
- * (case-insensitive serta tahan terhadap bypass trailing dot/spasi di NTFS Windows seperti `.app.`).
+ * Memeriksa apakah path relatif mengandung segmen folder internal `.silicon`
+ * (case-insensitive serta tahan terhadap bypass trailing dot/spasi di NTFS Windows seperti `.silicon.`).
  */
 export function isHiddenAppPath(relPath) {
   if (!relPath) return false
   const segments = String(relPath).split(/[/\\]+/).filter(Boolean)
   for (const seg of segments) {
     const normalized = seg.replace(/[. ]+$/, '').toLowerCase()
-    if (normalized === '.app') {
+    if (normalized === WORKSPACE_META_DIR) {
       return true
     }
   }
@@ -21,14 +22,14 @@ export function isHiddenAppPath(relPath) {
 }
 
 /**
- * Memeriksa apakah satu nama segmen entry direktori merupakan folder internal `.app`.
+ * Memeriksa apakah satu nama segmen entry direktori merupakan folder internal `.silicon`.
  */
 export function isHiddenAppEntryName(entryName) {
   const normalized = String(entryName || '')
     .trim()
     .replace(/[. ]+$/, '')
     .toLowerCase()
-  return normalized === '.app'
+  return normalized === WORKSPACE_META_DIR
 }
 
 /**
@@ -139,7 +140,7 @@ export async function resolveSafeSubpath(
   const rawRoot = resolve(rootDir)
   const rawCandidate = isAbsolute(targetPath) ? resolve(targetPath) : resolve(rawRoot, targetPath)
 
-  // Cek awal terhadap path mentah (mencegah akses ke symlink yang berada di dalam `.app/`)
+  // Cek awal terhadap path mentah (mencegah akses ke symlink yang berada di dalam `.silicon/`)
   const rawRel = relative(rawRoot, rawCandidate)
   assertRelativeWithinRoot(rawRel, { allowRoot, blockHiddenApp })
 
@@ -187,7 +188,7 @@ export function resolveSafeSubpathSync(
 /**
  * Guard tunggal untuk seluruh operasi file di dalam Workspace.
  * - Wajib memiliki `workspacePath` yang valid (menolak null/kosong).
- * - Secara default memblokir seluruh akses ke direktori internal `.app` (kecuali `allowAppDir: true`).
+ * - Secara default memblokir seluruh akses ke direktori internal `.silicon` (kecuali `allowAppDir: true`).
  *
  * @param {string} workspacePath
  * @param {string} targetPath
@@ -210,7 +211,7 @@ export async function resolveSafeWorkspacePath(
 
 /**
  * Memvalidasi nama file/folder tunggal dari input pengguna (untuk create/rename/move).
- * Menolak path separator, `.` / `..`, nama reserved Windows, trailing dot/space, dan `.app`.
+ * Menolak path separator, `.` / `..`, nama reserved Windows, trailing dot/space, dan `.silicon`.
  */
 export function assertSafeEntryName(rawName, { allowHiddenApp = false } = {}) {
   const name = String(rawName ?? '').trim()

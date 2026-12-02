@@ -1059,7 +1059,7 @@ const FIELD_ROADMAP_TEMPLATES = {
 }
 
 function getRoadmapsFilePath(workspacePath) {
-  return join(workspacePath, '.app', 'roadmaps.json')
+  return join(workspacePath, '.silicon', 'roadmaps.json')
 }
 
 async function readSavedRoadmaps(workspacePath) {
@@ -1075,7 +1075,7 @@ async function readSavedRoadmaps(workspacePath) {
 }
 
 async function writeSavedRoadmaps(workspacePath, roadmapsMap) {
-  const appDir = join(workspacePath, '.app')
+  const appDir = join(workspacePath, '.silicon')
   await fs.mkdir(appDir, { recursive: true })
   await fs.writeFile(getRoadmapsFilePath(workspacePath), JSON.stringify(roadmapsMap, null, 2), 'utf-8')
 }

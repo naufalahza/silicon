@@ -19,7 +19,7 @@
 ### Pemisahan Layer & Multi-Window Architecture
 1. **Main Process (`src/main/`):**
    - Mengelola **2 jendela frameless (`BrowserWindow`)**: `mainWindow` (workspace utama) dan `settingsWindow` (`?window=settings`, sinkron lewat broadcast IPC `settings:applied`, `settings:context-changed`, `settings:skills-updated`, `acp:agents-updated`).
-   - Mengelola operasi filesystem lokal Workspace, pengindeksan Graph View, Roadmap DAG (`.app/roadmaps.json`), katalog & runner Latihan (`practice/`), deteksi font sistem (`font-list`), provider AI Cloud & Lokal, serta integrasi **ACP (Agent Client Protocol)** + **Localhost MCP HTTP Bridge** (`acpService.js`, `acpMcpBridge.js`).
+   - Mengelola operasi filesystem lokal Workspace, pengindeksan Graph View, Roadmap DAG (`.silicon/roadmaps.json`), katalog & runner Latihan (`practice/`), deteksi font sistem (`font-list`), provider AI Cloud & Lokal, serta integrasi **ACP (Agent Client Protocol)** + **Localhost MCP HTTP Bridge** (`acpService.js`, `acpMcpBridge.js`).
    - **Larangan God-File & Dekomposisi:** Hindari menumpuk seluruh handler IPC dan logika domain di `src/main/index.js` atau satu service ribuan baris. Pisahkan layanan per domain dan gunakan modul bersama untuk path guard, atomic JSON store, dan registrasi IPC.
 2. **Preload Script (`src/preload/index.js`):**
    - Wajib menggunakan `contextBridge.exposeInMainWorld('api', api)` dengan **`contextIsolation: true`**, **`nodeIntegration: false`**, dan **`sandbox: true`** pada semua `BrowserWindow`.
@@ -28,7 +28,7 @@
 3. **Renderer Process (`src/renderer/src/` — Svelte 5 Runes):**
    - 100% menggunakan **Svelte 5 runes** (`$state`, `$state.raw`, `$derived`, `$effect`, `$props`, `{#snippet}`/`{@render}`)—dilarang mencampur sintaks legacy Svelte 4 (`export let`, `$:`, `on:`, `createEventDispatcher`).
    - Tidak boleh mengakses API Node.js secara langsung.
-   - **Isolasi Metadata Internal Sistem:** UI yang dilihat pengguna akhir wajib buta terhadap kode `FR-XX-XX`, nama file wireframe, path `.app/`, dan identifier internal agen/protokol.
+   - **Isolasi Metadata Internal Sistem:** UI yang dilihat pengguna akhir wajib buta terhadap kode `FR-XX-XX`, nama file wireframe, path `.silicon/`, dan identifier internal agen/protokol.
 
 ---
 
@@ -45,13 +45,13 @@
    - Guard wajib:
      1. Menyelesaikan path kanonis dengan `fs.realpath()` (untuk path yang ada atau direktori induk terdekat yang ada) guna mencegah escape via symlink / NTFS junction.
      2. Menghitung `const rel = path.relative(realRoot, realTarget)` dan menolak bila **`path.isAbsolute(rel)`** (kritis di Windows agar lintas drive `D:\` -> `C:\` tidak lolos!), `rel === '..'`, atau `rel.startsWith('..' + path.sep)`.
-     3. Memblokir direktori `.app/` secara **case-insensitive berdasarkan segmen path** (`rel.split(/[\\/]/)[0].toLowerCase() === '.app'`) setelah resolusi—sehingga `./.app/`, `.APP`, atau `.app.` di Windows NTFS tidak pernah lolos.
+     3. Memblokir direktori `.silicon/` secara **case-insensitive berdasarkan segmen path** (`rel.split(/[\\/]/)[0].toLowerCase() === '.silicon'`) setelah resolusi—sehingga `./.silicon/`, `.SILICON`, atau `.silicon.` di Windows NTFS tidak pernah lolos.
      4. Menolak operasi jika `workspacePath` kosong (`null`/undefined) — **dilarang** fallback ke `path.resolve(filePath)`.
      5. Memvalidasi nama folder/file terhadap karakter terlarang, `.` / `..`, titik/spasi di akhir nama (NTFS), dan nama perangkat Windows (`CON`, `PRN`, `AUX`, `NUL`, `COM1-9`, `LPT1-9`).
    - Gunakan `fs.lstat()` (bukan `fs.stat()`) saat traversal direktori, penghapusan, atau pemindahan agar tidak mengikuti symlink ke luar Workspace.
 3. **Kredensial & Atomic Persistence:**
    - Simpan API key cloud (`ai-credentials.json`) dan secret `customEnv` agen ACP menggunakan **`safeStorage.encryptString()`** di `app.getPath('userData')`. Jangan pernah melakukan downgrade diam-diam ke base64 plaintext tanpa peringatan dan persetujuan eksplisit pengguna.
-   - Semua penulisan JSON penting (`app-settings.json`, `.app/settings.json`, `.app/roadmaps.json`, `.app/session.json`, `.app/ai/threads/index.json`, `acp/installed.json`) wajib menggunakan **atomic write** (tulis ke file sementara di direktori sama lalu `rename`) dengan antrean/mutex per file dan invalidasi cache yang konsisten.
+   - Semua penulisan JSON penting (`app-settings.json`, `.silicon/settings.json`, `.silicon/roadmaps.json`, `.silicon/session.json`, `.silicon/ai/threads/index.json`, `acp/installed.json`) wajib menggunakan **atomic write** (tulis ke file sementara di direktori sama lalu `rename`) dengan antrean/mutex per file dan invalidasi cache yang konsisten.
 
 ---
 
@@ -66,7 +66,7 @@
 ### B. Struktur Direktori Workspace (`notebook-app/syntax.md` + Realitas Implementasi)
 ```text
 Nama_Workspace/
-├── .app/                         # TERSEMBUNYI dari File Tree & pencarian user
+├── .silicon/                     # TERSEMBUNYI dari File Tree & pencarian user
 │   ├── settings.json             # Metadata workspace, mirror appearance, aiDefaults, fields[]
 │   ├── session.json              # State tab terbuka, panel dock, kamera graf, filter latihan
 │   ├── roadmaps.json             # Peta DAG kurikulum per Field (schema v4)
@@ -84,7 +84,7 @@ Nama_Workspace/
 └── projects/                     # (Direncanakan sesuai syntax.md: Project-Based Learning)
 ```
 
-- Direktori `.app/` (case-insensitive) **tidak boleh** muncul di *File Tree* maupun hasil pencarian pengguna.
+- Direktori `.silicon/` (case-insensitive) **tidak boleh** muncul di *File Tree* maupun hasil pencarian pengguna.
 - Hindari re-scan penuh seluruh disk pada setiap autosave `onChange`—gunakan pembaruan indeks inkremental untuk file yang berubah dan sediakan file watcher terkelola (dibersihkan saat pindah workspace / `before-quit`) bila sinkronisasi eksternal diaktifkan.
 
 ---

@@ -18,20 +18,20 @@ Aplikasi mendukung **dua jalur eksekusi AI** yang terintegrasi dalam satu antarm
 
 ---
 
-## 2. Orkestrasi AI Agents & Aturan Pedagogis (`.app/ai/agents/`)
+## 2. Orkestrasi AI Agents & Aturan Pedagogis (`.silicon/ai/agents/`)
 
-Direktori `.app/ai/agents/` menyimpan instruksi 4 peran agen utama:
+Direktori `.silicon/ai/agents/` menyimpan instruksi 4 peran agen utama:
 
 | Agent | File Internal | Tanggung Jawab Pedagogis |
 | :--- | :--- | :--- |
-| **Teaching Agent** | `TEACHING_AGENT.md` | Mengaitkan setiap **Field** dengan *Software Engineering* (termasuk 4 jalur karir: *Backend Engineer*, *DevOps*, *Quantitative Developer*, *AI Engineer*), menyusun **Roadmap kurikulum perguruan tinggi dengan minimum 50 node topik**, melakukan **probing awal 6–10 soal dasar**, memandu *Discovery-Based Learning* (tidak menyuapi materi penuh—arahkan ke sumber bacaan/video agar pelajar meringkas sendiri), serta membimbing *Project-Based Learning* tanpa membuat keseluruhan proyek. |
+| **Teaching Agent** | `TEACHING_AGENT.md` | Mengaitkan setiap **Field** dengan *Software Engineering* (termasuk jalur karir seperti *Backend Engineer*, *DevOps*, *Quantitative Developer*, *AI Engineer*), menyusun **Roadmap kurikulum perguruan tinggi dengan minimum 50 node topik**, melakukan **probing awal 6–10 soal dasar**, memandu *Discovery-Based Learning* (tidak menyuapi materi penuh—arahkan ke sumber bacaan/video agar pelajar meringkas sendiri), serta membimbing *Project-Based Learning* tanpa membuat keseluruhan proyek. |
 | **Research Agent** | `RESEARCH_AGENT.md` | Meneliti topik secara mendalam, mencari referensi kredibel (silabus universitas, buku teks, paper, dokumentasi resmi, video, atau file di `sources/`), dan memverifikasi keakuratan teknis. |
 | **Coding Agent** | `CODING_AGENT.md` | Merancang soal **Latihan Coding** (`implementation` LeetCode-style & `debugging` 2-tahap) beserta test case, memverifikasi solusi via runner kode lokal, memberikan *code review*, dan membangun demo **Streamlit** bila diaktifkan. |
 | **Evaluation Agent** | `EVALUATION_AGENT.md` | Men-generate **Latihan Soal** (`practice/questions/`, kesulitan AI maksimal **1–5**, 4 tipe jawaban + MC 5 opsi A–E + `sub_questions` rekursif), memeriksa jawaban secara akurat, menilai sesi **Blurting**, dan memperbarui performa pelajar. |
 
 ---
 
-## 3. Sistem AI Skills (`.app/ai/skills/<skill-name>/SKILL.md`)
+## 3. Sistem AI Skills (`.silicon/ai/skills/<skill-name>/SKILL.md`)
 
 - Built-in skills di workspace meliputi `pseudocode` (notasi algoritmik Rinaldi Munir dengan keyword lowercase `program`, `kamus`, `algoritma`), `interactive-design`, `create-field`, dan `create-soal`.
 - Pengguna dapat membuat, mengedit (dalam tab editor Markdown), mengaktifkan/menonaktifkan, dan menghapus skill kustom via **Settings -> AI -> Skills**.
@@ -53,7 +53,7 @@ Direktori `.app/ai/agents/` menyimpan instruksi 4 peran agen utama:
 ## 4. Spesifikasi AI Tools & Status Implementasi
 
 1. **Lima AI Tools Inti (`notebook-app/app-spec.md`):**
-   - `read_file` / `read_workspace_files` *(aktif)* — Wajib memakai path guard terpusat (`resolveSafeWorkspacePath`) agar `./.app/` dan symlink luar workspace terblokir.
+   - `read_file` / `read_workspace_files` *(aktif)* — Wajib memakai path guard terpusat (`resolveSafeWorkspacePath`) agar `./.silicon/` dan symlink luar workspace terblokir.
    - `write_file` / `write_topic_note` / `create_topic_field` / `create_practice_soal` *(aktif)* — Wajib memakai path guard terpusat dan validasi skema.
    - `web_search` *(aktif)* — Gunakan Electron `net.fetch` agar mendukung proxy/CA sistem, dan parsing hasil scraper secara aman (jangan pasangkan array link & snippet berdasarkan indeks terpisah yang bisa bergeser).
    - `execute_terminal_script` *(direncanakan untuk tool chat; runner kode terisolasi aktif di `practiceService.js`)*.
@@ -81,4 +81,4 @@ Direktori `.app/ai/agents/` menyimpan instruksi 4 peran agen utama:
 5. **Integritas History & Pembatasan Topik:**
    - Saat memadatkan riwayat percakapan (`optimizeLlmHistoryForRequest`), jangan pernah memotong di tengah pasangan `assistant(toolCalls)` dan `role: 'tool'` agar provider tidak menolak permintaan dengan HTTP 400.
    - Batasi respons AI pada domain pembelajaran dan *Software Engineering*, serta beri peringatan saat mendekati/mencapai limit provider (429).
-   - **Zero Internal-Data Exposure:** Output AI maupun status UI tidak boleh menyebut `FR-XX-XX`, nama file internal `.app/ai/agents/*.md`, atau ID internal mentah.
+   - **Zero Internal-Data Exposure:** Output AI maupun status UI tidak boleh menyebut `FR-XX-XX`, nama file internal `.silicon/ai/agents/*.md`, atau ID internal mentah.

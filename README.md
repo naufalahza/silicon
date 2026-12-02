@@ -61,7 +61,7 @@ Setiap workspace adalah folder lokal biasa di perangkat pengguna:
 
 ```text
 Nama_Workspace/
-├── .app/                           # Metadata internal Silicon (tersembunyi dari File Tree)
+├── .silicon/                       # Metadata internal Silicon (tersembunyi dari File Tree)
 │   ├── settings.json               # Konfigurasi workspace, tampilan, default AI, & daftar Field
 │   ├── session.json                # State sesi UI (tab terbuka, dock, kamera graf, filter)
 │   ├── roadmaps.json               # Struktur Roadmap DAG per Field
@@ -128,7 +128,7 @@ npm run preview
 
 ## Keamanan & Kualitas Kode
 
-- **Path Guard Terpusat:** Seluruh akses file workspace melewati validasi `realpath`, pengecekan cross-drive Windows, pencegahan *path traversal* & symlink escape, serta isolasi penuh direktori `.app/`.
+- **Path Guard Terpusat:** Seluruh akses file workspace melewati validasi `realpath`, pengecekan cross-drive Windows, pencegahan *path traversal* & symlink escape, serta isolasi penuh direktori `.silicon/`.
 - **Strict Sandboxing & CSP:** Renderer berjalan dengan `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, serta Content Security Policy ketat.
 - **Evaluasi Matematika & Kode Aman:** Verifikasi jawaban numerik menggunakan parser ekspresi matematika murni berbasis AST (tanpa `eval`/`vm`), dan eksekutor kode latihan menyaring environment variables serta menghentikan seluruh *process tree* saat timeout.
 - **Kredensial Terenkripsi:** API Key provider LLM dan environment variables agen ACP disimpan terenkripsi menggunakan `safeStorage` milik Electron di direktori `userData` lokal (bukan di dalam folder workspace).
@@ -137,21 +137,6 @@ npm run preview
 
 ## Roadmap Pengembangan
 
-- **Template Workspace (SE Career Learning Path):** Fitur penjelajahan dan inisialisasi workspace otomatis berdasarkan jalur karir *Software Engineering*
+- **Template Workspace (SE Career Learning Path):** Fitur penjelajahan dan inisialisasi workspace otomatis berdasarkan jalur karir *Software Engineering* (*Backend Engineer*, *DevOps*, *Quantitative Developer*, *AI Engineer*, *Game Developer*).
 - **Project-Based Learning (`projects/`):** Rekomendasi dan bimbingan proyek perangkat lunak terarah tanpa menuliskan keseluruhan kode proyek.
 - **Study Cases & Rich Assets (`practice/study_cases/`, `assets/`):** Dukungan penuh latihan studi kasus, plotting data interaktif, dan viewer model 3D.
-
----
-
-### Credits dan Inspirasi
-#### Konsep Aplikasi
-- [Agent Harness for Learning Things](https://youtu.be/nfTDljFG2g0?si=6XRmJVimMxPDhQbu)
-- [NeetCode](https://neetcode.io/)
-- [getcracked](https://getcracked.io/)
-#### UI
-- [Obsidian](https://obsidian.md/)
-- [Zed](https://zed.dev/)
-- [JetBrains IDE](https://www.jetbrains.com/)
-#### Referensi Belajar dan Kurikulum
-- [MIT OCW](https://ocw.mit.edu/)
-- [freeCodeCamp](https://www.youtube.com/@freecodecamp)

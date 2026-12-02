@@ -32,7 +32,7 @@ Jalankan pemeriksaan cepat sebelum membaca kode secara manual:
 2. Jalankan pemindaian statis (PowerShell di root proyek) untuk menemukan hotspot awal:
    - Sink XSS: `\{@html` dan `\.innerHTML\s*=` di `src/renderer/src/`.
    - Eksekusi & keamanan Electron: `shell\.openExternal`, `shell\.openPath`, `setWindowOpenHandler`, `will-navigate`, `sandbox:\s*false`, `node:vm`, `vm\.runInContext`, `child_process`, `cmd\.exe`, `shell:\s*true`, `eval\(`, `new Function`.
-   - Kebocoran metadata internal UI: `FR-\d{2}-\d{2}`, `TEACHING_AGENT\.md`, `RESEARCH_AGENT\.md`, `\.app/`, nama file wireframe `.png`, atau teks placeholder/skeleton mentah.
+   - Kebocoran metadata internal UI: `FR-\d{2}-\d{2}`, `TEACHING_AGENT\.md`, `RESEARCH_AGENT\.md`, `\.silicon/`, nama file wireframe `.png`, atau teks placeholder/skeleton mentah.
    - Ukuran file (god-file detection): daftar file `.js`/`.svelte` dengan baris > 600 (peringatan) dan > 1.000 (wajib rencana dekomposisi).
 
 ### Pass 1 — Electron Core, Preload, IPC & Batas Filesystem
@@ -44,15 +44,15 @@ Periksa secara ketat:
   - `setWindowOpenHandler` wajib memvalidasi `new URL(url)` hanya mengizinkan `http:` dan `https:` sebelum memanggil `shell.openExternal`.
   - Kedua window wajib memasang guard `will-navigate` dan `will-redirect`.
   - CSP di `src/renderer/index.html` tidak boleh mengandung `'unsafe-inline'` pada `script-src` di produksi.
-- **Path Traversal & Isolasi `.app/` (Khusus Windows & Symlink):**
+- **Path Traversal & Isolasi `.silicon/` (Khusus Windows & Symlink):**
   - Verifikasi guard path selalu mengecek `path.isAbsolute(rel)` (pada Windows, `path.relative('D:\\ws', 'C:\\Windows')` menghasilkan path absolut tanpa `'..'`, sehingga cek `rel.startsWith('..')` saja **GAGAL**!).
   - Verifikasi cek prefix direktori selalu memakai separator (`target.startsWith(root + path.sep)` atau `path.relative`), bukan `target.startsWith(root)` yang rentan sibling-directory bypass.
   - Verifikasi symlink/NTFS junction ditangani dengan `fs.realpath()` dan `fs.lstat()`.
-  - Pastikan folder `.app/` (case-insensitive, termasuk varian `.app.` di NTFS atau `./.app/`) terblokir di SEMUA operasi baca/tulis/hapus file & catatan dan tersembunyi dari File Tree.
+  - Pastikan folder `.silicon/` (case-insensitive, termasuk varian `.silicon.` di NTFS atau `./.silicon/`) terblokir di SEMUA operasi baca/tulis/hapus file & catatan dan tersembunyi dari File Tree.
   - Pastikan IPC `readNote` / `saveNote` / `deleteNote` tidak pernah mengizinkan `workspacePath` kosong (`null`) jatuh ke `path.resolve(filePath)`.
 - **Penyimpanan Kredensial & Integritas Data:**
   - API key cloud dan secret `customEnv` ACP wajib menggunakan `safeStorage` tanpa silent fallback ke base64 plaintext.
-  - Penulisan file JSON/Markdown kritis (`.app/settings.json`, `.app/roadmaps.json`, `.app/session.json`, `index.json`, `installed.json`) harus atomik (temp file + rename) dan tidak mengalami race condition atau cache basi (`invalidateWorkspaceSettingsCache`).
+  - Penulisan file JSON/Markdown kritis (`.silicon/settings.json`, `.silicon/roadmaps.json`, `.silicon/session.json`, `index.json`, `installed.json`) harus atomik (temp file + rename) dan tidak mengalami race condition atau cache basi (`invalidateWorkspaceSettingsCache`).
   - Hindari `ipcRenderer.sendSync` dan `*Sync` FS I/O di jalur hot (resize/move/autosave).
 
 ### Pass 2 — AI Orchestration, ACP/MCP, Roadmap & Practice Backend
@@ -91,7 +91,7 @@ Periksa secara ketat:
   - Hindari duplikasi ID `<defs>`/`<linearGradient>`/`<clipPath>` SVG antar item list atau nama Field yang menormalisasi ke slug sama (mis. `C++` vs `C--`).
 - **Standar UI, Tema Atom One & Zero Internal-Data Exposure:**
   - Periksa kontras di **Atom One Light** DAN **Atom One Dark** (jangan hardcode `text-[#21252B]` di atas `--accent-blue`/`--accent-red`; gunakan token semantik `--on-accent`).
-  - Pastikan tidak ada artefak wireframe/skeleton mentah (seperti kotak kosong bergaris putus-putus), kode `FR-XX-XX`, nama file `.app/`/`*_AGENT.md`, atau ID internal mentah (`oauth-personal`, `selectedNode.id`, `step.toolName`) di teks UI.
+  - Pastikan tidak ada artefak wireframe/skeleton mentah (seperti kotak kosong bergaris putus-putus), kode `FR-XX-XX`, nama file `.silicon/`/`*_AGENT.md`, atau ID internal mentah (`oauth-personal`, `selectedNode.id`, `step.toolName`) di teks UI.
 
 ### Pass 4 — AI Chat UI, ACP UI, Monaco Editor & Practice Solvers
 **Target:** `AiFieldCreationChat.svelte`, `AiChatComposer.svelte`, `chatComposerUtils.js`, `AcpRegistryView.svelte`, `ExternalAgentsSettingsSection.svelte`, `AcpAgentIcon.svelte`, `MonacoEditor.svelte`, `codeFormatter.js`, `codeHighlight.js`, dan seluruh `lib/components/practice/*`.

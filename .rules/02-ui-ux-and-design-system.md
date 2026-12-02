@@ -7,11 +7,11 @@
 
 > [!CAUTION]
 > **A. UI PENGGUNA WAJIB BUTA TERHADAP DATA INTERNAL SISTEM**
-> - **DILARANG KERAS** merender kode Functional Requirement (`FR-01-01` s/d `FR-03-16`), nama file wireframe (`*.png`), path tersembunyi (`.app/`, `settings.json`), nama file agen (`TEACHING_AGENT.md`, `RESEARCH_AGENT.md`), sintaks mentah (`~~~question`), atau identifier protokol/alat internal mentah (`oauth-personal`, `selectedNode.id`, `step.toolName` mentah) pada antarmuka pengguna (judul, badge, tombol, tooltip, placeholder, toast, atau pesan error).
+> - **DILARANG KERAS** merender kode Functional Requirement (`FR-01-01` s/d `FR-03-16`), nama file wireframe (`*.png`), path tersembunyi (`.silicon/`, `settings.json`), nama file agen (`TEACHING_AGENT.md`, `RESEARCH_AGENT.md`), sintaks mentah (`~~~question`), atau identifier protokol/alat internal mentah (`oauth-personal`, `selectedNode.id`, `step.toolName` mentah) pada antarmuka pengguna (judul, badge, tombol, tooltip, placeholder, toast, atau pesan error).
 > - Selalu petakan identifier internal ke label bahasa Indonesia yang natural dan ramah pengguna (mis. `oauth-personal` -> `"Akun Google"`, `web_search` -> `"Menjelajahi web..."`, `TEACHING_AGENT` -> `"Tutor AI"`).
 >
 > **B. LARANGAN PLACEHOLDER WIREFRAME / SKELETON MENTAH DI UI PRODUKSI**
-> - **DILARANG KERAS** membiarkan kotak kosong bergaris putus-putus atau teks placeholder mentah di UI produksi (contoh yang wajib diperbaiki: `TemplateIcon.svelte` yang merender kotak kosong `border-dashed`, atau teks `"Deskripsi 1 kalimat"`).
+> - **DILARANG KERAS** membiarkan kotak kosong bergaris putus-putus atau teks placeholder mentah di UI produksi (contoh: kotak kosong `border-dashed`, atau teks `"Deskripsi 1 kalimat"`).
 > - **DILARANG KERAS** meniru gaya sketsa kaku (border hitam tebal `2px solid black`, blok warna neon solid, atau menempelkan screenshot statis `roadmap.sh`).
 > - Seluruh antarmuka wajib mempertahankan standar kualitas visual **Obsidian**, **Zed**, dan **JetBrains IDE**.
 
@@ -49,9 +49,9 @@ Seluruh komponen Svelte wajib menggunakan CSS Custom Properties dari `app.css` a
 
 ## 3. Spesifikasi Layar & Ergonomi Komponen Utama
 
-1. **Welcome Screen & SE Career Learning Path (`App.svelte`):**
-   - Menampilkan section **`Jelajahi Template`** (collapsible) untuk jalur karir SE aktif sesuai `notebook-app/app-spec.md`: **Backend Engineer**, **DevOps**, **Quantitative Developer**, dan **AI Engineer** — setiap kartu wajib memakai ikon/ilustrasi visual yang proper (bukan kotak kosong `border-dashed`).
+1. **Welcome Screen (`App.svelte`):**
    - Menyediakan pencarian Workspace, tombol **`Workspace Baru`**, **`Buka`**, **`Setelan`**, dan daftar *Recent Workspaces* (path memakai `font-mono`).
+   - *(Template Workspace / SE Career Learning Path saat ini masuk dalam roadmap pengembangan di `README.md`.)*
    - Toast notifikasi wajib membedakan jenis pesan (sukses, peringatan, error) dengan ikon & warna semantik sesuai konteks (jangan selalu ikon centang hijau untuk error!).
 2. **Workspace Shell, Unified Tab Bar, & Sidebars (`WorkspaceGraphView.svelte`):**
    - Custom titlebar frameless, left/right Activity Rails, panel dock yang dapat di-resize dan di-collapse (`File Tree`, `AI Chat`, `Threads`), serta unified tab bar (`graph`, `note`, `roadmap`, `skill`, `practice`, `practice-item`, `acp-registry`).

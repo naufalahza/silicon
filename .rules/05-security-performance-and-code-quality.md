@@ -10,7 +10,7 @@ Setiap PR atau perubahan kode **wajib** memenuhi seluruh invarian berikut sebelu
    - Wajib melalui satu modul utilitas path bersama (bukan cek `startsWith` ad-hoc).
    - Wajib memeriksa `path.isAbsolute(rel)` setelah `path.relative(realRoot, realTarget)` untuk memblokir lintas-drive Windows (`D:\` -> `C:\`).
    - Wajib menggunakan `fs.realpath()` + `fs.lstat()` untuk mencegah symlink/NTFS junction escape.
-   - Wajib memblokir segmen `.app` (case-insensitive + trailing dot `.app.`) di seluruh operasi baca/tulis/hapus catatan, file, AI tool, dan ACP.
+   - Wajib memblokir segmen `.silicon` (case-insensitive + trailing dot `.silicon.`) di seluruh operasi baca/tulis/hapus catatan, file, AI tool, dan ACP.
 2. **Protocol Allowlist pada Semua Navigasi & Tautan:**
    - `setWindowOpenHandler`, `will-navigate`, `will-redirect`, `openExternal`, `md.validateLink`, dan `AcpAgentIcon` hanya boleh mengizinkan `http:`/`https:` (atau `#` untuk anchor internal) yang diparse dengan `new URL()`.
    - Tolak `file://`, `smb://`, `ms-msdt:`, `search-ms:`, protocol-relative `//`, dan path relatif yang dapat resolve menjadi `file://` di Electron produksi.
@@ -29,8 +29,8 @@ Setiap PR atau perubahan kode **wajib** memenuhi seluruh invarian berikut sebelu
 ## 2. Integritas Data, Konkurensi, & Siklus Hidup
 
 1. **Atomic Writes & Cache Consistency:**
-   - Semua file JSON state (`.app/settings.json`, `.app/roadmaps.json`, `.app/session.json`, `threads/index.json`, `installed.json`, `app-settings.json`) wajib ditulis secara atomik (temp file + `rename`) dengan per-file async queue.
-   - Setiap mutasi `.app/settings.json` wajib melalui `settingsService.js` atau langsung memanggil `invalidateWorkspaceSettingsCache(workspacePath)`.
+   - Semua file JSON state (`.silicon/settings.json`, `.silicon/roadmaps.json`, `.silicon/session.json`, `threads/index.json`, `installed.json`, `app-settings.json`) wajib ditulis secara atomik (temp file + `rename`) dengan per-file async queue.
+   - Setiap mutasi `.silicon/settings.json` wajib melalui `settingsService.js` atau langsung memanggil `invalidateWorkspaceSettingsCache(workspacePath)`.
 2. **Svelte 5 Lifecycle & Anti-Leak:**
    - Daftarkan semua listener IPC (`window.api.*.on*`) secara **sinkron di bagian atas `onMount` sebelum `await` pertama** agar fungsi cleanup selalu aktif meski komponen unmount sebelum async selesai.
    - Bersihkan seluruh `setTimeout`, `setInterval`, `ResizeObserver`, `MutationObserver`, dan `window.addEventListener` (`mousemove`/`mouseup`/`keydown`) pada cleanup/`onDestroy`.
@@ -68,4 +68,4 @@ Setiap PR atau perubahan kode **wajib** memenuhi seluruh invarian berikut sebelu
    - Setiap perubahan wajib lulus `npm run build` tanpa error.
    - Prioritaskan penambahan unit test otomatis (mis. dengan `node --test` atau `vitest`) untuk logika kritis: `pathGuard`, `practiceParser` (terutama round-trip LaTeX `\theta`/`\nabla`), evaluator matematika AST, `codeFormatter`, dan `hotkeys`.
 3. **Gerbang Code Review Iteratif:**
-   - Gunakan skill khusus proyek ini di [`.agents/skills/notebook-code-review/SKILL.md`](../.agents/skills/notebook-code-review/SKILL.md) untuk melakukan audit iteratif 5-pass sebelum merge perubahan arsitektur, fitur AI/ACP, parser, atau editor.
+   - Gunakan skill khusus proyek ini di [`.agents/skills/code-review/SKILL.md`](../.agents/skills/code-review/SKILL.md) untuk melakukan audit iteratif 5-pass sebelum merge perubahan arsitektur, fitur AI/ACP, parser, atau editor.
