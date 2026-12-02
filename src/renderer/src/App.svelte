@@ -2,7 +2,6 @@
   import { onMount, tick } from 'svelte'
   import 'katex/dist/katex.min.css'
   import {
-    ChevronDown,
     ChevronRight,
     Search,
     Minus,
@@ -19,7 +18,6 @@
     Plug
   } from 'lucide-svelte'
   import SiliconIcon from '$lib/components/SiliconIcon.svelte'
-  import TemplateIcon from '$lib/components/TemplateIcon.svelte'
   import CreateWorkspaceModal from '$lib/components/CreateWorkspaceModal.svelte'
   import WorkspaceGraphView from '$lib/components/WorkspaceGraphView.svelte'
   import AcpRegistryView from '$lib/components/AcpRegistryView.svelte'
@@ -30,30 +28,6 @@
     formatHotkeyCompact
   } from '$lib/hotkeys.js'
 
-  const TEMPLATES = [
-    {
-      id: 'backend-engineer',
-      title: 'Backend Engineer',
-      description: 'Arsitektur server, perancangan API, dan sistem basis data terdistribusi.'
-    },
-    {
-      id: 'devops',
-      title: 'DevOps',
-      description: 'Otomasi pipeline CI/CD, orkestrasi kontainer, dan observabilitas infrastruktur.'
-    },
-    {
-      id: 'quantitative-developer',
-      title: 'Quantitative Developer',
-      description: 'Pemodelan matematis, struktur data algoritmik, dan komputasi latensi rendah.'
-    },
-    {
-      id: 'ai-engineer',
-      title: 'AI Engineer',
-      description: 'Rekayasa sistem cerdas, evaluasi model pembelajaran mesin, dan orkestrasi agen.'
-    }
-  ]
-
-  let isTemplateExpanded = $state(true)
   let searchQuery = $state('')
   let isMaximized = $state(false)
 
@@ -68,7 +42,6 @@
   let isStartupResolving = $state(true)
 
   let appSettings = $state(null)
-  let selectedTemplateForCreate = $state(null)
   let activeNotification = $state(null)
 
   let otherWorkspaces = $derived(
@@ -217,9 +190,8 @@
     window.api?.workspace?.setActive(null)
   }
 
-  async function openNewWorkspaceView(template = null) {
+  async function openNewWorkspaceView() {
     await flushCurrentWorkspaceBeforeLeave()
-    selectedTemplateForCreate = template
     activeView = 'create-workspace'
     isAppMenuOpen = false
     isOtherWorkspacesMenuOpen = false
@@ -414,12 +386,6 @@
           {activeWorkspace.name}
         </span>
 
-        {#if activeWorkspace.templateName}
-          <span class="text-[10px] font-sans font-medium px-1.5 py-0.5 rounded bg-[var(--accent-blue)]/15 text-[var(--accent-blue)]">
-            {activeWorkspace.templateName}
-          </span>
-        {/if}
-
         {#if isAppMenuOpen}
           <!-- svelte-ignore a11y_click_events_have_key_events -->
           <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -445,7 +411,7 @@
             <button
               type="button"
               onmouseenter={() => (isOtherWorkspacesMenuOpen = false)}
-              onclick={() => openNewWorkspaceView(null)}
+              onclick={openNewWorkspaceView}
               class="w-full px-2.5 py-1 text-left text-[11px] font-sans flex items-center gap-2 whitespace-nowrap text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
             >
               <Plus class="w-3 h-3 text-[var(--text-secondary)] shrink-0" />
@@ -616,10 +582,8 @@
     <main class="flex-1 overflow-y-auto px-10 py-8 flex flex-col items-center">
       {#if activeView === 'create-workspace'}
         <CreateWorkspaceModal
-          initialTemplate={selectedTemplateForCreate}
           onBack={() => {
             activeWorkspace = null
-            selectedTemplateForCreate = null
             activeView = 'home'
             window.api?.workspace?.setActive(null)
           }}
@@ -627,49 +591,6 @@
         />
       {:else}
         <div class="w-full max-w-[920px] flex flex-col">
-          <!-- Collapsible "Jelajahi Template" Section -->
-          <div class="mb-4">
-            <button
-              type="button"
-              onclick={() => (isTemplateExpanded = !isTemplateExpanded)}
-              class="group inline-flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors focus:outline-none"
-            >
-              <ChevronDown
-                class="w-4 h-4 transition-transform duration-200 {isTemplateExpanded
-                  ? 'rotate-0'
-                  : '-rotate-90'}"
-              />
-              <span class="text-sm font-medium text-[var(--text-primary)]">Jelajahi Template</span>
-            </button>
-          </div>
-
-          {#if isTemplateExpanded}
-            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-10">
-              {#each TEMPLATES as tpl (tpl.id)}
-                <button
-                  type="button"
-                  onclick={() => openNewWorkspaceView(tpl)}
-                  class="group text-left rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] hover:border-[var(--accent-blue)]/60 p-4 flex flex-col justify-between transition-all duration-150 focus:outline-none focus:ring-1 focus:ring-[var(--accent-blue)]"
-                >
-                  <!-- Template Career Visual Emblem -->
-                  <div class="mb-4">
-                    <TemplateIcon type={tpl.id} />
-                  </div>
-
-                  <!-- Card Text Content (Sans Serif) -->
-                  <div>
-                    <h2 class="text-sm font-medium text-[var(--text-primary)] group-hover:text-[var(--accent-blue)] transition-colors mb-1">
-                      {tpl.title}
-                    </h2>
-                    <p class="text-xs leading-relaxed text-[var(--text-secondary)] line-clamp-2">
-                      {tpl.description}
-                    </p>
-                  </div>
-                </button>
-              {/each}
-            </div>
-          {/if}
-
           <!-- Search Bar & Workspace Actions Row -->
           <div class="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 mb-5">
             <!-- Cari Workspace -->
@@ -685,11 +606,11 @@
               />
             </div>
 
-            <!-- Tombol Aksi: Workspace Baru & Buka -->
+            <!-- Tombol Aksi: Workspace Baru, Buka, & Setelan -->
             <div class="flex items-center gap-2.5 self-end sm:self-auto">
               <button
                 type="button"
-                onclick={() => openNewWorkspaceView(null)}
+                onclick={openNewWorkspaceView}
                 class="px-4 py-2 text-xs font-sans font-medium rounded-lg bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 transition-opacity"
               >
                 Workspace Baru
@@ -739,11 +660,6 @@
                       <span class="font-sans text-sm font-medium text-[var(--text-primary)] group-hover:text-[var(--accent-blue)] transition-colors truncate">
                         {ws.name}
                       </span>
-                      {#if ws.templateName}
-                        <span class="text-[11px] font-sans font-medium px-2 py-0.5 rounded bg-[var(--accent-blue)]/15 text-[var(--accent-blue)]">
-                          {ws.templateName}
-                        </span>
-                      {/if}
                     </div>
                     <!-- Hanya path yang menggunakan font monospace -->
                     <span class="font-mono text-xs text-[var(--text-secondary)] mt-0.5 truncate">

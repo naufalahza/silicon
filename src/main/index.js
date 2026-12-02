@@ -163,61 +163,6 @@ function migrateLegacyUserDataSync() {
 
 migrateLegacyUserDataSync()
 
-const CAREER_TEMPLATES = {
-  'backend-engineer': {
-    id: 'backend-engineer',
-    name: 'Backend Engineer',
-    fields: [
-      'Arsitektur & Desain Perangkat Lunak',
-      'Sistem Basis Data',
-      'Jaringan Komputer',
-      'Keamanan Web',
-      'Bahasa Pemrograman Go'
-    ]
-  },
-  devops: {
-    id: 'devops',
-    name: 'DevOps',
-    fields: [
-      'Sistem Operasi',
-      'Jaringan Komputer',
-      'Arsitektur & Desain Perangkat Lunak',
-      'Keamanan Web'
-    ]
-  },
-  'quantitative-developer': {
-    id: 'quantitative-developer',
-    name: 'Quantitative Developer',
-    fields: [
-      'Kalkulus Variabel Tunggal',
-      'Matematika Diskrit',
-      'Struktur Data dan Algoritma',
-      'Desain dan Analisis Algoritma',
-      'Bahasa Pemrograman C++'
-    ]
-  },
-  'ai-engineer': {
-    id: 'ai-engineer',
-    name: 'AI Engineer',
-    fields: [
-      'Kecerdasan Buatan dalam Pengembangan Perangkat Lunak',
-      'Kalkulus Variabel Tunggal',
-      'Matematika Diskrit',
-      'Bahasa Pemrograman Python'
-    ]
-  },
-  'game-developer': {
-    id: 'game-developer',
-    name: 'Game Developer',
-    fields: [
-      'Pemrograman Berorientasi Objek',
-      'Struktur Data dan Algoritma',
-      'Organisasi dan Arsitektur Komputer',
-      'Bahasa Pemrograman C++'
-    ]
-  }
-}
-
 function getWindowStateFilePath() {
   return join(app.getPath('userData'), 'window-state.json')
 }
@@ -471,8 +416,7 @@ function sanitizeFileName(rawName) {
  * Menginisialisasi struktur direktori standar Workspace sesuai notebook-app/syntax.md (FR-02-01)
  */
 async function scaffoldWorkspaceStructure(workspacePath, options = {}) {
-  const { name = basename(workspacePath), templateId = null, description = '' } = options
-  const templateInfo = templateId ? CAREER_TEMPLATES[templateId] || null : null
+  const { name = basename(workspacePath), description = '' } = options
 
   // Workspace baru cukup diinisialisasi dengan direktori .app saja (data kosong)
   const directories = [
@@ -501,13 +445,9 @@ async function scaffoldWorkspaceStructure(workspacePath, options = {}) {
   }
 
   if (!settings) {
-    const initialFields = templateInfo ? templateInfo.fields : []
-
     settings = {
       workspaceName: name,
       description: description || '',
-      careerTemplate: templateInfo ? templateInfo.id : null,
-      careerTemplateName: templateInfo ? templateInfo.name : null,
       createdAt: new Date().toISOString(),
       appearance: {
         theme: 'atom-one-dark',
@@ -518,7 +458,7 @@ async function scaffoldWorkspaceStructure(workspacePath, options = {}) {
         model: 'Gemini 2.5 Flash',
         thinkingLevel: 'Medium'
       },
-      fields: initialFields
+      fields: []
     }
     await fs.writeFile(settingsPath, JSON.stringify(settings, null, 2), 'utf-8')
   }
@@ -626,9 +566,7 @@ async function scaffoldWorkspaceStructure(workspacePath, options = {}) {
   return {
     name: settings.workspaceName || name,
     path: workspacePath,
-    description: settings.description || description || '',
-    template: settings.careerTemplate || (templateInfo ? templateInfo.id : null),
-    templateName: settings.careerTemplateName || (templateInfo ? templateInfo.name : null)
+    description: settings.description || description || ''
   }
 }
 
@@ -1377,7 +1315,7 @@ app.whenReady().then(() => {
   })
 
   ipcMain.handle('workspace:create', async (_event, payload) => {
-    const { parentDir, name, description = '', templateId = null } = payload || {}
+    const { parentDir, name, description = '' } = payload || {}
     if (!parentDir || !name || !name.trim()) {
       throw new Error('Nama workspace dan lokasi direktori wajib diisi.')
     }
@@ -1388,8 +1326,7 @@ app.whenReady().then(() => {
     })
     const created = await scaffoldWorkspaceStructure(targetPath, {
       name: cleanName,
-      description: description.trim(),
-      templateId
+      description: description.trim()
     })
     const recent = await saveRecentWorkspace(created)
     return {

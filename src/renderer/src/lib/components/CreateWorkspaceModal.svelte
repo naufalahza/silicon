@@ -3,7 +3,6 @@
   import { FolderOpen, ArrowLeft, Plus, AlertCircle } from 'lucide-svelte'
 
   let {
-    initialTemplate = null,
     onBack = () => {},
     onCreated = () => {}
   } = $props()
@@ -13,17 +12,6 @@
   let description = $state('')
   let isSubmitting = $state(false)
   let errorMessage = $state('')
-
-  $effect(() => {
-    if (initialTemplate?.title) {
-      workspaceName = initialTemplate.title.replace(/\s+/g, '-') + '-Workspace'
-      description = initialTemplate.description || ''
-    } else {
-      workspaceName = ''
-      description = ''
-    }
-    errorMessage = ''
-  })
 
   onMount(async () => {
     try {
@@ -74,8 +62,7 @@
       const result = await window.api?.workspace?.create({
         name: workspaceName.trim(),
         parentDir: parentDir.trim(),
-        description: description.trim(),
-        templateId: initialTemplate?.id ?? null
+        description: description.trim()
       })
       if (result) {
         onCreated(result)
@@ -89,10 +76,10 @@
 </script>
 
 <div class="w-full max-w-[560px] mx-auto flex flex-col font-sans py-4">
-  <!-- Judul Halaman & Tombol Kembali sesuai create_workspace.png -->
+  <!-- Judul Halaman & Tombol Kembali -->
   <div class="mb-3">
     <h1 class="text-lg font-medium text-[var(--text-primary)] mb-2">
-      {initialTemplate?.title ? `Workspace Baru (${initialTemplate.title})` : 'Workspace Baru'}
+      Workspace Baru
     </h1>
     <button
       type="button"

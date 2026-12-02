@@ -161,7 +161,6 @@
 
   let workspacePath = $state(initialParams.get('workspace') || '')
   let workspaceDisplayName = $state(initialParams.get('workspaceName') || '')
-  let workspaceTemplateName = $state('')
 
   function createDefaultSettings() {
     return {
@@ -601,12 +600,10 @@
     if (workspacePath) {
       workspaceNameInput = res?.workspaceSettings?.workspaceName || workspaceDisplayName || ''
       workspaceDescInput = res?.workspaceSettings?.description ?? ''
-      workspaceTemplateName = res?.workspaceSettings?.careerTemplateName || ''
       workspaceDisplayName = workspaceNameInput
     } else {
       workspaceNameInput = ''
       workspaceDescInput = ''
-      workspaceTemplateName = ''
       skills = []
     }
     savedSnapshot = buildSnapshotString()
@@ -1468,21 +1465,6 @@
                       class="sm:col-span-2 px-3 py-1.5 text-xs rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)] resize-none"
                     ></textarea>
                   </div>
-
-                  {#if workspaceTemplateName}
-                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 items-center pt-1 border-t border-[var(--border-color)]/60">
-                      <span class="text-xs font-medium text-[var(--text-primary)]">
-                        Jalur Belajar Karir
-                      </span>
-                      <div class="sm:col-span-2">
-                        <span
-                          class="inline-flex items-center px-2.5 py-1 rounded-md text-xs font-medium bg-[var(--accent-blue)]/15 text-[var(--accent-blue)] border border-[var(--accent-blue)]/30"
-                        >
-                          {workspaceTemplateName}
-                        </span>
-                      </div>
-                    </div>
-                  {/if}
                 </div>
               </div>
             {/if}
