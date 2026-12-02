@@ -294,13 +294,13 @@ export async function inspectArchiveBeforeExtract(archivePath) {
             '-NoProfile',
             '-NonInteractive',
             '-Command',
-            'Add-Type -AssemblyName System.IO.Compression.FileSystem; $z=[System.IO.Compression.ZipFile]::OpenRead($env:NOTEBOOK_ARCHIVE_PATH); try { $z.Entries | ForEach-Object { $_.FullName } } finally { $z.Dispose() }'
+            'Add-Type -AssemblyName System.IO.Compression.FileSystem; $z=[System.IO.Compression.ZipFile]::OpenRead($env:SILICON_ARCHIVE_PATH); try { $z.Entries | ForEach-Object { $_.FullName } } finally { $z.Dispose() }'
           ],
           {
             timeout: 30000,
             windowsHide: true,
             maxBuffer: 16 * 1024 * 1024,
-            env: { ...process.env, NOTEBOOK_ARCHIVE_PATH: archivePath }
+            env: { ...process.env, SILICON_ARCHIVE_PATH: archivePath }
           }
         )
         for (const line of String(stdout || '').split(/\r?\n/)) {

@@ -22,7 +22,6 @@
     AlertCircle,
     CheckCircle2,
     ShieldCheck,
-    Settings,
     Plug,
     Layers,
     ChevronDown,
@@ -30,6 +29,7 @@
     FileText,
     Keyboard
   } from 'lucide-svelte'
+  import SiliconIcon from './lib/components/SiliconIcon.svelte'
   import ExternalAgentsSettingsSection from './lib/components/ExternalAgentsSettingsSection.svelte'
   import {
     HOTKEY_ACTIONS,
@@ -1177,7 +1177,7 @@
     class="h-8 w-full flex items-stretch justify-between pl-3 pr-0 bg-[var(--bg-secondary)] border-b border-[var(--border-color)] titlebar-drag shrink-0"
   >
     <div class="flex items-center gap-2 min-w-0">
-      <Settings class="w-3.5 h-3.5 text-[var(--accent-blue)] shrink-0" />
+      <SiliconIcon size={15} class="shrink-0" />
       <span class="text-xs font-medium text-[var(--text-primary)]">Setelan</span>
       {#if workspaceDisplayName}
         <span class="text-[11px] text-[var(--text-muted)]">·</span>

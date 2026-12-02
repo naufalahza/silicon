@@ -1,7 +1,8 @@
 {
-  "name": "notebook-se-learning-app",
+  "name": "silicon",
+  "productName": "Silicon",
   "version": "0.1.0",
-  "description": "Aplikasi Pembelajaran Software Engineering Terintegrasi AI",
+  "description": "Silicon — Aplikasi Pembelajaran Software Engineering Terintegrasi AI",
   "main": "./out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",

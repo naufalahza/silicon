@@ -18,6 +18,7 @@
     Settings,
     Plug
   } from 'lucide-svelte'
+  import SiliconIcon from '$lib/components/SiliconIcon.svelte'
   import TemplateIcon from '$lib/components/TemplateIcon.svelte'
   import CreateWorkspaceModal from '$lib/components/CreateWorkspaceModal.svelte'
   import WorkspaceGraphView from '$lib/components/WorkspaceGraphView.svelte'
@@ -407,6 +408,8 @@
           <Menu class="w-3.5 h-3.5 stroke-[2]" />
         </button>
 
+        <SiliconIcon size={15} class="shrink-0" />
+
         <span class="text-xs font-mono font-medium text-[var(--text-primary)] truncate max-w-[320px]">
           {activeWorkspace.name}
         </span>
@@ -518,6 +521,13 @@
             </button>
           </div>
         {/if}
+      {:else}
+        <div class="flex items-center gap-1.5 pl-0.5">
+          <SiliconIcon size={15} class="shrink-0" />
+          <span class="text-xs font-sans font-semibold tracking-tight text-[var(--text-secondary)]">
+            Silicon
+          </span>
+        </div>
       {/if}
     </div>
 

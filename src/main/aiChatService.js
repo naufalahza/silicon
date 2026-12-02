@@ -1528,7 +1528,7 @@ export async function executeWebSearch(query, maxResults = 4, options = {}) {
     'Accept-Language': 'en-US,en;q=0.9,id;q=0.8'
   }
   const apiHeaders = {
-    'User-Agent': 'NotebookSELearningApp/1.0 (https://github.com/notebook-se)',
+    'User-Agent': 'Silicon/0.1.0',
     Accept: 'application/json'
   }
   const results = []
@@ -3679,8 +3679,8 @@ async function buildAcpSystemPrompt(workspacePath, thread) {
   return `${basePrompt}
 
 INSTRUKSI KHUSUS LINGKUNGAN APLIKASI (WAJIB DIPATUHI):
-- Kamu sedang berjalan di dalam aplikasi pembelajaran Software Engineering melalui server MCP \`notebook_app\`.
-- JANGAN menjalankan perintah shell/terminal (\`dir\`, \`ls\`, \`pwd\`, \`find\`, dll.) atau membuat file secara manual untuk mengelola topik atau catatan. Gunakan HANYA alat MCP dari \`notebook_app\`: ${allowedMcpList}.${modeSpecificBlock}
+- Kamu sedang berjalan di dalam aplikasi Silicon (pembelajaran Software Engineering) melalui server MCP \`silicon_app\`.
+- JANGAN menjalankan perintah shell/terminal (\`dir\`, \`ls\`, \`pwd\`, \`find\`, dll.) atau membuat file secara manual untuk mengelola topik atau catatan. Gunakan HANYA alat MCP dari \`silicon_app\`: ${allowedMcpList}.${modeSpecificBlock}
 - Saat membuat pertanyaan, opsi jawaban, penjelasan, atau balasan yang memuat sintaks/notasi/rumus matematika, WAJIB gunakan sintaks LaTeX ($...$ inline atau $$...$$ blok) secara langsung di teks biasa; untuk pecahan inline singkat utamakan notasi garis miring seperti $dy/dx$ atau $V(V-1)/2$. DILARANG membungkus notasi LaTeX ($...$ / $$...$$) di dalam inline code backtick maupun blok kode; gunakan backtick hanya untuk sintaks kode pemrograman.`
 }
 

@@ -8,7 +8,7 @@ import {
   isHiddenAppEntryName
 } from './utils/pathGuard.js'
 import fs from 'fs/promises'
-import { existsSync, readFileSync, writeFileSync, statSync, mkdirSync } from 'fs'
+import { existsSync, readFileSync, writeFileSync, statSync, mkdirSync, cpSync } from 'fs'
 import {
   getSystemFontList,
   readAppSettings,
@@ -103,6 +103,65 @@ let isSettingsWindowReady = false
 let shouldShowSettingsWhenReady = false
 let isAppQuitting = false
 let activeWorkspaceContext = { path: null, name: null }
+
+const APP_DISPLAY_NAME = 'Silicon'
+const APP_USER_MODEL_ID = 'com.silicon.app'
+const LEGACY_USER_DATA_DIR_NAME = 'notebook-se-learning-app'
+
+app.setName(APP_DISPLAY_NAME)
+if (process.platform === 'win32' && typeof app.setAppUserModelId === 'function') {
+  app.setAppUserModelId(APP_USER_MODEL_ID)
+}
+
+function getAppIconPath() {
+  const preferredFile = process.platform === 'win32' ? 'icon.ico' : 'icon.png'
+  const candidates = [
+    join(app.getAppPath(), 'resources', preferredFile),
+    join(app.getAppPath(), 'resources', 'icon.png'),
+    join(__dirname, '../../resources', preferredFile),
+    join(__dirname, '../../resources', 'icon.png')
+  ]
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return candidate
+  }
+  return undefined
+}
+
+function migrateLegacyUserDataSync() {
+  try {
+    const currentDir = app.getPath('userData')
+    const legacyDir = join(app.getPath('appData'), LEGACY_USER_DATA_DIR_NAME)
+    if (
+      !currentDir ||
+      !legacyDir ||
+      resolve(currentDir).toLowerCase() === resolve(legacyDir).toLowerCase()
+    ) {
+      return
+    }
+    if (!existsSync(legacyDir) || existsSync(join(currentDir, 'app-settings.json'))) {
+      return
+    }
+    mkdirSync(currentDir, { recursive: true })
+    const itemsToMigrate = [
+      'app-settings.json',
+      'ai-credentials.json',
+      'recent-workspaces.json',
+      'window-state.json',
+      'acp'
+    ]
+    for (const item of itemsToMigrate) {
+      const src = join(legacyDir, item)
+      const dst = join(currentDir, item)
+      if (existsSync(src) && !existsSync(dst)) {
+        cpSync(src, dst, { recursive: true, force: false })
+      }
+    }
+  } catch {
+    // Abaikan kegagalan migrasi non-kritis agar startup tetap berjalan
+  }
+}
+
+migrateLegacyUserDataSync()
 
 const CAREER_TEMPLATES = {
   'backend-engineer': {
@@ -849,6 +908,8 @@ function createWindow() {
     ...(hasSavedPos ? { x: savedWinState.x, y: savedWinState.y } : {}),
     minWidth: 920,
     minHeight: 620,
+    title: APP_DISPLAY_NAME,
+    icon: getAppIconPath(),
     frame: false,
     show: false,
     backgroundColor: '#282C34',
@@ -1027,9 +1088,10 @@ async function ensureSettingsWindow(options = {}) {
     height: 650,
     minWidth: 760,
     minHeight: 520,
+    icon: getAppIconPath(),
     frame: false,
     show: false,
-    title: 'Setelan',
+    title: 'Setelan — Silicon',
     backgroundColor: isLight ? '#FAFAFA' : '#282C34',
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),

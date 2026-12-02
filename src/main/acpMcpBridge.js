@@ -13,7 +13,7 @@ const SSE_KEEP_ALIVE_TIMERS = new Set()
 
 function sanitizeSessionHeaderValue(rawKey) {
   const safe = String(rawKey || 'default').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128)
-  return `notebook_mcp_${safe || 'default'}`
+  return `silicon_mcp_${safe || 'default'}`
 }
 
 function isAllowedHostHeader(hostHeader, port) {
@@ -231,7 +231,7 @@ async function handleMcpHttpRequest(req, res) {
             tools: {}
           },
           serverInfo: {
-            name: 'notebook_app',
+            name: 'silicon_app',
             version: '0.1.0'
           }
         }

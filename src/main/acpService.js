@@ -271,7 +271,7 @@ export async function fetchAcpRegistry({ registryUrlOverride = '', forceRefresh 
         signal: controller.signal,
         headers: {
           Accept: 'application/json',
-          'User-Agent': 'NotebookSELearningApp/0.1.0'
+          'User-Agent': 'Silicon/0.1.0'
         }
       })
       if (!res.ok) {
@@ -423,15 +423,15 @@ async function extractArchiveFile(archivePath, destDir) {
               '-NoProfile',
               '-NonInteractive',
               '-Command',
-              'Expand-Archive -LiteralPath $env:NOTEBOOK_ARCHIVE_PATH -DestinationPath $env:NOTEBOOK_DEST_DIR -Force'
+              'Expand-Archive -LiteralPath $env:SILICON_ARCHIVE_PATH -DestinationPath $env:SILICON_DEST_DIR -Force'
             ],
             {
               timeout: 60000,
               windowsHide: true,
               env: {
                 ...process.env,
-                NOTEBOOK_ARCHIVE_PATH: archivePath,
-                NOTEBOOK_DEST_DIR: destDir
+                SILICON_ARCHIVE_PATH: archivePath,
+                SILICON_DEST_DIR: destDir
               }
             }
           )
@@ -506,7 +506,7 @@ async function downloadFileWithActivityTimeout(
     const res = await httpFetch(safeDownloadUrl, {
       signal: controller.signal,
       redirect: 'follow',
-      headers: { 'User-Agent': 'NotebookSELearningApp/0.1.0' }
+      headers: { 'User-Agent': 'Silicon/0.1.0' }
     })
 
     clearTimeout(connectTimer)
@@ -1398,8 +1398,8 @@ class AcpClientProcess {
           }
         },
         clientInfo: {
-          name: 'notebook-se-learning-app',
-          title: 'Notebook SE Learning App',
+          name: 'silicon',
+          title: 'Silicon',
           version: '0.1.0'
         }
       },
@@ -1613,11 +1613,11 @@ class AcpClientProcess {
       const toolCall = params.toolCall || params.subject || {}
       const mcpMeta = toolCall?._meta?.mcp
       const rawPermTitle = String(params.title || toolCall.title || toolCall.name || '').trim()
-      const isNotebookMcpTool =
-        mcpMeta?.server === 'notebook_app' ||
-        (toolCall?._meta?.is_mcp_tool_call && rawPermTitle.startsWith('notebook_app_'))
+      const isSiliconMcpTool =
+        mcpMeta?.server === 'silicon_app' ||
+        (toolCall?._meta?.is_mcp_tool_call && rawPermTitle.startsWith('silicon_app_'))
 
-      if (isNotebookMcpTool) {
+      if (isSiliconMcpTool) {
         const allowOpt =
           options.find((o) => String(o.kind || '').toLowerCase() === 'allow_always') ||
           options.find((o) => String(o.kind || '').toLowerCase() === 'allow_once') ||
@@ -1707,7 +1707,7 @@ class AcpClientProcess {
     const mcpServers = mcpUrl
       ? [
           {
-            name: 'notebook_app',
+            name: 'silicon_app',
             type: 'http',
             url: mcpUrl,
             headers: Array.isArray(mcpHeaders) ? mcpHeaders : []
@@ -2848,12 +2848,12 @@ export async function runAcpPromptTurn({
         const mcpMeta = update._meta?.mcp
         const rawTitle = String(update.title || update.name || update.kind || '').trim()
         const rawToolName = String(update.name || update.kind || rawTitle || 'tool').trim()
-        const isNotebookMcp =
-          mcpMeta?.server === 'notebook_app' ||
-          (update._meta?.is_mcp_tool_call && rawTitle.startsWith('notebook_app_')) ||
+        const isSiliconMcp =
+          mcpMeta?.server === 'silicon_app' ||
+          (update._meta?.is_mcp_tool_call && rawTitle.startsWith('silicon_app_')) ||
           ignoredMcpToolCallIds.has(callId)
 
-        if (isNotebookMcp) {
+        if (isSiliconMcp) {
           ignoredMcpToolCallIds.add(callId)
           return
         }

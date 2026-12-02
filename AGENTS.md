@@ -1,7 +1,8 @@
-# AGENTS.md — Aplikasi Pembelajaran Software Engineering Terintegrasi AI (Notebook)
+# AGENTS.md — Silicon (Aplikasi Pembelajaran Software Engineering Terintegrasi AI)
 
 > [!IMPORTANT]
 > **Sumber Kebenaran Proyek:**
+> - Identitas aplikasi: **Silicon** — ikon resmi di [`resources/silicon.svg`](./resources/silicon.svg) (sumber asli: [`notebook-app/silicon.svg`](./notebook-app/silicon.svg); aset window icon di `resources/icon.ico` & `resources/icon.png`; komponen UI di [`SiliconIcon.svelte`](./src/renderer/src/lib/components/SiliconIcon.svelte)).
 > - Spesifikasi fungsional & domain: [`notebook-app/app-spec.md`](./notebook-app/app-spec.md), [`notebook-app/syntax.md`](./notebook-app/syntax.md), dan [`notebook-app/ui.md`](./notebook-app/ui.md).
 > - **Catatan Status Dokumen:** [`notebook-app/functional-requirements.md`](./notebook-app/functional-requirements.md) berstatus **`deprecated`** (arsip historis saja). Gambar di `notebook-app/_assets/wireframe/` sudah **tua** — gunakan **source code terbaru** di `src/` beserta aturan di [`.rules/`](./.rules/) sebagai acuan desain UI terkini.
 > - **Skill Code Review Proyek:** Untuk setiap audit kode, PR review, atau refactoring besar, ikuti panduan iteratif di [`.agents/skills/notebook-code-review/SKILL.md`](./.agents/skills/notebook-code-review/SKILL.md).
@@ -22,7 +23,7 @@
 
 ## 1. Gambaran Umum & Sistem Pembelajaran (`notebook-app/app-spec.md`)
 
-**Notebook** adalah aplikasi desktop berbasis **Electron + Electron Vite + Svelte 5 (Runes) + Tailwind CSS** untuk melatih pemahaman berbagai bidang *Software Engineering*:
+**Silicon** adalah aplikasi desktop berbasis **Electron + Electron Vite + Svelte 5 (Runes) + Tailwind CSS** untuk melatih pemahaman berbagai bidang *Software Engineering*:
 
 1. **Workspace, Graph View (`d3-force`), & Field:**
    - Pelajar membuat **Workspace** kosong atau dari template **SE Career Learning Path** (**Backend Engineer**, **DevOps**, **Quantitative Developer**, **AI Engineer**).
@@ -56,9 +57,9 @@
 
 ### Arsitektur Multi-Window & Proses Electron
 - **Main Process (`src/main/`):**
-  - Mengelola 2 `BrowserWindow` frameless (`mainWindow` + `settingsWindow` di `?window=settings`).
+  - Mengelola 2 `BrowserWindow` frameless (`mainWindow` + `settingsWindow` di `?window=settings`) dengan ikon aplikasi Silicon (`resources/icon.ico` / `resources/icon.png`).
   - Layanan inti: `index.js` (lifecycle & IPC), `fileService.js`, `fieldService.js`, `noteService.js`, `settingsService.js`, `roadmapService.js`, `practiceService.js`, `practiceParser.js`, `aiChatService.js`, `acpService.js`, `acpMcpBridge.js`.
-  - **Dual-Mode AI:** Direct LLM Providers (**Google**, **Anthropic**, **OpenAI**, **Ollama**, **llama.cpp**) + **External ACP Agents (Agent Client Protocol)** melalui JSON-RPC 2.0 stdio dan **Localhost Streamable HTTP MCP Bridge** (`127.0.0.1:0`).
+  - **Dual-Mode AI:** Direct LLM Providers (**Google**, **Anthropic**, **OpenAI**, **Ollama**, **llama.cpp**) + **External ACP Agents (Agent Client Protocol)** melalui JSON-RPC 2.0 stdio dan **Localhost Streamable HTTP MCP Bridge** (`127.0.0.1:0`, server `silicon_app`).
 - **Preload (`src/preload/index.js`):** Ekspos `window.api` via `contextBridge` (`window`, `system`, `settings`, `workspace`, `practice`, `ai`, `acp`) dengan `contextIsolation: true`, `nodeIntegration: false`, dan `sandbox: true`.
 - **Renderer (`src/renderer/src/`):** 100% Svelte 5 runes; mendukung unified tab bar (`graph`, `note`, `roadmap`, `skill`, `practice`, `practice-item`, `acp-registry`).
 
@@ -119,4 +120,4 @@ Setiap perubahan kode di repo ini **wajib** mematuhi batas keamanan dan kualitas
 - [`.rules/03-markdown-and-content-rendering.md`](./.rules/03-markdown-and-content-rendering.md) — Pipeline terpusat `markdown-it` + KaTeX + `highlight.js`, anti-XSS WYSIWYG, YAML round-trip aman LaTeX, serta skema `~~~question` (4 tipe jawaban + `sub_questions`) & `~~~coding-spec`.
 - [`.rules/04-ai-agents-skills-and-tools.md`](./.rules/04-ai-agents-skills-and-tools.md) — Arsitektur Dual-Mode (Direct LLM + ACP/MCP), 4 AI Agents, built-in & custom `SKILL.md`, status AI Tools, katalog model nyata, Zero-Fallback, dan keamanan ACP/MCP.
 - [`.rules/05-security-performance-and-code-quality.md`](./.rules/05-security-performance-and-code-quality.md) — Daftar periksa keamanan non-negotiable, integritas data & konkurensi Svelte 5/Electron, anggaran performa & bundle, batas ukuran file, serta gerbang verifikasi.
-- [`.agents/skills/notebook-code-review/SKILL.md`](./.agents/skills/notebook-code-review/SKILL.md) — Skill code review iteratif 5-pass khusus proyek Notebook.
+- [`.agents/skills/notebook-code-review/SKILL.md`](./.agents/skills/notebook-code-review/SKILL.md) — Skill code review iteratif 5-pass khusus proyek Silicon.
