@@ -19,7 +19,7 @@
 Berbeda dari kursus konvensional yang sekadar menyuapi materi jadi, **Silicon** memposisikan AI sebagai mentor kurikulum dan evaluator di atas sistem file lokal (*local-first workspace*) milik pelajar:
 
 1. **Workspace, Field, & Knowledge Graph (`d3-force`):** Mulai dari workspace kosong untuk mengelola ruang belajar lokal. Setiap bidang ilmu (*Field*, setara mata kuliah perguruan tinggi) terhubung secara visual melalui graf simpul catatan interaktif.
-2. **Probing Awal (6–10 Soal Dasar):** Saat membuat Field baru, AI menguji pemahaman fundamental pelajar terlebih dahulu untuk memetakan kekuatan awal dan celah pemahaman (*knowledge gaps*).
+2. **Probing Awal:** Saat membuat Field baru, AI menguji pemahaman fundamental pelajar terlebih dahulu untuk memetakan kekuatan awal dan celah pemahaman (*knowledge gaps*).
 3. **Interactive Curriculum Roadmap (`@xyflow/svelte`):** AI menyusun peta kurikulum DAG komprehensif (target 50+ node topik per Field) yang dikaitkan langsung dengan penerapan *Software Engineering*, lengkap dengan sumber bacaan/referensi eksternal.
 4. **Discovery-Based Note Taking:** AI memandu pelajar mencari dan membaca referensi eksternal (atau mengimpor buku/slide ke `sources/`), lalu meringkas pemahaman ke dalam catatan Markdown (`.md`) menggunakan editor **WYSIWYG / Source / Read** dengan dukungan **KaTeX** dan **syntax highlighting**.
 5. **Practice Hub (Soal & Coding):**
@@ -137,6 +137,22 @@ npm run preview
 
 ## Roadmap Pengembangan
 
-- **Template Workspace (SE Career Learning Path):** Fitur penjelajahan dan inisialisasi workspace otomatis berdasarkan jalur karir *Software Engineering* (*Backend Engineer*, *DevOps*, *Quantitative Developer*, *AI Engineer*, *Game Developer*).
+- **Template Workspace (SE Career Learning Path):** Fitur penjelajahan dan inisialisasi workspace otomatis berdasarkan jalur karir *Software Engineering* 
 - **Project-Based Learning (`projects/`):** Rekomendasi dan bimbingan proyek perangkat lunak terarah tanpa menuliskan keseluruhan kode proyek.
 - **Study Cases & Rich Assets (`practice/study_cases/`, `assets/`):** Dukungan penuh latihan studi kasus, plotting data interaktif, dan viewer model 3D.
+
+
+---
+
+## Credits dan Inspirasi
+#### Konsep Aplikasi
+- [Agent Harness for Learning Things](https://youtu.be/nfTDljFG2g0?si=6XRmJVimMxPDhQbu)
+- [NeetCode](https://neetcode.io/)
+- [getcracked](https://getcracked.io/)
+#### UI
+- [Obsidian](https://obsidian.md/)
+- [Zed](https://zed.dev/)
+- [JetBrains IDE](https://www.jetbrains.com/)
+#### Referensi Belajar dan Kurikulum
+- [MIT OCW](https://ocw.mit.edu/)
+- [freeCodeCamp](https://www.youtube.com/@freecodecamp)
