@@ -4,10 +4,16 @@ import { resolve } from 'path'
 
 export default defineConfig({
   main: {
-    plugins: [externalizeDepsPlugin()]
+    plugins: [externalizeDepsPlugin()],
+    build: {
+      outDir: 'dist/main'
+    }
   },
   preload: {
-    plugins: [externalizeDepsPlugin()]
+    plugins: [externalizeDepsPlugin()],
+    build: {
+      outDir: 'dist/preload'
+    }
   },
   renderer: {
     resolve: {
@@ -17,6 +23,7 @@ export default defineConfig({
     },
     plugins: [svelte()],
     build: {
+      outDir: 'dist/renderer',
       rollupOptions: {
         output: {
           manualChunks(id) {

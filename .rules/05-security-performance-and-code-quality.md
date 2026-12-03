@@ -47,7 +47,7 @@ Setiap PR atau perubahan kode **wajib** memenuhi seluruh invarian berikut sebelu
 ## 3. Anggaran Performa & Ukuran Bundle
 
 1. **Lazy Loading Dependensi Berat:**
-   - **Target startup chunk utama (`out/renderer/assets/App-*.js`):** Jaga tetap ramping (**< 1.5 MB**; hindari kembali membengkak ke >11 MB).
+   - **Target startup chunk utama (`dist/renderer/assets/App-*.js`):** Jaga tetap ramping (**< 1.5 MB**; hindari kembali membengkak ke >11 MB).
    - Muat `MonacoEditor` / `CodingPracticeWorkspace`, `prettier` plugins, dan tampilan sekunder secara dinamis (`import(...)`) hanya saat tab terkait dibuka.
 2. **Reaktivitas Berkecepatan Tinggi (60fps):**
    - Gunakan `$state.raw` untuk array node/edge `d3-force` dan `@xyflow/svelte`.

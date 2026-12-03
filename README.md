@@ -47,11 +47,11 @@ Berbeda dari kursus konvensional yang sekadar menyuapi materi jadi, **Silicon** 
 
 | Kategori | Teknologi |
 | :--- | :--- |
-| **Desktop Runtime & Build** | Electron 33, `electron-vite`, Vite 5 |
+| **Desktop Runtime & Build** | Electron 33, `electron-vite`, Vite 5, Electron Forge 8 |
 | **Frontend & Styling** | Svelte 5 (Runes), Tailwind CSS v3, Lucide Icons |
 | **Visualisasi & Editor** | `d3-force` (Graph View), `@xyflow/svelte` (Roadmap DAG), `monaco-editor` (Coding Practice) |
 | **Markdown, Math & Formatting** | `markdown-it`, KaTeX, `highlight.js`, Prettier, `sql-formatter` |
-| **Sistem & Keamanan** | Electron `contextBridge`, `sandbox: true`, `safeStorage`, `font-list`, AST Math Evaluator |
+| **Sistem & Keamanan** | Electron `contextBridge`, `sandbox: true`, Electron Fuses, `safeStorage`, `font-list`, AST Math Evaluator |
 
 ---
 
@@ -78,13 +78,13 @@ Nama_Workspace/
 
 ---
 
-## Menjalankan Proyek (Development)
+## Menjalankan & Memaketkan Proyek
 
 ### Prasyarat
-- **Node.js** `>= 20`
+- **Node.js** `>= 22.13` (untuk Electron Forge v8)
 - **npm** `>= 10`
 
-### Instalasi & Perintah Utama
+### Instalasi, Development, & Distribusi (Electron Forge)
 
 ```bash
 # 1. Install dependensi
@@ -96,11 +96,17 @@ npm run dev
 # 3. Jalankan unit tests
 npm test
 
-# 4. Build produksi (main, preload, renderer)
+# 4. Build produksi (main, preload, renderer -> dist/)
 npm run build
 
 # 5. Preview hasil build produksi
 npm run preview
+
+# 6. Paketkan aplikasi desktop ke folder out/ (ASAR + Electron Fuses)
+npm run package
+
+# 7. Bangun installer & arsip distribusi ke out/make/ (Squirrel Setup.exe, ZIP, deb/rpm sesuai OS)
+npm run make
 ```
 
 ---
@@ -110,15 +116,18 @@ npm run preview
 ```text
 .
 ├── resources/                      # Aset ikon aplikasi Silicon (silicon.svg, icon.png, icon.ico)
+├── scripts/                        # Utilitas build/aset (generate_icons.py)
 ├── src/
 │   ├── main/                       # Electron Main Process (IPC, file/note/roadmap/practice/AI/ACP/MCP)
 │   │   ├── ai/                     # Adapter LLM & katalog model
-│   │   └── utils/                  # Path guard, AST math evaluator, YAML parser, ACP security
+│   │   └── utils/                  # Path guard, AST math evaluator, YAML parser, ACP security, Squirrel startup
 │   ├── preload/                    # ContextBridge API (window.api) dengan sandbox & contextIsolation
 │   └── renderer/                   # Aplikasi Svelte 5 + Tailwind CSS
 │       ├── public/                 # Aset publik renderer (favicon silicon.svg)
 │       └── src/                    # Komponen UI, editor, graph view, roadmap, & practice hub
 ├── tests/                          # Unit test (node:test) untuk pathGuard, mathEvaluator, parser, layout, dll.
+├── forge.config.mjs                # Konfigurasi pemaketan & distribusi Electron Forge (ASAR, Fuses, Makers)
+├── electron.vite.config.mjs        # Konfigurasi build electron-vite (output ke dist/)
 ├── notebook-app/                   # Dokumen spesifikasi domain, sintaks, UI, dan aset desain
 ├── .rules/                         # Aturan arsitektur, desain UI, rendering, AI, dan keamanan
 └── AGENTS.md                       # Panduan ringkas proyek untuk pengembang & agen AI
@@ -129,7 +138,7 @@ npm run preview
 ## Keamanan & Kualitas Kode
 
 - **Path Guard Terpusat:** Seluruh akses file workspace melewati validasi `realpath`, pengecekan cross-drive Windows, pencegahan *path traversal* & symlink escape, serta isolasi penuh direktori `.silicon/`.
-- **Strict Sandboxing & CSP:** Renderer berjalan dengan `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, serta Content Security Policy ketat.
+- **Strict Sandboxing, CSP, & Electron Fuses:** Renderer berjalan dengan `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, serta Content Security Policy ketat; binary rilis dikunci dengan `@electron/fuses` (`RunAsNode: false`, `EnableNodeOptionsEnvironmentVariable: false`, `EnableNodeCliInspectArguments: false`, `EnableEmbeddedAsarIntegrityValidation: true`, `OnlyLoadAppFromAsar: true`).
 - **Evaluasi Matematika & Kode Aman:** Verifikasi jawaban numerik menggunakan parser ekspresi matematika murni berbasis AST (tanpa `eval`/`vm`), dan eksekutor kode latihan menyaring environment variables serta menghentikan seluruh *process tree* saat timeout.
 - **Kredensial Terenkripsi:** API Key provider LLM dan environment variables agen ACP disimpan terenkripsi menggunakan `safeStorage` milik Electron di direktori `userData` lokal (bukan di dalam folder workspace).
 

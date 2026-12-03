@@ -9,6 +9,7 @@ import {
 } from './utils/pathGuard.js'
 import fs from 'fs/promises'
 import { existsSync, readFileSync, writeFileSync, statSync, mkdirSync, cpSync } from 'fs'
+import { handleSquirrelStartupEvent } from './utils/squirrelStartup.js'
 import {
   getSystemFontList,
   readAppSettings,
@@ -116,6 +117,12 @@ if (process.platform === 'win32' && typeof app.setAppUserModelId === 'function')
 function getAppIconPath() {
   const preferredFile = process.platform === 'win32' ? 'icon.ico' : 'icon.png'
   const candidates = [
+    ...(process.resourcesPath
+      ? [
+          join(process.resourcesPath, preferredFile),
+          join(process.resourcesPath, 'icon.png')
+        ]
+      : []),
     join(app.getAppPath(), 'resources', preferredFile),
     join(app.getAppPath(), 'resources', 'icon.png'),
     join(__dirname, '../../resources', preferredFile),
@@ -161,7 +168,10 @@ function migrateLegacyUserDataSync() {
   }
 }
 
-migrateLegacyUserDataSync()
+const isSquirrelStartupEvent = handleSquirrelStartupEvent()
+if (!isSquirrelStartupEvent) {
+  migrateLegacyUserDataSync()
+}
 
 function getWindowStateFilePath() {
   return join(app.getPath('userData'), 'window-state.json')
@@ -1097,6 +1107,7 @@ async function openSettingsWindow(options = {}) {
 }
 
 app.whenReady().then(() => {
+  if (isSquirrelStartupEvent) return
   // Window Controls IPC (berlaku untuk Main Window maupun Settings Window)
   ipcMain.handle('window:minimize', (event) => {
     const win = BrowserWindow.fromWebContents(event.sender) || mainWindow
