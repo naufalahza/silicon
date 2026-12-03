@@ -2569,7 +2569,28 @@ export async function detectAvailableModels(options = {}) {
 
   const nextMap = new Map()
   const localModels = []
-  const seen = new Set(CLOUD_MODEL_CATALOG.map((m) => m.toLowerCase()))
+  const configuredCloudModels = []
+  const configuredSeen = new Set()
+
+  for (const pid of ['google', 'anthropic', 'openai']) {
+    const cfg = providers[pid]
+    if (!cfg?.enabled) continue
+    const rawName = String(cfg.defaultModel || '').trim()
+    if (rawName && !configuredSeen.has(rawName.toLowerCase())) {
+      configuredSeen.add(rawName.toLowerCase())
+      configuredCloudModels.push(rawName)
+    }
+  }
+
+  const cloudModels = [...configuredCloudModels]
+  for (const catalogModel of CLOUD_MODEL_CATALOG) {
+    if (!configuredSeen.has(catalogModel.toLowerCase())) {
+      configuredSeen.add(catalogModel.toLowerCase())
+      cloudModels.push(catalogModel)
+    }
+  }
+
+  const seen = new Set(cloudModels.map((m) => m.toLowerCase()))
 
   for (const entry of [...ollamaModels, ...llamaCppModels]) {
     const key = entry.name.toLowerCase()
@@ -2599,11 +2620,11 @@ export async function detectAvailableModels(options = {}) {
   }))
 
   return {
-    cloudModels: [...CLOUD_MODEL_CATALOG],
+    cloudModels,
     localModels,
     acpAgents,
     activeExternalAgentId: appSettings?.ai?.acp?.activeAgentId || null,
-    models: [...CLOUD_MODEL_CATALOG, ...localModels.map((m) => m.name)]
+    models: [...cloudModels, ...localModels.map((m) => m.name)]
   }
 }
 
@@ -2617,12 +2638,75 @@ async function resolveProviderConfig(modelDisplayName, appSettings) {
     return { ...CLOUD_MODEL_CONFIGS[lower] }
   }
 
-  // 2. Cek apakah merupakan model lokal yang terdeteksi di Ollama atau llama.cpp
+  // 2. Cocokkan persis dengan nama model yang dikonfigurasi user pada tiap provider
+  const configuredGoogle = String(providers.google?.defaultModel || '').trim()
+  if (configuredGoogle && configuredGoogle.toLowerCase() === lower) {
+    const cleanApiModel = name.replace(/^models\//i, '')
+    return {
+      providerId: 'google',
+      providerLabel: 'Google Gemini',
+      apiModel: cleanApiModel,
+      supportsThinkingBudget: /^gemini-(?:2\.5|3)/i.test(cleanApiModel),
+      omitTemperature: false
+    }
+  }
+
+  const configuredAnthropic = String(providers.anthropic?.defaultModel || '').trim()
+  if (configuredAnthropic && configuredAnthropic.toLowerCase() === lower) {
+    return {
+      providerId: 'anthropic',
+      providerLabel: 'Anthropic Claude',
+      apiModel: name,
+      supportsAdaptiveEffort: false
+    }
+  }
+
+  const configuredOpenAi = String(providers.openai?.defaultModel || '').trim()
+  if (configuredOpenAi && configuredOpenAi.toLowerCase() === lower) {
+    return {
+      providerId: 'openai',
+      providerLabel: 'OpenAI',
+      apiModel: name
+    }
+  }
+
+  const configuredOllama = String(providers.ollama?.defaultModel || '').trim()
+  if (configuredOllama && configuredOllama.toLowerCase() === lower) {
+    return {
+      providerId: 'ollama',
+      providerLabel: 'Ollama (Lokal)',
+      baseUrl: String(providers.ollama?.baseUrl || 'http://localhost:11434').replace(/\/+$/, ''),
+      apiModel: name
+    }
+  }
+
+  const configuredLlamaCpp = String(providers.llamaCpp?.defaultModel || '').trim()
+  if (configuredLlamaCpp && configuredLlamaCpp.toLowerCase() === lower) {
+    return {
+      providerId: 'llamaCpp',
+      providerLabel: 'llama.cpp (Lokal)',
+      baseUrl: String(providers.llamaCpp?.baseUrl || 'http://localhost:8080').replace(/\/+$/, ''),
+      apiModel: name
+    }
+  }
+
+  // 3. Cek apakah merupakan model lokal yang terdeteksi di Ollama atau llama.cpp
   if (detectedLocalModelMap.has(lower)) {
     return { ...detectedLocalModelMap.get(lower) }
   }
 
-  // 3. Resolusi nama model cloud yang diketik langsung
+  // 4. Resolusi nama model cloud yang diketik langsung (utamakan ID API persis tanpa menimpa varian)
+  if (!name.includes(' ') && /^(?:models\/)?(?:gemini|gemma|learnlm)-/i.test(name)) {
+    const cleanApiModel = name.replace(/^models\//i, '')
+    return {
+      providerId: 'google',
+      providerLabel: 'Google Gemini',
+      apiModel: cleanApiModel,
+      supportsThinkingBudget: /^gemini-(?:2\.5|3)/i.test(cleanApiModel),
+      omitTemperature: false
+    }
+  }
+
   if (lower.includes('gemini')) {
     let apiModel = 'gemini-2.5-flash'
     if (lower.includes('flash-lite') || lower.includes('flash lite')) {
@@ -2631,23 +2715,29 @@ async function resolveProviderConfig(modelDisplayName, appSettings) {
       apiModel = 'gemini-2.5-pro'
     } else if (lower.includes('2.5 flash') || lower.includes('flash')) {
       apiModel = 'gemini-2.5-flash'
-    } else if (lower.startsWith('gemini-')) {
-      apiModel = name
     }
 
     return {
       providerId: 'google',
       providerLabel: 'Google Gemini',
       apiModel,
-      supportsThinkingBudget: apiModel.startsWith('gemini-2.5'),
+      supportsThinkingBudget: /^gemini-(?:2\.5|3)/i.test(apiModel),
       omitTemperature: false
+    }
+  }
+
+  if (!name.includes(' ') && /^claude-/i.test(name)) {
+    return {
+      providerId: 'anthropic',
+      providerLabel: 'Anthropic Claude',
+      apiModel: name,
+      supportsAdaptiveEffort: false
     }
   }
 
   if (lower.includes('claude')) {
     let apiModel = 'claude-sonnet-4-5'
-    if (lower.startsWith('claude-')) apiModel = name
-    else if (lower.includes('opus')) apiModel = 'claude-opus-4-1'
+    if (lower.includes('opus')) apiModel = 'claude-opus-4-1'
     else if (lower.includes('haiku')) apiModel = 'claude-haiku-4-5'
     else if (lower.includes('sonnet')) apiModel = 'claude-sonnet-4-5'
 
@@ -2659,14 +2749,21 @@ async function resolveProviderConfig(modelDisplayName, appSettings) {
     }
   }
 
+  if (!name.includes(' ') && (/^(?:gpt-|chatgpt-)/i.test(name) || /^o[134](?:-|$)/i.test(name))) {
+    return {
+      providerId: 'openai',
+      providerLabel: 'OpenAI',
+      apiModel: name
+    }
+  }
+
   if (lower.includes('gpt') || lower.startsWith('o1') || lower.startsWith('o3') || lower.startsWith('o4')) {
-    let apiModel = 'gpt-4o'
+    let apiModel = name
     if (lower.includes('4.1')) apiModel = 'gpt-4.1'
     else if (lower.includes('o4-mini')) apiModel = 'o4-mini'
     else if (lower.includes('o3-mini')) apiModel = 'o3-mini'
     else if (lower.includes('4o-mini')) apiModel = 'gpt-4o-mini'
     else if (lower.includes('4o')) apiModel = 'gpt-4o'
-    else apiModel = name
 
     return {
       providerId: 'openai',
@@ -2695,14 +2792,16 @@ async function resolveProviderConfig(modelDisplayName, appSettings) {
     }
   }
 
-  // 4. Jika belum terdeteksi di cache (mis. server lokal baru dinyalakan), lakukan probe lokal singkat
+  // 5. Jika belum terdeteksi di cache (mis. server lokal baru dinyalakan), lakukan probe lokal singkat
   await detectAvailableModels({ includeDisabledLocal: true })
   if (detectedLocalModelMap.has(lower)) {
     return { ...detectedLocalModelMap.get(lower) }
   }
 
-  // Default aman ke Gemini 2.5 Flash bila nama benar-benar tidak dikenali
-  return { ...CLOUD_MODEL_CONFIGS['gemini 2.5 flash'] }
+  throw new AiServiceError(
+    `Model "${name}" tidak dikenali atau belum terhubung ke provider mana pun. Periksa nama model di Setelan → AI → Provider LLM.`,
+    { code: 'UNKNOWN_MODEL', provider: '', needsSettings: true }
+  )
 }
 
 // Multi-provider LLM adapters (Gemini, Anthropic, OpenAI-Compatible, Ollama) diekstrak ke ./ai/llmAdapters.js

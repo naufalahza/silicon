@@ -1388,8 +1388,21 @@
                 {/each}
               {/if}
             {:else}
-              <div class="px-3 py-1 text-[10px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                Pilih Model AI
+              <div class="px-3 py-1 flex items-center justify-between gap-2">
+                <span class="text-[10px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                  Pilih Model AI
+                </span>
+                <button
+                  type="button"
+                  onclick={() => {
+                    isModelDropdownOpen = false
+                    onOpenAiSettings('llm-providers')
+                  }}
+                  title="Atur nama model & daftar model valid di Setelan"
+                  class="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors shrink-0"
+                >
+                  <Settings class="w-3 h-3" />
+                </button>
               </div>
               {#each aiModels as modelName (modelName)}
                 <button

@@ -292,7 +292,11 @@ function mergeAppSettings(raw = {}) {
         },
         openai: {
           ...DEFAULT_APP_SETTINGS.ai.providers.openai,
-          ...(rawProviders.openai || {})
+          ...(rawProviders.openai || {}),
+          defaultModel: migrateLegacyModelName(
+            rawProviders.openai?.defaultModel,
+            DEFAULT_APP_SETTINGS.ai.providers.openai.defaultModel
+          )
         },
         ollama: {
           ...DEFAULT_APP_SETTINGS.ai.providers.ollama,

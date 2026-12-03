@@ -27,7 +27,8 @@
     ChevronDown,
     Code2,
     FileText,
-    Keyboard
+    Keyboard,
+    ExternalLink
   } from 'lucide-svelte'
   import SiliconIcon from './lib/components/SiliconIcon.svelte'
   import ExternalAgentsSettingsSection from './lib/components/ExternalAgentsSettingsSection.svelte'
@@ -118,25 +119,36 @@
     {
       id: 'google',
       name: 'Google',
-      subtitle: 'Gemini 2.5 Pro, Flash & Flash-Lite',
+      subtitle: 'Gemini 2.5 Pro, Flash, Flash-Lite, dan seri Gemini lainnya',
       placeholder: 'AIza...',
-      models: ['Gemini 2.5 Pro', 'Gemini 2.5 Flash', 'Gemini 2.5 Flash-Lite']
+      modelPlaceholder: 'contoh: gemini-2.5-flash',
+      modelsUrl: 'https://ai.google.dev/gemini-api/docs/models',
+      modelsLinkLabel: 'Daftar model Google Gemini'
     },
     {
       id: 'anthropic',
       name: 'Anthropic',
-      subtitle: 'Claude Opus 4.1, Sonnet 4.5 & Haiku 4.5',
+      subtitle: 'Claude Opus, Sonnet, dan Haiku',
       placeholder: 'sk-ant-...',
-      models: ['Claude Opus 4.1', 'Claude Sonnet 4.5', 'Claude Haiku 4.5']
+      modelPlaceholder: 'contoh: claude-sonnet-4-5',
+      modelsUrl: 'https://docs.anthropic.com/en/docs/about-claude/models/overview',
+      modelsLinkLabel: 'Daftar model Anthropic Claude'
     },
     {
       id: 'openai',
       name: 'OpenAI',
-      subtitle: 'GPT-4.1, GPT-4o & seri penalaran o-series',
+      subtitle: 'GPT-4.1, GPT-4o, dan seri penalaran o-series',
       placeholder: 'sk-...',
-      models: ['GPT-4.1', 'GPT-4o', 'o4-mini']
+      modelPlaceholder: 'contoh: gpt-4o',
+      modelsUrl: 'https://platform.openai.com/docs/models',
+      modelsLinkLabel: 'Daftar model OpenAI'
     }
   ]
+
+  function openExternalUrl(url) {
+    if (!url) return
+    window.api?.workspace?.openExternalUrl?.(url)
+  }
 
   const AGENT_ROLE_OPTIONS = [
     { id: 'TEACHING_AGENT', label: 'Tutor AI' },
@@ -442,7 +454,9 @@
         'ollama',
         'llama',
         'lokal',
-        'local'
+        'local',
+        'model',
+        'nama model'
       ),
       hotkeys:
         match('pintasan', 'hotkey', 'hotkeys', 'shortcut', 'shortcuts', 'keybind', 'keyboard', 'ctrl') ||
@@ -586,6 +600,30 @@
         ai: {
           ...createDefaultSettings().ai,
           ...(res.appSettings.ai || {}),
+          providers: {
+            ...createDefaultSettings().ai.providers,
+            ...(res.appSettings.ai?.providers || {}),
+            google: {
+              ...createDefaultSettings().ai.providers.google,
+              ...(res.appSettings.ai?.providers?.google || {})
+            },
+            anthropic: {
+              ...createDefaultSettings().ai.providers.anthropic,
+              ...(res.appSettings.ai?.providers?.anthropic || {})
+            },
+            openai: {
+              ...createDefaultSettings().ai.providers.openai,
+              ...(res.appSettings.ai?.providers?.openai || {})
+            },
+            ollama: {
+              ...createDefaultSettings().ai.providers.ollama,
+              ...(res.appSettings.ai?.providers?.ollama || {})
+            },
+            llamaCpp: {
+              ...createDefaultSettings().ai.providers.llamaCpp,
+              ...(res.appSettings.ai?.providers?.llamaCpp || {})
+            }
+          },
           acp: {
             registryUrl: 'https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json',
             activeAgentId: null,
@@ -2752,15 +2790,6 @@
                         </div>
 
                         <div class="flex items-center gap-2.5 shrink-0">
-                          <select
-                            bind:value={settings.ai.providers[provider.id].defaultModel}
-                            aria-label={`Model default ${provider.name}`}
-                            class="px-2 py-1 text-[11px] rounded-md border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)]"
-                          >
-                            {#each provider.models as m}
-                              <option value={m}>{m}</option>
-                            {/each}
-                          </select>
                           <button
                             type="button"
                             role="switch"
@@ -2779,6 +2808,35 @@
                             ></span>
                           </button>
                         </div>
+                      </div>
+
+                      <!-- Model Name Text Input & Valid Model Reference Link -->
+                      <div class="space-y-1">
+                        <div class="flex items-center justify-between gap-2">
+                          <label
+                            for={`model-${provider.id}`}
+                            class="text-[10px] font-medium text-[var(--text-muted)]"
+                          >
+                            Nama Model
+                          </label>
+                          <button
+                            type="button"
+                            onclick={() => openExternalUrl(provider.modelsUrl)}
+                            title={`${provider.modelsLinkLabel} (${provider.modelsUrl})`}
+                            class="inline-flex items-center gap-1 text-[10px] text-[var(--accent-blue)] hover:underline focus:outline-none"
+                          >
+                            <span>Lihat daftar model valid</span>
+                            <ExternalLink class="w-2.5 h-2.5" />
+                          </button>
+                        </div>
+                        <input
+                          id={`model-${provider.id}`}
+                          type="text"
+                          bind:value={settings.ai.providers[provider.id].defaultModel}
+                          placeholder={provider.modelPlaceholder}
+                          aria-label={`Nama model ${provider.name}`}
+                          class="w-full px-3 py-1.5 text-xs font-mono rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] placeholder:font-sans placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)]"
+                        />
                       </div>
 
                       <!-- API Key Input Row -->
@@ -2907,12 +2965,25 @@
                           />
                         </div>
                         <div class="sm:col-span-4">
-                          <label
-                            for={`model-${localProv.id}`}
-                            class="block text-[10px] font-medium text-[var(--text-muted)] mb-1"
-                          >
-                            Nama Model
-                          </label>
+                          <div class="flex items-center justify-between gap-1.5 mb-1">
+                            <label
+                              for={`model-${localProv.id}`}
+                              class="text-[10px] font-medium text-[var(--text-muted)]"
+                            >
+                              Nama Model
+                            </label>
+                            {#if localProv.id === 'ollama'}
+                              <button
+                                type="button"
+                                onclick={() => openExternalUrl('https://ollama.com/library')}
+                                title="Daftar model Ollama (https://ollama.com/library)"
+                                class="inline-flex items-center gap-1 text-[10px] text-[var(--accent-blue)] hover:underline focus:outline-none shrink-0"
+                              >
+                                <span>Daftar model</span>
+                                <ExternalLink class="w-2.5 h-2.5" />
+                              </button>
+                            {/if}
+                          </div>
                           <input
                             id={`model-${localProv.id}`}
                             type="text"
