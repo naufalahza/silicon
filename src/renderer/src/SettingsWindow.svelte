@@ -12,8 +12,6 @@
     Eye,
     EyeOff,
     KeyRound,
-    Server,
-    Cpu,
     Plus,
     Pencil,
     Trash2,
@@ -119,27 +117,27 @@
     {
       id: 'google',
       name: 'Google',
-      subtitle: 'Gemini 2.5 Pro, Flash, Flash-Lite, dan seri Gemini lainnya',
+      subtitle: 'gemini-4-hydrogen, Gemini 2.5 Pro/Flash, dan seri Gemini lainnya',
       placeholder: 'AIza...',
-      modelPlaceholder: 'contoh: gemini-2.5-flash',
+      modelPlaceholder: 'contoh: gemini-4-hydrogen',
       modelsUrl: 'https://ai.google.dev/gemini-api/docs/models',
       modelsLinkLabel: 'Daftar model Google Gemini'
     },
     {
       id: 'anthropic',
       name: 'Anthropic',
-      subtitle: 'Claude Opus, Sonnet, dan Haiku',
+      subtitle: 'claude-sonnet-5-5, Claude Opus, Sonnet, dan Haiku',
       placeholder: 'sk-ant-...',
-      modelPlaceholder: 'contoh: claude-sonnet-4-5',
+      modelPlaceholder: 'contoh: claude-sonnet-5-5',
       modelsUrl: 'https://docs.anthropic.com/en/docs/about-claude/models/overview',
       modelsLinkLabel: 'Daftar model Anthropic Claude'
     },
     {
       id: 'openai',
       name: 'OpenAI',
-      subtitle: 'GPT-4.1, GPT-4o, dan seri penalaran o-series',
+      subtitle: 'gpt-6.2-sol, GPT-4.1, GPT-4o, dan seri penalaran o-series',
       placeholder: 'sk-...',
-      modelPlaceholder: 'contoh: gpt-4o',
+      modelPlaceholder: 'contoh: gpt-6.2-sol',
       modelsUrl: 'https://platform.openai.com/docs/models',
       modelsLinkLabel: 'Daftar model OpenAI'
     }
@@ -214,9 +212,9 @@
         openChatByDefault: false,
         openThreadByDefault: false,
         providers: {
-          google: { enabled: true, defaultModel: 'Gemini 2.5 Flash' },
-          anthropic: { enabled: false, defaultModel: 'Claude Sonnet 4.5' },
-          openai: { enabled: false, defaultModel: 'GPT-4o' },
+          google: { enabled: true, defaultModel: 'gemini-4-hydrogen' },
+          anthropic: { enabled: false, defaultModel: 'claude-sonnet-5-5' },
+          openai: { enabled: false, defaultModel: 'gpt-6.2-sol' },
           ollama: { enabled: false, baseUrl: 'http://localhost:11434', defaultModel: 'llama3.3' },
           llamaCpp: { enabled: false, baseUrl: 'http://localhost:8080', defaultModel: 'local-model' }
         },
@@ -2758,34 +2756,27 @@
                       class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-4 space-y-3"
                     >
                       <div class="flex items-center justify-between gap-3">
-                        <div class="flex items-center gap-2.5 min-w-0">
-                          <div
-                            class="w-7 h-7 rounded-lg bg-[var(--bg-primary)] border border-[var(--border-color)] flex items-center justify-center shrink-0"
-                          >
-                            <KeyRound class="w-3.5 h-3.5 text-[var(--accent-blue)]" />
-                          </div>
-                          <div class="min-w-0">
-                            <div class="flex items-center gap-2">
-                              <span class="text-xs font-semibold text-[var(--text-primary)]">
-                                {provider.name}
+                        <div class="min-w-0">
+                          <div class="flex items-center gap-2">
+                            <span class="text-xs font-semibold text-[var(--text-primary)]">
+                              {provider.name}
+                            </span>
+                            {#if cred?.configured}
+                              <span
+                                class="text-[10px] px-1.5 py-0.5 rounded bg-[var(--accent-green)]/15 text-[var(--accent-green)] font-medium"
+                              >
+                                Terkonfigurasi
                               </span>
-                              {#if cred?.configured}
-                                <span
-                                  class="text-[10px] px-1.5 py-0.5 rounded bg-[var(--accent-green)]/15 text-[var(--accent-green)] font-medium"
-                                >
-                                  Terkonfigurasi
-                                </span>
-                              {:else}
-                                <span
-                                  class="text-[10px] px-1.5 py-0.5 rounded bg-[var(--bg-primary)] text-[var(--text-muted)]"
-                                >
-                                  Belum ada kunci
-                                </span>
-                              {/if}
-                            </div>
-                            <div class="text-[11px] text-[var(--text-muted)]">
-                              {provider.subtitle}
-                            </div>
+                            {:else}
+                              <span
+                                class="text-[10px] px-1.5 py-0.5 rounded bg-[var(--bg-primary)] text-[var(--text-muted)]"
+                              >
+                                Belum ada kunci
+                              </span>
+                            {/if}
+                          </div>
+                          <div class="text-[11px] text-[var(--text-muted)]">
+                            {provider.subtitle}
                           </div>
                         </div>
 
@@ -2910,23 +2901,12 @@
                       class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-4 space-y-3"
                     >
                       <div class="flex items-center justify-between gap-3">
-                        <div class="flex items-center gap-2.5 min-w-0">
-                          <div
-                            class="w-7 h-7 rounded-lg bg-[var(--bg-primary)] border border-[var(--border-color)] flex items-center justify-center shrink-0"
-                          >
-                            {#if localProv.id === 'ollama'}
-                              <Server class="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
-                            {:else}
-                              <Cpu class="w-3.5 h-3.5 text-[var(--accent-purple)]" />
-                            {/if}
+                        <div class="min-w-0">
+                          <div class="text-xs font-semibold text-[var(--text-primary)]">
+                            {localProv.title}
                           </div>
-                          <div class="min-w-0">
-                            <div class="text-xs font-semibold text-[var(--text-primary)]">
-                              {localProv.title}
-                            </div>
-                            <div class="text-[11px] text-[var(--text-muted)]">
-                              {localProv.subtitle}
-                            </div>
+                          <div class="text-[11px] text-[var(--text-muted)]">
+                            {localProv.subtitle}
                           </div>
                         </div>
 

@@ -1,5 +1,5 @@
 import { app, safeStorage } from 'electron'
-import { normalizeCloudModelName } from './ai/modelCatalog.js'
+import { DEFAULT_CLOUD_MODEL, normalizeCloudModelName } from './ai/modelCatalog.js'
 import { join } from 'path'
 import fs from 'fs/promises'
 import { existsSync } from 'fs'
@@ -162,9 +162,9 @@ export const DEFAULT_APP_SETTINGS = {
     openChatByDefault: false,
     openThreadByDefault: true,
     providers: {
-      google: { enabled: true, defaultModel: 'Gemini 2.5 Flash' },
-      anthropic: { enabled: false, defaultModel: 'Claude Sonnet 4.5' },
-      openai: { enabled: false, defaultModel: 'GPT-4o' },
+      google: { enabled: true, defaultModel: 'gemini-4-hydrogen' },
+      anthropic: { enabled: false, defaultModel: 'claude-sonnet-5-5' },
+      openai: { enabled: false, defaultModel: 'gpt-6.2-sol' },
       ollama: { enabled: false, baseUrl: 'http://localhost:11434', defaultModel: 'llama3.3' },
       llamaCpp: { enabled: false, baseUrl: 'http://localhost:8080', defaultModel: 'local-model' }
     },
@@ -184,7 +184,7 @@ function getCredentialsPath() {
   return join(app.getPath('userData'), 'ai-credentials.json')
 }
 
-export function migrateLegacyModelName(modelName, fallback = 'Gemini 2.5 Flash') {
+export function migrateLegacyModelName(modelName, fallback = DEFAULT_CLOUD_MODEL) {
   return normalizeCloudModelName(modelName, fallback)
 }
 
@@ -666,7 +666,7 @@ export async function readWorkspaceSettingsCached(workspacePath, forceRefresh = 
   try {
     const parsed = JSON.parse(await fs.readFile(wsSettingsPath, 'utf-8'))
     if (parsed?.aiDefaults?.model && !String(parsed.aiDefaults.model).toLowerCase().startsWith('acp:')) {
-      parsed.aiDefaults.model = migrateLegacyModelName(parsed.aiDefaults.model, 'Gemini 2.5 Flash')
+      parsed.aiDefaults.model = migrateLegacyModelName(parsed.aiDefaults.model, DEFAULT_CLOUD_MODEL)
     }
     cachedWorkspaceSettingsMap.set(key, parsed)
     return parsed
@@ -938,8 +938,8 @@ export async function saveWorkspaceAiDefaults(workspacePath, { model, thinkingLe
   const nextModel = migrateLegacyModelName(
     cleanModel && !cleanModel.toLowerCase().startsWith('acp:')
       ? cleanModel
-      : prevDefaults.model || 'Gemini 2.5 Flash',
-    'Gemini 2.5 Flash'
+      : prevDefaults.model || DEFAULT_CLOUD_MODEL,
+    DEFAULT_CLOUD_MODEL
   )
   const cleanThinking = String(thinkingLevel || '').trim()
   const nextThinking = cleanThinking || prevDefaults.thinkingLevel || 'Medium'

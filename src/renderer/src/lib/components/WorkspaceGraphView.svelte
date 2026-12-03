@@ -104,12 +104,15 @@
   let resolvedHotkeys = $derived(resolveHotkeyMap(appSettings))
 
   const DEFAULT_CLOUD_MODELS = [
+    'gemini-4-hydrogen',
     'Gemini 2.5 Pro',
     'Gemini 2.5 Flash',
     'Gemini 2.5 Flash-Lite',
+    'claude-sonnet-5-5',
     'Claude Opus 4.1',
     'Claude Sonnet 4.5',
     'Claude Haiku 4.5',
+    'gpt-6.2-sol',
     'GPT-4.1',
     'GPT-4o',
     'o4-mini'
@@ -588,7 +591,7 @@
 
   // Floating AI Prompt Composer State
   let graphComposerRef = $state(null)
-  let selectedModel = $state('Gemini 2.5 Flash')
+  let selectedModel = $state('gemini-4-hydrogen')
   let selectedThinking = $state('Medium')
   let isCreatingNote = $state(false)
 
@@ -1221,7 +1224,7 @@
         roadmaps = data.roadmaps || {}
         if (data.settings?.aiDefaults) {
           const wsModel = data.settings.aiDefaults.model
-          selectedModel = wsModel && !String(wsModel).startsWith('acp:') ? wsModel : 'Gemini 2.5 Flash'
+          selectedModel = wsModel && !String(wsModel).startsWith('acp:') ? wsModel : 'gemini-4-hydrogen'
           selectedThinking = data.settings.aiDefaults.thinkingLevel || 'Medium'
         }
         if (data.session) {

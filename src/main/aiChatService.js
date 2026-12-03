@@ -2646,7 +2646,7 @@ async function resolveProviderConfig(modelDisplayName, appSettings) {
       providerId: 'google',
       providerLabel: 'Google Gemini',
       apiModel: cleanApiModel,
-      supportsThinkingBudget: /^gemini-(?:2\.5|3)/i.test(cleanApiModel),
+      supportsThinkingBudget: /^gemini-(?:2\.5|3|4)/i.test(cleanApiModel),
       omitTemperature: false
     }
   }
@@ -2702,7 +2702,7 @@ async function resolveProviderConfig(modelDisplayName, appSettings) {
       providerId: 'google',
       providerLabel: 'Google Gemini',
       apiModel: cleanApiModel,
-      supportsThinkingBudget: /^gemini-(?:2\.5|3)/i.test(cleanApiModel),
+      supportsThinkingBudget: /^gemini-(?:2\.5|3|4)/i.test(cleanApiModel),
       omitTemperature: false
     }
   }
@@ -2721,7 +2721,7 @@ async function resolveProviderConfig(modelDisplayName, appSettings) {
       providerId: 'google',
       providerLabel: 'Google Gemini',
       apiModel,
-      supportsThinkingBudget: /^gemini-(?:2\.5|3)/i.test(apiModel),
+      supportsThinkingBudget: /^gemini-(?:2\.5|3|4)/i.test(apiModel),
       omitTemperature: false
     }
   }

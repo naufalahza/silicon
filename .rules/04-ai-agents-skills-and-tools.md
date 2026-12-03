@@ -9,7 +9,7 @@ Aplikasi mendukung **dua jalur eksekusi AI** yang terintegrasi dalam satu antarm
 1. **Direct LLM Providers (`src/main/aiChatService.js`):**
    - **Cloud Providers:** Google Gemini, Anthropic Claude, OpenAI (kredensial disimpan terenkripsi via `safeStorage`).
    - **Local Providers:** Ollama (`http://localhost:11434`) dan llama.cpp (`http://localhost:8080`).
-   - **Aturan Katalog Model:** Seluruh ID model default **WAJIB** berupa model produksi nyata yang valid pada API provider (atau hasil fetch daftar model dinamis dari provider). **Dilarang keras** memasang ID model fiktif (seperti `gemini-3.8-flash`, `gemini-4-*`, `claude-sonnet-5-5`) atau menimpa ID model eksplisit pilihan user dengan alias substring.
+   - **Aturan Katalog Model:** Seluruh ID model default mengikuti standar proyek (`gemini-4-hydrogen` untuk Google, `claude-sonnet-5-5` untuk Anthropic, dan `gpt-6.2-sol` untuk OpenAI) atau model produksi yang valid pada API provider / hasil fetch daftar model dinamis. **Dilarang keras** memasang ID model fiktif/usang seperti `gemini-3.8-flash` atau menimpa ID model eksplisit pilihan user dengan alias substring.
    - **Streaming & Pembatalan:** Adapter direct LLM harus mendukung streaming incremental (`SSE`/`NDJSON`) dan `AbortController` agar respons panjang (mis. roadmap ≥50 node) tidak memblokir UI dan dapat dibatalkan kapan saja.
 2. **External Agents via ACP — Agent Client Protocol (`src/main/acpService.js` & `src/main/acpMcpBridge.js`):**
    - Memungkinkan pelajar memasang, mengautentikasi, dan menjalankan agen eksternal dari ACP Registry (`binary`, `npx`, `uvx`) melalui JSON-RPC 2.0 over stdio.
@@ -56,8 +56,8 @@ Direktori `.silicon/ai/agents/` menyimpan instruksi 4 peran agen utama:
    - `read_file` / `read_workspace_files` *(aktif)* — Wajib memakai path guard terpusat (`resolveSafeWorkspacePath`) agar `./.silicon/` dan symlink luar workspace terblokir.
    - `write_file` / `write_topic_note` / `create_topic_field` / `create_practice_soal` *(aktif)* — Wajib memakai path guard terpusat dan validasi skema.
    - `web_search` *(aktif)* — Gunakan Electron `net.fetch` agar mendukung proxy/CA sistem, dan parsing hasil scraper secara aman (jangan pasangkan array link & snippet berdasarkan indeks terpisah yang bisa bergeser).
-   - `execute_terminal_script` *(direncanakan untuk tool chat; runner kode terisolasi aktif di `practiceService.js`)*.
-   - `create_streamlit_app` *(direncanakan)*.
+   - `execute_terminal_script` *(direncanakan untuk tool chat; runner kode terisolasi aktif di `practiceService.js`)*
+   - `create_streamlit_app` *(direncanakan)*
 2. **Tool Orkestrasi Aplikasi (Aktif di Chat & MCP Bridge):**
    - `ask_user_question`, `propose_topic_plan`, `start_field_creation`.
 

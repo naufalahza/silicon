@@ -40,7 +40,8 @@ import {
   answerPendingQuestion,
   confirmAndLinkTopicFromThread,
   recordPermissionDecision,
-  detectAvailableModels
+  detectAvailableModels,
+  DEFAULT_CLOUD_MODEL
 } from './aiChatService.js'
 import {
   fetchAcpRegistry,
@@ -465,7 +466,7 @@ async function scaffoldWorkspaceStructure(workspacePath, options = {}) {
         fontMono: 'Consolas'
       },
       aiDefaults: {
-        model: 'Gemini 2.5 Flash',
+        model: DEFAULT_CLOUD_MODEL,
         thinkingLevel: 'Medium'
       },
       fields: []
@@ -1455,7 +1456,7 @@ app.whenReady().then(() => {
   async function createFieldWithNotesInWorkspace({
     workspacePath,
     fieldName,
-    model = 'Gemini 2.5 Flash',
+    model = DEFAULT_CLOUD_MODEL,
     thinkingLevel = 'Medium',
     roadmapPlan = null,
     isEmpty = false,

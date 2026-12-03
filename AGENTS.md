@@ -103,7 +103,7 @@ Setiap perubahan kode di repo ini **wajib** mematuhi batas keamanan dan kualitas
 4. **Integritas Data & Konkurensi:**
    - Gunakan atomic write (temp + `rename`) + per-file mutex + invalidasi cache konsisten untuk file JSON.
    - Gunakan library YAML standar (atau single-pass unescape yang benar) agar perintah LaTeX (`\theta`, `\nabla`, `\rho`) tidak pernah rusak saat save/reload.
-   - Gunakan ID model produksi nyata (bukan model fiktif seperti `gemini-3.8-flash` / `claude-sonnet-5-5`).
+   - Gunakan ID model produksi nyata (contoh: Google=`gemini-4-hydrogen` Claude=`claude-sonnet-5-5` OpenAI=`gpt-6.2-sol`) (bukan model fiktif dan outdated seperti `gemini-3.8-flash`).
    - Daftarkan listener IPC di `onMount` secara **sinkron sebelum `await` pertama**; gunakan sequence token pada operasi async & capture `(path, language)` pada debounced save.
    - Gunakan `Map<sessionId, TurnContext>` + `initPromise` pada `AcpClientProcess` dan pastikan tombol Cancel menghentikan baik direct LLM maupun ACP.
 5. **Performa & Modularitas (Anti God-File):**
