@@ -78,16 +78,22 @@
       isValidHexColor(appearance.skillColor) ? appearance.skillColor.trim() : defaultSkill
     )
     if (appearance.fontSans) {
-      document.documentElement.style.setProperty(
-        '--font-sans',
-        `'${appearance.fontSans}', 'Roboto', system-ui, -apple-system, sans-serif`
-      )
+      const safeFontSans = String(appearance.fontSans).replace(/['";\\]/g, '').trim()
+      if (safeFontSans) {
+        document.documentElement.style.setProperty(
+          '--font-sans',
+          `'${safeFontSans}', 'Segoe UI', 'Roboto', system-ui, -apple-system, sans-serif`
+        )
+      }
     }
     if (appearance.fontMono) {
-      document.documentElement.style.setProperty(
-        '--font-mono',
-        `'${appearance.fontMono}', 'Roboto Mono', 'Cascadia Code', Consolas, monospace`
-      )
+      const safeFontMono = String(appearance.fontMono).replace(/['";\\]/g, '').trim()
+      if (safeFontMono) {
+        document.documentElement.style.setProperty(
+          '--font-mono',
+          `'${safeFontMono}', 'Consolas', 'Roboto Mono', monospace`
+        )
+      }
     }
     if (appearance.fontSize) {
       document.documentElement.style.setProperty('--ui-font-size', `${appearance.fontSize}px`)

@@ -44,8 +44,8 @@ module.exports = {
         }
       },
       fontFamily: {
-        sans: ['var(--font-sans)', 'Roboto', 'system-ui', '-apple-system', 'sans-serif'],
-        mono: ['var(--font-mono)', '"Roboto Mono"', '"Cascadia Code"', 'Consolas', 'monospace']
+        sans: ['var(--font-sans)', '"Segoe UI"', 'Roboto', 'system-ui', '-apple-system', 'sans-serif'],
+        mono: ['var(--font-mono)', 'Consolas', '"Roboto Mono"', 'monospace']
       }
     }
   },

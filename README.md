@@ -38,7 +38,7 @@ Berbeda dari kursus konvensional yang sekadar menyuapi materi jadi, **Silicon** 
   - **Zero-Fallback Transparency:** Tidak pernah jatuh diam-diam ke bank soal palsu atau respons AI tiruan; setiap kegagalan provider dilaporkan secara jujur dengan aksi pemulihan.
 - **Desain Desktop Modern:**
   - Tema **Atom One Dark** dan **Atom One Light** dengan tata letak terinspirasi dari **Obsidian**, **Zed**, dan **JetBrains IDE**.
-  - Tipografi default **`Roboto`** & **`Roboto Mono`** (dibundel lokal sebagai variable `.woff2`) ditambah dukungan pemilihan font sistem melalui `font-list`.
+  - Tipografi default **`Segoe UI`** & **`Consolas`** (dengan fallback font lokal variable `.woff2` **`Roboto`** & **`Roboto Mono`**) serta dukungan pemilihan font sistem melalui `font-list`.
   - Multi-window frameless (jendela utama + jendela Setelan terpisah), unified tab bar, command & hotkey yang dapat dikustomisasi, serta persistensi sesi workspace.
 
 ---

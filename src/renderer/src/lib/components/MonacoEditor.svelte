@@ -194,10 +194,10 @@
 
   function readMonoFontFamily() {
     if (typeof window === 'undefined') {
-      return "'Roboto Mono', Consolas, monospace"
+      return "'Consolas', 'Roboto Mono', monospace"
     }
     const raw = getComputedStyle(document.documentElement).getPropertyValue('--font-mono').trim()
-    return raw || "'Roboto Mono', Consolas, monospace"
+    return raw || "'Consolas', 'Roboto Mono', monospace"
   }
 
   function resolveEditorOptions(rawSettings, lang, isReadOnly) {

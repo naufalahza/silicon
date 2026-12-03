@@ -451,8 +451,8 @@ async function scaffoldWorkspaceStructure(workspacePath, options = {}) {
       createdAt: new Date().toISOString(),
       appearance: {
         theme: 'atom-one-dark',
-        fontSans: 'Roboto',
-        fontMono: 'Cascadia Code'
+        fontSans: 'Segoe UI',
+        fontMono: 'Consolas'
       },
       aiDefaults: {
         model: 'Gemini 2.5 Flash',

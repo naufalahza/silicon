@@ -173,8 +173,8 @@
       },
       appearance: {
         theme: 'atom-one-dark',
-        fontSans: 'Roboto',
-        fontMono: 'Cascadia Code',
+        fontSans: 'Segoe UI',
+        fontMono: 'Consolas',
         fontSize: 14,
         compactInlineMathHover: true,
         roadmapHoverEdgeMode: 'both',
@@ -222,7 +222,7 @@
   let savedSnapshot = $state('')
 
   // System Fonts
-  let systemFonts = $state(['Roboto', 'Roboto Mono', 'Cascadia Code'])
+  let systemFonts = $state(['Segoe UI', 'Consolas', 'Roboto', 'Roboto Mono'])
   let isFontsLoading = $state(false)
   let hasLoadedFonts = $state(false)
   let sansFontFilter = $state('')
@@ -312,6 +312,8 @@
         'appearance',
         'font',
         'tipografi',
+        'segoe ui',
+        'consolas',
         'roboto',
         'cascadia',
         'monospace',
@@ -506,13 +508,15 @@
       '--inline-skill-color',
       isValidHexColor(nextAppearance.skillColor) ? nextAppearance.skillColor.trim() : defaultSkill
     )
+    const safeFontSans = String(nextAppearance.fontSans || 'Segoe UI').replace(/['";\\]/g, '').trim() || 'Segoe UI'
+    const safeFontMono = String(nextAppearance.fontMono || 'Consolas').replace(/['";\\]/g, '').trim() || 'Consolas'
     document.documentElement.style.setProperty(
       '--font-sans',
-      `'${nextAppearance.fontSans || 'Roboto'}', 'Roboto', system-ui, -apple-system, sans-serif`
+      `'${safeFontSans}', 'Segoe UI', 'Roboto', system-ui, -apple-system, sans-serif`
     )
     document.documentElement.style.setProperty(
       '--font-mono',
-      `'${nextAppearance.fontMono || 'Cascadia Code'}', 'Roboto Mono', 'Cascadia Code', Consolas, monospace`
+      `'${safeFontMono}', 'Consolas', 'Roboto Mono', monospace`
     )
     document.documentElement.style.setProperty(
       '--ui-font-size',
@@ -771,8 +775,8 @@
   }
 
   function resetTypographyDefaults() {
-    settings.appearance.fontSans = 'Roboto'
-    settings.appearance.fontMono = 'Cascadia Code'
+    settings.appearance.fontSans = 'Segoe UI'
+    settings.appearance.fontMono = 'Consolas'
     settings.appearance.fontSize = 14
     sansFontFilter = ''
     monoFontFilter = ''
@@ -1629,7 +1633,7 @@
                         Font Antarmuka (Sans Serif)
                       </label>
                       <p class="text-[11px] text-[var(--text-muted)] mt-0.5">
-                        Default: Roboto
+                        Default: Segoe UI
                       </p>
                     </div>
                     <div class="sm:col-span-2 space-y-1.5">
@@ -1658,7 +1662,7 @@
                         Font Kode & Path (Monospace)
                       </label>
                       <p class="text-[11px] text-[var(--text-muted)] mt-0.5">
-                        Default: Cascadia Code
+                        Default: Consolas
                       </p>
                     </div>
                     <div class="sm:col-span-2 space-y-1.5">
@@ -1729,13 +1733,13 @@
                     </div>
                     <p
                       class="text-[var(--text-primary)] leading-relaxed"
-                      style="font-family: '{settings.appearance.fontSans}', 'Roboto', sans-serif; font-size: {settings.appearance.fontSize}px;"
+                      style="font-family: '{settings.appearance.fontSans}', 'Segoe UI', 'Roboto', sans-serif; font-size: {settings.appearance.fontSize}px;"
                     >
                       Pemahaman arsitektur perangkat lunak dibangun melalui catatan terstruktur dan uji mandiri.
                     </p>
                     <pre
                       class="text-xs px-2.5 py-2 rounded-md bg-[var(--bg-secondary)] border border-[var(--border-color)]/70 text-[var(--accent-cyan)] overflow-x-auto"
-                      style="font-family: '{settings.appearance.fontMono}', 'Cascadia Code', monospace;"
+                      style="font-family: '{settings.appearance.fontMono}', 'Consolas', 'Roboto Mono', monospace;"
                     >func binarySearch(arr []int, target int) int {'{'} return mid {'}'}</pre>
                   </div>
                 </div>

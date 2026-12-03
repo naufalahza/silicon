@@ -50,7 +50,7 @@
 ### Library Terpasang & Aktif (`package.json`)
 - **Runtime & Bundler:** Electron (`^33.2.0`), `electron-vite`, Vite (`^5.4`)
 - **UI Framework & Styling:** **Svelte 5 (Runes-only)**, Tailwind CSS v3 (`darkMode: 'class'`), tema **Atom One Dark / Light**
-- **Tipografi:** Font lokal variable `.woff2` (**`Roboto`** & **`Roboto Mono`**) + deteksi font sistem via **`font-list`** (Default Sans: **`Roboto`**, Default Mono: **`Roboto Mono`**)
+- **Tipografi:** Default sistem (**`Segoe UI`** & **`Consolas`**) + fallback font lokal variable `.woff2` (**`Roboto`** & **`Roboto Mono`**) serta deteksi font sistem via **`font-list`**
 - **Visualisasi & Editor:** **`d3-force`** (Graph View), **`@xyflow/svelte`** (Svelte Flow Roadmap DAG), **`monaco-editor`** (Coding Practice)
 - **Markdown, Math, & Code Tooling:** **`markdown-it`**, **KaTeX**, **`highlight.js/lib/core`**, **`prettier`**, **`sql-formatter`**, **`lucide-svelte`**
 - **Direncanakan di `app-spec.md` (Belum Terpasang):** `plotly.js`, `Pele` *(jangan diimpor sebelum dipasang)*.
@@ -116,7 +116,7 @@ Setiap perubahan kode di repo ini **wajib** mematuhi batas keamanan dan kualitas
 ## 5. Daftar Aturan Modular (`.rules/`) & Skill Review
 
 - [`.rules/01-architecture-and-workspace.md`](./.rules/01-architecture-and-workspace.md) — Tech stack aktual, multi-window Electron, struktur `userData` & Workspace, path guard terpusat, atomic writes, dan keamanan eksekusi kode.
-- [`.rules/02-ui-ux-and-design-system.md`](./.rules/02-ui-ux-and-design-system.md) — Zero Internal-Data Exposure, anti-placeholder wireframe, token semantik Atom One Dark/Light (`--on-accent`), tipografi `Roboto` / `Roboto Mono`, aksesibilitas, dan standar layar utama.
+- [`.rules/02-ui-ux-and-design-system.md`](./.rules/02-ui-ux-and-design-system.md) — Zero Internal-Data Exposure, anti-placeholder wireframe, token semantik Atom One Dark/Light (`--on-accent`), tipografi `Segoe UI` / `Consolas` (fallback `Roboto` / `Roboto Mono`), aksesibilitas, dan standar layar utama.
 - [`.rules/03-markdown-and-content-rendering.md`](./.rules/03-markdown-and-content-rendering.md) — Pipeline terpusat `markdown-it` + KaTeX + `highlight.js`, anti-XSS WYSIWYG, YAML round-trip aman LaTeX, serta skema `~~~question` (4 tipe jawaban + `sub_questions`) & `~~~coding-spec`.
 - [`.rules/04-ai-agents-skills-and-tools.md`](./.rules/04-ai-agents-skills-and-tools.md) — Arsitektur Dual-Mode (Direct LLM + ACP/MCP), 4 AI Agents, built-in & custom `SKILL.md`, status AI Tools, katalog model nyata, Zero-Fallback, dan keamanan ACP/MCP.
 - [`.rules/05-security-performance-and-code-quality.md`](./.rules/05-security-performance-and-code-quality.md) — Daftar periksa keamanan non-negotiable, integritas data & konkurensi Svelte 5/Electron, anggaran performa & bundle, batas ukuran file, serta gerbang verifikasi.

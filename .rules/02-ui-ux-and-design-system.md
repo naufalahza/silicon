@@ -40,8 +40,8 @@ Seluruh komponen Svelte wajib menggunakan CSS Custom Properties dari `app.css` a
 
 ### 2.2. Tipografi (`notebook-app/ui.md`) & Ikonografi
 - **Font Bawaan (Bundled variable `.woff2` + Sistem via `font-list`):**
-  - **Sans Serif (`--font-sans`):** Default ke **`Roboto`** (fallback: `system-ui, -apple-system, sans-serif`).
-  - **Monospace (`--font-mono`):** Default ke **`Roboto Mono`** (sesuai `notebook-app/ui.md` & `tailwind.config.js`; fallback: `'Cascadia Code', Consolas, monospace`). Pastikan `settingsService.js` dan `SettingsWindow.svelte` konsisten dengan default ini.
+  - **Sans Serif (`--font-sans`):** Default ke **`Segoe UI`** (fallback: `'Roboto', system-ui, -apple-system, sans-serif`).
+  - **Monospace (`--font-mono`):** Default ke **`Consolas`** (fallback: `'Roboto Mono', monospace`; sesuai `notebook-app/ui.md` & `tailwind.config.js`). Pastikan `settingsService.js` dan `SettingsWindow.svelte` konsisten dengan default ini.
   - **Keamanan CSS Font:** Sanitasi/escape nama font sistem sebelum menyisipkannya ke `style.setProperty('--font-sans', ...)` atau inline `style=""` agar tanda kutip/semicolon tidak memicu CSS injection.
 - **Ikon:** Gunakan **`lucide-svelte`** dengan ukuran proporsional (`14px`–`18px` UI umum, `20px` Activity Rail). Untuk SVG inline kustom (mis. `ProgrammingLanguageIcon.svelte`, aura klaster di `WorkspaceGraphView.svelte`), **wajib beri suffix ID unik per instance/hash** pada `<linearGradient>` / `<clipPath>` / `<defs>` agar tidak bertabrakan di DOM.
 

@@ -134,8 +134,8 @@ export const DEFAULT_APP_SETTINGS = {
   },
   appearance: {
     theme: 'atom-one-dark',
-    fontSans: 'Roboto',
-    fontMono: 'Cascadia Code',
+    fontSans: 'Segoe UI',
+    fontMono: 'Consolas',
     fontSize: 14,
     compactInlineMathHover: true,
     roadmapHoverEdgeMode: 'both',
@@ -474,7 +474,7 @@ export async function getSystemFontList(forceRefresh = false) {
   const fetchTask = (async () => {
     try {
       const rawFonts = await fontList.getFonts({ disableQuoting: true })
-      const unique = new Set(['Roboto', 'Roboto Mono', 'Cascadia Code'])
+      const unique = new Set(['Segoe UI', 'Consolas', 'Roboto', 'Roboto Mono'])
       if (Array.isArray(rawFonts)) {
         for (const f of rawFonts) {
           if (typeof f === 'string' && f.trim()) {
@@ -486,18 +486,18 @@ export async function getSystemFontList(forceRefresh = false) {
       const result = {
         fonts: sorted,
         defaults: {
-          sans: 'Roboto',
-          mono: 'Cascadia Code'
+          sans: 'Segoe UI',
+          mono: 'Consolas'
         }
       }
       cachedSystemFontsResult = result
       return result
     } catch {
       return {
-        fonts: ['Roboto', 'Roboto Mono', 'Cascadia Code', 'Segoe UI', 'Consolas', 'Inter'],
+        fonts: ['Segoe UI', 'Consolas', 'Roboto', 'Roboto Mono', 'Cascadia Code', 'Inter'],
         defaults: {
-          sans: 'Roboto',
-          mono: 'Cascadia Code'
+          sans: 'Segoe UI',
+          mono: 'Consolas'
         }
       }
     } finally {

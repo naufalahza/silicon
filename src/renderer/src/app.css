@@ -98,8 +98,8 @@
 
 :root {
   color-scheme: light;
-  --font-sans: 'Roboto', system-ui, -apple-system, sans-serif;
-  --font-mono: 'Roboto Mono', 'Cascadia Code', Consolas, monospace;
+  --font-sans: 'Segoe UI', 'Roboto', system-ui, -apple-system, sans-serif;
+  --font-mono: 'Consolas', 'Roboto Mono', monospace;
 
   /* Atom One Light Tokens */
   --bg-primary: #FAFAFA;

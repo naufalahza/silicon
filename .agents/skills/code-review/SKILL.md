@@ -112,7 +112,7 @@ Periksa secara ketat:
 Cocokkan implementasi aktual dengan dokumen terbaru di `notebook-app/`:
 - `notebook-app/app-spec.md`: Roadmap ≥ 50 node topik, Probing 6–10 soal dasar, Latihan Soal (4 tipe jawaban + MC 5 opsi A–E + recursive `sub_questions`), Latihan Coding (LeetCode + Debugging + restricted/free language), Kesulitan 1–10 (AI cap 1–5, >5 hanya import/OCR), 4 SE Career Learning Paths, 5 AI Tools.
 - `notebook-app/syntax.md`: Struktur workspace, frontmatter notes, format blok soal.
-- `notebook-app/ui.md`: Default font (`Roboto` & `Roboto Mono`), tema Atom One Dark/Light, dan aturan bahwa source code adalah acuan UI terbaru (bukan wireframe lama).
+- `notebook-app/ui.md`: Default font (`Segoe UI` & `Consolas`, fallback `Roboto` & `Roboto Mono`), tema Atom One Dark/Light, dan aturan bahwa source code adalah acuan UI terbaru (bukan wireframe lama).
 - Catat `notebook-app/functional-requirements.md` berstatus **deprecated** (hanya referensi historis).
 
 ---
