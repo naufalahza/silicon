@@ -10,6 +10,7 @@
     File
   } from 'lucide-svelte'
   import FileTreeItem from './FileTreeItem.svelte'
+  import FileTreeNewNoteRow from './FileTreeNewNoteRow.svelte'
 
   let {
     item,
@@ -18,6 +19,8 @@
     activeOpenPath = null,
     selectedPath = null,
     renamingPath = null,
+    pendingNewNote = null,
+    isCreatingNewNote = false,
     draggedItem = null,
     dropTargetDirPath = null,
     onSelectItem = () => {},
@@ -26,6 +29,8 @@
     onStartRename = () => {},
     onCommitRename = () => {},
     onCancelRename = () => {},
+    onConfirmNewNote = async () => false,
+    onCancelNewNote = () => {},
     onDragStartItem = () => {},
     onDragEndItem = () => {},
     onDragOverTarget = () => {},
@@ -47,6 +52,13 @@
   let isOpenInEditor = $derived(Boolean(activeOpenPath && item.relativePath === activeOpenPath))
   let isSelected = $derived(Boolean(selectedPath && item.relativePath === selectedPath))
   let isRenaming = $derived(Boolean(renamingPath && item.relativePath === renamingPath))
+  let isCreatingNoteHere = $derived(
+    Boolean(
+      item.type === 'directory' &&
+        pendingNewNote &&
+        pendingNewNote.targetDirRelativePath === item.relativePath
+    )
+  )
   let isDraggingSelf = $derived(Boolean(draggedItem && draggedItem.path === item.path))
   let isDropTarget = $derived(
     Boolean(item.type === 'directory' && dropTargetDirPath && dropTargetDirPath === item.path)
@@ -94,6 +106,17 @@
     }
 
     return ''
+  })
+
+  $effect(() => {
+    if (
+      item.type === 'directory' &&
+      pendingNewNote?.targetDirRelativePath &&
+      (pendingNewNote.targetDirRelativePath === item.relativePath ||
+        pendingNewNote.targetDirRelativePath.startsWith(`${item.relativePath}/`))
+    ) {
+      userToggled = true
+    }
   })
 
   $effect(() => {
@@ -376,31 +399,57 @@
     {/if}
   </div>
 
-  {#if item.type === 'directory' && isExpanded && Array.isArray(item.children) && item.children.length > 0}
-    <div class="flex flex-col">
-      {#each item.children as child (child.relativePath)}
-        <FileTreeItem
-          item={child}
-          depth={depth + 1}
-          siblingItems={item.children}
-          {activeOpenPath}
-          {selectedPath}
-          {renamingPath}
-          {draggedItem}
-          {dropTargetDirPath}
-          {onSelectItem}
-          {onOpenFile}
-          {onContextMenu}
-          {onStartRename}
-          {onCommitRename}
-          {onCancelRename}
-          {onDragStartItem}
-          {onDragEndItem}
-          {onDragOverTarget}
-          {onDragLeaveTarget}
-          {onDropOnTarget}
-        />
-      {/each}
-    </div>
+  {#if item.type === 'directory' && isExpanded}
+    {@const childList = Array.isArray(item.children) ? item.children : []}
+    {@const firstFileIdx = childList.findIndex((c) => c.type !== 'directory')}
+    {#if childList.length > 0 || isCreatingNoteHere}
+      <div class="flex flex-col">
+        {#each childList as child, idx (child.relativePath)}
+          {#if isCreatingNoteHere && idx === firstFileIdx}
+            <FileTreeNewNoteRow
+              depth={depth + 1}
+              siblingItems={childList}
+              isSubmitting={isCreatingNewNote}
+              onConfirm={onConfirmNewNote}
+              onCancel={onCancelNewNote}
+            />
+          {/if}
+          <FileTreeItem
+            item={child}
+            depth={depth + 1}
+            siblingItems={childList}
+            {activeOpenPath}
+            {selectedPath}
+            {renamingPath}
+            {pendingNewNote}
+            {isCreatingNewNote}
+            {draggedItem}
+            {dropTargetDirPath}
+            {onSelectItem}
+            {onOpenFile}
+            {onContextMenu}
+            {onStartRename}
+            {onCommitRename}
+            {onCancelRename}
+            {onConfirmNewNote}
+            {onCancelNewNote}
+            {onDragStartItem}
+            {onDragEndItem}
+            {onDragOverTarget}
+            {onDragLeaveTarget}
+            {onDropOnTarget}
+          />
+        {/each}
+        {#if isCreatingNoteHere && firstFileIdx === -1}
+          <FileTreeNewNoteRow
+            depth={depth + 1}
+            siblingItems={childList}
+            isSubmitting={isCreatingNewNote}
+            onConfirm={onConfirmNewNote}
+            onCancel={onCancelNewNote}
+          />
+        {/if}
+      </div>
+    {/if}
   {/if}
 </div>

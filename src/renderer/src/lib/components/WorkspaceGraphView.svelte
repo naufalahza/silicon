@@ -48,7 +48,7 @@
   import FileTreeItem from './FileTreeItem.svelte'
   import AiFieldCreationChat from './AiFieldCreationChat.svelte'
   import AiChatComposer from './AiChatComposer.svelte'
-  import CreateNoteModal from './CreateNoteModal.svelte'
+  import FileTreeNewNoteRow from './FileTreeNewNoteRow.svelte'
   import AcpAgentIcon from './AcpAgentIcon.svelte'
   import { resolveFieldColor } from '../fieldColors.js'
   import { computeFieldClusters, prepareForceGraphData } from '../graph/graphLayout.js'
@@ -590,10 +590,11 @@
   let latestRequestedNotePath = null
   const pendingNoteOpenPreview = new Map()
   const inFlightNoteReads = new Set()
-  let isCreateNoteModalOpen = $state(false)
-  let createNoteDefaultField = $state(null)
-  let createNoteTargetDirPath = $state('')
-  let createNoteTargetDirLabel = $state('')
+  let pendingNewNote = $state(null)
+  let isCreatingNoteAtRoot = $derived(
+    Boolean(pendingNewNote && !pendingNewNote.targetDirRelativePath)
+  )
+  let rootFirstFileIdx = $derived(fileTree.findIndex((c) => c.type !== 'directory'))
   let nodeDragOrigin = { x: 0, y: 0, moved: false }
 
   // Floating AI Prompt Composer State
@@ -1224,6 +1225,8 @@
     if (!targetWs) return
     isLoading = true
     hydratedWorkspacePath = null
+    pendingNewNote = null
+    renamingTreePath = null
     try {
       const data = await window.api?.workspace?.loadData(targetWs)
       if (data && workspace?.path === targetWs) {
@@ -1331,14 +1334,29 @@
     applyFieldFilterToSimulation()
   }
 
-  function openCreateNoteModal(defaultField = null, targetDir = null) {
-    createNoteDefaultField =
+  function startInlineCreateNote(defaultField = null, targetDir = null) {
+    if (!workspace?.path || isCreatingNote) return
+    closeTreeContextMenu()
+    renamingTreePath = null
+    if (isLeftExpandedChat) isAiChatExpanded = false
+    closeConflictingPanelsOnSide('left', 'file-tree')
+    isFileTreeOpen = true
+
+    const resolvedField =
       defaultField ??
       (activeMainPane === 'roadmap' ? activeRoadmapField : null) ??
       (selectedFieldFilter || null)
-    createNoteTargetDirPath = targetDir?.path || ''
-    createNoteTargetDirLabel = targetDir?.relativePath || ''
-    isCreateNoteModalOpen = true
+
+    pendingNewNote = {
+      targetDirPath: targetDir?.path || workspace.path,
+      targetDirRelativePath: targetDir?.relativePath || '',
+      defaultField: resolvedField
+    }
+  }
+
+  function cancelInlineCreateNote() {
+    if (isCreatingNote) return
+    pendingNewNote = null
   }
 
   function openNoteTabFromPayload(noteObj, { preview = false } = {}) {
@@ -1477,37 +1495,39 @@
     }
   }
 
-  async function handleCreateNoteFromModal({
-    title,
-    field = null,
-    targetDirPath = null,
-    tags = [],
-    body = ''
-  }) {
-    if (!workspace?.path || !title || isCreatingNote) return
+  async function handleConfirmInlineCreateNote(title) {
+    if (!workspace?.path || !pendingNewNote || isCreatingNote) return false
+    const cleanTitle = String(title || '').trim()
+    if (!cleanTitle) return false
+    const { targetDirPath, defaultField } = pendingNewNote
     isCreatingNote = true
     try {
       await noteEditorRef?.flushSave?.()
-      const plainTags = Array.isArray(tags) ? tags.map((t) => String(t)) : []
       const res = await window.api?.workspace?.createNote({
         workspacePath: String(workspace.path),
         targetDirPath: targetDirPath || null,
-        title: String(title || ''),
-        field: field ? String(field) : null,
-        tags: plainTags,
-        body: String(body || '')
+        title: cleanTitle,
+        field: defaultField ? String(defaultField) : null,
+        tags: defaultField ? [String(defaultField)] : [],
+        body: ''
       })
       if (res) {
+        pendingNewNote = null
         syncWorkspaceDataSnapshot(res)
-        isCreateNoteModalOpen = false
         if (res.note) {
-          openNoteTabFromPayload({ ...res.note, title })
+          selectedTreePath = res.note.relativePath || null
+          openNoteTabFromPayload({ ...res.note, title: res.note.title || cleanTitle })
         }
         onNotify(
-          `Catatan "${title}" dibuat`,
+          `Catatan "${res.note?.title || cleanTitle}" dibuat`,
           res.note?.relativePath || 'Disimpan di workspace'
         )
+        return true
       }
+      return false
+    } catch (err) {
+      onNotify('Gagal membuat catatan', err?.message || 'Tidak dapat membuat catatan baru.')
+      return false
     } finally {
       isCreatingNote = false
     }
@@ -2565,6 +2585,13 @@
   }
 
   function handleWorkspaceKeydown(e) {
+    if (e.key === 'Escape' || e.key === 'BrowserBack' || e.key === 'GoBack') {
+      if (pendingNewNote && !isCreatingNote) {
+        e.preventDefault()
+        cancelInlineCreateNote()
+        return
+      }
+    }
     if (e.key === 'Escape') {
       if (threadMenuOpenId) {
         threadMenuOpenId = null
@@ -2593,7 +2620,7 @@
     }
     if (shouldTriggerHotkeyOnEvent(e, resolvedHotkeys['new-note'])) {
       e.preventDefault()
-      openCreateNoteModal()
+      startInlineCreateNote()
       return
     }
     if (shouldTriggerHotkeyOnEvent(e, resolvedHotkeys['new-folder'])) {
@@ -3564,7 +3591,7 @@
         <div class="flex items-center gap-1">
           <button
             type="button"
-            onclick={() => openCreateNoteModal()}
+            onclick={() => startInlineCreateNote()}
             title={resolvedHotkeys['new-note']
               ? `Tambah Catatan Baru (${formatHotkeyCompact(resolvedHotkeys['new-note'])})`
               : 'Tambah Catatan Baru'}
@@ -3618,12 +3645,21 @@
           <div class="px-3 py-6 text-center text-xs text-[var(--text-muted)]">
             Memuat struktur folder...
           </div>
-        {:else if fileTree.length === 0}
+        {:else if fileTree.length === 0 && !isCreatingNoteAtRoot}
           <div class="px-3 py-6 text-center text-xs text-[var(--text-muted)]">
             Workspace masih kosong.
           </div>
         {:else}
-          {#each fileTree as item (item.relativePath)}
+          {#each fileTree as item, idx (item.relativePath)}
+            {#if isCreatingNoteAtRoot && idx === rootFirstFileIdx}
+              <FileTreeNewNoteRow
+                depth={0}
+                siblingItems={fileTree}
+                isSubmitting={isCreatingNote}
+                onConfirm={handleConfirmInlineCreateNote}
+                onCancel={cancelInlineCreateNote}
+              />
+            {/if}
             <FileTreeItem
               {item}
               siblingItems={fileTree}
@@ -3634,6 +3670,8 @@
                   : null}
               selectedPath={selectedTreePath}
               renamingPath={renamingTreePath}
+              {pendingNewNote}
+              isCreatingNewNote={isCreatingNote}
               draggedItem={draggedTreeItem}
               {dropTargetDirPath}
               onSelectItem={handleFileTreeSelect}
@@ -3642,6 +3680,8 @@
               onStartRename={handleStartTreeRename}
               onCommitRename={handleCommitTreeRename}
               onCancelRename={handleCancelTreeRename}
+              onConfirmNewNote={handleConfirmInlineCreateNote}
+              onCancelNewNote={cancelInlineCreateNote}
               onDragStartItem={handleTreeDragStart}
               onDragEndItem={handleTreeDragEnd}
               onDragOverTarget={handleTreeDragOver}
@@ -3649,6 +3689,15 @@
               onDropOnTarget={handleTreeDrop}
             />
           {/each}
+          {#if isCreatingNoteAtRoot && rootFirstFileIdx === -1}
+            <FileTreeNewNoteRow
+              depth={0}
+              siblingItems={fileTree}
+              isSubmitting={isCreatingNote}
+              onConfirm={handleConfirmInlineCreateNote}
+              onCancel={cancelInlineCreateNote}
+            />
+          {/if}
         {/if}
       </div>
       {/if}
@@ -3939,18 +3988,6 @@
           {/if}
         {/each}
 
-        <!-- Tombol Cepat Tambah Catatan di Tab Bar -->
-        <button
-          type="button"
-          onclick={() => openCreateNoteModal()}
-          title={resolvedHotkeys['new-note']
-            ? `Tambah Catatan Baru (${formatHotkeyCompact(resolvedHotkeys['new-note'])})`
-            : 'Tambah Catatan Baru'}
-          aria-label="Tambah Catatan Baru"
-          class="px-2.5 flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--accent-blue)] hover:bg-[var(--bg-hover)]/60 transition-colors shrink-0"
-        >
-          <Plus class="w-3.5 h-3.5" />
-        </button>
       </div>
     {/if}
 
@@ -4996,17 +5033,6 @@
     </aside>
   {/if}
 
-  {#if isCreateNoteModalOpen}
-    <CreateNoteModal
-      defaultField={createNoteDefaultField}
-      targetDirPath={createNoteTargetDirPath}
-      targetDirLabel={createNoteTargetDirLabel}
-      isSubmitting={isCreatingNote}
-      onClose={() => (isCreateNoteModalOpen = false)}
-      onCreate={handleCreateNoteFromModal}
-    />
-  {/if}
-
   <!-- Context Menu Pohon File (Klik Kanan) -->
   {#if treeContextMenu.visible}
     <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -5110,7 +5136,7 @@
             role="menuitem"
             onclick={() => {
               closeTreeContextMenu()
-              openCreateNoteModal(ctxField, ctxDir)
+              startInlineCreateNote(ctxField, ctxDir)
             }}
             class="w-full px-3 py-1.5 text-left text-xs font-sans flex items-center gap-2 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
           >
@@ -5178,7 +5204,7 @@
             role="menuitem"
             onclick={() => {
               closeTreeContextMenu()
-              openCreateNoteModal()
+              startInlineCreateNote()
             }}
             class="w-full px-3 py-1.5 text-left text-xs font-sans flex items-center gap-2 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
           >
