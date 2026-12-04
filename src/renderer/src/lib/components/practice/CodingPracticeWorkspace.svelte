@@ -705,7 +705,7 @@
         <button
           type="button"
           onclick={onBack}
-          class="inline-flex items-center gap-1.5 text-xs font-mono text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+          class="inline-flex items-center gap-1.5 text-xs font-sans text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
         >
           <ArrowLeft class="w-3.5 h-3.5" />
           <span>Katalog</span>
@@ -737,7 +737,7 @@
             style={stripBorderCss(difficultyMeta.badgeStyle)}
             title={`${difficultyMeta.label} (Level ${difficultyMeta.level})`}
           >
-            <span class="font-mono font-semibold">Level {difficultyMeta.level}</span>
+            <span class="font-sans font-semibold">Level {difficultyMeta.level}</span>
             <span class="opacity-85">· {difficultyMeta.shortLabel}</span>
           </span>
 
@@ -873,7 +873,7 @@
             <Lightbulb class="w-3.5 h-3.5" />
             <span>Petunjuk</span>
             {#if hints.length > 0}
-              <span class="text-[10px] font-mono px-1.5 rounded bg-[var(--bg-primary)] text-[var(--text-muted)]">
+              <span class="text-[10px] font-sans px-1.5 rounded bg-[var(--bg-primary)] text-[var(--text-muted)]">
                 {hints.length}
               </span>
             {/if}
@@ -1018,7 +1018,7 @@
                               : 'border-[var(--border-color)] bg-[var(--bg-primary)]/75 text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
                     >
                       <span
-                        class="w-5 h-5 rounded-md flex items-center justify-center font-mono text-[11px] font-semibold shrink-0 border
+                        class="w-5 h-5 rounded-md flex items-center justify-center font-sans text-[11px] font-semibold shrink-0 border
                           {isSelected && isBugCorrect
                             ? 'bg-[var(--accent-green)] text-[#1E222A] border-[var(--accent-green)]'
                             : isSelected && isBugIncorrect
@@ -1312,13 +1312,13 @@
 
                 <div class="flex flex-wrap items-center gap-2 pt-1">
                   <span
-                    class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-mono border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)]"
+                    class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-sans border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)]"
                   >
                     <Clock class="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
                     Waktu: {activeReview.timeComplexity || '-'}
                   </span>
                   <span
-                    class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-mono border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)]"
+                    class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-sans border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)]"
                   >
                     <Cpu class="w-3.5 h-3.5 text-[var(--accent-purple)]" />
                     Ruang: {activeReview.spaceComplexity || '-'}
@@ -1418,7 +1418,7 @@
                 title={languageMode === 'free'
                   ? 'Bahasa bebas — pilih bahasa pemrograman apa pun'
                   : `Pilih bahasa yang diizinkan (${selectableLanguages.join(', ')})`}
-                class="px-2 py-0.5 rounded-md border border-[var(--border-color)] bg-[var(--bg-surface)] text-xs font-mono font-medium text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)] cursor-pointer disabled:opacity-50"
+                class="px-2 py-0.5 rounded-md border border-[var(--border-color)] bg-[var(--bg-surface)] text-xs font-sans font-medium text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)] cursor-pointer disabled:opacity-50"
               >
                 {#each selectableLanguages as langOpt (langOpt)}
                   <option value={langOpt}>
@@ -1430,16 +1430,16 @@
                 <Loader2 class="w-3 h-3 animate-spin text-[var(--accent-blue)]" />
               {/if}
             </div>
-            <span class="text-[var(--text-muted)] font-mono text-[11px] truncate hidden sm:inline">
+            <span class="text-[var(--text-muted)] font-sans text-[11px] truncate hidden sm:inline">
               {solutionFileName}
             </span>
           {:else}
-            <div class="inline-flex items-center gap-1.5 font-mono text-[var(--text-primary)] min-w-0">
+            <div class="inline-flex items-center gap-1.5 font-sans text-[var(--text-primary)] min-w-0">
               <Code2 class="w-3.5 h-3.5 text-[var(--accent-cyan)] shrink-0" />
               <span class="truncate">{solutionFileName}</span>
             </div>
             <span
-              class="inline-flex items-center gap-1.5 text-[11px] font-mono text-[var(--text-secondary)] shrink-0"
+              class="inline-flex items-center gap-1.5 text-[11px] font-sans text-[var(--text-secondary)] shrink-0"
             >
               <ProgrammingLanguageIcon {language} sizeClass="w-3.5 h-3.5" />
               <span>{language}</span>
@@ -1565,7 +1565,7 @@
               <span>Test Case</span>
               {#if activeRunResult?.ok && activeRunResult.totalCount > 0}
                 <span
-                  class="text-[10px] font-mono px-1.5 py-0.2 rounded-full"
+                  class="text-[10px] font-sans px-1.5 py-0.2 rounded-full"
                   style={activeRunResult.allPassed
                     ? 'background-color: color-mix(in srgb, var(--accent-green) 16%, transparent); color: var(--accent-green);'
                     : 'background-color: color-mix(in srgb, var(--accent-red) 16%, transparent); color: var(--accent-red);'}
@@ -1700,7 +1700,7 @@
                             <span class="text-[var(--text-muted)]">· {activeCase.description}</span>
                           {/if}
                         </div>
-                        <span class="font-mono text-[11px] text-[var(--text-muted)]">
+                        <span class="font-sans text-[11px] text-[var(--text-muted)]">
                           {activeCase.durationMs ?? 0} ms
                         </span>
                       </div>
@@ -1791,7 +1791,7 @@
                       Hasil Eksekusi
                     </span>
                     {#if customRunResult?.ok}
-                      <span class="text-[11px] font-mono text-[var(--text-muted)]">
+                      <span class="text-[11px] font-sans text-[var(--text-muted)]">
                         Exit {customRunResult.exitCode} · {customRunResult.durationMs} ms
                       </span>
                     {/if}
@@ -1820,7 +1820,7 @@
                 <div class="space-y-2">
                   {#each activeRunResult.results.filter((r) => r.stderr) as errCase, i (i)}
                     <div>
-                      <div class="text-[11px] font-mono text-[var(--text-muted)] mb-1">Kasus {i + 1} Stderr:</div>
+                      <div class="text-[11px] font-sans text-[var(--text-muted)] mb-1">Kasus {i + 1} Stderr:</div>
                       <pre class="font-mono text-xs text-[var(--accent-red)] whitespace-pre-wrap p-2 rounded bg-[var(--bg-secondary)]">{errCase.stderr}</pre>
                     </div>
                   {/each}

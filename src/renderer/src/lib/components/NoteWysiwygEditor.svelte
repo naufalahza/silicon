@@ -3100,7 +3100,7 @@
               <span>Perintah</span>
             </div>
             <div class="flex-1 flex flex-wrap items-center gap-2 min-w-0">
-              <span class="px-2 py-0.5 rounded-md text-[11px] font-mono font-medium bg-[var(--accent-blue)]/15 text-[var(--accent-blue)] border border-[var(--accent-blue)]/25">
+              <span class="px-2 py-0.5 rounded-md text-[11px] font-sans font-medium bg-[var(--accent-blue)]/15 text-[var(--accent-blue)] border border-[var(--accent-blue)]/25">
                 /{skillMeta.id}
               </span>
               {#if editorMode !== 'read'}
@@ -3583,7 +3583,7 @@
         class="absolute z-40 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] shadow-2xl overflow-hidden select-none"
       >
         <div class="px-3 py-2 border-b border-[var(--border-color)] flex items-center">
-          <span class="text-xs font-mono font-semibold text-[var(--text-primary)] tracking-tight">
+          <span class="text-xs font-sans font-semibold text-[var(--text-primary)] tracking-tight">
             TeX
           </span>
         </div>
@@ -3649,7 +3649,7 @@
           type="text"
           bind:value={linkPopover.url}
           placeholder="https://..."
-          class="w-full px-2.5 py-1.5 rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)] select-text"
+          class="w-full px-2.5 py-1.5 rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-xs font-sans text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)] select-text"
         />
         <div class="flex justify-end gap-1.5 pt-0.5">
           <button
@@ -3760,7 +3760,7 @@
                     <Bold class="w-3.5 h-3.5 text-[var(--text-secondary)]" />
                     <span>Tebal</span>
                   </span>
-                  <span class="text-[10.5px] font-mono text-[var(--text-muted)]">Ctrl+B</span>
+                  <span class="text-[10.5px] font-sans text-[var(--text-muted)]">Ctrl+B</span>
                 </button>
                 <button
                   type="button"
@@ -3773,7 +3773,7 @@
                     <Italic class="w-3.5 h-3.5 text-[var(--text-secondary)]" />
                     <span>Miring</span>
                   </span>
-                  <span class="text-[10.5px] font-mono text-[var(--text-muted)]">Ctrl+I</span>
+                  <span class="text-[10.5px] font-sans text-[var(--text-muted)]">Ctrl+I</span>
                 </button>
                 <button
                   type="button"
@@ -3786,7 +3786,7 @@
                     <Strikethrough class="w-3.5 h-3.5 text-[var(--text-secondary)]" />
                     <span>Coret</span>
                   </span>
-                  <span class="text-[10.5px] font-mono text-[var(--text-muted)]">~~teks~~</span>
+                  <span class="text-[10.5px] font-sans text-[var(--text-muted)]">~~teks~~</span>
                 </button>
                 <button
                   type="button"
@@ -3799,7 +3799,7 @@
                     <Code class="w-3.5 h-3.5 text-[var(--text-secondary)]" />
                     <span>Kode inline</span>
                   </span>
-                  <span class="text-[10.5px] font-mono text-[var(--text-muted)]">Ctrl+E</span>
+                  <span class="text-[10.5px] font-sans text-[var(--text-muted)]">Ctrl+E</span>
                 </button>
               </div>
             </div>
@@ -4112,12 +4112,12 @@
         </span>
         <span class="text-[var(--border-color)]">·</span>
       {/if}
-      <span class="font-mono text-[var(--text-muted)] truncate" title={note?.relativePath || note?.fileName}>
+      <span class="font-sans text-[var(--text-muted)] truncate" title={note?.relativePath || note?.fileName}>
         {note?.relativePath || note?.fileName || ''}
       </span>
     </div>
 
-    <div class="flex items-center gap-3 font-mono text-[10.5px] text-[var(--text-muted)] shrink-0">
+    <div class="flex items-center gap-3 font-sans text-[10.5px] text-[var(--text-muted)] shrink-0">
       <span>{noteStats.words} kata</span>
       <span>{noteStats.chars} karakter</span>
     </div>

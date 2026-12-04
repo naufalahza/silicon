@@ -532,7 +532,7 @@
       <button
         type="button"
         onclick={() => (activeTab = 'field')}
-        class="inline-flex items-center justify-center gap-1 px-1.5 py-1.5 rounded-md text-[11px] font-mono font-medium transition-colors {activeTab ===
+        class="inline-flex items-center justify-center gap-1 px-1.5 py-1.5 rounded-md text-[11px] font-sans font-medium transition-colors {activeTab ===
         'field'
           ? 'bg-[var(--bg-surface)] text-[var(--accent-blue)] shadow-xs'
           : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
@@ -544,7 +544,7 @@
       <button
         type="button"
         onclick={() => (activeTab = 'node')}
-        class="inline-flex items-center justify-center gap-1 px-1.5 py-1.5 rounded-md text-[11px] font-mono font-medium transition-colors {activeTab ===
+        class="inline-flex items-center justify-center gap-1 px-1.5 py-1.5 rounded-md text-[11px] font-sans font-medium transition-colors {activeTab ===
         'node'
           ? 'bg-[var(--bg-surface)] text-[var(--accent-blue)] shadow-xs'
           : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
@@ -559,7 +559,7 @@
       <button
         type="button"
         onclick={() => (activeTab = 'group')}
-        class="inline-flex items-center justify-center gap-1 px-1.5 py-1.5 rounded-md text-[11px] font-mono font-medium transition-colors {activeTab ===
+        class="inline-flex items-center justify-center gap-1 px-1.5 py-1.5 rounded-md text-[11px] font-sans font-medium transition-colors {activeTab ===
         'group'
           ? 'bg-[var(--bg-surface)] text-[var(--accent-blue)] shadow-xs'
           : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
@@ -574,7 +574,7 @@
       <button
         type="button"
         onclick={() => (activeTab = 'edge')}
-        class="inline-flex items-center justify-center gap-1 px-1.5 py-1.5 rounded-md text-[11px] font-mono font-medium transition-colors {activeTab ===
+        class="inline-flex items-center justify-center gap-1 px-1.5 py-1.5 rounded-md text-[11px] font-sans font-medium transition-colors {activeTab ===
         'edge'
           ? 'bg-[var(--bg-surface)] text-[var(--accent-blue)] shadow-xs'
           : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
@@ -596,10 +596,10 @@
       <!-- ============================================================= -->
       <section class="space-y-3">
         <div class="min-w-0">
-          <div class="text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)]">
+          <div class="text-[10px] font-sans uppercase tracking-wider text-[var(--text-muted)]">
             Informasi Bidang
           </div>
-          <h2 class="mt-0.5 text-sm font-mono font-bold text-[var(--text-primary)] break-words">
+          <h2 class="mt-0.5 text-sm font-sans font-bold text-[var(--text-primary)] break-words">
             {activeField}
           </h2>
         </div>
@@ -608,7 +608,7 @@
         <div>
           <label
             for="editor-field-description"
-            class="block text-[11px] font-mono text-[var(--text-secondary)] mb-1.5"
+            class="block text-[11px] font-sans text-[var(--text-secondary)] mb-1.5"
           >
             Deskripsi Bidang
           </label>
@@ -625,7 +625,7 @@
         <!-- Pengaturan Warna Bidang -->
         <div class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-primary)]/60 p-3 space-y-2.5">
           <div class="flex items-center justify-between gap-2">
-            <span class="inline-flex items-center gap-1.5 text-[11px] font-mono text-[var(--text-secondary)]">
+            <span class="inline-flex items-center gap-1.5 text-[11px] font-sans text-[var(--text-secondary)]">
               <Palette class="w-3.5 h-3.5 text-[var(--text-muted)]" />
               <span>Warna Bidang</span>
             </span>
@@ -634,13 +634,13 @@
                 type="button"
                 onclick={() => commitFieldColorImmediate('')}
                 title="Kembalikan warna otomatis"
-                class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+                class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-sans text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
               >
                 <RotateCcw class="w-2.5 h-2.5" />
                 <span>Otomatis</span>
               </button>
             {:else}
-              <span class="text-[10px] font-mono text-[var(--text-muted)]">Otomatis</span>
+              <span class="text-[10px] font-sans text-[var(--text-muted)]">Otomatis</span>
             {/if}
           </div>
 
@@ -655,13 +655,13 @@
                 style="background-color: {effectiveGraphColor};"
               ></span>
               <span
-                class="text-xs font-mono font-medium truncate"
+                class="text-xs font-sans font-medium truncate"
                 style="color: {effectiveGraphColor};"
               >
                 {activeField}
               </span>
             </div>
-            <span class="text-[10px] font-mono text-[var(--text-muted)] shrink-0">
+            <span class="text-[10px] font-sans text-[var(--text-muted)] shrink-0">
               {effectiveGraphColor}
             </span>
           </div>
@@ -723,7 +723,7 @@
               }}
               maxlength="7"
               placeholder="#61AFEF"
-              class="flex-1 min-w-0 h-7 px-2.5 rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-xs font-mono text-[var(--text-primary)] uppercase focus:outline-none focus:border-[var(--accent-blue)] select-text"
+              class="flex-1 min-w-0 h-7 px-2.5 rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-xs font-sans text-[var(--text-primary)] uppercase focus:outline-none focus:border-[var(--accent-blue)] select-text"
             />
           </div>
         </div>
@@ -731,20 +731,20 @@
         <!-- Statistik Ringkas -->
         <div class="grid grid-cols-3 gap-2">
           <div class="rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)]/70 px-2.5 py-2">
-            <div class="text-[10px] font-mono text-[var(--text-muted)]">Node</div>
-            <div class="text-sm font-mono font-semibold text-[var(--text-primary)] mt-0.5">
+            <div class="text-[10px] font-sans text-[var(--text-muted)]">Node</div>
+            <div class="text-sm font-sans font-semibold text-[var(--text-primary)] mt-0.5">
               {allNodes.length}
             </div>
           </div>
           <div class="rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)]/70 px-2.5 py-2">
-            <div class="text-[10px] font-mono text-[var(--text-muted)]">Relasi</div>
-            <div class="text-sm font-mono font-semibold text-[var(--text-primary)] mt-0.5">
+            <div class="text-[10px] font-sans text-[var(--text-muted)]">Relasi</div>
+            <div class="text-sm font-sans font-semibold text-[var(--text-primary)] mt-0.5">
               {allEdges.length}
             </div>
           </div>
           <div class="rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)]/70 px-2.5 py-2">
-            <div class="text-[10px] font-mono text-[var(--text-muted)]">Kelompok</div>
-            <div class="text-sm font-mono font-semibold text-[var(--text-primary)] mt-0.5">
+            <div class="text-[10px] font-sans text-[var(--text-muted)]">Kelompok</div>
+            <div class="text-sm font-sans font-semibold text-[var(--text-primary)] mt-0.5">
               {allGroups.length}
             </div>
           </div>
@@ -774,7 +774,7 @@
           <button
             type="button"
             onclick={() => onAutoLayout()}
-            class="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-mono border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-secondary)] hover:text-[var(--accent-blue)] hover:border-[var(--accent-blue)]/50 transition-colors"
+            class="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-sans border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-secondary)] hover:text-[var(--accent-blue)] hover:border-[var(--accent-blue)]/50 transition-colors"
           >
             <Sparkles class="w-3.5 h-3.5" />
             <span>Rapikan Tata Letak Otomatis</span>
@@ -785,7 +785,7 @@
       <!-- Daftar Kelompok -->
       <section class="pt-4 border-t border-[var(--border-color)] space-y-2.5">
         <div class="flex items-center justify-between">
-          <h3 class="text-[11px] font-mono font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+          <h3 class="text-[11px] font-sans font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
             Kelompok ({allGroups.length})
           </h3>
           <button
@@ -812,16 +812,16 @@
               >
                 <div class="flex items-center gap-2 min-w-0">
                   <Box class="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
-                  <span class="text-xs font-mono truncate">{grp.title}</span>
+                  <span class="text-xs font-sans truncate">{grp.title}</span>
                 </div>
-                <span class="text-[10px] font-mono text-[var(--text-muted)] shrink-0">
+                <span class="text-[10px] font-sans text-[var(--text-muted)] shrink-0">
                   {memberCount} node
                 </span>
               </button>
             {/each}
           </div>
         {:else}
-          <div class="px-2.5 py-2 rounded-lg border border-dashed border-[var(--border-color)] text-[11px] font-mono text-[var(--text-muted)]">
+          <div class="px-2.5 py-2 rounded-lg border border-dashed border-[var(--border-color)] text-[11px] font-sans text-[var(--text-muted)]">
             Belum ada kelompok. Node dapat ditempatkan bebas di kanvas atau dikelompokkan.
           </div>
         {/if}
@@ -830,7 +830,7 @@
       <!-- Daftar Node Topik -->
       <section class="pt-4 border-t border-[var(--border-color)] space-y-2.5">
         <div class="flex items-center justify-between">
-          <h3 class="text-[11px] font-mono font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+          <h3 class="text-[11px] font-sans font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
             Daftar Node ({allNodes.length})
           </h3>
           <button
@@ -850,7 +850,7 @@
               type="text"
               bind:value={nodeListSearch}
               placeholder="Cari node topik..."
-              class="w-full pl-8 pr-2.5 py-1.5 rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)]"
+              class="w-full pl-8 pr-2.5 py-1.5 rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-xs font-sans text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)]"
             />
           </div>
         {/if}
@@ -867,10 +867,10 @@
                   : 'border-[var(--border-color)]/75 bg-[var(--bg-primary)]/60 hover:bg-[var(--bg-surface)]'}"
               >
                 <div class="min-w-0 flex-1">
-                  <div class="text-xs font-mono font-medium text-[var(--text-primary)] truncate">
+                  <div class="text-xs font-sans font-medium text-[var(--text-primary)] truncate">
                     {item.title}
                   </div>
-                  <div class="text-[10px] font-mono text-[var(--text-muted)] truncate mt-0.5">
+                  <div class="text-[10px] font-sans text-[var(--text-muted)] truncate mt-0.5">
                     {item.group ? `${item.group} · ` : ''}({Math.round(item.position?.x ?? 0)}, {Math.round(item.position?.y ?? 0)})
                   </div>
                 </div>
@@ -880,7 +880,7 @@
           </div>
         {:else if allNodes.length === 0}
           <div class="px-3 py-5 rounded-lg border border-dashed border-[var(--border-color)] text-center space-y-2">
-            <p class="text-xs font-mono text-[var(--text-muted)]">Belum ada node topik.</p>
+            <p class="text-xs font-sans text-[var(--text-muted)]">Belum ada node topik.</p>
             <button
               type="button"
               onclick={() => onAddNode()}
@@ -891,7 +891,7 @@
             </button>
           </div>
         {:else}
-          <div class="px-2.5 py-2 text-[11px] font-mono text-[var(--text-muted)]">
+          <div class="px-2.5 py-2 text-[11px] font-sans text-[var(--text-muted)]">
             Tidak ada node yang cocok.
           </div>
         {/if}
@@ -904,10 +904,10 @@
         <section class="space-y-3.5">
           <div class="flex items-start justify-between gap-2">
             <div class="min-w-0">
-              <div class="text-[10px] font-mono uppercase tracking-wider text-[var(--accent-blue)]">
+              <div class="text-[10px] font-sans uppercase tracking-wider text-[var(--accent-blue)]">
                 Inspektor Node
               </div>
-              <div class="text-[10px] font-mono text-[var(--text-muted)] truncate mt-0.5 select-text">
+              <div class="text-[10px] font-sans text-[var(--text-muted)] truncate mt-0.5 select-text">
                 ID: {selectedNode.id}
               </div>
             </div>
@@ -938,7 +938,7 @@
                 type="button"
                 onclick={() => (pendingDeleteNodeId = selectedNode.id)}
                 title="Hapus node ini"
-                class="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-mono text-[var(--text-muted)] hover:text-[var(--accent-red)] hover:bg-[var(--accent-red)]/10 transition-colors shrink-0"
+                class="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-sans text-[var(--text-muted)] hover:text-[var(--accent-red)] hover:bg-[var(--accent-red)]/10 transition-colors shrink-0"
               >
                 <Trash2 class="w-3.5 h-3.5" />
                 <span>Hapus</span>
@@ -950,7 +950,7 @@
           <div>
             <label
               for="editor-node-title"
-              class="block text-[11px] font-mono text-[var(--text-secondary)] mb-1"
+              class="block text-[11px] font-sans text-[var(--text-secondary)] mb-1"
             >
               Judul Topik
             </label>
@@ -961,7 +961,7 @@
               value={selectedNode.title || ''}
               oninput={(e) => onUpdateNode(selectedNode.id, { title: e.currentTarget.value })}
               placeholder="Nama topik..."
-              class="w-full px-2.5 py-1.5 rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)] select-text"
+              class="w-full px-2.5 py-1.5 rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-xs font-sans text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)] select-text"
             />
           </div>
 
@@ -970,11 +970,11 @@
             <div class="flex items-center justify-between mb-1">
               <label
                 for="editor-node-desc"
-                class="text-[11px] font-mono text-[var(--text-secondary)]"
+                class="text-[11px] font-sans text-[var(--text-secondary)]"
               >
                 Deskripsi
               </label>
-              <span class="text-[10px] font-mono text-[var(--text-muted)]">Markdown & LaTeX</span>
+              <span class="text-[10px] font-sans text-[var(--text-muted)]">Markdown & LaTeX</span>
             </div>
             <textarea
               id="editor-node-desc"
@@ -990,7 +990,7 @@
           <div>
             <label
               for="editor-node-group"
-              class="block text-[11px] font-mono text-[var(--text-secondary)] mb-1"
+              class="block text-[11px] font-sans text-[var(--text-secondary)] mb-1"
             >
               Kelompok Topik
             </label>
@@ -998,7 +998,7 @@
               id="editor-node-group"
               value={selectedNode.groupId || ''}
               onchange={(e) => onChangeNodeGroup(selectedNode.id, e.currentTarget.value || null)}
-              class="w-full px-2.5 py-1.5 rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-xs font-mono text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)]"
+              class="w-full px-2.5 py-1.5 rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-xs font-sans text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)]"
             >
               <option value="">Tanpa Kelompok (Bebas di Kanvas)</option>
               {#each allGroups as grp (grp.id)}
@@ -1010,8 +1010,8 @@
           <!-- Progres & Status Selesai -->
           <div class="rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)]/60 px-3 py-2.5 flex items-center justify-between gap-2">
             <div class="min-w-0">
-              <div class="text-[10px] font-mono text-[var(--text-muted)]">Progres Topik</div>
-              <div class="text-xs font-mono text-[var(--text-primary)] mt-0.5">
+              <div class="text-[10px] font-sans text-[var(--text-muted)]">Progres Topik</div>
+              <div class="text-xs font-sans text-[var(--text-primary)] mt-0.5">
                 {selectedNodeProgress
                   ? `${selectedNodeProgress.completed}/${selectedNodeProgress.total} (${selectedNodeProgress.pct}%)`
                   : selectedNode.completed
@@ -1027,7 +1027,7 @@
                 aria-checked={Boolean(selectedNode.completed)}
                 onclick={() =>
                   onUpdateNode(selectedNode.id, { completed: !selectedNode.completed }, { immediate: true })}
-                class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-mono transition-colors {selectedNode.completed
+                class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-sans transition-colors {selectedNode.completed
                   ? 'border-[var(--accent-green)] bg-[var(--accent-green)]/15 text-[var(--accent-green)]'
                   : 'border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
               >
@@ -1041,10 +1041,10 @@
         <!-- Posisi (Koordinat X, Y dengan Styled Spinner) -->
         <section class="pt-4 border-t border-[var(--border-color)] space-y-2.5">
           <div class="flex items-center justify-between">
-            <h3 class="text-[11px] font-mono font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+            <h3 class="text-[11px] font-sans font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
               Posisi Node
             </h3>
-            <span class="text-[10px] font-mono text-[var(--text-muted)]">
+            <span class="text-[10px] font-sans text-[var(--text-muted)]">
               {selectedNodeParentGroup ? 'Relatif Kelompok' : 'Koordinat Kanvas'}
             </span>
           </div>
@@ -1052,7 +1052,7 @@
           <div class="grid grid-cols-2 gap-2">
             <div class="inspector-number-box flex items-stretch rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] overflow-hidden focus-within:border-[var(--accent-blue)]">
               <div class="flex items-center flex-1 min-w-0 px-2.5 py-1.5">
-                <span class="text-[11px] font-mono font-semibold text-[var(--text-muted)] mr-2">X</span>
+                <span class="text-[11px] font-sans font-semibold text-[var(--text-muted)] mr-2">X</span>
                 <input
                   type="number"
                   min={selectedNodeParentGroup ? 12 : undefined}
@@ -1065,7 +1065,7 @@
                       position: { x: nextX, y: displayedNodeY }
                     })
                   }}
-                  class="inspector-number-input w-full min-w-0 bg-transparent text-xs font-mono text-[var(--text-primary)] focus:outline-none select-text"
+                  class="inspector-number-input w-full min-w-0 bg-transparent text-xs font-sans text-[var(--text-primary)] focus:outline-none select-text"
                 />
               </div>
               <div class="inspector-spinner-col flex flex-col w-5 border-l border-[var(--border-color)] bg-[var(--bg-secondary)]/85 shrink-0">
@@ -1094,7 +1094,7 @@
 
             <div class="inspector-number-box flex items-stretch rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] overflow-hidden focus-within:border-[var(--accent-blue)]">
               <div class="flex items-center flex-1 min-w-0 px-2.5 py-1.5">
-                <span class="text-[11px] font-mono font-semibold text-[var(--text-muted)] mr-2">Y</span>
+                <span class="text-[11px] font-sans font-semibold text-[var(--text-muted)] mr-2">Y</span>
                 <input
                   type="number"
                   min={selectedNodeParentGroup ? 50 : undefined}
@@ -1107,7 +1107,7 @@
                       position: { x: displayedNodeX, y: nextY }
                     })
                   }}
-                  class="inspector-number-input w-full min-w-0 bg-transparent text-xs font-mono text-[var(--text-primary)] focus:outline-none select-text"
+                  class="inspector-number-input w-full min-w-0 bg-transparent text-xs font-sans text-[var(--text-primary)] focus:outline-none select-text"
                 />
               </div>
               <div class="inspector-spinner-col flex flex-col w-5 border-l border-[var(--border-color)] bg-[var(--bg-secondary)]/85 shrink-0">
@@ -1136,7 +1136,7 @@
           </div>
 
           {#if selectedNodeParentGroup}
-            <div class="text-[10px] font-mono text-[var(--text-muted)]">
+            <div class="text-[10px] font-sans text-[var(--text-muted)]">
               Posisi absolut di kanvas: X={Math.round((selectedNodeParentGroup.position?.x ?? 0) + displayedNodeX)},
               Y={Math.round((selectedNodeParentGroup.position?.y ?? 0) + displayedNodeY)}
             </div>
@@ -1146,14 +1146,14 @@
         <!-- Relasi Topik (Prasyarat & Lanjutan) -->
         <section class="pt-4 border-t border-[var(--border-color)] space-y-3.5">
           <div class="flex items-center justify-between">
-            <h3 class="text-[11px] font-mono font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+            <h3 class="text-[11px] font-sans font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
               Relasi Topik
             </h3>
             <button
               type="button"
               onclick={() => onAddChildNode(selectedNode.id)}
               title="Buat node topik baru dan hubungkan sebagai topik lanjutan"
-              class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-[var(--accent-cyan)]/40 bg-[var(--accent-cyan)]/10 text-[10px] font-mono text-[var(--accent-cyan)] hover:bg-[var(--accent-cyan)]/20 transition-colors"
+              class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-[var(--accent-cyan)]/40 bg-[var(--accent-cyan)]/10 text-[10px] font-sans text-[var(--accent-cyan)] hover:bg-[var(--accent-cyan)]/20 transition-colors"
             >
               <Plus class="w-3 h-3" />
               <span>Node Lanjutan</span>
@@ -1162,7 +1162,7 @@
 
           <!-- Initial Nodes (Prasyarat) -->
           <div class="space-y-1.5">
-            <div class="flex items-center justify-between text-[11px] font-mono text-[var(--text-secondary)]">
+            <div class="flex items-center justify-between text-[11px] font-sans text-[var(--text-secondary)]">
               <span class="inline-flex items-center gap-1.5">
                 <ArrowLeft class="w-3 h-3 text-[var(--accent-blue)]" />
                 <span>Prasyarat (Initial)</span>
@@ -1180,7 +1180,7 @@
                     <button
                       type="button"
                       onclick={() => onSelectNode(rel.id)}
-                      class="flex-1 min-w-0 text-left text-xs font-mono text-[var(--text-primary)] hover:text-[var(--accent-blue)] truncate transition-colors"
+                      class="flex-1 min-w-0 text-left text-xs font-sans text-[var(--text-primary)] hover:text-[var(--accent-blue)] truncate transition-colors"
                       title="Pilih node {rel.title}"
                     >
                       {rel.title}
@@ -1200,7 +1200,7 @@
                 {/each}
               </div>
             {:else}
-              <div class="px-2.5 py-1.5 rounded-lg border border-dashed border-[var(--border-color)] text-[11px] font-mono text-[var(--text-muted)]">
+              <div class="px-2.5 py-1.5 rounded-lg border border-dashed border-[var(--border-color)] text-[11px] font-sans text-[var(--text-muted)]">
                 Tidak ada prasyarat.
               </div>
             {/if}
@@ -1210,7 +1210,7 @@
                 <select
                   bind:value={selectedPrereqToAdd}
                   aria-label="Pilih topik prasyarat"
-                  class="flex-1 min-w-0 px-2 py-1 rounded-md border border-[var(--border-color)] bg-[var(--bg-primary)] text-[11px] font-mono text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)]"
+                  class="flex-1 min-w-0 px-2 py-1 rounded-md border border-[var(--border-color)] bg-[var(--bg-primary)] text-[11px] font-sans text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)]"
                 >
                   <option value="">+ Hubungkan prasyarat...</option>
                   {#each candidatePrereqNodes as cand (cand.id)}
@@ -1221,7 +1221,7 @@
                   type="button"
                   disabled={!selectedPrereqToAdd}
                   onclick={handleAddPrereqSubmit}
-                  class="px-2 py-1 rounded-md text-[11px] font-mono bg-[var(--accent-blue)] text-[#21252B] disabled:opacity-40 hover:opacity-90 shrink-0"
+                  class="px-2 py-1 rounded-md text-[11px] font-sans bg-[var(--accent-blue)] text-[#21252B] disabled:opacity-40 hover:opacity-90 shrink-0"
                 >
                   Tambah
                 </button>
@@ -1231,7 +1231,7 @@
 
           <!-- Terminal Nodes (Lanjutan) -->
           <div class="space-y-1.5">
-            <div class="flex items-center justify-between text-[11px] font-mono text-[var(--text-secondary)]">
+            <div class="flex items-center justify-between text-[11px] font-sans text-[var(--text-secondary)]">
               <span class="inline-flex items-center gap-1.5">
                 <ArrowRight class="w-3 h-3 text-[var(--accent-cyan)]" />
                 <span>Topik Lanjutan (Terminal)</span>
@@ -1249,7 +1249,7 @@
                     <button
                       type="button"
                       onclick={() => onSelectNode(rel.id)}
-                      class="flex-1 min-w-0 text-left text-xs font-mono text-[var(--text-primary)] hover:text-[var(--accent-cyan)] truncate transition-colors"
+                      class="flex-1 min-w-0 text-left text-xs font-sans text-[var(--text-primary)] hover:text-[var(--accent-cyan)] truncate transition-colors"
                       title="Pilih node {rel.title}"
                     >
                       {rel.title}
@@ -1269,7 +1269,7 @@
                 {/each}
               </div>
             {:else}
-              <div class="px-2.5 py-1.5 rounded-lg border border-dashed border-[var(--border-color)] text-[11px] font-mono text-[var(--text-muted)]">
+              <div class="px-2.5 py-1.5 rounded-lg border border-dashed border-[var(--border-color)] text-[11px] font-sans text-[var(--text-muted)]">
                 Belum ada topik lanjutan.
               </div>
             {/if}
@@ -1279,7 +1279,7 @@
                 <select
                   bind:value={selectedNextToAdd}
                   aria-label="Pilih topik lanjutan"
-                  class="flex-1 min-w-0 px-2 py-1 rounded-md border border-[var(--border-color)] bg-[var(--bg-primary)] text-[11px] font-mono text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-cyan)]"
+                  class="flex-1 min-w-0 px-2 py-1 rounded-md border border-[var(--border-color)] bg-[var(--bg-primary)] text-[11px] font-sans text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-cyan)]"
                 >
                   <option value="">+ Hubungkan lanjutan...</option>
                   {#each candidateNextNodes as cand (cand.id)}
@@ -1290,7 +1290,7 @@
                   type="button"
                   disabled={!selectedNextToAdd}
                   onclick={handleAddNextSubmit}
-                  class="px-2 py-1 rounded-md text-[11px] font-mono bg-[var(--accent-cyan)] text-[#21252B] disabled:opacity-40 hover:opacity-90 shrink-0"
+                  class="px-2 py-1 rounded-md text-[11px] font-sans bg-[var(--accent-cyan)] text-[#21252B] disabled:opacity-40 hover:opacity-90 shrink-0"
                 >
                   Tambah
                 </button>
@@ -1301,13 +1301,13 @@
 
         <!-- Konten Terkait (Tambah / Kurangi Kaitan Rujukan, Catatan, Soal, Coding) -->
         <section class="pt-4 border-t border-[var(--border-color)] space-y-4">
-          <h3 class="text-[11px] font-mono font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+          <h3 class="text-[11px] font-sans font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
             Konten Terkait
           </h3>
 
           <!-- 1. Rujukan -->
           <div class="space-y-1.5">
-            <div class="flex items-center justify-between text-[11px] font-mono text-[var(--text-secondary)]">
+            <div class="flex items-center justify-between text-[11px] font-sans text-[var(--text-secondary)]">
               <span class="inline-flex items-center gap-1.5">
                 <BookOpen class="w-3.5 h-3.5 text-[var(--accent-blue)]" />
                 <span>Rujukan ({selectedNodeReferences.length})</span>
@@ -1317,7 +1317,7 @@
                 onclick={() => (isAddingRef = !isAddingRef)}
                 title="Tambah kaitan rujukan"
                 aria-label="Tambah kaitan rujukan"
-                class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-mono text-[var(--accent-blue)] hover:bg-[var(--bg-hover)] transition-colors"
+                class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-sans text-[var(--accent-blue)] hover:bg-[var(--bg-hover)] transition-colors"
               >
                 <Plus class="w-3 h-3" />
                 <span>Tambah</span>
@@ -1333,13 +1333,13 @@
                   type="text"
                   bind:value={newRefTitle}
                   placeholder="Judul sumber rujukan..."
-                  class="w-full px-2 py-1 rounded border border-[var(--border-color)] bg-[var(--bg-surface)] text-[11px] font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)] select-text"
+                  class="w-full px-2 py-1 rounded border border-[var(--border-color)] bg-[var(--bg-surface)] text-[11px] font-sans text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)] select-text"
                 />
                 <div class="flex items-center gap-1.5">
                   <select
                     bind:value={newRefType}
                     aria-label="Jenis rujukan"
-                    class="px-2 py-1 rounded border border-[var(--border-color)] bg-[var(--bg-surface)] text-[11px] font-mono text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)]"
+                    class="px-2 py-1 rounded border border-[var(--border-color)] bg-[var(--bg-surface)] text-[11px] font-sans text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)]"
                   >
                     <option value="Article">Article</option>
                     <option value="Video">Video</option>
@@ -1353,10 +1353,10 @@
                     type="text"
                     bind:value={newRefUrl}
                     placeholder="https://... (opsional)"
-                    class="flex-1 min-w-0 px-2 py-1 rounded border border-[var(--border-color)] bg-[var(--bg-surface)] text-[11px] font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)] select-text"
+                    class="flex-1 min-w-0 px-2 py-1 rounded border border-[var(--border-color)] bg-[var(--bg-surface)] text-[11px] font-sans text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)] select-text"
                   />
                 </div>
-                <div class="flex items-center justify-between gap-2 text-[10px] font-mono text-[var(--text-secondary)]">
+                <div class="flex items-center justify-between gap-2 text-[10px] font-sans text-[var(--text-secondary)]">
                   <div class="flex items-center gap-2.5">
                     <label class="inline-flex items-center gap-1 cursor-pointer">
                       <input type="checkbox" bind:checked={newRefOptional} />
@@ -1391,14 +1391,14 @@
               <div class="space-y-1">
                 {#each selectedNodeReferences as ref (ref.id || ref.title)}
                   <div class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)]/70">
-                    <span class="px-1.5 py-0.5 rounded text-[9.5px] font-mono border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-secondary)] shrink-0">
+                    <span class="px-1.5 py-0.5 rounded text-[9.5px] font-sans border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-secondary)] shrink-0">
                       {ref.type || 'Article'}
                     </span>
                     <button
                       type="button"
                       onclick={() => ref.url && onOpenWebSource(ref.url)}
                       title={ref.url || ref.title}
-                      class="flex-1 min-w-0 text-left text-[11px] font-mono text-[var(--text-primary)] hover:text-[var(--accent-blue)] truncate transition-colors"
+                      class="flex-1 min-w-0 text-left text-[11px] font-sans text-[var(--text-primary)] hover:text-[var(--accent-blue)] truncate transition-colors"
                     >
                       {ref.title}
                     </button>
@@ -1415,7 +1415,7 @@
                 {/each}
               </div>
             {:else if !isAddingRef}
-              <div class="px-2.5 py-1.5 rounded-lg border border-dashed border-[var(--border-color)] text-[11px] font-mono text-[var(--text-muted)]">
+              <div class="px-2.5 py-1.5 rounded-lg border border-dashed border-[var(--border-color)] text-[11px] font-sans text-[var(--text-muted)]">
                 Belum ada rujukan terkait.
               </div>
             {/if}
@@ -1423,7 +1423,7 @@
 
           <!-- 2. Catatan -->
           <div class="space-y-1.5">
-            <div class="flex items-center justify-between text-[11px] font-mono text-[var(--text-secondary)]">
+            <div class="flex items-center justify-between text-[11px] font-sans text-[var(--text-secondary)]">
               <span class="inline-flex items-center gap-1.5">
                 <FileText class="w-3.5 h-3.5 text-[var(--accent-green)]" />
                 <span>Catatan ({Array.isArray(selectedNode.notes) ? selectedNode.notes.length : 0})</span>
@@ -1433,7 +1433,7 @@
                 onclick={() => (isAddingNoteLink = !isAddingNoteLink)}
                 title="Tambah kaitan catatan"
                 aria-label="Tambah kaitan catatan"
-                class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-mono text-[var(--accent-blue)] hover:bg-[var(--bg-hover)] transition-colors"
+                class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-sans text-[var(--accent-blue)] hover:bg-[var(--bg-hover)] transition-colors"
               >
                 <Plus class="w-3 h-3" />
                 <span>Kaitkan</span>
@@ -1449,7 +1449,7 @@
                   <select
                     bind:value={selectedNoteToLink}
                     aria-label="Pilih catatan workspace"
-                    class="w-full px-2 py-1 rounded border border-[var(--border-color)] bg-[var(--bg-surface)] text-[11px] font-mono text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)]"
+                    class="w-full px-2 py-1 rounded border border-[var(--border-color)] bg-[var(--bg-surface)] text-[11px] font-sans text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)]"
                   >
                     <option value="">Pilih catatan dari workspace...</option>
                     {#each availableNotesToLink as noteItem (noteItem.relativePath || noteItem.id || noteItem.title)}
@@ -1466,7 +1466,7 @@
                   placeholder={availableNotesToLink.length > 0
                     ? 'Atau tulis judul catatan baru...'
                     : 'Tulis judul catatan...'}
-                  class="w-full px-2 py-1 rounded border border-[var(--border-color)] bg-[var(--bg-surface)] text-[11px] font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)] disabled:opacity-50 select-text"
+                  class="w-full px-2 py-1 rounded border border-[var(--border-color)] bg-[var(--bg-surface)] text-[11px] font-sans text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)] disabled:opacity-50 select-text"
                 />
                 <div class="flex justify-end gap-1">
                   <button
@@ -1493,11 +1493,11 @@
                   <div class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)]/70">
                     <FileText class="w-3 h-3 text-[var(--text-muted)] shrink-0" />
                     <div class="flex-1 min-w-0">
-                      <div class="text-[11px] font-mono text-[var(--text-primary)] truncate">
+                      <div class="text-[11px] font-sans text-[var(--text-primary)] truncate">
                         {note.title}
                       </div>
                       {#if note.relativePath}
-                        <div class="text-[9.5px] font-mono text-[var(--text-muted)] truncate">
+                        <div class="text-[9.5px] font-sans text-[var(--text-muted)] truncate">
                           {note.relativePath}
                         </div>
                       {/if}
@@ -1515,7 +1515,7 @@
                 {/each}
               </div>
             {:else if !isAddingNoteLink}
-              <div class="px-2.5 py-1.5 rounded-lg border border-dashed border-[var(--border-color)] text-[11px] font-mono text-[var(--text-muted)]">
+              <div class="px-2.5 py-1.5 rounded-lg border border-dashed border-[var(--border-color)] text-[11px] font-sans text-[var(--text-muted)]">
                 Belum ada catatan terkait.
               </div>
             {/if}
@@ -1523,7 +1523,7 @@
 
           <!-- 3. Soal -->
           <div class="space-y-1.5">
-            <div class="flex items-center justify-between text-[11px] font-mono text-[var(--text-secondary)]">
+            <div class="flex items-center justify-between text-[11px] font-sans text-[var(--text-secondary)]">
               <span class="inline-flex items-center gap-1.5">
                 <HelpCircle class="w-3.5 h-3.5 text-[var(--accent-yellow)]" />
                 <span>Soal ({Array.isArray(selectedNode.questions) ? selectedNode.questions.length : 0})</span>
@@ -1533,7 +1533,7 @@
                 onclick={() => (isAddingQuestionLink = !isAddingQuestionLink)}
                 title="Tambah kaitan latihan soal"
                 aria-label="Tambah kaitan latihan soal"
-                class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-mono text-[var(--accent-blue)] hover:bg-[var(--bg-hover)] transition-colors"
+                class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-sans text-[var(--accent-blue)] hover:bg-[var(--bg-hover)] transition-colors"
               >
                 <Plus class="w-3 h-3" />
                 <span>Kaitkan</span>
@@ -1549,7 +1549,7 @@
                   <select
                     bind:value={selectedQuestionToLink}
                     aria-label="Pilih latihan soal"
-                    class="w-full px-2 py-1 rounded border border-[var(--border-color)] bg-[var(--bg-surface)] text-[11px] font-mono text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)]"
+                    class="w-full px-2 py-1 rounded border border-[var(--border-color)] bg-[var(--bg-surface)] text-[11px] font-sans text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)]"
                   >
                     <option value="">Pilih latihan soal...</option>
                     {#each availableQuestionsToLink as qItem (qItem.relativePath || qItem.id)}
@@ -1575,7 +1575,7 @@
                     </button>
                   </div>
                 {:else}
-                  <div class="text-[11px] font-mono text-[var(--text-muted)]">
+                  <div class="text-[11px] font-sans text-[var(--text-muted)]">
                     Belum ada soal lain di workspace untuk dikaitkan.
                   </div>
                   <div class="flex items-center justify-between pt-0.5">
@@ -1587,7 +1587,7 @@
                           field: activeField || '',
                           subtopic: selectedNode?.title || ''
                         })}
-                      class="text-[10px] font-mono text-[var(--accent-blue)] hover:underline"
+                      class="text-[10px] font-sans text-[var(--accent-blue)] hover:underline"
                     >
                       + Buat Soal via AI
                     </button>
@@ -1625,12 +1625,12 @@
                           field: activeField || '',
                           subtopic: selectedNode?.title || ''
                         })}
-                      class="flex-1 min-w-0 text-left text-[11px] font-mono text-[var(--text-primary)] hover:text-[var(--accent-blue)] truncate transition-colors"
+                      class="flex-1 min-w-0 text-left text-[11px] font-sans text-[var(--text-primary)] hover:text-[var(--accent-blue)] truncate transition-colors"
                     >
                       {q.title}
                     </button>
                     {#if q.difficulty}
-                      <span class="px-1.5 py-0.5 rounded text-[9.5px] font-mono border border-[var(--border-color)] text-[var(--text-muted)] shrink-0">
+                      <span class="px-1.5 py-0.5 rounded text-[9.5px] font-sans border border-[var(--border-color)] text-[var(--text-muted)] shrink-0">
                         {q.difficulty}
                       </span>
                     {/if}
@@ -1647,7 +1647,7 @@
                 {/each}
               </div>
             {:else if !isAddingQuestionLink}
-              <div class="px-2.5 py-1.5 rounded-lg border border-dashed border-[var(--border-color)] text-[11px] font-mono text-[var(--text-muted)]">
+              <div class="px-2.5 py-1.5 rounded-lg border border-dashed border-[var(--border-color)] text-[11px] font-sans text-[var(--text-muted)]">
                 Belum ada soal terkait.
               </div>
             {/if}
@@ -1655,7 +1655,7 @@
 
           <!-- 4. Coding -->
           <div class="space-y-1.5">
-            <div class="flex items-center justify-between text-[11px] font-mono text-[var(--text-secondary)]">
+            <div class="flex items-center justify-between text-[11px] font-sans text-[var(--text-secondary)]">
               <span class="inline-flex items-center gap-1.5">
                 <Code2 class="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
                 <span>Coding ({Array.isArray(selectedNode.coding) ? selectedNode.coding.length : 0})</span>
@@ -1665,7 +1665,7 @@
                 onclick={() => (isAddingCodingLink = !isAddingCodingLink)}
                 title="Tambah kaitan latihan coding"
                 aria-label="Tambah kaitan latihan coding"
-                class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-mono text-[var(--accent-blue)] hover:bg-[var(--bg-hover)] transition-colors"
+                class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-sans text-[var(--accent-blue)] hover:bg-[var(--bg-hover)] transition-colors"
               >
                 <Plus class="w-3 h-3" />
                 <span>Kaitkan</span>
@@ -1681,7 +1681,7 @@
                   <select
                     bind:value={selectedCodingToLink}
                     aria-label="Pilih latihan coding"
-                    class="w-full px-2 py-1 rounded border border-[var(--border-color)] bg-[var(--bg-surface)] text-[11px] font-mono text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)]"
+                    class="w-full px-2 py-1 rounded border border-[var(--border-color)] bg-[var(--bg-surface)] text-[11px] font-sans text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)]"
                   >
                     <option value="">Pilih latihan coding...</option>
                     {#each availableCodingToLink as cItem (cItem.relativePath || cItem.id)}
@@ -1707,7 +1707,7 @@
                     </button>
                   </div>
                 {:else}
-                  <div class="text-[11px] font-mono text-[var(--text-muted)]">
+                  <div class="text-[11px] font-sans text-[var(--text-muted)]">
                     Belum ada latihan coding lain di workspace untuk dikaitkan.
                   </div>
                   <div class="flex items-center justify-between pt-0.5">
@@ -1719,7 +1719,7 @@
                           field: activeField || '',
                           subtopic: selectedNode?.title || ''
                         })}
-                      class="text-[10px] font-mono text-[var(--accent-blue)] hover:underline"
+                      class="text-[10px] font-sans text-[var(--accent-blue)] hover:underline"
                     >
                       + Buat Coding via AI
                     </button>
@@ -1757,12 +1757,12 @@
                           field: activeField || '',
                           subtopic: selectedNode?.title || ''
                         })}
-                      class="flex-1 min-w-0 text-left text-[11px] font-mono text-[var(--text-primary)] hover:text-[var(--accent-cyan)] truncate transition-colors"
+                      class="flex-1 min-w-0 text-left text-[11px] font-sans text-[var(--text-primary)] hover:text-[var(--accent-cyan)] truncate transition-colors"
                     >
                       {c.title}
                     </button>
                     {#if c.language}
-                      <span class="px-1.5 py-0.5 rounded text-[9.5px] font-mono border border-[var(--border-color)] text-[var(--text-muted)] shrink-0">
+                      <span class="px-1.5 py-0.5 rounded text-[9.5px] font-sans border border-[var(--border-color)] text-[var(--text-muted)] shrink-0">
                         {c.language}
                       </span>
                     {/if}
@@ -1779,7 +1779,7 @@
                 {/each}
               </div>
             {:else if !isAddingCodingLink}
-              <div class="px-2.5 py-1.5 rounded-lg border border-dashed border-[var(--border-color)] text-[11px] font-mono text-[var(--text-muted)]">
+              <div class="px-2.5 py-1.5 rounded-lg border border-dashed border-[var(--border-color)] text-[11px] font-sans text-[var(--text-muted)]">
                 Belum ada latihan coding terkait.
               </div>
             {/if}
@@ -1790,17 +1790,17 @@
         <section class="space-y-3">
           <div class="flex items-center justify-between gap-2">
             <div>
-              <div class="text-[10px] font-mono uppercase tracking-wider text-[var(--accent-blue)]">
+              <div class="text-[10px] font-sans uppercase tracking-wider text-[var(--accent-blue)]">
                 Elemen Node
               </div>
-              <div class="text-xs font-mono text-[var(--text-secondary)] mt-0.5">
+              <div class="text-xs font-sans text-[var(--text-secondary)] mt-0.5">
                 Pilih node di kanvas atau dari daftar
               </div>
             </div>
             <button
               type="button"
               onclick={() => onAddNode()}
-              class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-mono font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 shrink-0"
+              class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 shrink-0"
             >
               <Plus class="w-3.5 h-3.5" />
               <span>Tambah</span>
@@ -1814,7 +1814,7 @@
                 type="text"
                 bind:value={nodeListSearch}
                 placeholder="Cari node topik..."
-                class="w-full pl-8 pr-2.5 py-1.5 rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)]"
+                class="w-full pl-8 pr-2.5 py-1.5 rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-xs font-sans text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)]"
               />
             </div>
           {/if}
@@ -1828,10 +1828,10 @@
                   class="w-full text-left px-2.5 py-2 rounded-lg border border-[var(--border-color)]/80 bg-[var(--bg-primary)]/60 hover:bg-[var(--bg-surface)] hover:border-[var(--accent-blue)]/50 transition-colors flex items-center justify-between gap-2"
                 >
                   <div class="min-w-0 flex-1">
-                    <div class="text-xs font-mono font-medium text-[var(--text-primary)] truncate">
+                    <div class="text-xs font-sans font-medium text-[var(--text-primary)] truncate">
                       {item.title}
                     </div>
-                    <div class="text-[10px] font-mono text-[var(--text-muted)] truncate mt-0.5">
+                    <div class="text-[10px] font-sans text-[var(--text-muted)] truncate mt-0.5">
                       {item.group ? `${item.group} · ` : ''}({Math.round(item.position?.x ?? 0)}, {Math.round(item.position?.y ?? 0)})
                     </div>
                   </div>
@@ -1841,7 +1841,7 @@
             </div>
           {:else}
             <div class="px-3 py-6 rounded-lg border border-dashed border-[var(--border-color)] text-center space-y-2">
-              <p class="text-xs font-mono text-[var(--text-muted)]">
+              <p class="text-xs font-sans text-[var(--text-muted)]">
                 {allNodes.length === 0 ? 'Belum ada node topik di bidang ini.' : 'Tidak ada node yang cocok.'}
               </p>
             </div>
@@ -1856,10 +1856,10 @@
         <section class="space-y-3.5">
           <div class="flex items-start justify-between gap-2">
             <div class="min-w-0">
-              <div class="text-[10px] font-mono uppercase tracking-wider text-[var(--accent-blue)]">
+              <div class="text-[10px] font-sans uppercase tracking-wider text-[var(--accent-blue)]">
                 Inspektor Kelompok
               </div>
-              <div class="text-[10px] font-mono text-[var(--text-muted)] truncate mt-0.5 select-text">
+              <div class="text-[10px] font-sans text-[var(--text-muted)] truncate mt-0.5 select-text">
                 ID: {selectedGroup.id}
               </div>
             </div>
@@ -1890,7 +1890,7 @@
                 type="button"
                 onclick={() => (pendingDeleteGroupId = selectedGroup.id)}
                 title="Hapus wadah kelompok (node di dalamnya tetap dipertahankan)"
-                class="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-mono text-[var(--text-muted)] hover:text-[var(--accent-red)] hover:bg-[var(--accent-red)]/10 transition-colors shrink-0"
+                class="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-sans text-[var(--text-muted)] hover:text-[var(--accent-red)] hover:bg-[var(--accent-red)]/10 transition-colors shrink-0"
               >
                 <Trash2 class="w-3.5 h-3.5" />
                 <span>Hapus</span>
@@ -1901,7 +1901,7 @@
           <div>
             <label
               for="editor-group-title"
-              class="block text-[11px] font-mono text-[var(--text-secondary)] mb-1"
+              class="block text-[11px] font-sans text-[var(--text-secondary)] mb-1"
             >
               Nama Kelompok
             </label>
@@ -1912,14 +1912,14 @@
               value={selectedGroup.title || ''}
               oninput={(e) => onUpdateGroup(selectedGroup.id, { title: e.currentTarget.value })}
               placeholder="Nama kelompok..."
-              class="w-full px-2.5 py-1.5 rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)] select-text"
+              class="w-full px-2.5 py-1.5 rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-xs font-sans text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)] select-text"
             />
           </div>
 
           <div>
             <label
               for="editor-group-level"
-              class="block text-[11px] font-mono text-[var(--text-secondary)] mb-1"
+              class="block text-[11px] font-sans text-[var(--text-secondary)] mb-1"
             >
               Level / Label (Opsional)
             </label>
@@ -1929,21 +1929,21 @@
               value={selectedGroup.level || ''}
               oninput={(e) => onUpdateGroup(selectedGroup.id, { level: e.currentTarget.value })}
               placeholder="Contoh: Fondasi, Inti, Lanjut..."
-              class="w-full px-2.5 py-1.5 rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)] select-text"
+              class="w-full px-2.5 py-1.5 rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-xs font-sans text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)] select-text"
             />
           </div>
         </section>
 
         <!-- Posisi & Ukuran Kelompok (dengan Styled Spinner) -->
         <section class="pt-4 border-t border-[var(--border-color)] space-y-2.5">
-          <h3 class="text-[11px] font-mono font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+          <h3 class="text-[11px] font-sans font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
             Posisi & Ukuran
           </h3>
 
           <div class="grid grid-cols-2 gap-2">
             <div class="inspector-number-box flex items-stretch rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] overflow-hidden focus-within:border-[var(--accent-blue)]">
               <div class="flex items-center flex-1 min-w-0 px-2.5 py-1.5">
-                <span class="text-[11px] font-mono font-semibold text-[var(--text-muted)] mr-2">X</span>
+                <span class="text-[11px] font-sans font-semibold text-[var(--text-muted)] mr-2">X</span>
                 <input
                   type="number"
                   aria-label="Posisi X Kelompok"
@@ -1954,7 +1954,7 @@
                       position: { x: nextX, y: displayedGroupY }
                     })
                   }}
-                  class="inspector-number-input w-full min-w-0 bg-transparent text-xs font-mono text-[var(--text-primary)] focus:outline-none select-text"
+                  class="inspector-number-input w-full min-w-0 bg-transparent text-xs font-sans text-[var(--text-primary)] focus:outline-none select-text"
                 />
               </div>
               <div class="inspector-spinner-col flex flex-col w-5 border-l border-[var(--border-color)] bg-[var(--bg-secondary)]/85 shrink-0">
@@ -1981,7 +1981,7 @@
 
             <div class="inspector-number-box flex items-stretch rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] overflow-hidden focus-within:border-[var(--accent-blue)]">
               <div class="flex items-center flex-1 min-w-0 px-2.5 py-1.5">
-                <span class="text-[11px] font-mono font-semibold text-[var(--text-muted)] mr-2">Y</span>
+                <span class="text-[11px] font-sans font-semibold text-[var(--text-muted)] mr-2">Y</span>
                 <input
                   type="number"
                   aria-label="Posisi Y Kelompok"
@@ -1992,7 +1992,7 @@
                       position: { x: displayedGroupX, y: nextY }
                     })
                   }}
-                  class="inspector-number-input w-full min-w-0 bg-transparent text-xs font-mono text-[var(--text-primary)] focus:outline-none select-text"
+                  class="inspector-number-input w-full min-w-0 bg-transparent text-xs font-sans text-[var(--text-primary)] focus:outline-none select-text"
                 />
               </div>
               <div class="inspector-spinner-col flex flex-col w-5 border-l border-[var(--border-color)] bg-[var(--bg-secondary)]/85 shrink-0">
@@ -2019,7 +2019,7 @@
 
             <div class="inspector-number-box flex items-stretch rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] overflow-hidden focus-within:border-[var(--accent-blue)]">
               <div class="flex items-center flex-1 min-w-0 px-2.5 py-1.5">
-                <span class="text-[11px] font-mono font-semibold text-[var(--text-muted)] mr-2">W</span>
+                <span class="text-[11px] font-sans font-semibold text-[var(--text-muted)] mr-2">W</span>
                 <input
                   type="number"
                   min="288"
@@ -2029,7 +2029,7 @@
                     const nextW = Math.max(288, parseNumberInput(e.currentTarget.value, selectedGroup.width ?? 320))
                     onUpdateGroup(selectedGroup.id, { width: nextW })
                   }}
-                  class="inspector-number-input w-full min-w-0 bg-transparent text-xs font-mono text-[var(--text-primary)] focus:outline-none select-text"
+                  class="inspector-number-input w-full min-w-0 bg-transparent text-xs font-sans text-[var(--text-primary)] focus:outline-none select-text"
                 />
               </div>
               <div class="inspector-spinner-col flex flex-col w-5 border-l border-[var(--border-color)] bg-[var(--bg-secondary)]/85 shrink-0">
@@ -2056,7 +2056,7 @@
 
             <div class="inspector-number-box flex items-stretch rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] overflow-hidden focus-within:border-[var(--accent-blue)]">
               <div class="flex items-center flex-1 min-w-0 px-2.5 py-1.5">
-                <span class="text-[11px] font-mono font-semibold text-[var(--text-muted)] mr-2">H</span>
+                <span class="text-[11px] font-sans font-semibold text-[var(--text-muted)] mr-2">H</span>
                 <input
                   type="number"
                   min="152"
@@ -2066,7 +2066,7 @@
                     const nextH = Math.max(152, parseNumberInput(e.currentTarget.value, selectedGroup.height ?? 220))
                     onUpdateGroup(selectedGroup.id, { height: nextH })
                   }}
-                  class="inspector-number-input w-full min-w-0 bg-transparent text-xs font-mono text-[var(--text-primary)] focus:outline-none select-text"
+                  class="inspector-number-input w-full min-w-0 bg-transparent text-xs font-sans text-[var(--text-primary)] focus:outline-none select-text"
                 />
               </div>
               <div class="inspector-spinner-col flex flex-col w-5 border-l border-[var(--border-color)] bg-[var(--bg-secondary)]/85 shrink-0">
@@ -2096,14 +2096,14 @@
         <!-- Anggota Kelompok -->
         <section class="pt-4 border-t border-[var(--border-color)] space-y-2">
           <div class="flex items-center justify-between">
-            <h3 class="text-[11px] font-mono font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+            <h3 class="text-[11px] font-sans font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
               Node di Kelompok ({groupMemberNodes.length})
             </h3>
             <button
               type="button"
               onclick={() => onAddNode({ groupId: selectedGroup.id })}
               title="Tambah node di dalam kelompok ini"
-              class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono text-[var(--accent-blue)] hover:bg-[var(--bg-hover)]"
+              class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-sans text-[var(--accent-blue)] hover:bg-[var(--bg-hover)]"
             >
               <Plus class="w-3 h-3" />
               <span>Tambah Node</span>
@@ -2117,7 +2117,7 @@
                   <button
                     type="button"
                     onclick={() => onSelectNode(member.id)}
-                    class="flex-1 min-w-0 text-left text-xs font-mono text-[var(--text-primary)] hover:text-[var(--accent-blue)] truncate"
+                    class="flex-1 min-w-0 text-left text-xs font-sans text-[var(--text-primary)] hover:text-[var(--accent-blue)] truncate"
                   >
                     {member.title}
                   </button>
@@ -2133,7 +2133,7 @@
               {/each}
             </div>
           {:else}
-            <div class="px-2.5 py-2 rounded-lg border border-dashed border-[var(--border-color)] text-[11px] font-mono text-[var(--text-muted)]">
+            <div class="px-2.5 py-2 rounded-lg border border-dashed border-[var(--border-color)] text-[11px] font-sans text-[var(--text-muted)]">
               Kelompok ini belum memiliki node.
             </div>
           {/if}
@@ -2143,17 +2143,17 @@
         <section class="space-y-3">
           <div class="flex items-center justify-between gap-2">
             <div>
-              <div class="text-[10px] font-mono uppercase tracking-wider text-[var(--accent-blue)]">
+              <div class="text-[10px] font-sans uppercase tracking-wider text-[var(--accent-blue)]">
                 Elemen Kelompok
               </div>
-              <div class="text-xs font-mono text-[var(--text-secondary)] mt-0.5">
+              <div class="text-xs font-sans text-[var(--text-secondary)] mt-0.5">
                 Pilih wadah kelompok di kanvas atau dari daftar
               </div>
             </div>
             <button
               type="button"
               onclick={() => onAddGroup()}
-              class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-mono font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 shrink-0"
+              class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 shrink-0"
             >
               <Plus class="w-3.5 h-3.5" />
               <span>Tambah</span>
@@ -2170,10 +2170,10 @@
                   class="w-full text-left px-2.5 py-2 rounded-lg border border-[var(--border-color)]/80 bg-[var(--bg-primary)]/60 hover:bg-[var(--bg-surface)] hover:border-[var(--accent-blue)]/50 transition-colors flex items-center justify-between gap-2"
                 >
                   <div class="min-w-0 flex-1">
-                    <div class="text-xs font-mono font-medium text-[var(--text-primary)] truncate">
+                    <div class="text-xs font-sans font-medium text-[var(--text-primary)] truncate">
                       {grp.title}
                     </div>
-                    <div class="text-[10px] font-mono text-[var(--text-muted)] truncate mt-0.5">
+                    <div class="text-[10px] font-sans text-[var(--text-muted)] truncate mt-0.5">
                       {memberCount} node · {Math.round(grp.width ?? 320)}×{Math.round(grp.height ?? 220)}
                     </div>
                   </div>
@@ -2183,7 +2183,7 @@
             </div>
           {:else}
             <div class="px-3 py-6 rounded-lg border border-dashed border-[var(--border-color)] text-center">
-              <p class="text-xs font-mono text-[var(--text-muted)]">
+              <p class="text-xs font-sans text-[var(--text-muted)]">
                 Belum ada kelompok di bidang ini.
               </p>
             </div>
@@ -2197,29 +2197,29 @@
       {#if selectedEdge}
         <section class="space-y-4">
           <div>
-            <div class="text-[10px] font-mono uppercase tracking-wider text-[var(--accent-cyan)]">
+            <div class="text-[10px] font-sans uppercase tracking-wider text-[var(--accent-cyan)]">
               Inspektor Relasi Topik
             </div>
-            <div class="text-[10px] font-mono text-[var(--text-muted)] truncate mt-0.5 select-text">
+            <div class="text-[10px] font-sans text-[var(--text-muted)] truncate mt-0.5 select-text">
               ID: {selectedEdge.id}
             </div>
           </div>
 
           <div class="space-y-2">
             <div class="rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)]/70 p-3">
-              <div class="text-[10px] font-mono text-[var(--accent-blue)] uppercase tracking-wider mb-1">
+              <div class="text-[10px] font-sans text-[var(--accent-blue)] uppercase tracking-wider mb-1">
                 Prasyarat (Source)
               </div>
               {#if selectedEdgeEndpoints?.src}
                 <button
                   type="button"
                   onclick={() => onSelectNode(selectedEdgeEndpoints.src.id)}
-                  class="text-xs font-mono font-semibold text-[var(--text-primary)] hover:text-[var(--accent-blue)] text-left break-words"
+                  class="text-xs font-sans font-semibold text-[var(--text-primary)] hover:text-[var(--accent-blue)] text-left break-words"
                 >
                   {selectedEdgeEndpoints.src.title}
                 </button>
               {:else}
-                <span class="text-xs font-mono text-[var(--text-muted)]">{selectedEdge.source}</span>
+                <span class="text-xs font-sans text-[var(--text-muted)]">{selectedEdge.source}</span>
               {/if}
             </div>
 
@@ -2228,19 +2228,19 @@
             </div>
 
             <div class="rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)]/70 p-3">
-              <div class="text-[10px] font-mono text-[var(--accent-cyan)] uppercase tracking-wider mb-1">
+              <div class="text-[10px] font-sans text-[var(--accent-cyan)] uppercase tracking-wider mb-1">
                 Topik Lanjutan (Target)
               </div>
               {#if selectedEdgeEndpoints?.dst}
                 <button
                   type="button"
                   onclick={() => onSelectNode(selectedEdgeEndpoints.dst.id)}
-                  class="text-xs font-mono font-semibold text-[var(--text-primary)] hover:text-[var(--accent-cyan)] text-left break-words"
+                  class="text-xs font-sans font-semibold text-[var(--text-primary)] hover:text-[var(--accent-cyan)] text-left break-words"
                 >
                   {selectedEdgeEndpoints.dst.title}
                 </button>
               {:else}
-                <span class="text-xs font-mono text-[var(--text-muted)]">{selectedEdge.target}</span>
+                <span class="text-xs font-sans text-[var(--text-muted)]">{selectedEdge.target}</span>
               {/if}
             </div>
           </div>
@@ -2249,7 +2249,7 @@
             <button
               type="button"
               onclick={() => onReverseEdge(selectedEdge.id)}
-              class="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-mono border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+              class="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-sans border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
             >
               <ArrowLeftRight class="w-3.5 h-3.5" />
               <span>Balik Arah</span>
@@ -2257,7 +2257,7 @@
             <button
               type="button"
               onclick={() => onDeleteEdge(selectedEdge.id)}
-              class="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-mono border border-[var(--accent-red)]/40 bg-[var(--accent-red)]/12 text-[var(--accent-red)] hover:bg-[var(--accent-red)]/20 transition-colors"
+              class="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-sans border border-[var(--accent-red)]/40 bg-[var(--accent-red)]/12 text-[var(--accent-red)] hover:bg-[var(--accent-red)]/20 transition-colors"
             >
               <Trash2 class="w-3.5 h-3.5" />
               <span>Hapus</span>
@@ -2268,10 +2268,10 @@
         <!-- Daftar Relasi & Tambah Relasi Cepat -->
         <section class="space-y-4">
           <div>
-            <div class="text-[10px] font-mono uppercase tracking-wider text-[var(--accent-cyan)]">
+            <div class="text-[10px] font-sans uppercase tracking-wider text-[var(--accent-cyan)]">
               Elemen Relasi
             </div>
-            <div class="text-xs font-mono text-[var(--text-secondary)] mt-0.5">
+            <div class="text-xs font-sans text-[var(--text-secondary)] mt-0.5">
               Hubungkan prasyarat antar node atau klik garis di kanvas
             </div>
           </div>
@@ -2281,13 +2281,13 @@
               onsubmit={handleQuickEdgeSubmit}
               class="p-3 rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)]/70 space-y-2"
             >
-              <div class="text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)]">
+              <div class="text-[10px] font-sans uppercase tracking-wider text-[var(--text-muted)]">
                 Hubungkan Node
               </div>
               <select
                 bind:value={quickEdgeSourceId}
                 aria-label="Pilih node prasyarat"
-                class="w-full px-2 py-1.5 rounded border border-[var(--border-color)] bg-[var(--bg-surface)] text-[11px] font-mono text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)]"
+                class="w-full px-2 py-1.5 rounded border border-[var(--border-color)] bg-[var(--bg-surface)] text-[11px] font-sans text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)]"
               >
                 <option value="">Prasyarat (Source)...</option>
                 {#each allNodes as n (n.id)}
@@ -2297,7 +2297,7 @@
               <select
                 bind:value={quickEdgeTargetId}
                 aria-label="Pilih node lanjutan"
-                class="w-full px-2 py-1.5 rounded border border-[var(--border-color)] bg-[var(--bg-surface)] text-[11px] font-mono text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-cyan)]"
+                class="w-full px-2 py-1.5 rounded border border-[var(--border-color)] bg-[var(--bg-surface)] text-[11px] font-sans text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-cyan)]"
               >
                 <option value="">Topik Lanjutan (Target)...</option>
                 {#each allNodes as n (n.id)}
@@ -2307,7 +2307,7 @@
               <button
                 type="submit"
                 disabled={!canCreateQuickEdge}
-                class="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-md text-[11px] font-mono font-medium bg-[var(--accent-blue)] text-[#21252B] disabled:opacity-40 hover:opacity-90"
+                class="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-md text-[11px] font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] disabled:opacity-40 hover:opacity-90"
               >
                 <Plus class="w-3.5 h-3.5" />
                 <span>Tambah Relasi</span>
@@ -2316,7 +2316,7 @@
           {/if}
 
           <div class="space-y-1.5">
-            <div class="text-[11px] font-mono font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+            <div class="text-[11px] font-sans font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
               Daftar Relasi ({allEdges.length})
             </div>
 
@@ -2326,7 +2326,7 @@
                   {@const srcNode = nodeById.get(edge.source)}
                   {@const dstNode = nodeById.get(edge.target)}
                   <div class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[var(--border-color)]/80 bg-[var(--bg-primary)]/60">
-                    <div class="flex-1 min-w-0 flex items-center gap-1 text-[11px] font-mono">
+                    <div class="flex-1 min-w-0 flex items-center gap-1 text-[11px] font-sans">
                       <button
                         type="button"
                         onclick={() => srcNode && onSelectNode(srcNode.id)}
@@ -2365,7 +2365,7 @@
                 {/each}
               </div>
             {:else}
-              <div class="px-3 py-5 rounded-lg border border-dashed border-[var(--border-color)] text-center text-xs font-mono text-[var(--text-muted)]">
+              <div class="px-3 py-5 rounded-lg border border-dashed border-[var(--border-color)] text-center text-xs font-sans text-[var(--text-muted)]">
                 Belum ada relasi antar node.
               </div>
             {/if}

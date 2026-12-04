@@ -169,7 +169,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    font-family: var(--font-mono, monospace);
+    font-family: var(--font-sans);
     font-size: 10.5px;
     line-height: 1.2;
     color: var(--text-secondary);

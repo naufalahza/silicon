@@ -45,7 +45,7 @@
   >
     <div class="flex items-center gap-2 min-w-0">
       <span
-        class="inline-flex items-center justify-center min-w-[26px] px-1.5 py-0.5 rounded-md font-mono text-xs font-semibold border
+        class="inline-flex items-center justify-center min-w-[26px] px-1.5 py-0.5 rounded-md font-sans text-xs font-semibold border
           {depth === 1
             ? 'bg-[var(--accent-blue)]/14 text-[var(--accent-blue)] border-[var(--accent-blue)]/32'
             : 'bg-[var(--bg-surface)] text-[var(--text-primary)] border-[var(--border-color)]'}"
@@ -54,7 +54,7 @@
       </span>
 
       {#if depth > 1 && fullPathLabel}
-        <span class="text-[11px] font-mono text-[var(--text-muted)]">
+        <span class="text-[11px] font-sans text-[var(--text-muted)]">
           Bagian {fullPathLabel}
         </span>
       {/if}
@@ -86,7 +86,7 @@
         {answerTypeMeta.label}
       </span>
     {:else if hasChildren}
-      <span class="text-[10.5px] font-mono text-[var(--text-muted)] shrink-0">
+      <span class="text-[10.5px] font-sans text-[var(--text-muted)] shrink-0">
         {node.sub_questions.length} sub-bagian
       </span>
     {/if}

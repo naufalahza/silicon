@@ -262,7 +262,7 @@
             ACP Registry
           </h1>
           {#if registryVersion && !registryError}
-            <span class="text-[11px] font-mono text-[var(--text-muted)]">
+            <span class="text-[11px] font-sans text-[var(--text-muted)]">
               v{registryVersion}
             </span>
           {/if}
@@ -494,7 +494,7 @@
                           Tidak didukung
                         </span>
                       {:else}
-                        <span class="text-[10px] font-mono text-[var(--text-muted)] truncate">
+                        <span class="text-[10px] font-sans text-[var(--text-muted)] truncate">
                           {agent.id}
                         </span>
                       {/if}
@@ -503,7 +503,7 @@
                 </div>
 
                 <span
-                  class="text-[11px] font-mono text-[var(--text-muted)] shrink-0 pt-0.5"
+                  class="text-[11px] font-sans text-[var(--text-muted)] shrink-0 pt-0.5"
                   title={agent.installed && agent.hasUpdate ? `Terpasang v${agent.installedVersion} → Tersedia v${agent.version}` : `Versi ${agent.installed ? agent.installedVersion || agent.version : agent.version}`}
                 >
                   {agent.installed ? agent.installedVersion || agent.version : agent.version}
@@ -524,7 +524,7 @@
                   class="rounded-lg px-2.5 py-2 text-[11px] flex flex-col gap-1.5 border border-[var(--accent-blue)]/35 bg-[var(--accent-blue)]/8 text-[var(--text-primary)]"
                 >
                   <div class="flex items-center justify-between gap-2">
-                    <div class="flex items-center gap-1.5 min-w-0 font-mono text-[10px]">
+                    <div class="flex items-center gap-1.5 min-w-0 font-sans text-[10px]">
                       <Loader2 class="w-3 h-3 text-[var(--accent-blue)] animate-spin shrink-0" />
                       {#if installProgress.stage === 'connecting'}
                         <span class="truncate">Menghubungkan...</span>
@@ -566,7 +566,7 @@
             <div class="pt-2.5 border-t border-[var(--border-color)]/50 flex items-center justify-between gap-2">
               <div class="flex items-center gap-1.5 min-w-0">
                 <span
-                  class="text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded bg-[var(--accent-blue)]/10 text-[var(--accent-blue)] shrink-0"
+                  class="text-[10px] font-sans font-semibold px-1.5 py-0.5 rounded bg-[var(--accent-blue)]/10 text-[var(--accent-blue)] shrink-0"
                 >
                   {distLabel}
                 </span>
@@ -598,7 +598,7 @@
                 {#if agent.license}
                   <span
                     title={`Lisensi: ${agent.license}`}
-                    class="inline-flex items-center gap-1 text-[10px] font-mono text-[var(--text-muted)] truncate max-w-[72px]"
+                    class="inline-flex items-center gap-1 text-[10px] font-sans text-[var(--text-muted)] truncate max-w-[72px]"
                   >
                     <FileText class="w-2.5 h-2.5 shrink-0" />
                     <span class="truncate">{agent.license}</span>

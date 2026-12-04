@@ -1341,7 +1341,7 @@
   >
     <div class="{isSidebarMode ? 'w-full gap-4' : 'w-full max-w-[1040px] mx-auto gap-5'} min-h-full flex flex-col">
       {#if isLoadingThread}
-        <div class="py-12 flex items-center justify-center gap-2.5 text-sm font-mono text-[var(--text-secondary)]">
+        <div class="py-12 flex items-center justify-center gap-2.5 text-sm font-sans text-[var(--text-secondary)]">
           <Loader2 class="w-4 h-4 text-[var(--accent-blue)] animate-spin" />
           <span>Memuat riwayat percakapan...</span>
         </div>
@@ -1350,26 +1350,26 @@
           {@const outcome = res.outcome || 'answered'}
           <div class="w-full rounded-xl bg-[var(--bg-surface)] p-4 shadow-sm flex flex-col gap-3">
             <div class="flex items-center justify-between gap-2 flex-wrap">
-              <span class="text-[11px] font-mono uppercase tracking-wider text-[var(--text-muted)]">
+              <span class="text-[11px] font-sans uppercase tracking-wider text-[var(--text-muted)]">
                 {res.badge || 'Pertanyaan Probing'}
               </span>
               {#if outcome === 'correct'}
-                <span class="inline-flex items-center gap-1 text-[10px] font-mono font-medium px-2 py-0.5 rounded bg-[color-mix(in_srgb,var(--accent-green)_12%,transparent)] text-[var(--accent-green)]">
+                <span class="inline-flex items-center gap-1 text-[10px] font-sans font-medium px-2 py-0.5 rounded bg-[color-mix(in_srgb,var(--accent-green)_12%,transparent)] text-[var(--accent-green)]">
                   <CheckCircle2 class="w-3 h-3" />
                   <span>Benar</span>
                 </span>
               {:else if outcome === 'incorrect'}
-                <span class="inline-flex items-center gap-1 text-[10px] font-mono font-medium px-2 py-0.5 rounded bg-[color-mix(in_srgb,var(--accent-red)_12%,transparent)] text-[var(--accent-red)]">
+                <span class="inline-flex items-center gap-1 text-[10px] font-sans font-medium px-2 py-0.5 rounded bg-[color-mix(in_srgb,var(--accent-red)_12%,transparent)] text-[var(--accent-red)]">
                   <XCircle class="w-3 h-3" />
                   <span>Kurang Tepat</span>
                 </span>
               {:else if outcome === 'idontknow'}
-                <span class="inline-flex items-center gap-1 text-[10px] font-mono font-medium px-2 py-0.5 rounded bg-[color-mix(in_srgb,var(--accent-yellow)_10%,transparent)] text-[var(--accent-yellow)]">
+                <span class="inline-flex items-center gap-1 text-[10px] font-sans font-medium px-2 py-0.5 rounded bg-[color-mix(in_srgb,var(--accent-yellow)_10%,transparent)] text-[var(--accent-yellow)]">
                   <HelpCircle class="w-3 h-3" />
                   <span>Belum Tahu</span>
                 </span>
               {:else}
-                <span class="inline-flex items-center gap-1 text-[10px] font-mono font-medium px-2 py-0.5 rounded bg-[color-mix(in_srgb,var(--accent-blue)_10%,transparent)] text-[var(--accent-blue)]">
+                <span class="inline-flex items-center gap-1 text-[10px] font-sans font-medium px-2 py-0.5 rounded bg-[color-mix(in_srgb,var(--accent-blue)_10%,transparent)] text-[var(--accent-blue)]">
                   <Check class="w-3 h-3" />
                   <span>Terjawab</span>
                 </span>
@@ -1399,7 +1399,7 @@
                     <div class="flex items-center gap-2.5 min-w-0 flex-1">
                       {#if res.kind === 'probing'}
                         <span
-                          class="w-6 h-6 rounded text-xs font-mono font-semibold flex items-center justify-center shrink-0 {isCorrectOpt
+                          class="w-6 h-6 rounded text-xs font-sans font-semibold flex items-center justify-center shrink-0 {isCorrectOpt
                             ? 'bg-[var(--accent-green)] text-[#21252B]'
                             : isWrongSelected
                               ? 'bg-[var(--accent-red)] text-[#21252B]'
@@ -1427,17 +1427,17 @@
                     </div>
 
                     {#if isCorrectOpt}
-                      <span class="inline-flex items-center gap-1 text-[10px] font-mono font-medium text-[var(--accent-green)] shrink-0">
+                      <span class="inline-flex items-center gap-1 text-[10px] font-sans font-medium text-[var(--accent-green)] shrink-0">
                         <CheckCircle2 class="w-3.5 h-3.5" />
                         <span>{isSelectedOpt ? 'Benar' : 'Jawaban Benar'}</span>
                       </span>
                     {:else if isWrongSelected}
-                      <span class="inline-flex items-center gap-1 text-[10px] font-mono font-medium text-[var(--accent-red)] shrink-0">
+                      <span class="inline-flex items-center gap-1 text-[10px] font-sans font-medium text-[var(--accent-red)] shrink-0">
                         <XCircle class="w-3.5 h-3.5" />
                         <span>Pilihan Anda</span>
                       </span>
                     {:else if isNeutralSelected}
-                      <span class="inline-flex items-center gap-1 text-[10px] font-mono font-medium text-[var(--accent-blue)] shrink-0">
+                      <span class="inline-flex items-center gap-1 text-[10px] font-sans font-medium text-[var(--accent-blue)] shrink-0">
                         <CheckCircle2 class="w-3.5 h-3.5" />
                         <span>Dipilih</span>
                       </span>
@@ -1457,7 +1457,7 @@
                       <span class="truncate">Saya belum tahu bagian ini</span>
                     </div>
                     {#if isIdkSelected}
-                      <span class="text-[10px] font-mono font-medium text-[var(--accent-yellow)] shrink-0">
+                      <span class="text-[10px] font-sans font-medium text-[var(--accent-yellow)] shrink-0">
                         Dipilih
                       </span>
                     {/if}
@@ -1480,7 +1480,7 @@
                 {:else if outcome === 'incorrect'}
                   <XCircle class="w-3.5 h-3.5 text-[var(--accent-red)] shrink-0" />
                 {:else}
-                  <span class="inline-flex items-center gap-1 text-[10px] font-mono font-medium text-[var(--accent-blue)] shrink-0">
+                  <span class="inline-flex items-center gap-1 text-[10px] font-sans font-medium text-[var(--accent-blue)] shrink-0">
                     <CheckCircle2 class="w-3.5 h-3.5" />
                     <span>Dijawab</span>
                   </span>
@@ -1500,12 +1500,12 @@
           {@const isCancelled = perm.outcome === 'cancelled'}
           <div class="w-full rounded-xl bg-[var(--bg-surface)] p-3.5 shadow-sm flex flex-col gap-2.5">
             <div class="flex items-center justify-between gap-2 flex-wrap">
-              <span class="inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-wider text-[var(--text-muted)]">
+              <span class="inline-flex items-center gap-1.5 text-[11px] font-sans uppercase tracking-wider text-[var(--text-muted)]">
                 <ShieldAlert class="w-3.5 h-3.5 text-[var(--accent-yellow)]" />
                 <span>{perm.badge || 'Konfirmasi Izin'}</span>
               </span>
               <span
-                class="inline-flex items-center gap-1 text-[10px] font-mono font-medium px-2 py-0.5 rounded {isCancelled
+                class="inline-flex items-center gap-1 text-[10px] font-sans font-medium px-2 py-0.5 rounded {isCancelled
                   ? ' bg-[color-mix(in_srgb,var(--accent-red)_10%,transparent)] text-[var(--accent-red)]'
                   : ' bg-[color-mix(in_srgb,var(--accent-blue)_10%,transparent)] text-[var(--accent-blue)]'}"
               >
@@ -1543,7 +1543,7 @@
         {#snippet inlineUserText(rawText, rawMentions)}
           {@const segments = tokenizeMessageWithMentions(rawText, rawMentions, { allMentionCandidates, availableSkills: composerSkills })}
           {#each segments as seg, segIdx (segIdx)}{#if seg.kind === 'mention'}<span
-                class="inline-chat-token inline-chat-token-mention text-[12px] font-mono"
+                class="inline-chat-token inline-chat-token-mention text-[12px] font-sans"
                 title={seg.mention.path || seg.mention.fieldName || seg.mention.label}
               >{#if seg.mention.type === 'field'}<Layers class="w-3 h-3 shrink-0" />{:else if seg.mention.type === 'roadmap-node'}<MapPin class="w-3 h-3 shrink-0" />{:else}<FileText class="w-3 h-3 shrink-0" />{/if}<span>{seg.value}</span></span>{:else if seg.kind === 'skill'}<span
                 class="inline-chat-token inline-chat-token-skill text-[12px]"
@@ -1562,12 +1562,12 @@
             <!-- User Prompt Bubble dengan referensi @ inline -->
             <div class="flex flex-col items-end">
               {#if msg.badge}
-                <span class="text-[10px] font-mono text-[var(--text-muted)] mb-1 px-1">
+                <span class="text-[10px] font-sans text-[var(--text-muted)] mb-1 px-1">
                   {msg.badge}
                 </span>
               {/if}
               <div
-                class="w-fit {isSidebarMode ? 'max-w-[92%]' : 'max-w-[82%]'} rounded-xl bg-[var(--bg-surface)] px-3.5 py-2.5 text-sm font-mono text-[var(--text-primary)] shadow-sm leading-relaxed whitespace-pre-wrap break-words"
+                class="w-fit {isSidebarMode ? 'max-w-[92%]' : 'max-w-[82%]'} rounded-xl bg-[var(--bg-surface)] px-3.5 py-2.5 text-sm font-sans text-[var(--text-primary)] shadow-sm leading-relaxed whitespace-pre-wrap break-words"
               >{@render inlineUserText(msg.text, msg.mentions)}</div>
             </div>
           {:else}
@@ -1581,7 +1581,7 @@
                   <button
                     type="button"
                     onclick={() => toggleThinkingMessage(msg.id)}
-                    class="w-full px-3.5 py-2 flex items-center justify-between gap-2 text-left text-xs font-mono text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+                    class="w-full px-3.5 py-2 flex items-center justify-between gap-2 text-left text-xs font-sans text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
                   >
                     <span class="inline-flex items-center gap-1.5 min-w-0">
                       <Brain class="w-3.5 h-3.5 text-[var(--accent-purple)] shrink-0" />
@@ -1602,7 +1602,7 @@
                         <div class="flex flex-col gap-1.5">
                           {#each visibleSteps as step, sIdx (step.id || sIdx)}
                             <div class="rounded-md bg-[var(--bg-primary)]/70 px-2.5 py-2 flex flex-col gap-1">
-                              <div class="flex items-start justify-between gap-2 text-xs font-mono">
+                              <div class="flex items-start justify-between gap-2 text-xs font-sans">
                                 <div class="flex items-start gap-2 min-w-0">
                                   {#if step.status === 'loading'}
                                     <Loader2 class="w-3.5 h-3.5 text-[var(--accent-blue)] animate-spin shrink-0 mt-0.5" />
@@ -1620,12 +1620,12 @@
                                 {/if}
                               </div>
                               {#if step.inputSummary}
-                                <div class="text-[11px] font-mono text-[var(--text-secondary)] pl-5 break-words leading-snug">
+                                <div class="text-[11px] font-sans text-[var(--text-secondary)] pl-5 break-words leading-snug">
                                   <span>Input:</span> {step.inputSummary}
                                 </div>
                               {/if}
                               {#if step.outputSummary || step.detail}
-                                <div class="text-[11px] font-mono text-[var(--text-secondary)] pl-5 break-words leading-snug">
+                                <div class="text-[11px] font-sans text-[var(--text-secondary)] pl-5 break-words leading-snug">
                                   <span>Output:</span> {step.outputSummary || step.detail}
                                 </div>
                               {/if}
@@ -1635,7 +1635,7 @@
                       {/if}
                       {#if msg.thinking}
                         <div
-                          class="{visibleSteps.length > 0 ? 'pt-2 ' : ''}text-xs font-mono text-[var(--text-secondary)] leading-relaxed whitespace-pre-wrap break-words"
+                          class="{visibleSteps.length > 0 ? 'pt-2 ' : ''}text-xs font-sans text-[var(--text-secondary)] leading-relaxed whitespace-pre-wrap break-words"
                         >
                           {msg.thinking}
                         </div>
@@ -1674,13 +1674,13 @@
                     </div>
                     {#if linkedTopicName}
                       <span
-                        class="text-[10px] font-mono px-2 py-0.5 rounded bg-[color-mix(in_srgb,var(--accent-green)_14%,transparent)] text-[var(--accent-green)] shrink-0"
+                        class="text-[10px] font-sans px-2 py-0.5 rounded bg-[color-mix(in_srgb,var(--accent-green)_14%,transparent)] text-[var(--accent-green)] shrink-0"
                       >
                         Sudah Dibuat
                       </span>
                     {:else}
                       <span
-                        class="text-[10px] font-mono px-2 py-0.5 rounded bg-[color-mix(in_srgb,var(--accent-blue)_14%,transparent)] text-[var(--accent-blue)] shrink-0"
+                        class="text-[10px] font-sans px-2 py-0.5 rounded bg-[color-mix(in_srgb,var(--accent-blue)_14%,transparent)] text-[var(--accent-blue)] shrink-0"
                       >
                         Siap Dikonfirmasi
                       </span>
@@ -1689,7 +1689,7 @@
 
                   <div class="grid grid-cols-1 {isSidebarMode ? '' : 'sm:grid-cols-2'} gap-2 text-xs">
                     <div class="rounded-lg bg-[var(--bg-secondary)] px-3 py-2">
-                      <span class="text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)] block">
+                      <span class="text-[10px] font-sans uppercase tracking-wider text-[var(--text-muted)] block">
                         Fokus & Preferensi
                       </span>
                       <span class="text-[var(--text-primary)] font-medium mt-0.5 block leading-snug">
@@ -1697,7 +1697,7 @@
                       </span>
                     </div>
                     <div class="rounded-lg bg-[var(--bg-secondary)] px-3 py-2">
-                      <span class="text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)] block">
+                      <span class="text-[10px] font-sans uppercase tracking-wider text-[var(--text-muted)] block">
                         Pemetaan Pemahaman Awal
                       </span>
                       <span class="text-[var(--text-primary)] font-medium mt-0.5 block leading-snug">
@@ -1708,7 +1708,7 @@
 
                   {#if Array.isArray(msg.syllabus.modules) && msg.syllabus.modules.length > 0}
                     <div class="space-y-2">
-                      <div class="text-[11px] font-mono text-[var(--text-secondary)]">
+                      <div class="text-[11px] font-sans text-[var(--text-secondary)]">
                         Node Materi Roadmap ({msg.syllabus.modules.length} materi spesifik):
                       </div>
                       <div class="grid grid-cols-1 gap-1.5 max-h-[320px] overflow-y-auto pr-1">
@@ -1718,14 +1718,14 @@
                           >
                             <div class="min-w-0">
                               <div class="flex items-center gap-1.5 flex-wrap">
-                                <span class="text-[11px] font-mono text-[var(--accent-blue)]">
+                                <span class="text-[11px] font-sans text-[var(--accent-blue)]">
                                   {String(mIdx + 1).padStart(2, '0')}
                                 </span>
                                 <span class="text-sm font-sans font-medium text-[var(--text-primary)]">
                                   {mod.title}
                                 </span>
                                 {#if mod.group}
-                                  <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--bg-secondary)] text-[var(--text-secondary)]">
+                                  <span class="text-[10px] font-sans px-1.5 py-0.5 rounded bg-[var(--bg-secondary)] text-[var(--text-secondary)]">
                                     {mod.group}
                                   </span>
                                 {/if}
@@ -1739,14 +1739,14 @@
                             <div class="flex flex-col items-end gap-1 shrink-0">
                               {#if mod.level}
                                 <span
-                                  class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--bg-surface)] text-[var(--text-secondary)]"
+                                  class="text-[10px] font-sans px-1.5 py-0.5 rounded bg-[var(--bg-surface)] text-[var(--text-secondary)]"
                                 >
                                   {mod.level}
                                 </span>
                               {/if}
                               {#if mod.mastery}
                                 <span
-                                  class="text-[9px] font-mono px-1.5 py-0.5 rounded {getMasteryBadgeClass(mod.mastery)}"
+                                  class="text-[9px] font-sans px-1.5 py-0.5 rounded {getMasteryBadgeClass(mod.mastery)}"
                                 >
                                   {mod.mastery}
                                 </span>
@@ -1818,7 +1818,7 @@
                       <div class="text-xs font-sans font-semibold text-[var(--text-primary)] truncate">
                         {msg.createdPractice.title}
                       </div>
-                      <div class="mt-0.5 flex items-center gap-1.5 flex-wrap text-[10px] font-mono text-[var(--text-secondary)]">
+                      <div class="mt-0.5 flex items-center gap-1.5 flex-wrap text-[10px] font-sans text-[var(--text-secondary)]">
                         <span>{msg.createdPractice.category === 'coding'
                           ? `Coding · ${msg.createdPractice.codingMode === 'debugging' ? 'Debugging' : 'Implementasi'} · ${msg.createdPractice.languageMode === 'free' ? 'Bahasa Bebas' : (msg.createdPractice.language || 'Python')}`
                           : msg.createdPractice.subQuestionCount > 0
@@ -1863,12 +1863,12 @@
         {#if optimisticUserMsg}
           <div class="flex flex-col items-end">
             {#if optimisticUserMsg.badge}
-              <span class="text-[10px] font-mono text-[var(--text-muted)] mb-1 px-1">
+              <span class="text-[10px] font-sans text-[var(--text-muted)] mb-1 px-1">
                 {optimisticUserMsg.badge}
               </span>
             {/if}
             <div
-              class="w-fit {isSidebarMode ? 'max-w-[92%]' : 'max-w-[82%]'} rounded-xl bg-[var(--bg-surface)] px-3.5 py-2.5 text-sm font-mono text-[var(--text-primary)] shadow-sm leading-relaxed whitespace-pre-wrap break-words"
+              class="w-fit {isSidebarMode ? 'max-w-[92%]' : 'max-w-[82%]'} rounded-xl bg-[var(--bg-surface)] px-3.5 py-2.5 text-sm font-sans text-[var(--text-primary)] shadow-sm leading-relaxed whitespace-pre-wrap break-words"
             >{@render inlineUserText(optimisticUserMsg.text, optimisticUserMsg.mentions)}</div>
           </div>
         {/if}
@@ -1880,7 +1880,7 @@
           <div class="flex flex-col items-start gap-2.5 w-full">
             <div class="w-full rounded-lg bg-[var(--bg-secondary)] overflow-hidden">
               <div class="px-3.5 py-2 flex items-center justify-between gap-2">
-                <div class="inline-flex items-center gap-1.5 text-xs font-mono text-[var(--text-primary)] min-w-0">
+                <div class="inline-flex items-center gap-1.5 text-xs font-sans text-[var(--text-primary)] min-w-0">
                   <Brain class="w-3.5 h-3.5 text-[var(--accent-purple)] animate-pulse shrink-0" />
                   <span>Proses Berpikir</span>
                   {#if liveToolCount > 0}
@@ -1898,7 +1898,7 @@
                   <div class="flex flex-col gap-1.5">
                     {#each inFlightSteps as step (step.id)}
                       {#if step.type === 'status' || step.type === 'thinking-status'}
-                        <div class="flex items-center gap-2 text-xs font-mono text-[var(--text-secondary)] py-0.5">
+                        <div class="flex items-center gap-2 text-xs font-sans text-[var(--text-secondary)] py-0.5">
                           {#if step.status === 'loading'}
                             <Loader2 class="w-3.5 h-3.5 text-[var(--accent-purple)] animate-spin shrink-0" />
                           {:else if step.status === 'error'}
@@ -1910,7 +1910,7 @@
                         </div>
                       {:else}
                         <div class="rounded-md bg-[var(--bg-primary)]/70 px-2.5 py-2 flex flex-col gap-1">
-                          <div class="flex items-start justify-between gap-2 text-xs font-mono">
+                          <div class="flex items-start justify-between gap-2 text-xs font-sans">
                             <div class="flex items-start gap-2 min-w-0">
                               {#if step.status === 'loading'}
                                 <Loader2 class="w-3.5 h-3.5 text-[var(--accent-blue)] animate-spin shrink-0 mt-0.5" />
@@ -1928,12 +1928,12 @@
                             {/if}
                           </div>
                           {#if step.inputSummary}
-                            <div class="text-[11px] font-mono text-[var(--text-secondary)] pl-5 break-words leading-snug">
+                            <div class="text-[11px] font-sans text-[var(--text-secondary)] pl-5 break-words leading-snug">
                               <span>Input:</span> {step.inputSummary}
                             </div>
                           {/if}
                           {#if step.outputSummary || step.detail}
-                            <div class="text-[11px] font-mono text-[var(--text-secondary)] pl-5 break-words leading-snug">
+                            <div class="text-[11px] font-sans text-[var(--text-secondary)] pl-5 break-words leading-snug">
                               <span>Output:</span> {step.outputSummary || step.detail}
                             </div>
                           {/if}
@@ -1942,13 +1942,13 @@
                     {/each}
                   </div>
                   {#if !hasLoadingStep && !streamingText}
-                    <div class="flex items-center gap-2 text-xs font-mono text-[var(--text-secondary)] pt-0.5">
+                    <div class="flex items-center gap-2 text-xs font-sans text-[var(--text-secondary)] pt-0.5">
                       <Loader2 class="w-3.5 h-3.5 text-[var(--accent-purple)] animate-spin shrink-0" />
                       <span class="break-words">Menyusun respons...</span>
                     </div>
                   {/if}
                 {:else}
-                  <div class="flex items-center gap-2 text-xs font-mono text-[var(--text-secondary)]">
+                  <div class="flex items-center gap-2 text-xs font-sans text-[var(--text-secondary)]">
                     <Loader2 class="w-3.5 h-3.5 text-[var(--accent-purple)] animate-spin shrink-0" />
                     <span class="break-words">Sedang berpikir &amp; memproses...</span>
                   </div>
@@ -1956,7 +1956,7 @@
 
                 {#if streamingThinking}
                   <div
-                    class="{inFlightSteps.length > 0 ? 'pt-2 ' : ''}text-xs font-mono text-[var(--text-secondary)] leading-relaxed whitespace-pre-wrap break-words"
+                    class="{inFlightSteps.length > 0 ? 'pt-2 ' : ''}text-xs font-sans text-[var(--text-secondary)] leading-relaxed whitespace-pre-wrap break-words"
                   >
                     {streamingThinking}
                   </div>
@@ -2015,7 +2015,7 @@
                       : 'Layanan AI Tidak Dapat Merespons'}
                 </span>
                 {#if activeError.provider}
-                  <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--bg-surface)] text-[var(--text-secondary)]">
+                  <span class="text-[10px] font-sans px-1.5 py-0.5 rounded bg-[var(--bg-surface)] text-[var(--text-secondary)]">
                     {activeError.provider}
                   </span>
                 {/if}
@@ -2126,7 +2126,7 @@
               </span>
               {#if pendingPermission.agentName}
                 <span
-                  class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[color-mix(in_srgb,var(--accent-purple)_14%,transparent)] text-[var(--accent-purple)]"
+                  class="text-[10px] font-sans px-1.5 py-0.5 rounded bg-[color-mix(in_srgb,var(--accent-purple)_14%,transparent)] text-[var(--accent-purple)]"
                 >
                   {pendingPermission.agentName}
                 </span>
@@ -2136,7 +2136,7 @@
               {pendingPermission.title}
             </p>
             {#if pendingPermission.description}
-              <p class="text-[11px] font-mono text-[var(--text-secondary)] mt-1 break-all">
+              <p class="text-[11px] font-sans text-[var(--text-secondary)] mt-1 break-all">
                 {pendingPermission.description}
               </p>
             {/if}
@@ -2178,7 +2178,7 @@
           {#if pendingQuestion.badge}
             <div class="flex items-center justify-between gap-2">
               <span
-                class="inline-flex items-center text-[11px] font-mono uppercase tracking-wider px-2.5 py-0.5 rounded bg-[var(--bg-surface)] text-[var(--accent-blue)]"
+                class="inline-flex items-center text-[11px] font-sans uppercase tracking-wider px-2.5 py-0.5 rounded bg-[var(--bg-surface)] text-[var(--accent-blue)]"
               >
                 {pendingQuestion.badge}
               </span>
@@ -2200,7 +2200,7 @@
               >
                 {#if pendingQuestion.kind === 'probing'}
                   <span
-                    class="w-6 h-6 rounded text-xs font-mono font-semibold flex items-center justify-center bg-[var(--bg-secondary)] text-[var(--text-secondary)] group-hover:bg-[var(--accent-blue)] group-hover:text-[#21252B] transition-colors shrink-0"
+                    class="w-6 h-6 rounded text-xs font-sans font-semibold flex items-center justify-center bg-[var(--bg-secondary)] text-[var(--text-secondary)] group-hover:bg-[var(--accent-blue)] group-hover:text-[#21252B] transition-colors shrink-0"
                   >
                     {opt.key}
                   </span>

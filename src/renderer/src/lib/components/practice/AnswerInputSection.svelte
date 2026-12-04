@@ -183,7 +183,7 @@
                     : 'border-[var(--border-color)] bg-[var(--bg-primary)]/75 hover:bg-[var(--bg-hover)] hover:border-[var(--text-muted)] text-[var(--text-primary)]'}"
           >
             <span
-              class="shrink-0 mt-0.5 inline-flex items-center justify-center w-6 h-6 rounded-md font-mono text-xs font-semibold border transition-colors
+              class="shrink-0 mt-0.5 inline-flex items-center justify-center w-6 h-6 rounded-md font-sans text-xs font-semibold border transition-colors
                 {isCorrectSel
                   ? 'bg-[var(--accent-green)] text-[#1E222A] border-[var(--accent-green)]'
                   : isIncorrectSel
@@ -229,7 +229,7 @@
             if (e.key === 'Enter' && canSubmit) handleSubmit()
           }}
           placeholder="Contoh: 6, -3.14, atau 3/2"
-          class="w-full px-3.5 py-2 rounded-lg border bg-[var(--bg-primary)] text-sm font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)] transition-colors disabled:opacity-80
+          class="w-full px-3.5 py-2 rounded-lg border bg-[var(--bg-primary)] text-sm font-sans text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)] transition-colors disabled:opacity-80
             {isEvaluated && isCorrect
               ? 'border-[var(--accent-green)]'
               : isEvaluated && !isCorrect
@@ -466,7 +466,7 @@
         </div>
 
         {#if answerType !== 'markdown_text'}
-          <div class="text-[11px] font-mono text-[var(--text-secondary)]">
+          <div class="text-[11px] font-sans text-[var(--text-secondary)]">
             Jawabanmu:
             <span class="text-[var(--text-primary)] font-semibold">
               {answerType === 'multiple_choice'

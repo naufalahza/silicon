@@ -27,8 +27,6 @@ Berbeda dari kursus konvensional yang sekadar menyuapi materi jadi, **Silicon** 
    - **Latihan Coding:** Dilengkapi editor **Monaco**, test runner lokal multi-bahasa, mode **Implementation** (*LeetCode-style*) dan **Debugging** (2 tahap: identifikasi bug -> perbaiki kode), serta mode bahasa *restricted* atau *free*.
    - **Skala Kesulitan 1–10:** Pembuatan soal oleh AI dibatasi ketat pada level **1–5** (elementer hingga setara ujian sarjana); level **6–10** (hingga setara olimpiade) berasal dari impor soal buatan manusia/OCR.
 
----
-
 ## Fitur Utama
 
 - **Dual-Mode AI Architecture:**
@@ -41,8 +39,6 @@ Berbeda dari kursus konvensional yang sekadar menyuapi materi jadi, **Silicon** 
   - Tipografi default **`Segoe UI`** & **`Consolas`** (dengan fallback font lokal variable `.woff2` **`Roboto`** & **`Roboto Mono`**) serta dukungan pemilihan font sistem melalui `font-list`.
   - Multi-window frameless (jendela utama + jendela Setelan terpisah), unified tab bar, command & hotkey yang dapat dikustomisasi, serta persistensi sesi workspace.
 
----
-
 ## Tech Stack
 
 | Kategori | Teknologi |
@@ -52,8 +48,6 @@ Berbeda dari kursus konvensional yang sekadar menyuapi materi jadi, **Silicon** 
 | **Visualisasi & Editor** | `d3-force` (Graph View), `@xyflow/svelte` (Roadmap DAG), `monaco-editor` (Coding Practice) |
 | **Markdown, Math & Formatting** | `markdown-it`, KaTeX, `highlight.js`, Prettier, `sql-formatter` |
 | **Sistem & Keamanan** | Electron `contextBridge`, `sandbox: true`, Electron Fuses, `safeStorage`, `font-list`, AST Math Evaluator |
-
----
 
 ## Struktur Direktori Workspace
 
@@ -75,8 +69,6 @@ Nama_Workspace/
     ├── questions/                  # Latihan Soal (blok YAML ~~~question)
     └── coding/                     # Latihan Coding (~~~coding-spec + _solutions/<slug>/)
 ```
-
----
 
 ## Menjalankan & Memaketkan Proyek
 
@@ -109,8 +101,6 @@ npm run package
 npm run make
 ```
 
----
-
 ## Struktur Repositori
 
 ```text
@@ -133,8 +123,6 @@ npm run make
 └── AGENTS.md                       # Panduan ringkas proyek untuk pengembang & agen AI
 ```
 
----
-
 ## Keamanan & Kualitas Kode
 
 - **Path Guard Terpusat:** Seluruh akses file workspace melewati validasi `realpath`, pengecekan cross-drive Windows, pencegahan *path traversal* & symlink escape, serta isolasi penuh direktori `.silicon/`.
@@ -142,16 +130,11 @@ npm run make
 - **Evaluasi Matematika & Kode Aman:** Verifikasi jawaban numerik menggunakan parser ekspresi matematika murni berbasis AST (tanpa `eval`/`vm`), dan eksekutor kode latihan menyaring environment variables serta menghentikan seluruh *process tree* saat timeout.
 - **Kredensial Terenkripsi:** API Key provider LLM dan environment variables agen ACP disimpan terenkripsi menggunakan `safeStorage` milik Electron di direktori `userData` lokal (bukan di dalam folder workspace).
 
----
-
 ## Roadmap Pengembangan
 
 - **Template Workspace (SE Career Learning Path):** Fitur penjelajahan dan inisialisasi workspace otomatis berdasarkan jalur karir *Software Engineering* 
 - **Project-Based Learning (`projects/`):** Rekomendasi dan bimbingan proyek perangkat lunak terarah tanpa menuliskan keseluruhan kode proyek.
 - **Study Cases & Rich Assets (`practice/study_cases/`, `assets/`):** Dukungan penuh latihan studi kasus, plotting data interaktif, dan viewer model 3D.
-
-
----
 
 ## Credits dan Inspirasi
 #### Konsep Aplikasi

@@ -16,7 +16,6 @@
     RotateCcw,
     ArrowUp,
     ArrowDown,
-    Sparkles,
     Globe
   } from 'lucide-svelte'
   import QuestionPracticeSolver from './QuestionPracticeSolver.svelte'
@@ -595,7 +594,7 @@
               <!-- Indikator Progres X/Y Terselesaikan -->
               <div class="flex items-center gap-3">
                 <div class="text-xs font-medium text-[var(--text-secondary)]">
-                  <span class="font-mono font-semibold text-[var(--text-primary)]">
+                  <span class="font-sans font-semibold text-[var(--text-primary)]">
                     {solvedSummary.solved}/{solvedSummary.total}
                   </span>
                   <span> Terselesaikan</span>
@@ -633,7 +632,7 @@
                 />
                 <span>Latihan Soal</span>
                 <span
-                  class="px-1.5 py-0.2 rounded-full text-[10.5px] font-mono {activeCatalogPage === 'questions'
+                  class="px-1.5 py-0.2 rounded-full text-[10.5px] font-sans {activeCatalogPage === 'questions'
                     ? 'bg-[var(--accent-blue)]/15 text-[var(--accent-blue)]'
                     : 'bg-[var(--bg-secondary)] text-[var(--text-muted)]'}"
                 >
@@ -657,7 +656,7 @@
                 />
                 <span>Latihan Coding</span>
                 <span
-                  class="px-1.5 py-0.2 rounded-full text-[10.5px] font-mono {activeCatalogPage === 'coding'
+                  class="px-1.5 py-0.2 rounded-full text-[10.5px] font-sans {activeCatalogPage === 'coding'
                     ? 'bg-[var(--accent-cyan)]/15 text-[var(--accent-cyan)]'
                     : 'bg-[var(--bg-secondary)] text-[var(--text-muted)]'}"
                 >
@@ -780,7 +779,7 @@
                 <span>Filter</span>
                 {#if activeFilterCount > 0}
                   <span
-                    class="text-[10px] font-mono font-semibold px-1.5 py-0.2 rounded-full bg-[var(--accent-blue)] text-[#1E222A]"
+                    class="text-[10px] font-sans font-semibold px-1.5 py-0.2 rounded-full bg-[var(--accent-blue)] text-[#1E222A]"
                   >
                     {activeFilterCount}
                   </span>
@@ -947,11 +946,6 @@
             <div
               class="my-8 rounded-2xl border border-dashed border-[var(--border-color)] bg-[var(--bg-secondary)]/45 p-10 text-center max-w-lg mx-auto space-y-4"
             >
-              <div
-                class="w-12 h-12 mx-auto rounded-xl bg-[var(--accent-blue)]/12 border border-[var(--accent-blue)]/30 flex items-center justify-center text-[var(--accent-blue)]"
-              >
-                <Sparkles class="w-6 h-6" />
-              </div>
               <div class="space-y-1.5">
                 <h2 class="text-sm font-semibold text-[var(--text-primary)]">
                   {activeCatalogPage === 'coding'
@@ -959,7 +953,7 @@
                     : 'Belum Ada Latihan Soal di Workspace Ini'}
                 </h2>
                 <p class="text-xs text-[var(--text-secondary)] leading-relaxed">
-                  Gunakan perintah <code class="px-1.5 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-color)] font-mono text-[11px] text-[var(--accent-blue)]">/create-soal</code> di Chat AI untuk menyusun {activeCatalogPage === 'coding' ? 'latihan coding' : 'latihan soal'} baru.
+                  Gunakan skill <code class="px-1.5 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-color)] font-mono text-[11px] text-[var(--accent-blue)]">/create-soal</code> di Chat AI untuk menyusun {activeCatalogPage === 'coding' ? 'latihan coding' : 'latihan soal'} baru.
                 </p>
               </div>
               {#if (activeCatalogPage === 'questions' && allCodingItems.length > 0) || (activeCatalogPage === 'coding' && allQuestionItems.length > 0)}
@@ -1075,7 +1069,7 @@
                           <td class="py-3 px-3 align-middle">
                             {#if qLang}
                               <span
-                                class="inline-flex items-center gap-1.5 text-[11px] font-mono text-[var(--text-secondary)] border-0 bg-transparent"
+                                class="inline-flex items-center gap-1.5 text-[11px] font-sans text-[var(--text-secondary)] border-0 bg-transparent"
                                 title={`Bahasa: ${qLang}`}
                               >
                                 <ProgrammingLanguageIcon language={qLang} sizeClass="w-3.5 h-3.5" />
@@ -1083,7 +1077,7 @@
                               </span>
                             {:else}
                               <span
-                                class="inline-flex items-center gap-1.5 text-[11px] font-mono text-[var(--text-muted)] border-0 bg-transparent"
+                                class="inline-flex items-center gap-1.5 text-[11px] font-sans text-[var(--text-muted)] border-0 bg-transparent"
                                 title="Tidak terikat bahasa pemrograman tertentu"
                               >
                                 <Globe class="w-3.5 h-3.5 opacity-75 shrink-0" />
@@ -1095,7 +1089,7 @@
                           <!-- Kesulitan -->
                           <td class="py-3 px-3 align-middle">
                             <span
-                              class="inline-flex items-center justify-center min-w-[24px] px-2 py-0.5 rounded-full text-[11px] font-mono font-semibold border-0"
+                              class="inline-flex items-center justify-center min-w-[24px] px-2 py-0.5 rounded-full text-[11px] font-sans font-semibold border-0"
                               style={stripBorderCss(diff.badgeStyle)}
                               title={`${diff.label} (${diff.mode === 'masokis' ? 'Masokis' : 'Normal'})`}
                             >
@@ -1205,7 +1199,7 @@
                           <td class="py-3 px-3 align-middle">
                             {#if langText}
                               <span
-                                class="inline-flex items-center gap-1.5 text-[11px] font-mono text-[var(--text-secondary)] border-0 bg-transparent"
+                                class="inline-flex items-center gap-1.5 text-[11px] font-sans text-[var(--text-secondary)] border-0 bg-transparent"
                                 title={item.languageMode === 'free'
                                   ? 'Bebas memilih bahasa pemrograman apa pun'
                                   : `Bahasa: ${(item.allowedLanguages?.length ? item.allowedLanguages : [item.language]).join(', ')}`}
@@ -1221,7 +1215,7 @@
                           <!-- Kesulitan -->
                           <td class="py-3 px-3 align-middle">
                             <span
-                              class="inline-flex items-center justify-center min-w-[24px] px-2 py-0.5 rounded-full text-[11px] font-mono font-semibold border-0"
+                              class="inline-flex items-center justify-center min-w-[24px] px-2 py-0.5 rounded-full text-[11px] font-sans font-semibold border-0"
                               style={stripBorderCss(diff.badgeStyle)}
                               title={`${diff.label} (${diff.mode === 'masokis' ? 'Masokis' : 'Normal'})`}
                             >

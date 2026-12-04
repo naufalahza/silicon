@@ -100,7 +100,7 @@
   }
 
   .group-title {
-    font-family: var(--font-mono, monospace);
+    font-family: var(--font-sans);
     font-size: 11px;
     font-weight: 700;
     letter-spacing: 0.06em;
@@ -123,7 +123,7 @@
   }
 
   .group-level {
-    font-family: var(--font-mono, monospace);
+    font-family: var(--font-sans);
     font-size: 9.5px;
     font-weight: 500;
     padding: 1px 6px;
@@ -133,7 +133,7 @@
   }
 
   .group-count {
-    font-family: var(--font-mono, monospace);
+    font-family: var(--font-sans);
     font-size: 10px;
     font-weight: 600;
     padding: 2px 7px;

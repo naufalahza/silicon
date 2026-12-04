@@ -510,7 +510,7 @@
           type="text"
           bind:value={registryUrl}
           placeholder={OFFICIAL_REGISTRY_URL}
-          class="w-full px-2.5 py-1.5 text-xs font-mono rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)]"
+          class="w-full px-2.5 py-1.5 text-xs font-sans rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)]"
         />
       </div>
       {#if registryUrl !== OFFICIAL_REGISTRY_URL}
@@ -607,14 +607,14 @@
                   </span>
                   {#if agent.version}
                     <span
-                      class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--bg-primary)] border border-[var(--border-color)]/70 text-[var(--text-secondary)]"
+                      class="text-[10px] font-sans px-1.5 py-0.5 rounded bg-[var(--bg-primary)] border border-[var(--border-color)]/70 text-[var(--text-secondary)]"
                     >
                       v{agent.version}
                     </span>
                   {/if}
                   {#if agent.distributionType}
                     <span
-                      class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--accent-purple)]/12 text-[var(--accent-purple)]"
+                      class="text-[10px] font-sans px-1.5 py-0.5 rounded bg-[var(--accent-purple)]/12 text-[var(--accent-purple)]"
                     >
                       {formatDistributionLabel(agent.distributionType)}
                     </span>
@@ -636,7 +636,7 @@
                   {/if}
                   {#if isAuthenticated}
                     <span
-                      class="inline-flex items-center gap-1 text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--accent-blue)]/15 text-[var(--accent-blue)] border border-[var(--accent-blue)]/30"
+                      class="inline-flex items-center gap-1 text-[10px] font-sans px-1.5 py-0.5 rounded bg-[var(--accent-blue)]/15 text-[var(--accent-blue)] border border-[var(--accent-blue)]/30"
                     >
                       <ShieldCheck class="w-2.5 h-2.5" />
                       <span>{authState?.methodId || 'oauth-personal'}</span>
@@ -657,12 +657,12 @@
                 {/if}
 
                 <div class="flex items-center gap-3 mt-1.5 flex-wrap text-[10px] text-[var(--text-muted)]">
-                  <span class="font-mono">ID: {agent.id}</span>
+                  <span class="font-sans">ID: {agent.id}</span>
                   {#if agent.authors?.length > 0}
                     <span>Oleh {agent.authors.slice(0, 2).join(', ')}</span>
                   {/if}
                   {#if agent.license}
-                    <span class="font-mono">{agent.license}</span>
+                    <span class="font-sans">{agent.license}</span>
                   {/if}
                   {#if agent.website}
                     <button
@@ -918,13 +918,13 @@
                     <Sparkles class="w-3 h-3 text-[var(--accent-blue)]" />
                     <span>Model Akun ({catalog.models.length})</span>
                     {#if catalog.tier?.name}
-                      <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--accent-blue)]/12 text-[var(--accent-blue)]">
+                      <span class="text-[10px] font-sans px-1.5 py-0.5 rounded bg-[var(--accent-blue)]/12 text-[var(--accent-blue)]">
                         {catalog.tier.name}
                       </span>
                     {/if}
                   </div>
                   {#if catalog.thinkingLevels?.length > 0}
-                    <span class="text-[10px] font-mono text-[var(--text-muted)]">
+                    <span class="text-[10px] font-sans text-[var(--text-muted)]">
                       Thinking: {catalog.thinkingLevels.join(', ')}
                     </span>
                   {/if}
@@ -937,7 +937,7 @@
                       disabled={selectingModelAgentId === agent.id}
                       onclick={() => handleSelectPreferredModel(agent, m.id)}
                       title={`${m.name} (${m.id})`}
-                      class="px-2 py-0.5 rounded-md text-[11px] font-mono border transition-colors {isChosen
+                      class="px-2 py-0.5 rounded-md text-[11px] font-sans border transition-colors {isChosen
                         ? 'border-[var(--accent-blue)] bg-[var(--accent-blue)]/15 text-[var(--accent-blue)] font-medium'
                         : 'border-[var(--border-color)] bg-[var(--bg-secondary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--accent-blue)]/50'}"
                     >

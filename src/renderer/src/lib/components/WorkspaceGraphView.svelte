@@ -4295,7 +4295,7 @@
               y={cluster.cy + 14}
               text-anchor="middle"
               fill={cluster.color.hex}
-              class="font-mono text-[13px] font-medium tracking-tight opacity-90"
+              class="font-sans text-[13px] font-medium tracking-tight opacity-90"
             >
               {#if cluster.line2}
                 <tspan x={cluster.cx + 22} dy="-0.4em">{cluster.line1}</tspan>
@@ -4443,7 +4443,7 @@
                     <span class="truncate">Semua Bidang</span>
                   </span>
                   <span class="flex items-center gap-1.5 shrink-0">
-                    <span class="text-[10px] font-mono text-[var(--text-muted)]">{rawNodes.length}</span>
+                    <span class="text-[10px] font-sans text-[var(--text-muted)]">{rawNodes.length}</span>
                     {#if !selectedFieldFilter}
                       <Check class="w-3.5 h-3.5 text-[var(--accent-blue)]" />
                     {/if}
@@ -4474,7 +4474,7 @@
                       <span class="truncate" title={fieldOpt.name}>{fieldOpt.name}</span>
                     </span>
                     <span class="flex items-center gap-1.5 shrink-0">
-                      <span class="text-[10px] font-mono text-[var(--text-muted)]">{fieldOpt.nodeCount ?? 0}</span>
+                      <span class="text-[10px] font-sans text-[var(--text-muted)]">{fieldOpt.nodeCount ?? 0}</span>
                       {#if isSelected}
                         <Check class="w-3.5 h-3.5 text-[var(--accent-blue)]" />
                       {/if}
@@ -4505,7 +4505,7 @@
         >
           <ZoomIn class="w-3.5 h-3.5" />
         </button>
-        <span class="px-1.5 text-[11px] font-mono text-[var(--text-secondary)] min-w-[44px] text-center">
+        <span class="px-1.5 text-[11px] font-sans text-[var(--text-secondary)] min-w-[44px] text-center">
           {Math.round(scale * 100)}%
         </span>
         <button
@@ -4630,7 +4630,7 @@
           Semua Thread
         </span>
         {#if workspaceThreads.length > 0}
-          <span class="text-[10px] font-mono px-1.5 py-0.2 rounded bg-[var(--bg-surface)] text-[var(--text-muted)] border border-[var(--border-color)]/70">
+          <span class="text-[10px] font-sans px-1.5 py-0.2 rounded bg-[var(--bg-surface)] text-[var(--text-muted)] border border-[var(--border-color)]/70">
             {workspaceThreads.length}
           </span>
         {/if}
@@ -4694,15 +4694,12 @@
     <!-- Daftar Thread -->
     <div class="flex-1 overflow-y-auto p-2.5 space-y-2">
       {#if isLoadingThreads && workspaceThreads.length === 0}
-        <div class="py-12 flex flex-col items-center justify-center gap-2 text-xs font-mono text-[var(--text-secondary)]">
+        <div class="py-12 flex flex-col items-center justify-center gap-2 text-xs font-sans text-[var(--text-secondary)]">
           <Loader2 class="w-4 h-4 text-[var(--accent-blue)] animate-spin" />
           <span>Memuat daftar thread...</span>
         </div>
       {:else if filteredThreads.length === 0}
         <div class="py-12 px-4 flex flex-col items-center justify-center text-center gap-2.5">
-          <div class="w-9 h-9 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] flex items-center justify-center text-[var(--text-muted)]">
-            <MessagesSquare class="w-4 h-4" />
-          </div>
           <div class="text-xs font-sans font-medium text-[var(--text-primary)]">
             {threadSearchQuery ? 'Thread tidak ditemukan' : 'Belum ada thread percakapan'}
           </div>
@@ -4796,7 +4793,7 @@
                         {thread.title}
                       </span>
                     </div>
-                    <span class="text-[10px] font-mono text-[var(--text-muted)] shrink-0">
+                    <span class="text-[10px] font-sans text-[var(--text-muted)] shrink-0">
                       {formatThreadRelativeTime(thread.updatedAt)}
                     </span>
                   </div>
@@ -5066,7 +5063,7 @@
               <Pencil class="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
               <span>Ubah Nama</span>
             </span>
-            <span class="text-[10px] font-mono text-[var(--text-muted)]">F2</span>
+            <span class="text-[10px] font-sans text-[var(--text-muted)]">F2</span>
           </button>
 
           <button
@@ -5146,7 +5143,7 @@
               <Pencil class="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
               <span>Ubah Nama</span>
             </span>
-            <span class="text-[10px] font-mono text-[var(--text-muted)]">F2</span>
+            <span class="text-[10px] font-sans text-[var(--text-muted)]">F2</span>
           </button>
 
           <button
@@ -5248,7 +5245,7 @@
                 ? `Folder "${pendingDeleteTreeItem.name}" beserta seluruh isinya akan dihapus secara permanen dari workspace.`
                 : `File "${pendingDeleteTreeItem.name}" akan dihapus secara permanen dari workspace.`}
             </p>
-            <p class="mt-2 px-2.5 py-1.5 rounded-md bg-[var(--bg-primary)] border border-[var(--border-color)]/70 text-[11px] font-mono text-[var(--text-muted)] truncate">
+            <p class="mt-2 px-2.5 py-1.5 rounded-md bg-[var(--bg-primary)] border border-[var(--border-color)]/70 text-[11px] font-sans text-[var(--text-muted)] truncate">
               {pendingDeleteTreeItem.relativePath}
             </p>
           </div>
@@ -5325,7 +5322,7 @@
           </div>
           <div class="px-3 py-1.5 rounded-lg bg-[var(--bg-secondary)]/70 border border-[var(--border-color)]/60 flex items-center justify-between gap-2 text-[11px]">
             <span class="font-sans text-[var(--text-muted)] shrink-0">Lokasi induk</span>
-            <span class="font-mono text-[var(--text-secondary)] truncate">{newFolderModal.parentLabel}</span>
+            <span class="font-sans text-[var(--text-secondary)] truncate">{newFolderModal.parentLabel}</span>
           </div>
           <div class="pt-1 flex items-center justify-end gap-2">
             <button

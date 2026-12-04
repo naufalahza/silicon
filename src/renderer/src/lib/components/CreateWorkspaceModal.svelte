@@ -136,7 +136,7 @@
           type="text"
           bind:value={parentDir}
           placeholder="path"
-          class="flex-1 px-3 py-2 text-xs font-mono rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-color)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)] transition-colors"
+          class="flex-1 px-3 py-2 text-xs font-sans rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-color)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)] transition-colors"
         />
         <button
           type="button"
@@ -153,7 +153,7 @@
         <div class="font-sans text-[var(--text-secondary)]">
           Folder workspace yang akan dibuat:
         </div>
-        <div class="font-mono text-[var(--text-primary)] mt-0.5 break-all">
+        <div class="font-sans text-[var(--text-primary)] mt-0.5 break-all">
           {targetFullPath}
         </div>
       </div>

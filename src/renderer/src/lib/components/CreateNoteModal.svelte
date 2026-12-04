@@ -198,7 +198,7 @@
       <!-- Lokasi File Preview -->
       <div class="flex flex-col gap-0.5 pt-0.5">
         <span class="text-[11px] font-sans text-[var(--text-muted)]">Lokasi file</span>
-        <span class="text-[11px] font-mono text-[var(--text-secondary)] break-all" title={pathPreview}>
+        <span class="text-[11px] font-sans text-[var(--text-secondary)] break-all" title={pathPreview}>
           {pathPreview}
         </span>
       </div>

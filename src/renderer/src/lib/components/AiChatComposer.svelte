@@ -976,7 +976,7 @@
             <AtSign class="w-3 h-3 text-[var(--inline-mention-color)]" />
             <span>Referensi Catatan, File &amp; Bidang</span>
           </span>
-          <span class="font-mono font-normal normal-case">{mentionSuggestions.length} hasil</span>
+          <span class="font-sans font-normal normal-case">{mentionSuggestions.length} hasil</span>
         </div>
         {#each mentionSuggestions as item, idx (item.key)}
           {@const isActiveMention = idx === Math.min(activeMentionIndex, mentionSuggestions.length - 1)}
@@ -999,15 +999,15 @@
                 <FileText class="w-3.5 h-3.5 text-[var(--inline-mention-color)] shrink-0" />
               {/if}
               <div class="min-w-0">
-                <div class="text-xs font-mono font-medium text-[var(--text-primary)] truncate">
+                <div class="text-xs font-sans font-medium text-[var(--text-primary)] truncate">
                   {item.label}
                 </div>
-                <div class="text-[10px] font-mono text-[var(--text-muted)] truncate">
+                <div class="text-[10px] font-sans text-[var(--text-muted)] truncate">
                   {item.subtitle}
                 </div>
               </div>
             </div>
-            <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--bg-secondary)] text-[var(--text-secondary)] shrink-0">
+            <span class="text-[10px] font-sans px-1.5 py-0.5 rounded bg-[var(--bg-secondary)] text-[var(--text-secondary)] shrink-0">
               {item.typeLabel}
             </span>
           </button>
@@ -1024,7 +1024,7 @@
           class="px-3 py-1 flex items-center justify-between gap-2 text-[10px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)]"
         >
           <span>Perintah Skill AI</span>
-          <span class="font-mono font-normal normal-case">{slashSuggestions.length} skill</span>
+          <span class="font-sans font-normal normal-case">{slashSuggestions.length} skill</span>
         </div>
         {#each slashSuggestions as item, idx (item.cmd)}
           {@const isActiveSlash = idx === Math.min(activeSlashIndex, slashSuggestions.length - 1)}
@@ -1058,7 +1058,7 @@
               <path d="M11 17H8" />
               <path d="M18 14c.2 1.8.7 2.8 3 3-2.3.2-2.8 1.2-3 3-.2-1.8-.7-2.8-3-3 2.3-.2 2.8-1.2 3-3Z" />
             </svg>
-            <span class="text-xs font-mono font-medium text-[var(--text-primary)] truncate">{item.label}</span>
+            <span class="text-xs font-sans font-medium text-[var(--text-primary)] truncate">{item.label}</span>
           </button>
         {/each}
       </div>
@@ -1145,7 +1145,7 @@
   {/if}
 
   <!-- Baris Bawah: Kiri = Agen Eksekutor (+ Context Window opsional), Kanan = Model AI & Thinking Level -->
-  <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 px-1 text-xs font-mono text-[var(--text-secondary)]">
+  <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 px-1 text-xs font-sans text-[var(--text-secondary)]">
     <div class="flex items-center gap-2 min-w-0">
       <!-- Selector Agen Eksternal / Bawaan -->
       <div class="relative min-w-0" data-ai-composer-dropdown>
@@ -1186,7 +1186,7 @@
             <button
               type="button"
               onclick={() => chooseExternalAgent(null)}
-              class="w-full px-3 py-1.5 text-left text-xs font-mono flex items-center justify-between hover:bg-[var(--bg-hover)] transition-colors {!selectedExternalAgentId
+              class="w-full px-3 py-1.5 text-left text-xs font-sans flex items-center justify-between hover:bg-[var(--bg-hover)] transition-colors {!selectedExternalAgentId
                 ? 'text-[var(--accent-blue)] font-medium'
                 : 'text-[var(--text-primary)]'}"
             >
@@ -1204,7 +1204,7 @@
                 <button
                   type="button"
                   onclick={() => chooseExternalAgent(agent.id)}
-                  class="w-full px-3 py-1.5 text-left text-xs font-mono flex items-center justify-between gap-2 hover:bg-[var(--bg-hover)] transition-colors {selectedExternalAgentId ===
+                  class="w-full px-3 py-1.5 text-left text-xs font-sans flex items-center justify-between gap-2 hover:bg-[var(--bg-hover)] transition-colors {selectedExternalAgentId ===
                   agent.id
                     ? 'text-[var(--accent-blue)] font-medium'
                     : 'text-[var(--text-primary)]'}"
@@ -1248,7 +1248,7 @@
 
       {#if showContextWindow && contextWindowInfo}
         <span
-          class="text-[11px] font-mono tabular-nums whitespace-nowrap shrink-0 select-none {contextWindowInfo.pctRaw >= 90
+          class="text-[11px] font-sans tabular-nums whitespace-nowrap shrink-0 select-none {contextWindowInfo.pctRaw >= 90
             ? 'text-[var(--accent-red)]'
             : contextWindowInfo.pctRaw >= 75
               ? 'text-[var(--accent-yellow)]'
@@ -1299,7 +1299,7 @@
                     Model {activeExternalAgent.name}
                   </span>
                   {#if externalAgentModelsState?.tier?.name}
-                    <span class="text-[9px] font-mono px-1 py-0.5 rounded bg-[var(--accent-blue)]/12 text-[var(--accent-blue)] shrink-0">
+                    <span class="text-[9px] font-sans px-1 py-0.5 rounded bg-[var(--accent-blue)]/12 text-[var(--accent-blue)] shrink-0">
                       {externalAgentModelsState.tier.name}
                     </span>
                   {/if}
@@ -1374,7 +1374,7 @@
                       onSelectExternalModel(activeExternalAgent.id, extModel.id)
                       isModelDropdownOpen = false
                     }}
-                    class="w-full px-3 py-1.5 text-left text-xs font-mono flex items-center justify-between gap-2 hover:bg-[var(--bg-hover)] transition-colors {isSel
+                    class="w-full px-3 py-1.5 text-left text-xs font-sans flex items-center justify-between gap-2 hover:bg-[var(--bg-hover)] transition-colors {isSel
                       ? 'text-[var(--accent-blue)] font-medium'
                       : 'text-[var(--text-primary)]'}"
                   >
@@ -1412,7 +1412,7 @@
                     isModelDropdownOpen = false
                     onAiDefaultsChanged(modelName, selectedThinking)
                   }}
-                  class="w-full px-3 py-1.5 text-left text-xs font-mono flex items-center justify-between hover:bg-[var(--bg-hover)] transition-colors {selectedModel ===
+                  class="w-full px-3 py-1.5 text-left text-xs font-sans flex items-center justify-between hover:bg-[var(--bg-hover)] transition-colors {selectedModel ===
                   modelName
                     ? 'text-[var(--accent-blue)] font-medium'
                     : 'text-[var(--text-primary)]'}"
@@ -1463,7 +1463,7 @@
                     }
                     isThinkingDropdownOpen = false
                   }}
-                  class="w-full px-3 py-1.5 text-left text-xs font-mono flex items-center justify-between hover:bg-[var(--bg-hover)] transition-colors {curThink ===
+                  class="w-full px-3 py-1.5 text-left text-xs font-sans flex items-center justify-between hover:bg-[var(--bg-hover)] transition-colors {curThink ===
                   lvl
                     ? 'text-[var(--accent-blue)] font-medium'
                     : 'text-[var(--text-primary)]'}"

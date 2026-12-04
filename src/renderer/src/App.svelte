@@ -388,7 +388,7 @@
 
         <SiliconIcon size={15} class="shrink-0" />
 
-        <span class="text-xs font-mono font-medium text-[var(--text-primary)] truncate max-w-[320px]">
+        <span class="text-xs font-sans font-medium text-[var(--text-primary)] truncate max-w-[320px]">
           {activeWorkspace.name}
         </span>
 
@@ -455,7 +455,7 @@
                           <span class="text-[11px] font-sans font-medium text-[var(--text-primary)] truncate">
                             {ws.name}
                           </span>
-                          <span class="text-[10px] font-mono text-[var(--text-muted)] truncate">
+                          <span class="text-[10px] font-sans text-[var(--text-muted)] truncate">
                             {ws.path}
                           </span>
                         </button>
@@ -486,7 +486,7 @@
                 <span>Setelan...</span>
               </span>
               {#if resolvedHotkeys['open-settings']}
-                <span class="text-[10px] font-mono text-[var(--text-muted)]">
+                <span class="text-[10px] font-sans text-[var(--text-muted)]">
                   {formatHotkeyCompact(resolvedHotkeys['open-settings'])}
                 </span>
               {/if}
@@ -668,7 +668,7 @@
                       </span>
                     </div>
                     <!-- Hanya path yang menggunakan font monospace -->
-                    <span class="font-mono text-xs text-[var(--text-secondary)] mt-0.5 truncate">
+                    <span class="font-sans text-xs text-[var(--text-secondary)] mt-0.5 truncate">
                       {ws.path}
                     </span>
                   </div>
@@ -701,7 +701,7 @@
         <p class="text-xs font-medium text-[var(--text-primary)]">
           {activeNotification.title}
         </p>
-        <p class="text-[11px] font-mono text-[var(--text-secondary)] break-all mt-0.5">
+        <p class="text-[11px] font-sans text-[var(--text-secondary)] break-all mt-0.5">
           {activeNotification.subtitle}
         </p>
       </div>

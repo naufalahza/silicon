@@ -1218,7 +1218,7 @@
       <span class="text-xs font-medium text-[var(--text-primary)]">Setelan</span>
       {#if workspaceDisplayName}
         <span class="text-[11px] text-[var(--text-muted)]">·</span>
-        <span class="text-[11px] font-mono text-[var(--text-secondary)] truncate max-w-[260px]">
+        <span class="text-[11px] font-sans text-[var(--text-secondary)] truncate max-w-[260px]">
           {workspaceDisplayName}
         </span>
       {/if}
@@ -1747,12 +1747,12 @@
                           class="settings-range-slider flex-1 cursor-pointer focus:outline-none"
                         />
                         <span
-                          class="min-w-[48px] text-center px-2 py-1 rounded-md text-xs font-mono font-semibold border border-[var(--accent-blue)]/40 bg-[var(--accent-blue)]/12 text-[var(--accent-blue)] tabular-nums shrink-0"
+                          class="min-w-[48px] text-center px-2 py-1 rounded-md text-xs font-sans font-semibold border border-[var(--accent-blue)]/40 bg-[var(--accent-blue)]/12 text-[var(--accent-blue)] tabular-nums shrink-0"
                         >
                           {settings.appearance.fontSize}px
                         </span>
                       </div>
-                      <div class="flex items-center justify-between text-[10px] font-mono text-[var(--text-muted)] pr-[60px]">
+                      <div class="flex items-center justify-between text-[10px] font-sans text-[var(--text-muted)] pr-[60px]">
                         <span>10px</span>
                         <span>14px</span>
                         <span>24px</span>
@@ -1880,7 +1880,7 @@
                       Penanda Inline Chat AI
                     </h2>
                     <p class="text-xs text-[var(--text-muted)] mt-0.5">
-                      Atur warna komponen inline untuk referensi (<span class="font-mono">@</span>) dan skill (<span class="font-mono">/</span>) di kolom ketik &amp; gelembung pesan.
+                      Atur warna komponen inline untuk referensi (<span class="font-sans">@</span>) dan skill (<span class="font-sans">/</span>) di kolom ketik &amp; gelembung pesan.
                     </p>
                   </div>
                   <button
@@ -1901,7 +1901,7 @@
                   <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
                     <div>
                       <label for="inline-mention-color" class="text-xs font-medium text-[var(--text-primary)]">
-                        Warna Referensi (<span class="font-mono">@</span>)
+                        Warna Referensi (<span class="font-sans">@</span>)
                       </label>
                       <p class="text-[11px] text-[var(--text-muted)] mt-0.5">
                         Untuk bidang, catatan, dan sumber belajar.
@@ -1919,7 +1919,7 @@
                           oninput={(e) => (settings.appearance.mentionColor = e.currentTarget.value.toUpperCase())}
                           class="w-5 h-5 rounded border-0 bg-transparent p-0 cursor-pointer"
                         />
-                        <span class="text-[11px] font-mono text-[var(--text-primary)]">
+                        <span class="text-[11px] font-sans text-[var(--text-primary)]">
                           {settings.appearance.mentionColor || 'Otomatis'}
                         </span>
                       </label>
@@ -1941,7 +1941,7 @@
                   <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-start pt-3 border-t border-[var(--border-color)]/60">
                     <div>
                       <label for="inline-skill-color" class="text-xs font-medium text-[var(--text-primary)]">
-                        Warna Skill (<span class="font-mono">/</span>)
+                        Warna Skill (<span class="font-sans">/</span>)
                       </label>
                       <p class="text-[11px] text-[var(--text-muted)] mt-0.5">
                         Untuk perintah dan skill AI inline.
@@ -1959,7 +1959,7 @@
                           oninput={(e) => (settings.appearance.skillColor = e.currentTarget.value.toUpperCase())}
                           class="w-5 h-5 rounded border-0 bg-transparent p-0 cursor-pointer"
                         />
-                        <span class="text-[11px] font-mono text-[var(--text-primary)]">
+                        <span class="text-[11px] font-sans text-[var(--text-primary)]">
                           {settings.appearance.skillColor || 'Otomatis'}
                         </span>
                       </label>
@@ -2079,7 +2079,7 @@
                       class="settings-range-slider flex-1 cursor-pointer"
                     />
                     <span
-                      class="w-14 text-right font-mono text-xs px-2 py-1 rounded bg-[var(--bg-primary)] border border-[var(--border-color)] text-[var(--text-primary)]"
+                      class="w-14 text-right font-sans text-xs px-2 py-1 rounded bg-[var(--bg-primary)] border border-[var(--border-color)] text-[var(--text-primary)]"
                     >
                       {settings.editor.fontSize || 14}px
                     </span>
@@ -2433,7 +2433,7 @@
                   <Search class="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
                   {#if hotkeyFilterCombo}
                     <span
-                      class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-[var(--accent-blue)]/15 border border-[var(--accent-blue)]/35 text-[11px] font-mono text-[var(--accent-blue)] shrink-0"
+                      class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-[var(--accent-blue)]/15 border border-[var(--accent-blue)]/35 text-[11px] font-sans text-[var(--accent-blue)] shrink-0"
                     >
                       <span>{hotkeyFilterCombo}</span>
                       <button
@@ -2546,14 +2546,14 @@
                           <button
                             type="button"
                             onclick={() => (capturingActionId = null)}
-                            class="px-2.5 py-1 rounded-md border border-[var(--accent-blue)] bg-[var(--accent-blue)]/15 text-[11px] font-mono text-[var(--accent-blue)] animate-pulse"
+                            class="px-2.5 py-1 rounded-md border border-[var(--accent-blue)] bg-[var(--accent-blue)]/15 text-[11px] font-sans text-[var(--accent-blue)] animate-pulse"
                             title="Tekan kombinasi tombol atau Esc untuk batal"
                           >
                             Tekan pintasan...
                           </button>
                         {:else if combo}
                           <div
-                            class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-mono {isConflict
+                            class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-sans {isConflict
                               ? 'border-[var(--accent-red)]/60 bg-[var(--accent-red)]/12 text-[var(--accent-red)]'
                               : 'border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-primary)]'}"
                           >
@@ -2570,7 +2570,7 @@
                           </div>
                         {:else}
                           <span
-                            class="inline-flex items-center px-2.5 py-1 rounded-md border border-[var(--border-color)]/70 bg-[var(--bg-secondary)] text-[11px] font-mono text-[var(--text-muted)]"
+                            class="inline-flex items-center px-2.5 py-1 rounded-md border border-[var(--border-color)]/70 bg-[var(--bg-secondary)] text-[11px] font-sans text-[var(--text-muted)]"
                           >
                             Kosong
                           </span>
@@ -2826,7 +2826,7 @@
                           bind:value={settings.ai.providers[provider.id].defaultModel}
                           placeholder={provider.modelPlaceholder}
                           aria-label={`Nama model ${provider.name}`}
-                          class="w-full px-3 py-1.5 text-xs font-mono rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] placeholder:font-sans placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)]"
+                          class="w-full px-3 py-1.5 text-xs font-sans rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] placeholder:font-sans placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)]"
                         />
                       </div>
 
@@ -2839,7 +2839,7 @@
                             placeholder={cred?.configured
                               ? `Tersimpan (${cred.masked}) — masukkan kunci baru untuk mengganti`
                               : `Masukkan API Key ${provider.name} (${provider.placeholder})`}
-                            class="w-full pl-3 pr-8 py-1.5 text-xs font-mono rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] placeholder:font-sans placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)]"
+                            class="w-full pl-3 pr-8 py-1.5 text-xs font-sans rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] placeholder:font-sans placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)]"
                           />
                           <button
                             type="button"
@@ -2941,7 +2941,7 @@
                             id={`url-${localProv.id}`}
                             type="text"
                             bind:value={settings.ai.providers[localProv.id].baseUrl}
-                            class="w-full px-2.5 py-1.5 text-xs font-mono rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)]"
+                            class="w-full px-2.5 py-1.5 text-xs font-sans rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)]"
                           />
                         </div>
                         <div class="sm:col-span-4">
@@ -2968,7 +2968,7 @@
                             id={`model-${localProv.id}`}
                             type="text"
                             bind:value={settings.ai.providers[localProv.id].defaultModel}
-                            class="w-full px-2.5 py-1.5 text-xs font-mono rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)]"
+                            class="w-full px-2.5 py-1.5 text-xs font-sans rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)]"
                           />
                         </div>
                         <div class="sm:col-span-2 sm:self-end">
@@ -3005,7 +3005,7 @@
                                   onclick={() => {
                                     settings.ai.providers[localProv.id].defaultModel = detectedModel
                                   }}
-                                  class="px-2 py-0.5 rounded font-mono text-[10px] bg-[var(--bg-primary)] border border-[var(--border-color)] text-[var(--text-primary)] hover:border-[var(--accent-blue)]"
+                                  class="px-2 py-0.5 rounded font-sans text-[10px] bg-[var(--bg-primary)] border border-[var(--border-color)] text-[var(--text-primary)] hover:border-[var(--accent-blue)]"
                                 >
                                   {detectedModel}
                                 </button>
@@ -3082,7 +3082,7 @@
                       >
                         <div class="min-w-0 space-y-1.5">
                           <div class="flex items-center gap-2 flex-wrap">
-                            <span class="text-xs font-mono font-semibold text-[var(--text-primary)]">
+                            <span class="text-xs font-sans font-semibold text-[var(--text-primary)]">
                               {skill.name}
                             </span>
                             <span
