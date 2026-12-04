@@ -33,12 +33,12 @@
    - AI menyusun silabus/roadmap kurikulum perguruan tinggi dan **tidak menyuapi materi penuh**, melainkan memandu pelajar membaca/menonton referensi eksternal (atau file referensi di dalam workspace) lalu meringkasnya pada **Node** catatan Markdown (`.md`) di editor **WYSIWYG / Source / Read**.
    - *(Dalam roadmap pengembangan: Active Recall / Blurting & Radar Chart performa pelajar dengan `plotly.js`.)*
 3. **Practice (Latihan Soal & Latihan Coding):**
-   - **Latihan Soal (`.silicon/practice/questions/`):** Gaya `to_the_point` atau `long_form`, mendukung **`sub_questions` multi-lapis rekursif**, dengan **4 tipe jawaban**:
+   - **Latihan Soal (`.silicon/practice/questions/*.json`):** Disimpan sebagai berkas JSON terstruktur (`schemaVersion: 1`, field teks tetap mendukung Markdown + LaTeX), mendukung gaya `to_the_point` atau `long_form`, **`sub_questions` multi-lapis rekursif**, dengan **4 tipe jawaban**:
      1. **Pilihan Ganda (`multiple_choice`)**: **5 opsi (`A`–`E`)**
      2. **Isian Bilangan (`numeric`)**: angka/desimal/ilmiah/pecahan yang diverifikasi komputasi matematika aman
      3. **Isian Singkat (`short_text`)**
      4. **Teks Markdown (`markdown_text`)**
-   - **Latihan Coding (`.silicon/practice/coding/`):** Mode **`implementation` (LeetCode-Style)** dan **`debugging` (2-tahap: identifikasi bug -> perbaiki kode)**, dengan mode bahasa **`restricted`** maupun **`free`**, editor **Monaco**, dan test runner lokal multi-bahasa.
+   - **Latihan Coding (`.silicon/practice/coding/<slug>/`):** Berkas spesifikasi **`problem.json`** + kode solusi pelajar di subdirektori **`solutions/`**; mendukung mode **`implementation` (LeetCode-Style)** dan **`debugging` (2-tahap: identifikasi bug -> perbaiki kode)**, mode bahasa **`restricted`** maupun **`free`**, editor **Monaco**, dan test runner lokal multi-bahasa.
    - **Skala Kesulitan `1–10`:** AI **dibatasi ketat pada tingkat `1–5`** (`MAX_AI_PRACTICE_DIFFICULTY = 5`); tingkat **`6–10`** (hingga setara olimpiade internasional) **hanya** berasal dari impor soal buatan manusia atau OCR.
 4. **Project-Based Learning *(direncanakan di `projects/`)*:**
    - AI merekomendasikan dan membimbing proyek perangkat lunak sesuai spesifikasi tanpa menuliskan keseluruhan proyek.
@@ -71,8 +71,8 @@
 Nama_Workspace/
 ├── .silicon/                     # TERSEMBUNYI dari File Tree & pencarian user
 │   ├── practice/
-│   │   ├── questions/            # Latihan Soal (~~~question)
-│   │   └── coding/               # Latihan Coding (~~~coding-spec + _solutions/<slug>/)
+│   │   ├── questions/            # Latihan Soal (<slug>.json)
+│   │   └── coding/               # Latihan Coding (<slug>/problem.json + <slug>/solutions/)
 │   ├── settings.json             # Metadata workspace, mirror appearance, aiDefaults, fields[]
 │   ├── session.json              # State sesi UI (tab terbuka, dock, kamera graf, filter)
 │   ├── roadmaps.json             # Peta DAG kurikulum per Field (schema v4)

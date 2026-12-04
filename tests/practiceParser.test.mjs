@@ -6,6 +6,16 @@ import {
   parseCodingPracticeDocument,
   serializeCodingPracticeDocument
 } from '../src/main/practiceParser.js'
+import {
+  PRACTICE_JSON_SCHEMA_VERSION,
+  serializeQuestionPracticeJson,
+  parseQuestionPracticeJson,
+  parseQuestionPracticeSummaryJson,
+  serializeCodingPracticeJson,
+  parseCodingPracticeJson,
+  parseQuestionPracticeAuto,
+  parseCodingPracticeAuto
+} from '../src/main/utils/practiceJson.js'
 
 test('practiceParser: standalone multiple_choice round-trip preserves 5 options and LaTeX', () => {
   const latexPrompt =
@@ -184,4 +194,147 @@ test('practiceParser: coding practice debugging spec round-trip preserves bugIde
   assert.equal(parsed.spec.testCases.length, 2)
   assert.equal(parsed.spec.testCases[0].isHidden, false)
   assert.equal(parsed.spec.testCases[1].isHidden, true)
+})
+
+test('practiceJson: question JSON round-trip preserves schemaVersion, LaTeX, stats, and nested answers', () => {
+  const doc = {
+    meta: {
+      title: 'Optimasi Gradien $\\nabla_{\\theta} L$',
+      field: 'Machine Learning',
+      subtopic: 'Gradient Descent',
+      language: 'Indonesia',
+      difficulty: 4,
+      goal: 'Menguji penurunan aturan rantai dan analisis konvergensi',
+      source_notes: ['Optimasi/Catatan A.md'],
+      created_at: '2026-04-01T10:00:00.000Z',
+      last_submitted_at: '2026-04-01T10:05:00.000Z'
+    },
+    question: {
+      style: 'long_form',
+      difficulty: 4,
+      field: 'Machine Learning',
+      prompt: 'Diberikan fungsi loss $L(\\theta) = \\frac{1}{2}\\|X\\theta - y\\|_2^2 + \\lambda \\rho(\\theta)$.',
+      sub_questions: [
+        {
+          id: 'a',
+          label: 'a',
+          prompt: 'Pilih bentuk gradien suku pertama terhadap $\\theta$:',
+          answer: {
+            type: 'multiple_choice',
+            options: {
+              A: '$X^\\top (X\\theta - y)$',
+              B: '$X(X\\theta - y)$',
+              C: '$\\theta^\\top X$',
+              D: '$\\nabla^2 \\theta$',
+              E: '$\\rho(\\theta)$'
+            },
+            selected: 'A',
+            status: 'correct',
+            explanation: 'Turunan $\\frac{1}{2}(X\\theta - y)^\\top (X\\theta - y)$ menghasilkan $X^\\top(X\\theta - y)$.'
+          },
+          sub_questions: []
+        },
+        {
+          id: 'b',
+          label: 'b',
+          prompt: 'Laju belajar $\\eta$ jika $\\|X\\|_2 = 2$ dan $\\eta = 1/\\|X\\|_2^2$:',
+          answer: {
+            type: 'numeric',
+            value: '0.25',
+            status: 'incorrect',
+            explanation: 'Seharusnya $1/4 = 0.25$.'
+          },
+          sub_questions: []
+        }
+      ]
+    }
+  }
+
+  const serialized = serializeQuestionPracticeJson(doc)
+  const rawObj = JSON.parse(serialized)
+  assert.equal(rawObj.schemaVersion, PRACTICE_JSON_SCHEMA_VERSION)
+  assert.equal(rawObj.kind, 'questions')
+  assert.equal(rawObj.meta.status, 'attempted')
+  assert.equal(rawObj.meta.score, 50)
+
+  const parsed = parseQuestionPracticeJson(serialized)
+  assert.equal(parsed.meta.title, doc.meta.title)
+  assert.deepEqual(parsed.meta.source_notes, ['Optimasi/Catatan A.md'])
+  assert.equal(parsed.meta.status, 'attempted')
+  assert.equal(parsed.meta.score, 50)
+  assert.equal(parsed.question.sub_questions[0].answer.options.A, '$X^\\top (X\\theta - y)$')
+  assert.equal(parsed.question.sub_questions[1].answer.value, 0.25)
+
+  const summary = parseQuestionPracticeSummaryJson(serialized)
+  assert.equal(summary.stats.totalParts, 2)
+  assert.equal(summary.stats.correctParts, 1)
+
+  const autoParsed = parseQuestionPracticeAuto(serialized, 'Fallback', 'q.json')
+  assert.equal(autoParsed.meta.title, doc.meta.title)
+})
+
+test('practiceJson: coding JSON round-trip preserves problem spec, bugIdentification, lastRun, and lastReview', () => {
+  const codingDoc = {
+    meta: {
+      title: 'Binary Search Debug',
+      field: 'Algoritma',
+      subtopic: 'Pencarian Biner',
+      language: 'Python',
+      coding_mode: 'debugging',
+      language_mode: 'restricted',
+      allowed_languages: ['Python'],
+      difficulty: 3,
+      status: 'solved',
+      score: 100,
+      solution_file: '.silicon/practice/coding/binary-search-debug/solutions/solution.py',
+      created_at: '2026-04-01T11:00:00.000Z',
+      last_submitted_at: '2026-04-01T11:10:00.000Z'
+    },
+    descriptionMarkdown: 'Temukan bug *off-by-one* pada pencarian biner.',
+    spec: {
+      codingMode: 'debugging',
+      languageMode: 'restricted',
+      allowedLanguages: ['Python'],
+      language: 'Python',
+      starterCode: 'def search(a, x):\n    return -1\n',
+      starterCodeByLanguage: {
+        Python: 'def search(a, x):\n    return -1\n'
+      },
+      bugIdentification: {
+        enabled: true,
+        type: 'short_text',
+        prompt: 'Jelaskan letak bug:',
+        hint: 'Periksa batas hi',
+        status: 'correct',
+        studentAnswer: 'hi = len(a) menyebabkan loop melewati indeks atau berhenti keliru',
+        explanation: 'Tepat.',
+        unlocked: true,
+        evaluatedAt: '2026-04-01T11:03:00.000Z'
+      },
+      testCases: [
+        { id: 'tc_1', description: 'Dasar', input: '1 2 3\n2', expectedOutput: '1', isHidden: false },
+        { id: 'tc_2', description: 'Tepi', input: '1\n9', expectedOutput: '-1', isHidden: true }
+      ],
+      hints: ['Periksa kondisi while'],
+      lastRun: { ok: true, passedCount: 2, totalCount: 2, allPassed: true },
+      lastReview: { verdict: 'accepted', summary: 'Perbaikan tepat.' }
+    }
+  }
+
+  const serialized = serializeCodingPracticeJson(codingDoc)
+  const rawObj = JSON.parse(serialized)
+  assert.equal(rawObj.schemaVersion, PRACTICE_JSON_SCHEMA_VERSION)
+  assert.equal(rawObj.kind, 'coding')
+
+  const parsed = parseCodingPracticeJson(serialized)
+  assert.equal(parsed.meta.solution_file, codingDoc.meta.solution_file)
+  assert.equal(parsed.meta.status, 'solved')
+  assert.equal(parsed.meta.score, 100)
+  assert.equal(parsed.spec.bugIdentification.unlocked, true)
+  assert.equal(parsed.spec.lastRun.passedCount, 2)
+  assert.equal(parsed.spec.lastReview.verdict, 'accepted')
+  assert.deepEqual(parsed.spec.hints, ['Periksa kondisi while'])
+
+  const autoParsed = parseCodingPracticeAuto(serialized, 'Fallback', 'problem.json')
+  assert.equal(autoParsed.spec.testCases[1].isHidden, true)
 })

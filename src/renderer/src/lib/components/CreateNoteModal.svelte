@@ -158,7 +158,7 @@
           bind:value={title}
           type="text"
           disabled={isSubmitting}
-          placeholder="Contoh: Memori Cache, Virtual Memory, Indeks B-Tree..."
+          placeholder="Isi Nama"
           class="w-full h-10 px-3.5 rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-sm font-sans text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)] transition-colors select-text"
         />
         {#if errorMsg}

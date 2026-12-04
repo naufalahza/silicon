@@ -68,8 +68,8 @@
 Nama_Workspace/
 ├── .silicon/                     # TERSEMBUNYI dari File Tree & pencarian user
 │   ├── practice/
-│   │   ├── questions/            # Latihan Soal (1 file = 1 soal + sub_questions rekursif)
-│   │   └── coding/               # Latihan Coding (.md + _solutions/<slug>/)
+│   │   ├── questions/            # Latihan Soal (<slug>.json, 1 file = 1 soal + sub_questions rekursif)
+│   │   └── coding/               # Latihan Coding (<slug>/problem.json + <slug>/solutions/)
 │   ├── settings.json             # Metadata workspace, mirror appearance, aiDefaults, fields[]
 │   ├── session.json              # State tab terbuka, panel dock, kamera graf, filter latihan
 │   ├── roadmaps.json             # Peta DAG kurikulum per Field (schema v4)

@@ -8,10 +8,20 @@ import { createNoteFile, findExistingNoteByTitle } from '../src/main/noteService
 import {
   getPracticeQuestionsDir,
   getPracticeCodingDir,
-  collectPracticeMdFiles,
+  collectPracticeQuestionFiles,
+  collectPracticeCodingFiles,
+  resolveUniqueQuestionJsonPath,
+  resolveUniqueCodingDir,
+  writeJsonAtomic,
+  derivePracticeFallbackTitle,
+  sanitizeQuestionFileSlug,
+  sanitizeCodingFolderSlug,
   migrateLegacyPracticeDirectory
 } from '../src/main/utils/practiceStorage.js'
-import { parseCodingPracticeDocument } from '../src/main/practiceParser.js'
+import {
+  parseQuestionPracticeJson,
+  parseCodingPracticeJson
+} from '../src/main/utils/practiceJson.js'
 
 test('free-form workspace: createNoteFile writes to root or target folder without forcing notes/', async () => {
   const wsDir = await fs.mkdtemp(path.join(os.tmpdir(), 'silicon-ws-notes-'))
@@ -64,30 +74,31 @@ test('free-form workspace: createNoteFile writes to root or target folder withou
   }
 })
 
-test('practice storage: migrates legacy practice/ into .silicon/practice/ and preserves unrelated user files', async () => {
-  const wsDir = await fs.mkdtemp(path.join(os.tmpdir(), 'silicon-ws-practice-'))
+test('practice storage: migrates legacy and intermediate .md files to JSON + <slug>/solutions and remaps references', async () => {
+  const wsDir = await fs.mkdtemp(path.join(os.tmpdir(), 'silicon-ws-practice-json-'))
   try {
+    // 1. Legacy <workspace>/practice/ files
     const legacyQDir = path.join(wsDir, 'practice', 'questions')
     const legacyCDir = path.join(wsDir, 'practice', 'coding')
     const legacySolDir = path.join(legacyCDir, '_solutions', 'two-sum')
     await fs.mkdir(legacyQDir, { recursive: true })
     await fs.mkdir(legacySolDir, { recursive: true })
 
-    // Legacy Silicon question file
+    const legacyQPath = path.join(legacyQDir, 'Binary Search.md')
     await fs.writeFile(
-      path.join(legacyQDir, 'Binary Search.md'),
-      `---\ntitle: Binary Search\ntype: questions\nfield: Algoritma\ndifficulty: 2\nstatus: unanswered\n---\n\n~~~question\nstyle: to_the_point\ndifficulty: 2\nfield: Algoritma\nprompt: |\n  Kompleksitas waktu binary search?\nanswer:\n  type: short_text\n  status: unanswered\n  value: ""\n~~~\n`,
+      legacyQPath,
+      `---\ntitle: Binary Search\ntype: questions\nfield: Algoritma\ndifficulty: 2\nstatus: solved\nscore: 100\n---\n\n~~~question\nstyle: to_the_point\ndifficulty: 2\nfield: Algoritma\nprompt: |\n  Kompleksitas waktu binary search adalah $\\\\Theta(\\\\log n)$?\nanswer:\n  type: short_text\n  status: correct\n  value: "O(log n)"\n  explanation: |\n    Pembagian dua per iterasi.\n~~~\n`,
       'utf-8'
     )
 
-    // Legacy Silicon coding file + solution
     await fs.writeFile(
       path.join(legacySolDir, 'solution.py'),
       'def solve():\n    return 42\n',
       'utf-8'
     )
+    const legacyCPath = path.join(legacyCDir, 'Two Sum.md')
     await fs.writeFile(
-      path.join(legacyCDir, 'Two Sum.md'),
+      legacyCPath,
       `---\ntitle: Two Sum\ntype: coding\nfield: Algoritma\nlanguage: Python\ndifficulty: 2\nstatus: unanswered\nsolution_file: practice/coding/_solutions/two-sum/solution.py\n---\n\nCari dua angka.\n\n~~~coding-spec\n{"language":"Python","codingMode":"implementation","starterCode":"def solve():\\n    pass","testCases":[{"id":"tc_1","description":"Basic","input":"","expectedOutput":"42","isHidden":false}]}\n~~~\n`,
       'utf-8'
     )
@@ -99,39 +110,152 @@ test('practice storage: migrates legacy practice/ into .silicon/practice/ and pr
       'utf-8'
     )
 
-    const migration = await migrateLegacyPracticeDirectory(wsDir)
-    assert.equal(migration.migratedCount, 2)
+    // 2. Intermediate .silicon/practice/*.md files
+    const siliconQDir = getPracticeQuestionsDir(wsDir)
+    const siliconCDir = getPracticeCodingDir(wsDir)
+    const siliconSolDir = path.join(siliconCDir, '_solutions', 'merge-sort')
+    await fs.mkdir(siliconQDir, { recursive: true })
+    await fs.mkdir(siliconSolDir, { recursive: true })
 
-    // Migrated files live under .silicon/practice/
-    const newQPath = path.join(getPracticeQuestionsDir(wsDir), 'Binary Search.md')
-    const newCPath = path.join(getPracticeCodingDir(wsDir), 'Two Sum.md')
-    const newSolPath = path.join(
-      getPracticeCodingDir(wsDir),
-      '_solutions',
-      'two-sum',
-      'solution.py'
+    const interQPath = path.join(siliconQDir, 'Graph BFS.md')
+    await fs.writeFile(
+      interQPath,
+      `---\ntitle: Graph BFS\ntype: questions\nfield: Algoritma\ndifficulty: 3\nstatus: unanswered\n---\n\n~~~question\nstyle: to_the_point\ndifficulty: 3\nfield: Algoritma\nprompt: |\n  Struktur data utama BFS?\nanswer:\n  type: short_text\n  status: unanswered\n  value: ""\n~~~\n`,
+      'utf-8'
     )
-    assert.equal(existsSync(newQPath), true)
-    assert.equal(existsSync(newCPath), true)
-    assert.equal(existsSync(newSolPath), true)
 
-    // Unrelated user file was NOT touched!
+    await fs.writeFile(
+      path.join(siliconSolDir, 'solution.js'),
+      'console.log("merge");\n',
+      'utf-8'
+    )
+    const interCPath = path.join(siliconCDir, 'Merge Sort.md')
+    await fs.writeFile(
+      interCPath,
+      `---\ntitle: Merge Sort\ntype: coding\nfield: Algoritma\nlanguage: JavaScript\ndifficulty: 3\nstatus: attempted\nsolution_file: .silicon/practice/coding/_solutions/merge-sort/solution.js\n---\n\nImplementasikan merge sort.\n\n~~~coding-spec\n{"language":"JavaScript","codingMode":"implementation","starterCode":"function sort() {}","testCases":[{"id":"tc_1","description":"Basic","input":"","expectedOutput":"merge","isHidden":false}]}\n~~~\n`,
+      'utf-8'
+    )
+
+    // 3. Session & roadmap references pointing to old .md paths
+    await writeJsonAtomic(path.join(wsDir, '.silicon', 'session.json'), {
+      version: 1,
+      activeMainPane: 'practice-item',
+      tabs: [
+        {
+          id: `practice-item:${interQPath}`,
+          kind: 'practice-item',
+          path: interQPath,
+          fileName: 'Graph BFS.md'
+        }
+      ],
+      practice: {
+        activeFilePath: interCPath
+      }
+    })
+    await writeJsonAtomic(path.join(wsDir, '.silicon', 'roadmaps.json'), {
+      Algoritma: {
+        field: 'Algoritma',
+        nodes: [
+          {
+            id: 'node-1',
+            title: 'Pencarian & Graf',
+            linkedPracticeKeys: ['practice/questions/Binary Search.md', '.silicon/practice/questions/Graph BFS.md'],
+            unlinkedPracticeKeys: [],
+            questions: [
+              {
+                id: 'practice/questions/Binary Search.md',
+                filePath: legacyQPath,
+                relativePath: 'practice/questions/Binary Search.md'
+              }
+            ],
+            coding: []
+          }
+        ]
+      }
+    })
+
+    const migration = await migrateLegacyPracticeDirectory(wsDir)
+    assert.equal(migration.migratedCount, 4)
+
+    // Migrated files live as JSON in .silicon/practice/
+    const newQ1 = path.join(siliconQDir, 'Binary Search.json')
+    const newQ2 = path.join(siliconQDir, 'Graph BFS.json')
+    const newC1 = path.join(siliconCDir, 'two-sum', 'problem.json')
+    const newSol1 = path.join(siliconCDir, 'two-sum', 'solutions', 'solution.py')
+    const newC2 = path.join(siliconCDir, 'merge-sort', 'problem.json')
+    const newSol2 = path.join(siliconCDir, 'merge-sort', 'solutions', 'solution.js')
+
+    assert.equal(existsSync(newQ1), true)
+    assert.equal(existsSync(newQ2), true)
+    assert.equal(existsSync(newC1), true)
+    assert.equal(existsSync(newSol1), true)
+    assert.equal(existsSync(newC2), true)
+    assert.equal(existsSync(newSol2), true)
+
+    // Old .md files were removed; unrelated user file was NOT touched
+    assert.equal(existsSync(legacyQPath), false)
+    assert.equal(existsSync(legacyCPath), false)
+    assert.equal(existsSync(interQPath), false)
+    assert.equal(existsSync(interCPath), false)
     assert.equal(existsSync(path.join(legacyQDir, 'Catatan Pribadi.md')), true)
 
-    // Collect & parse migrated coding doc verifies rewritten solution_file path
-    const qFiles = await collectPracticeMdFiles(getPracticeQuestionsDir(wsDir))
-    const cFiles = await collectPracticeMdFiles(getPracticeCodingDir(wsDir))
-    assert.equal(qFiles.length, 1)
-    assert.equal(cFiles.length, 1)
+    // Collectors find JSON files and ignore solutions/ directory
+    const qFiles = await collectPracticeQuestionFiles(siliconQDir)
+    const cFiles = await collectPracticeCodingFiles(siliconCDir)
+    assert.equal(qFiles.length, 2)
+    assert.equal(cFiles.length, 2)
 
-    const codingRaw = await fs.readFile(newCPath, 'utf-8')
-    const parsedCoding = parseCodingPracticeDocument(codingRaw, 'Two Sum')
+    const parsedQ1 = parseQuestionPracticeJson(await fs.readFile(newQ1, 'utf-8'), derivePracticeFallbackTitle(newQ1))
+    assert.equal(parsedQ1.meta.title, 'Binary Search')
+    assert.equal(parsedQ1.meta.status, 'solved')
+    assert.equal(parsedQ1.question.answer.value, 'O(log n)')
+
+    const parsedC1 = parseCodingPracticeJson(await fs.readFile(newC1, 'utf-8'), derivePracticeFallbackTitle(newC1))
+    assert.equal(parsedC1.meta.solution_file, '.silicon/practice/coding/two-sum/solutions/solution.py')
+    assert.match(await fs.readFile(newSol1, 'utf-8'), /return 42/)
+
+    // Session & roadmaps references were remapped to JSON paths
+    const remappedSession = JSON.parse(await fs.readFile(path.join(wsDir, '.silicon', 'session.json'), 'utf-8'))
+    assert.equal(remappedSession.tabs[0].path, newQ2)
+    assert.equal(remappedSession.tabs[0].id, `practice-item:${newQ2}`)
+    assert.equal(remappedSession.practice.activeFilePath, newC2)
+
+    const remappedRoadmaps = JSON.parse(await fs.readFile(path.join(wsDir, '.silicon', 'roadmaps.json'), 'utf-8'))
+    assert.deepEqual(remappedRoadmaps.Algoritma.nodes[0].linkedPracticeKeys, [
+      '.silicon/practice/questions/Binary Search.json',
+      '.silicon/practice/questions/Graph BFS.json'
+    ])
     assert.equal(
-      parsedCoding.meta.solution_file,
-      '.silicon/practice/coding/_solutions/two-sum/solution.py'
+      remappedRoadmaps.Algoritma.nodes[0].questions[0].relativePath,
+      '.silicon/practice/questions/Binary Search.json'
     )
-    const solContent = await fs.readFile(newSolPath, 'utf-8')
-    assert.match(solContent, /return 42/)
+  } finally {
+    await fs.rm(wsDir, { recursive: true, force: true })
+  }
+})
+
+test('practice storage: safe slug allocation, Windows reserved names, and unique JSON paths', async () => {
+  const wsDir = await fs.mkdtemp(path.join(os.tmpdir(), 'silicon-ws-slugs-'))
+  try {
+    assert.equal(sanitizeQuestionFileSlug('con'), 'con-soal')
+    assert.equal(sanitizeQuestionFileSlug('Soal... '), 'Soal')
+    assert.equal(sanitizeCodingFolderSlug('nul'), 'nul-item')
+    assert.equal(sanitizeCodingFolderSlug('solutions'), 'solutions-item')
+
+    const qDir = getPracticeQuestionsDir(wsDir)
+    const q1 = await resolveUniqueQuestionJsonPath(qDir, 'Latihan Graf')
+    await writeJsonAtomic(q1, { schemaVersion: 1 })
+    const q2 = await resolveUniqueQuestionJsonPath(qDir, 'Latihan Graf')
+    assert.notEqual(q1, q2)
+    assert.match(q2, /Latihan Graf 2\.json$/)
+
+    const cDir = getPracticeCodingDir(wsDir)
+    const c1 = await resolveUniqueCodingDir(cDir, 'Two Sum')
+    await writeJsonAtomic(c1.problemJsonPath, { schemaVersion: 1 })
+    const c2 = await resolveUniqueCodingDir(cDir, 'Two Sum')
+    assert.equal(c1.slug, 'two-sum')
+    assert.equal(c2.slug, 'two-sum-2')
+    assert.equal(derivePracticeFallbackTitle(c2.problemJsonPath), 'two-sum-2')
   } finally {
     await fs.rm(wsDir, { recursive: true, force: true })
   }

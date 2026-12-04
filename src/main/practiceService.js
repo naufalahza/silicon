@@ -9,18 +9,28 @@ import {
   getPracticeCodingDir,
   getPracticeCodingSolutionsDir,
   assertInsidePracticeDir,
-  collectPracticeMdFiles,
+  collectPracticeQuestionFiles,
+  collectPracticeCodingFiles,
+  derivePracticeFallbackTitle,
+  writeTextAtomic,
+  writeJsonAtomic,
+  sanitizeCodingFolderSlug,
+  resolveUniqueQuestionJsonPath,
+  resolveUniqueCodingDir,
   migrateLegacyPracticeDirectory as migrateLegacyPracticeDirectoryRaw
 } from './utils/practiceStorage.js'
+import {
+  serializeQuestionPracticeJson,
+  serializeCodingPracticeJson,
+  parseQuestionPracticeAuto,
+  parseQuestionPracticeSummaryAuto,
+  parseCodingPracticeAuto,
+  isJsonPracticeContent
+} from './utils/practiceJson.js'
 import { listWorkspaceSkills } from './settingsService.js'
 import { runStructuredAiCompletion, AiServiceError } from './aiChatService.js'
 import {
   parsePracticeFrontmatter,
-  parseQuestionPracticeSummary,
-  parseQuestionPracticeDocument,
-  serializeQuestionPracticeDocument,
-  parseCodingPracticeDocument,
-  serializeCodingPracticeDocument,
   normalizeAnswer,
   normalizeQuestionTree,
   flattenAnswerTargets,
@@ -450,21 +460,8 @@ async function listSavedCodingLanguages(solutionDir) {
   }
 }
 
-function sanitizeSlug(raw = 'latihan') {
-  const clean = String(raw || 'latihan')
-    .replace(/[<>:"/\\|?*]/g, '-')
-    .replace(/\s+/g, ' ')
-    .trim()
-  return clean || `Latihan-${Date.now()}`
-}
-
 function sanitizeFolderSlug(raw = 'coding') {
-  const clean = String(raw || 'coding')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 64)
-  return clean || `coding-${Date.now()}`
+  return sanitizeCodingFolderSlug(raw)
 }
 
 async function assertInsideWorkspace(workspacePath, targetPath) {
@@ -473,24 +470,11 @@ async function assertInsideWorkspace(workspacePath, targetPath) {
 
 export async function migrateLegacyPracticeDirectory(workspacePath) {
   return await migrateLegacyPracticeDirectoryRaw(workspacePath, {
-    onMigratedFile: (srcFile) => {
+    onMigratedFile: (srcFile, destFile) => {
       practiceSummaryCache.delete(srcFile)
+      if (destFile) practiceSummaryCache.delete(destFile)
     }
   })
-}
-
-async function resolveUniqueMdPath(dirPath, baseTitle) {
-  await fs.mkdir(dirPath, { recursive: true })
-  const base = sanitizeSlug(baseTitle)
-  let candidate = join(dirPath, `${base}.md`)
-  if (!existsSync(candidate)) return candidate
-  let idx = 2
-  while (idx < 1000) {
-    candidate = join(dirPath, `${base} ${idx}.md`)
-    if (!existsSync(candidate)) return candidate
-    idx += 1
-  }
-  return join(dirPath, `${base}-${Date.now()}.md`)
 }
 
 /**
@@ -791,7 +775,10 @@ export async function listPracticeItems(workspacePath) {
   const entries = []
 
   for (const { dir, category } of categories) {
-    const files = await collectPracticeMdFiles(dir, [])
+    const files =
+      category === 'coding'
+        ? await collectPracticeCodingFiles(dir, [])
+        : await collectPracticeQuestionFiles(dir, [])
     for (const filePath of files) {
       entries.push({ filePath, category })
     }
@@ -809,12 +796,12 @@ export async function listPracticeItems(workspacePath) {
           }
 
           const raw = await fs.readFile(filePath, 'utf-8')
-          const fallbackTitle = basename(filePath, extname(filePath))
+          const fallbackTitle = derivePracticeFallbackTitle(filePath)
           const relPath = relative(workspacePath, filePath).replace(/\\/g, '/')
 
           let item
           if (category === 'coding') {
-            const parsed = parseCodingPracticeDocument(raw, fallbackTitle)
+            const parsed = parseCodingPracticeAuto(raw, fallbackTitle, filePath)
             const testCases = parsed.spec?.testCases || []
             const lastRun = parsed.spec?.lastRun || null
             const bugId = parsed.spec?.bugIdentification || null
@@ -843,7 +830,7 @@ export async function listPracticeItems(workspacePath) {
               lastSubmittedAt: parsed.meta.last_submitted_at || ''
             }
           } else {
-            const parsed = parseQuestionPracticeSummary(raw, fallbackTitle)
+            const parsed = parseQuestionPracticeSummaryAuto(raw, fallbackTitle, filePath)
             item = {
               id: relPath,
               path: filePath,
@@ -906,13 +893,23 @@ export async function readPracticeItem(workspacePath, filePath) {
 
   const raw = await fs.readFile(safePath, 'utf-8')
   const relPath = relative(workspacePath, safePath).replace(/\\/g, '/')
-  const fallbackTitle = basename(safePath, extname(safePath))
-  const isCodingPath =
-    relPath.toLowerCase().startsWith('.silicon/practice/coding/') ||
-    parsePracticeFrontmatter(raw, fallbackTitle).meta.type === 'coding'
+  const fallbackTitle = derivePracticeFallbackTitle(safePath)
+  let isCodingPath = relPath.toLowerCase().startsWith('.silicon/practice/coding/')
+  if (!isCodingPath) {
+    if (isJsonPracticeContent(raw, safePath)) {
+      try {
+        const parsedKind = JSON.parse(raw.replace(/^\uFEFF/, ''))
+        isCodingPath = parsedKind?.kind === 'coding' || parsedKind?.meta?.type === 'coding'
+      } catch {
+        isCodingPath = false
+      }
+    } else {
+      isCodingPath = parsePracticeFrontmatter(raw, fallbackTitle).meta.type === 'coding'
+    }
+  }
 
   if (isCodingPath) {
-    const parsed = parseCodingPracticeDocument(raw, fallbackTitle)
+    const parsed = parseCodingPracticeAuto(raw, fallbackTitle, safePath)
     const activeLang = parsed.meta.language || parsed.spec?.language || 'Python'
     let studentCode =
       parsed.spec?.starterCodeByLanguage?.[activeLang] ||
@@ -938,8 +935,14 @@ export async function readPracticeItem(workspacePath, filePath) {
     }
 
     if (!solutionDirPath) {
-      const slug = sanitizeFolderSlug(basename(safePath, '.md'))
-      solutionDirPath = join(getPracticeCodingSolutionsDir(workspacePath), slug)
+      const codingDir = resolve(getPracticeCodingDir(workspacePath))
+      const parentDir = resolve(dirname(safePath))
+      if (basename(safePath).toLowerCase() === 'problem.json' && parentDir !== codingDir) {
+        solutionDirPath = join(parentDir, 'solutions')
+      } else {
+        const slug = sanitizeFolderSlug(fallbackTitle)
+        solutionDirPath = join(getPracticeCodingSolutionsDir(workspacePath), slug)
+      }
     }
     const savedLanguages = await listSavedCodingLanguages(solutionDirPath)
 
@@ -958,7 +961,7 @@ export async function readPracticeItem(workspacePath, filePath) {
     }
   }
 
-  const parsed = parseQuestionPracticeDocument(raw, fallbackTitle)
+  const parsed = parseQuestionPracticeAuto(raw, fallbackTitle, safePath)
 
   return {
     id: relPath,
@@ -978,32 +981,65 @@ export async function deletePracticeItem(workspacePath, filePath) {
     throw new Error('File latihan tidak ditemukan.')
   }
 
+  const codingDir = resolve(getPracticeCodingDir(workspacePath))
+  const problemDir = resolve(dirname(safePath))
+  let removedProblemDir = false
+
   try {
     const raw = await fs.readFile(safePath, 'utf-8')
-    const { meta } = parsePracticeFrontmatter(raw)
-    if (meta.solution_file) {
-      const solAbs = await assertInsidePracticeDir(
-        workspacePath,
-        join(workspacePath, meta.solution_file)
-      )
-      const solDir = dirname(solAbs)
-      const solutionsRoot = resolve(getPracticeCodingSolutionsDir(workspacePath))
-      const safeSolDir = await resolveSafeSubpath(solutionsRoot, solDir, {
-        allowRoot: false,
-        blockHiddenApp: true
-      })
-      if (existsSync(safeSolDir)) {
-        const solStat = await fs.lstat(safeSolDir)
-        if (!solStat.isSymbolicLink()) {
-          await fs.rm(safeSolDir, { recursive: true, force: true })
+    const fallbackTitle = derivePracticeFallbackTitle(safePath)
+    let solutionFile = ''
+    if (isJsonPracticeContent(raw, safePath)) {
+      const parsed = JSON.parse(raw.replace(/^\uFEFF/, ''))
+      solutionFile = String(parsed?.meta?.solution_file || '')
+    } else {
+      solutionFile = String(parsePracticeFrontmatter(raw, fallbackTitle).meta?.solution_file || '')
+    }
+
+    if (solutionFile) {
+      try {
+        const solAbs = await assertInsidePracticeDir(workspacePath, join(workspacePath, solutionFile))
+        const solDir = dirname(solAbs)
+        const solutionsRoot = resolve(getPracticeCodingSolutionsDir(workspacePath))
+        const safeSolDir = await resolveSafeSubpath(solutionsRoot, solDir, {
+          allowRoot: false,
+          blockHiddenApp: true
+        })
+        if (existsSync(safeSolDir)) {
+          const solStat = await fs.lstat(safeSolDir)
+          if (!solStat.isSymbolicLink()) {
+            await fs.rm(safeSolDir, { recursive: true, force: true })
+          }
         }
+      } catch {
+        // Bukan folder _solutions warisan atau sudah bersih
       }
     }
   } catch {
-    // Abaikan jika gagal membersihkan solusi
+    // Abaikan jika gagal membersihkan solusi lama
   }
 
-  await fs.unlink(safePath)
+  if (basename(safePath).toLowerCase() === 'problem.json' && problemDir !== codingDir) {
+    try {
+      const safeProblemDir = await resolveSafeSubpath(codingDir, problemDir, {
+        allowRoot: false,
+        blockHiddenApp: true
+      })
+      if (dirname(safeProblemDir) === codingDir && existsSync(safeProblemDir)) {
+        const dirStat = await fs.lstat(safeProblemDir)
+        if (!dirStat.isSymbolicLink() && dirStat.isDirectory()) {
+          await fs.rm(safeProblemDir, { recursive: true, force: true })
+          removedProblemDir = true
+        }
+      }
+    } catch {
+      removedProblemDir = false
+    }
+  }
+
+  if (!removedProblemDir && existsSync(safePath)) {
+    await fs.unlink(safePath)
+  }
   practiceSummaryCache.delete(safePath)
   return { deletedPath: safePath }
 }
@@ -1182,9 +1218,9 @@ Pastikan setiap leaf sub-soal memiliki "answer" yang valid (dan jika "multiple_c
 
   const title = String(parsed?.title || `Latihan Soal ${subtopic || resolvedField}`).trim()
   const targetDir = getPracticeQuestionsDir(workspacePath)
-  const filePath = await resolveUniqueMdPath(targetDir, title)
+  const filePath = await resolveUniqueQuestionJsonPath(targetDir, title)
 
-  const markdown = serializeQuestionPracticeDocument({
+  const jsonContent = serializeQuestionPracticeJson({
     meta: {
       title,
       type: 'questions',
@@ -1202,7 +1238,8 @@ Pastikan setiap leaf sub-soal memiliki "answer" yang valid (dan jika "multiple_c
     question: questionTree
   })
 
-  await fs.writeFile(filePath, markdown, 'utf-8')
+  await writeJsonAtomic(filePath, jsonContent)
+  practiceSummaryCache.delete(filePath)
   const item = await readPracticeItem(workspacePath, filePath)
   const list = await listPracticeItems(workspacePath)
 
@@ -1368,17 +1405,18 @@ Pastikan minimal ada 4 testCases (2 visible isHidden: false, dan 2 hidden isHidd
   const resolvedField = String(parsed.field || field || 'Struktur Data dan Algoritma').trim()
   const title = String(parsed.title || `Latihan Coding ${subtopic || resolvedField}`).trim()
   const codingDir = getPracticeCodingDir(workspacePath)
-  const filePath = await resolveUniqueMdPath(codingDir, title)
-  const slug = sanitizeFolderSlug(basename(filePath, '.md'))
+  const { problemJsonPath: filePath, solutionsDir: solutionDir } = await resolveUniqueCodingDir(
+    codingDir,
+    title
+  )
 
-  const solutionDir = join(codingDir, '_solutions', slug)
   await fs.mkdir(solutionDir, { recursive: true })
   const solutionFilePath = join(solutionDir, effectiveLangMeta.fileName)
   const rawStarterCode =
     String(parsed.starterCode || '').trim() ||
     buildDefaultStarterTemplate(effectiveLangMeta.label, title).trim()
   const starterCode = ensureCodingSectionMarkers(rawStarterCode, effectiveLangMeta.label)
-  await fs.writeFile(solutionFilePath, starterCode ? `${starterCode}\n` : '', 'utf-8')
+  await writeTextAtomic(solutionFilePath, starterCode ? `${starterCode}\n` : '')
   const solutionRelPath = relative(workspacePath, solutionFilePath).replace(/\\/g, '/')
 
   const testCases = parsed.testCases.map((tc, idx) => ({
@@ -1414,7 +1452,7 @@ Pastikan minimal ada 4 testCases (2 visible isHidden: false, dan 2 hidden isHidd
     [effectiveLangMeta.label]: starterCode
   }
 
-  const markdown = serializeCodingPracticeDocument({
+  const jsonContent = serializeCodingPracticeJson({
     meta: {
       title,
       type: 'coding',
@@ -1448,7 +1486,8 @@ Pastikan minimal ada 4 testCases (2 visible isHidden: false, dan 2 hidden isHidd
     }
   })
 
-  await fs.writeFile(filePath, markdown, 'utf-8')
+  await writeJsonAtomic(filePath, jsonContent)
+  practiceSummaryCache.delete(filePath)
   const item = await readPracticeItem(workspacePath, filePath)
   const list = await listPracticeItems(workspacePath)
 
@@ -1528,17 +1567,18 @@ export async function createPracticeFromStructuredData({
 
     const resolvedTitle = String(title || `Latihan Coding ${cleanSubtopic || resolvedField}`).trim()
     const codingDir = getPracticeCodingDir(workspacePath)
-    const filePath = await resolveUniqueMdPath(codingDir, resolvedTitle)
-    const slug = sanitizeFolderSlug(basename(filePath, '.md'))
+    const { problemJsonPath: filePath, solutionsDir: solutionDir } = await resolveUniqueCodingDir(
+      codingDir,
+      resolvedTitle
+    )
 
-    const solutionDir = join(codingDir, '_solutions', slug)
     await fs.mkdir(solutionDir, { recursive: true })
     const solutionFilePath = join(solutionDir, langMeta.fileName)
     const rawCleanStarter =
       String(starterCode || '').trim() ||
       buildDefaultStarterTemplate(langMeta.label, resolvedTitle).trim()
     const cleanStarter = ensureCodingSectionMarkers(rawCleanStarter, langMeta.label)
-    await fs.writeFile(solutionFilePath, cleanStarter ? `${cleanStarter}\n` : '', 'utf-8')
+    await writeTextAtomic(solutionFilePath, cleanStarter ? `${cleanStarter}\n` : '')
     const solutionRelPath = relative(workspacePath, solutionFilePath).replace(/\\/g, '/')
 
     const normalizedTests = rawTests.map((tc, idx) => ({
@@ -1572,7 +1612,7 @@ export async function createPracticeFromStructuredData({
       [langMeta.label]: cleanStarter
     }
 
-    const markdown = serializeCodingPracticeDocument({
+    const jsonContent = serializeCodingPracticeJson({
       meta: {
         title: resolvedTitle,
         type: 'coding',
@@ -1606,7 +1646,8 @@ export async function createPracticeFromStructuredData({
       }
     })
 
-    await fs.writeFile(filePath, markdown, 'utf-8')
+    await writeJsonAtomic(filePath, jsonContent)
+    practiceSummaryCache.delete(filePath)
     const item = await readPracticeItem(workspacePath, filePath)
     const list = await listPracticeItems(workspacePath)
     return { item, list }
@@ -1639,9 +1680,9 @@ export async function createPracticeFromStructuredData({
 
   const resolvedTitle = String(title || `Latihan Soal ${cleanSubtopic || resolvedField}`).trim()
   const targetDir = getPracticeQuestionsDir(workspacePath)
-  const filePath = await resolveUniqueMdPath(targetDir, resolvedTitle)
+  const filePath = await resolveUniqueQuestionJsonPath(targetDir, resolvedTitle)
 
-  const markdown = serializeQuestionPracticeDocument({
+  const jsonContent = serializeQuestionPracticeJson({
     meta: {
       title: resolvedTitle,
       type: 'questions',
@@ -1659,7 +1700,8 @@ export async function createPracticeFromStructuredData({
     question: questionTree
   })
 
-  await fs.writeFile(filePath, markdown, 'utf-8')
+  await writeJsonAtomic(filePath, jsonContent)
+  practiceSummaryCache.delete(filePath)
   const item = await readPracticeItem(workspacePath, filePath)
   const list = await listPracticeItems(workspacePath)
   return { item, list }
@@ -1912,7 +1954,7 @@ Kembalikan HANYA JSON valid dengan format berikut:
     }
   })
 
-  const updatedMarkdown = serializeQuestionPracticeDocument({
+  const updatedJson = serializeQuestionPracticeJson({
     meta: {
       ...doc.meta,
       last_submitted_at: new Date().toISOString()
@@ -1920,7 +1962,8 @@ Kembalikan HANYA JSON valid dengan format berikut:
     question: updatedQuestion
   })
 
-  await fs.writeFile(doc.path, updatedMarkdown, 'utf-8')
+  await writeJsonAtomic(doc.path, updatedJson)
+  practiceSummaryCache.delete(doc.path)
   const updatedItem = await readPracticeItem(workspacePath, doc.path)
   const list = await listPracticeItems(workspacePath)
 
@@ -1951,12 +1994,13 @@ export async function resetQuestionAnswer({ workspacePath, filePath, targetId = 
     return { ...ans, status: 'unanswered', value: '', explanation: '' }
   })
 
-  const updatedMarkdown = serializeQuestionPracticeDocument({
+  const updatedJson = serializeQuestionPracticeJson({
     meta: doc.meta,
     question: updatedQuestion
   })
 
-  await fs.writeFile(doc.path, updatedMarkdown, 'utf-8')
+  await writeJsonAtomic(doc.path, updatedJson)
+  practiceSummaryCache.delete(doc.path)
   const updatedItem = await readPracticeItem(workspacePath, doc.path)
   const list = await listPracticeItems(workspacePath)
   return { item: updatedItem, list }
@@ -1972,10 +2016,16 @@ async function ensureSolutionFile(workspacePath, doc, codeOverride = null, langu
     'Python'
   )
   const langMeta = getLangMeta(activeLang)
-  const codingDir = getPracticeCodingDir(workspacePath)
-  const slug = sanitizeFolderSlug(basename(doc.path, '.md'))
+  const codingDir = resolve(getPracticeCodingDir(workspacePath))
+  const docParentDir = resolve(dirname(doc.path))
+  const slug = sanitizeFolderSlug(derivePracticeFallbackTitle(doc.path))
 
-  let solutionDir = join(codingDir, '_solutions', slug)
+  const defaultSolutionDir =
+    basename(doc.path).toLowerCase() === 'problem.json' && docParentDir !== codingDir
+      ? join(docParentDir, 'solutions')
+      : join(codingDir, slug, 'solutions')
+
+  let solutionDir = defaultSolutionDir
   if (doc.meta.solution_file) {
     try {
       const existingAbs = await assertInsidePracticeDir(
@@ -1984,7 +2034,7 @@ async function ensureSolutionFile(workspacePath, doc, codeOverride = null, langu
       )
       solutionDir = dirname(existingAbs)
     } catch {
-      solutionDir = join(codingDir, '_solutions', slug)
+      solutionDir = defaultSolutionDir
     }
   }
 
@@ -1995,13 +2045,13 @@ async function ensureSolutionFile(workspacePath, doc, codeOverride = null, langu
   await fs.mkdir(solutionDir, { recursive: true })
 
   if (codeOverride !== null && codeOverride !== undefined) {
-    await fs.writeFile(solutionAbs, String(codeOverride), 'utf-8')
+    await writeTextAtomic(solutionAbs, String(codeOverride))
   } else if (!existsSync(solutionAbs)) {
     const initialCode =
       doc.spec?.starterCodeByLanguage?.[langMeta.label] ||
       (langMeta.label === (doc.spec?.language || doc.meta?.language) ? doc.spec?.starterCode : '') ||
       buildDefaultStarterTemplate(langMeta.label, doc.meta?.title || 'Solusi')
-    await fs.writeFile(solutionAbs, String(initialCode), 'utf-8')
+    await writeTextAtomic(solutionAbs, String(initialCode))
   }
 
   return {
@@ -2020,12 +2070,13 @@ export async function saveCodingDraft({ workspacePath, filePath, code = '', lang
   const { solutionRel } = await ensureSolutionFile(workspacePath, doc, code, language)
 
   if (!doc.meta.solution_file || doc.meta.solution_file !== solutionRel) {
-    const updatedMd = serializeCodingPracticeDocument({
+    const updatedJson = serializeCodingPracticeJson({
       meta: { ...doc.meta, solution_file: solutionRel },
       descriptionMarkdown: doc.descriptionMarkdown,
       spec: doc.spec
     })
-    await fs.writeFile(doc.path, updatedMd, 'utf-8')
+    await writeJsonAtomic(doc.path, updatedJson)
+    practiceSummaryCache.delete(doc.path)
   }
 
   return { ok: true, solutionFile: solutionRel }
@@ -2078,7 +2129,7 @@ export async function switchCodingLanguage({
     nextLang
   )
 
-  const updatedMd = serializeCodingPracticeDocument({
+  const updatedJson = serializeCodingPracticeJson({
     meta: {
       ...doc.meta,
       language: nextLang,
@@ -2093,7 +2144,8 @@ export async function switchCodingLanguage({
     }
   })
 
-  await fs.writeFile(doc.path, updatedMd, 'utf-8')
+  await writeJsonAtomic(doc.path, updatedJson)
+  practiceSummaryCache.delete(doc.path)
   const updatedItem = await readPracticeItem(workspacePath, doc.path)
   const list = await listPracticeItems(workspacePath)
 
@@ -2214,7 +2266,7 @@ Kembalikan HANYA JSON valid dengan struktur tepat:
   }
 
   const nextStatus = doc.meta.status === 'solved' ? 'solved' : 'attempted'
-  const updatedMd = serializeCodingPracticeDocument({
+  const updatedJson = serializeCodingPracticeJson({
     meta: {
       ...doc.meta,
       status: nextStatus
@@ -2226,7 +2278,8 @@ Kembalikan HANYA JSON valid dengan struktur tepat:
     }
   })
 
-  await fs.writeFile(doc.path, updatedMd, 'utf-8')
+  await writeJsonAtomic(doc.path, updatedJson)
+  practiceSummaryCache.delete(doc.path)
   const updatedItem = await readPracticeItem(workspacePath, doc.path)
   const list = await listPracticeItems(workspacePath)
 
@@ -2787,7 +2840,7 @@ Kembalikan HANYA JSON valid dengan struktur berikut:
     lastReview: review || doc.spec?.lastReview || null
   }
 
-  const updatedMd = serializeCodingPracticeDocument({
+  const updatedJson = serializeCodingPracticeJson({
     meta: {
       ...doc.meta,
       solution_file: solutionRel,
@@ -2799,7 +2852,8 @@ Kembalikan HANYA JSON valid dengan struktur berikut:
     spec: updatedSpec
   })
 
-  await fs.writeFile(doc.path, updatedMd, 'utf-8')
+  await writeJsonAtomic(doc.path, updatedJson)
+  practiceSummaryCache.delete(doc.path)
   const updatedItem = await readPracticeItem(workspacePath, doc.path)
   const list = await listPracticeItems(workspacePath)
 
