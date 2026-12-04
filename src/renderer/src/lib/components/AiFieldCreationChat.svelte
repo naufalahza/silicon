@@ -82,6 +82,19 @@
     return defaultLinkOpen(tokens, idx, options, env, self)
   }
 
+  const defaultTableOpen =
+    md.renderer.rules.table_open ||
+    ((tokens, idx, options, _env, self) => self.renderToken(tokens, idx, options))
+  const defaultTableClose =
+    md.renderer.rules.table_close ||
+    ((tokens, idx, options, _env, self) => self.renderToken(tokens, idx, options))
+
+  md.renderer.rules.table_open = (tokens, idx, options, env, self) =>
+    `<div class="ai-table-wrap">${defaultTableOpen(tokens, idx, options, env, self)}`
+
+  md.renderer.rules.table_close = (tokens, idx, options, env, self) =>
+    `${defaultTableClose(tokens, idx, options, env, self)}</div>`
+
   function escapeHtmlAttr(str) {
     return String(str ?? '')
       .replace(/&/g, '&amp;')
@@ -469,7 +482,7 @@
     activeExternalAgent ? `Thread ${activeExternalAgent.name} Baru` : 'Thread Baru'
   )
   let displayTitle = $derived(
-    linkedTopicName || activeThread?.proposedPlan?.fieldName || activeThread?.title || ''
+    activeThread?.customTitle || linkedTopicName || activeThread?.proposedPlan?.fieldName || activeThread?.title || ''
   )
   let headerTitle = $derived(displayTitle || defaultThreadTitle)
   let isBusy = $derived(isLoadingThread || isThinking || isConfirmingPlan || isAuthenticatingAcp)
@@ -549,6 +562,17 @@
 
   export function getActiveThreadId() {
     return activeThread?.id || null
+  }
+
+  export function syncThreadTitle(threadId, nextTitle) {
+    if (!threadId || !activeThread || activeThread.id !== threadId) return
+    const clean = String(nextTitle || '').trim()
+    if (!clean) return
+    activeThread = {
+      ...activeThread,
+      customTitle: clean,
+      title: clean
+    }
   }
 
   export function clearActiveThread() {
@@ -1253,7 +1277,7 @@
         <Sparkles class="w-3.5 h-3.5 text-[var(--accent-blue)] shrink-0" />
       {/if}
       <span
-        class="text-[13px] font-mono font-medium text-[var(--text-primary)] truncate"
+        class="text-[13px] font-sans font-medium text-[var(--text-primary)] truncate"
         title={headerTitle}
       >
         {headerTitle}
@@ -2334,11 +2358,11 @@
     color: var(--accent-blue);
   }
   .ai-markdown :global(pre:not(.wysiwyg-code-block pre)) {
-    margin: 0.5rem 0;
+    margin: 0.55rem 0;
     padding: 0.75rem;
     border-radius: 0.5rem;
     background: var(--bg-primary);
-    border: none;
+    border: 1px solid var(--border-color);
     overflow-x: auto;
   }
   .ai-markdown :global(pre:not(.wysiwyg-code-block pre) code) {
@@ -2382,9 +2406,63 @@
     text-decoration: underline;
     text-underline-offset: 2px;
   }
-  .ai-markdown :global(.wysiwyg-code-block),
+  .ai-markdown :global(.wysiwyg-code-block) {
+    margin: 0.55rem 0;
+    border: 1px solid var(--border-color);
+  }
   .ai-markdown :global(.wysiwyg-code-header) {
-    border: none !important;
+    border-bottom: 1px solid var(--border-color);
+  }
+  .ai-markdown :global(.ai-table-wrap) {
+    margin: 0.55rem 0;
+    overflow-x: auto;
+    border: 1px solid var(--border-color);
+    border-radius: 0.5rem;
+    background: var(--bg-primary);
+  }
+  .ai-markdown :global(.ai-table-wrap > table) {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+    line-height: 1.45;
+    margin: 0;
+  }
+  .ai-markdown :global(table:not(.ai-table-wrap > table)) {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 0.55rem 0;
+    font-size: 12px;
+    line-height: 1.45;
+    border: 1px solid var(--border-color);
+    background: var(--bg-primary);
+  }
+  .ai-markdown :global(th),
+  .ai-markdown :global(td) {
+    padding: 0.4rem 0.65rem;
+    border: 1px solid var(--border-color);
+    text-align: left;
+    vertical-align: top;
+  }
+  .ai-markdown :global(.ai-table-wrap > table tr:first-child th),
+  .ai-markdown :global(.ai-table-wrap > table tr:first-child td) {
+    border-top: none;
+  }
+  .ai-markdown :global(.ai-table-wrap > table tr:last-child td),
+  .ai-markdown :global(.ai-table-wrap > table tr:last-child th) {
+    border-bottom: none;
+  }
+  .ai-markdown :global(.ai-table-wrap > table th:first-child),
+  .ai-markdown :global(.ai-table-wrap > table td:first-child) {
+    border-left: none;
+  }
+  .ai-markdown :global(.ai-table-wrap > table th:last-child),
+  .ai-markdown :global(.ai-table-wrap > table td:last-child) {
+    border-right: none;
+  }
+  .ai-markdown :global(thead th) {
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+    font-weight: 600;
   }
   .ai-markdown :global(.ai-math-block) {
     margin: 0.5rem 0;

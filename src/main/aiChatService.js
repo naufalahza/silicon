@@ -182,7 +182,7 @@ export async function writeThread(workspacePath, thread) {
   const summary = {
     id: thread.id,
     topicName: thread.topicName || null,
-    title: thread.topicName || thread.title || 'Thread Baru',
+    title: thread.customTitle || thread.topicName || thread.title || 'Thread Baru',
     mode: resolvedMode,
     createdAt: thread.createdAt,
     updatedAt: thread.updatedAt
@@ -277,7 +277,7 @@ export async function listWorkspaceThreads(workspacePath) {
       }
       const fallbackDefaultTitle = getDefaultThreadTitle(acpName || null)
       const candidateTitle =
-        thread.topicName || thread.proposedPlan?.fieldName || thread.title || ''
+        thread.customTitle || thread.topicName || thread.proposedPlan?.fieldName || thread.title || ''
       const resolvedTitle =
         candidateTitle && !isDefaultEmptyThreadTitle(candidateTitle)
           ? candidateTitle
@@ -325,12 +325,36 @@ export async function deleteWorkspaceThread(workspacePath, threadId) {
   return { ok: true, threadId }
 }
 
+export async function renameWorkspaceThread(workspacePath, threadId, nextTitle) {
+  if (!workspacePath || !threadId) {
+    return { ok: false, error: 'Workspace dan thread ID wajib diisi.' }
+  }
+  const cleanTitle = String(nextTitle || '').replace(/\s+/g, ' ').trim()
+  if (!cleanTitle) {
+    return { ok: false, error: 'Nama thread tidak boleh kosong.' }
+  }
+  const thread = await readThread(workspacePath, threadId)
+  if (!thread) {
+    return { ok: false, error: 'Thread tidak ditemukan.' }
+  }
+  thread.customTitle = cleanTitle
+  thread.title = cleanTitle
+  const saved = await writeThread(workspacePath, thread)
+  return {
+    ok: true,
+    threadId: saved.id,
+    title: saved.customTitle || saved.title || cleanTitle
+  }
+}
+
 export async function linkThreadToTopic(workspacePath, threadId, topicName) {
   if (!workspacePath || !threadId || !topicName) return null
   const thread = await readThread(workspacePath, threadId)
   if (!thread) return null
   thread.topicName = topicName
-  thread.title = topicName
+  if (!thread.customTitle) {
+    thread.title = topicName
+  }
   thread.mode = 'topic-linked'
   return await writeThread(workspacePath, thread)
 }
@@ -3208,7 +3232,7 @@ async function executeInteractiveToolCall({
         })
       } else {
         thread.proposedPlan = plan
-        if (!thread.topicName && plan.fieldName) {
+        if (!thread.customTitle && !thread.topicName && plan.fieldName) {
           thread.title = plan.fieldName
         }
         turnState.turnSyllabus = plan
@@ -3256,7 +3280,7 @@ async function executeInteractiveToolCall({
       const prevTopicName = thread.topicName
       turnState.createdTopicName = createdRes.createdField
       thread.topicName = createdRes.createdField
-      if (!prevTopicName || isDefaultEmptyThreadTitle(thread.title)) {
+      if (!thread.customTitle && (!prevTopicName || isDefaultEmptyThreadTitle(thread.title))) {
         thread.title = createdRes.createdField
       }
       thread.mode = 'topic-linked'
@@ -3897,7 +3921,9 @@ async function executeExternalAcpTurn({
     if (!thread.topicName && addedFields.length > 0) {
       turnState.createdTopicName = addedFields[0]
       thread.topicName = addedFields[0]
-      thread.title = addedFields[0]
+      if (!thread.customTitle) {
+        thread.title = addedFields[0]
+      }
       thread.mode = 'topic-linked'
     }
   }
@@ -4062,7 +4088,9 @@ export async function sendChatMessage({
     const prevSkillsKey = Array.isArray(thread.activeSkills) ? thread.activeSkills.join(',') : ''
     const hasNoMessagesYet = !Array.isArray(thread.uiMessages) || thread.uiMessages.length === 0
     const canAutoRename =
-      !thread.topicName && (hasNoMessagesYet || isDefaultEmptyThreadTitle(thread.title))
+      !thread.customTitle &&
+      !thread.topicName &&
+      (hasNoMessagesYet || isDefaultEmptyThreadTitle(thread.title))
 
     const trigger = detectFieldCreationTrigger(cleanText, enabledWorkspaceSkills)
     if (inlineSkillIds.includes('create-soal')) {

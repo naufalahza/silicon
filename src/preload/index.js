@@ -108,6 +108,7 @@ const api = {
     listThreads: (workspacePath) => ipcRenderer.invoke('ai:list-threads', { workspacePath }),
     getThread: (payload) => ipcRenderer.invoke('ai:get-thread', payload),
     deleteThread: (payload) => ipcRenderer.invoke('ai:delete-thread', payload),
+    renameThread: (payload) => ipcRenderer.invoke('ai:rename-thread', payload),
     sendMessage: (payload) => ipcRenderer.invoke('ai:send-message', payload),
     cancelTurn: (payload) => ipcRenderer.invoke('ai:cancel-turn', payload),
     answerQuestion: (payload) => ipcRenderer.invoke('ai:answer-question', payload),

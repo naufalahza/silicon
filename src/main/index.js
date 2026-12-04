@@ -35,6 +35,7 @@ import {
   readThread,
   listWorkspaceThreads,
   deleteWorkspaceThread,
+  renameWorkspaceThread,
   sendChatMessage,
   cancelActiveChatTurn,
   answerPendingQuestion,
@@ -1700,6 +1701,11 @@ app.whenReady().then(() => {
   ipcMain.handle('ai:delete-thread', async (_event, payload) => {
     const { workspacePath, threadId } = payload || {}
     return await deleteWorkspaceThread(workspacePath, threadId)
+  })
+
+  ipcMain.handle('ai:rename-thread', async (_event, payload) => {
+    const { workspacePath, threadId, title } = payload || {}
+    return await renameWorkspaceThread(workspacePath, threadId, title)
   })
 
   ipcMain.handle('ai:send-message', async (event, payload) => {

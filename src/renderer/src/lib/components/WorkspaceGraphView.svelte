@@ -42,7 +42,8 @@
     Loader2,
     Code2,
     ClipboardCheck,
-    Library
+    Library,
+    MoreHorizontal
   } from 'lucide-svelte'
   import FileTreeItem from './FileTreeItem.svelte'
   import AiFieldCreationChat from './AiFieldCreationChat.svelte'
@@ -480,6 +481,10 @@
   let threadSearchQuery = $state('')
   let activeAiThreadId = $state(null)
   let confirmDeleteThreadId = $state(null)
+  let threadMenuOpenId = $state(null)
+  let renamingThreadId = $state(null)
+  let renamingThreadTitle = $state('')
+  let threadRenameInputEl = $state(null)
   let filteredThreads = $derived.by(() => {
     const q = threadSearchQuery.trim().toLowerCase()
     if (!q) return workspaceThreads
@@ -2553,6 +2558,14 @@
 
   function handleWorkspaceKeydown(e) {
     if (e.key === 'Escape') {
+      if (threadMenuOpenId) {
+        threadMenuOpenId = null
+        return
+      }
+      if (renamingThreadId) {
+        cancelRenameThread()
+        return
+      }
       if (isFieldFilterDropdownOpen) {
         isFieldFilterDropdownOpen = false
         return
@@ -2752,6 +2765,9 @@
       return
     }
     confirmDeleteThreadId = null
+    threadMenuOpenId = null
+    renamingThreadId = null
+    renamingThreadTitle = ''
     isAiChatExpanded = false
     closeConflictingPanelsOnSide(threadButtonPosition, 'threads')
     isThreadsPanelOpen = true
@@ -2761,6 +2777,9 @@
   async function openThreadFromSidebar(threadId) {
     if (!threadId) return
     confirmDeleteThreadId = null
+    threadMenuOpenId = null
+    renamingThreadId = null
+    renamingThreadTitle = ''
     isAiChatExpanded = false
     closeConflictingPanelsOnSide(chatButtonPosition, 'chat')
     isChatPanelOpen = true
@@ -2770,6 +2789,9 @@
 
   async function startFreshThreadFromSidebar() {
     confirmDeleteThreadId = null
+    threadMenuOpenId = null
+    renamingThreadId = null
+    renamingThreadTitle = ''
     isAiChatExpanded = false
     closeConflictingPanelsOnSide(chatButtonPosition, 'chat')
     isChatPanelOpen = true
@@ -2777,11 +2799,60 @@
     aiChatRef?.startFreshIdleThread?.()
   }
 
+  async function startRenameThread(thread) {
+    if (!thread?.id) return
+    threadMenuOpenId = null
+    confirmDeleteThreadId = null
+    renamingThreadId = thread.id
+    renamingThreadTitle = thread.title || ''
+    await tick()
+    threadRenameInputEl?.focus?.()
+    threadRenameInputEl?.select?.()
+  }
+
+  function cancelRenameThread() {
+    renamingThreadId = null
+    renamingThreadTitle = ''
+  }
+
+  async function commitRenameThread(threadId) {
+    if (!workspace?.path || !threadId) {
+      cancelRenameThread()
+      return
+    }
+    const cleanTitle = renamingThreadTitle.replace(/\s+/g, ' ').trim()
+    if (!cleanTitle) {
+      cancelRenameThread()
+      return
+    }
+    try {
+      const res = await window.api?.ai?.renameThread?.({
+        workspacePath: workspace.path,
+        threadId,
+        title: cleanTitle
+      })
+      if (res?.ok) {
+        const finalTitle = res.title || cleanTitle
+        workspaceThreads = workspaceThreads.map((t) =>
+          t.id === threadId ? { ...t, title: finalTitle } : t
+        )
+        aiChatRef?.syncThreadTitle?.(threadId, finalTitle)
+      }
+    } catch {
+      // Abaikan kegagalan ganti nama
+    } finally {
+      cancelRenameThread()
+    }
+  }
+
   async function handleDeleteThreadFromSidebar(threadId) {
     if (!workspace?.path || !threadId) return
     try {
       await window.api?.ai?.deleteThread?.({ workspacePath: workspace.path, threadId })
       workspaceThreads = workspaceThreads.filter((t) => t.id !== threadId)
+      if (renamingThreadId === threadId) {
+        cancelRenameThread()
+      }
       if (activeAiThreadId === threadId) {
         const nextThreadId = workspaceThreads[0]?.id || null
         activeAiThreadId = nextThreadId
@@ -2795,6 +2866,7 @@
       // Abaikan kegagalan penghapusan
     } finally {
       confirmDeleteThreadId = null
+      threadMenuOpenId = null
     }
   }
 
@@ -3230,6 +3302,9 @@
       activeMainPane = 'graph'
       threadSearchQuery = ''
       confirmDeleteThreadId = null
+      threadMenuOpenId = null
+      renamingThreadId = null
+      renamingThreadTitle = ''
       loadWorkspaceGraph()
       loadWorkspaceThreads()
     }
@@ -3306,6 +3381,13 @@
       !e.target.closest?.('[data-graph-field-combobox]')
     ) {
       isFieldFilterDropdownOpen = false
+    }
+    if (
+      threadMenuOpenId &&
+      e.target &&
+      !e.target.closest?.('[data-thread-action-menu]')
+    ) {
+      threadMenuOpenId = null
     }
   }}
 />
@@ -3633,7 +3715,7 @@
               onauxclick={(e) => {
                 if (e.button === 1) closeNoteTab(tab.path, e)
               }}
-              class="group inline-flex items-center gap-2 pl-3 pr-2 border-r border-[var(--border-color)] text-xs font-mono cursor-pointer transition-colors shrink-0 max-w-[220px] {isTabActive
+              class="group inline-flex items-center gap-2 pl-3 pr-2 border-r border-[var(--border-color)] text-xs font-sans cursor-pointer transition-colors shrink-0 max-w-[220px] {isTabActive
                 ? 'bg-[var(--bg-primary)] text-[var(--text-primary)] font-medium border-t-2 border-t-[var(--accent-blue)]'
                 : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/60 border-t-2 border-t-transparent'}"
             >
@@ -3682,7 +3764,7 @@
               onauxclick={(e) => {
                 if (e.button === 1) closeRoadmapTab(tab.fieldName, e)
               }}
-              class="group inline-flex items-center gap-2 pl-3 pr-2 border-r border-[var(--border-color)] text-xs font-mono cursor-pointer transition-colors shrink-0 max-w-[260px] {isRoadmapActive
+              class="group inline-flex items-center gap-2 pl-3 pr-2 border-r border-[var(--border-color)] text-xs font-sans cursor-pointer transition-colors shrink-0 max-w-[260px] {isRoadmapActive
                 ? 'bg-[var(--bg-primary)] text-[var(--text-primary)] font-medium border-t-2 border-t-[var(--accent-blue)]'
                 : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/60 border-t-2 border-t-transparent'}"
             >
@@ -3718,7 +3800,7 @@
               onauxclick={(e) => {
                 if (e.button === 1) closeSkillTab(tab.skillId, e)
               }}
-              class="group inline-flex items-center gap-2 pl-3 pr-2 border-r border-[var(--border-color)] text-xs font-mono cursor-pointer transition-colors shrink-0 max-w-[240px] {isSkillActive
+              class="group inline-flex items-center gap-2 pl-3 pr-2 border-r border-[var(--border-color)] text-xs font-sans cursor-pointer transition-colors shrink-0 max-w-[240px] {isSkillActive
                 ? 'bg-[var(--bg-primary)] text-[var(--text-primary)] font-medium border-t-2 border-t-[var(--accent-blue)]'
                 : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/60 border-t-2 border-t-transparent'}"
             >
@@ -4594,7 +4676,7 @@
           type="text"
           bind:value={threadSearchQuery}
           placeholder="Cari thread atau topik..."
-          class="flex-1 min-w-0 h-full bg-transparent px-2 text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+          class="flex-1 min-w-0 h-full bg-transparent px-2 text-xs font-sans text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
         />
         {#if threadSearchQuery}
           <button
@@ -4648,45 +4730,140 @@
               ? 'bg-[color-mix(in_srgb,var(--accent-blue)_14%,transparent)] hover:bg-[color-mix(in_srgb,var(--accent-blue)_22%,transparent)]'
               : 'bg-transparent hover:bg-[var(--bg-hover)]'}"
           >
-            <button
-              type="button"
-              onclick={() => openThreadFromSidebar(thread.id)}
-              class="w-full text-left px-3 py-2.5 flex flex-col gap-1.5 focus:outline-none rounded-xl"
-            >
-              <div class="flex items-center justify-between gap-2 min-w-0 pr-6">
-                <div class="flex items-center gap-1.5 min-w-0">
-                  {#if thread.acpAgentId}
-                    <AcpAgentIcon
-                      agent={acpAgents.find((a) => a.id === thread.acpAgentId) || null}
-                      agentId={thread.acpAgentId}
-                      sizeClass="w-3.5 h-3.5"
-                      fallbackClass="text-[var(--text-primary)]"
-                    />
-                  {:else}
-                    <Sparkles class="w-3.5 h-3.5 shrink-0 {isCurrent ? 'text-[var(--accent-blue)]' : 'text-[var(--text-secondary)]'}" />
-                  {/if}
-                  <span
-                    class="text-xs font-mono font-medium truncate {isCurrent
-                      ? 'text-[var(--accent-blue)]'
-                      : 'text-[var(--text-primary)]'}"
-                    title={thread.title}
-                  >
-                    {thread.title}
-                  </span>
-                </div>
-                <span class="text-[10px] font-mono text-[var(--text-muted)] shrink-0">
-                  {formatThreadRelativeTime(thread.updatedAt)}
-                </span>
+            {#if renamingThreadId === thread.id}
+              <div class="px-3 py-2.5 flex items-center gap-1.5" data-thread-action-menu>
+                <input
+                  bind:this={threadRenameInputEl}
+                  type="text"
+                  bind:value={renamingThreadTitle}
+                  placeholder="Nama thread..."
+                  aria-label="Ganti nama thread"
+                  onkeydown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault()
+                      commitRenameThread(thread.id)
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault()
+                      cancelRenameThread()
+                    }
+                  }}
+                  class="flex-1 min-w-0 h-7 px-2 rounded-md border border-[var(--accent-blue)] bg-[var(--bg-primary)] text-xs font-sans text-[var(--text-primary)] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onclick={() => commitRenameThread(thread.id)}
+                  title="Simpan nama"
+                  aria-label="Simpan nama thread"
+                  class="p-1 rounded text-[var(--accent-green)] hover:bg-[var(--bg-surface)] transition-colors shrink-0"
+                >
+                  <Check class="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onclick={cancelRenameThread}
+                  title="Batal"
+                  aria-label="Batal ganti nama"
+                  class="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)] transition-colors shrink-0"
+                >
+                  <X class="w-3.5 h-3.5" />
+                </button>
               </div>
+            {:else}
+              <div class="relative flex items-start">
+                <button
+                  type="button"
+                  onclick={() => openThreadFromSidebar(thread.id)}
+                  class="flex-1 min-w-0 text-left px-3 py-2.5 pr-8 flex flex-col gap-1.5 focus:outline-none rounded-xl"
+                >
+                  <div class="flex items-center justify-between gap-2 min-w-0">
+                    <div class="flex items-center gap-1.5 min-w-0">
+                      {#if thread.acpAgentId}
+                        <AcpAgentIcon
+                          agent={acpAgents.find((a) => a.id === thread.acpAgentId) || null}
+                          agentId={thread.acpAgentId}
+                          sizeClass="w-3.5 h-3.5"
+                          fallbackClass="text-[var(--text-primary)]"
+                        />
+                      {:else}
+                        <Sparkles class="w-3.5 h-3.5 shrink-0 {isCurrent ? 'text-[var(--accent-blue)]' : 'text-[var(--text-secondary)]'}" />
+                      {/if}
+                      <span
+                        class="text-xs font-sans font-medium truncate {isCurrent
+                          ? 'text-[var(--accent-blue)]'
+                          : 'text-[var(--text-primary)]'}"
+                        title={thread.title}
+                      >
+                        {thread.title}
+                      </span>
+                    </div>
+                    <span class="text-[10px] font-mono text-[var(--text-muted)] shrink-0">
+                      {formatThreadRelativeTime(thread.updatedAt)}
+                    </span>
+                  </div>
 
-              {#if thread.lastMessagePreview}
-                <p class="text-[11px] font-sans text-[var(--text-secondary)] line-clamp-2 leading-snug break-words">
-                  {thread.lastMessagePreview}
-                </p>
-              {/if}
-            </button>
+                  {#if thread.lastMessagePreview}
+                    <p class="text-[11px] font-sans text-[var(--text-secondary)] line-clamp-2 leading-snug break-words">
+                      {thread.lastMessagePreview}
+                    </p>
+                  {/if}
+                </button>
 
-            <!-- Aksi Hapus Thread -->
+                <!-- Dropdown Opsi Thread (Ganti Nama & Hapus) -->
+                <div class="absolute top-2 right-2" data-thread-action-menu>
+                  <button
+                    type="button"
+                    onclick={(e) => {
+                      e.stopPropagation()
+                      confirmDeleteThreadId = null
+                      threadMenuOpenId = threadMenuOpenId === thread.id ? null : thread.id
+                    }}
+                    title="Opsi thread"
+                    aria-label="Opsi thread {thread.title}"
+                    aria-expanded={threadMenuOpenId === thread.id}
+                    aria-haspopup="menu"
+                    class="p-1 rounded transition-colors {threadMenuOpenId === thread.id
+                      ? 'opacity-100 text-[var(--text-primary)] bg-[var(--bg-surface)]'
+                      : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)]'}"
+                  >
+                    <MoreHorizontal class="w-3.5 h-3.5" />
+                  </button>
+
+                  {#if threadMenuOpenId === thread.id}
+                    <div
+                      role="menu"
+                      class="absolute right-0 top-full mt-1 w-36 rounded-lg border border-[var(--border-color)] bg-[var(--bg-secondary)] shadow-xl py-1 z-40"
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onclick={(e) => {
+                          e.stopPropagation()
+                          startRenameThread(thread)
+                        }}
+                        class="w-full px-2.5 py-1.5 text-left text-xs font-sans text-[var(--text-primary)] hover:bg-[var(--bg-hover)] flex items-center gap-2 transition-colors"
+                      >
+                        <Pencil class="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
+                        <span>Ganti Nama</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onclick={(e) => {
+                          e.stopPropagation()
+                          threadMenuOpenId = null
+                          confirmDeleteThreadId = thread.id
+                        }}
+                        class="w-full px-2.5 py-1.5 text-left text-xs font-sans text-[var(--accent-red)] hover:bg-[var(--bg-hover)] flex items-center gap-2 transition-colors"
+                      >
+                        <Trash2 class="w-3.5 h-3.5 shrink-0" />
+                        <span>Hapus</span>
+                      </button>
+                    </div>
+                  {/if}
+                </div>
+              </div>
+            {/if}
+
             {#if confirmDeleteThreadId === thread.id}
               <div class="px-3 pb-2.5 pt-1 flex items-center justify-between gap-2">
                 <span class="text-[10px] font-sans text-[var(--accent-red)]">Hapus thread ini?</span>
@@ -4707,19 +4884,6 @@
                   </button>
                 </div>
               </div>
-            {:else}
-              <button
-                type="button"
-                onclick={(e) => {
-                  e.stopPropagation()
-                  confirmDeleteThreadId = thread.id
-                }}
-                title="Hapus thread"
-                aria-label="Hapus thread"
-                class="absolute top-2 right-2 p-1 rounded opacity-0 group-hover:opacity-100 text-[var(--text-muted)] hover:text-[var(--accent-red)] hover:bg-[var(--bg-surface)] transition-all"
-              >
-                <Trash2 class="w-3 h-3" />
-              </button>
             {/if}
           </div>
         {/each}

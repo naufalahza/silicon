@@ -2356,7 +2356,7 @@
                       <button
                         type="button"
                         onclick={() => (settings.editor.tabSize = size)}
-                        class="px-3 py-1 rounded-md text-xs font-mono transition-colors {Number(settings.editor.tabSize) === size
+                        class="px-3 py-1 rounded-md text-xs font-sans transition-colors {Number(settings.editor.tabSize) === size
                           ? 'bg-[var(--accent-blue)] text-[#21252B] font-semibold'
                           : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
                       >
