@@ -19,7 +19,7 @@
 ### Pemisahan Layer & Multi-Window Architecture
 1. **Main Process (`src/main/`):**
    - Mengelola **2 jendela frameless (`BrowserWindow`)**: `mainWindow` (workspace utama) dan `settingsWindow` (`?window=settings`, sinkron lewat broadcast IPC `settings:applied`, `settings:context-changed`, `settings:skills-updated`, `acp:agents-updated`).
-   - Mengelola operasi filesystem lokal Workspace, pengindeksan Graph View, Roadmap DAG (`.silicon/roadmaps.json`), katalog & runner Latihan (`practice/`), deteksi font sistem (`font-list`), provider AI Cloud & Lokal, serta integrasi **ACP (Agent Client Protocol)** + **Localhost MCP HTTP Bridge** (`acpService.js`, `acpMcpBridge.js`).
+   - Mengelola operasi filesystem lokal Workspace, pengindeksan Graph View, Roadmap DAG (`.silicon/roadmaps.json`), katalog & runner Latihan (`.silicon/practice/`), deteksi font sistem (`font-list`), provider AI Cloud & Lokal, serta integrasi **ACP (Agent Client Protocol)** + **Localhost MCP HTTP Bridge** (`acpService.js`, `acpMcpBridge.js`).
    - **Larangan God-File & Dekomposisi:** Hindari menumpuk seluruh handler IPC dan logika domain di `src/main/index.js` atau satu service ribuan baris. Pisahkan layanan per domain dan gunakan modul bersama untuk path guard, atomic JSON store, dan registrasi IPC.
 2. **Preload Script (`src/preload/index.js`):**
    - Wajib menggunakan `contextBridge.exposeInMainWorld('api', api)` dengan **`contextIsolation: true`**, **`nodeIntegration: false`**, dan **`sandbox: true`** pada semua `BrowserWindow`.
@@ -67,6 +67,9 @@
 ```text
 Nama_Workspace/
 ├── .silicon/                     # TERSEMBUNYI dari File Tree & pencarian user
+│   ├── practice/
+│   │   ├── questions/            # Latihan Soal (1 file = 1 soal + sub_questions rekursif)
+│   │   └── coding/               # Latihan Coding (.md + _solutions/<slug>/)
 │   ├── settings.json             # Metadata workspace, mirror appearance, aiDefaults, fields[]
 │   ├── session.json              # State tab terbuka, panel dock, kamera graf, filter latihan
 │   ├── roadmaps.json             # Peta DAG kurikulum per Field (schema v4)
@@ -74,14 +77,13 @@ Nama_Workspace/
 │       ├── threads/              # index.json + <threadId>.json
 │       ├── agents/               # TEACHING_AGENT.md, RESEARCH_AGENT.md, CODING_AGENT.md, EVALUATION_AGENT.md
 │       └── skills/<slug>/SKILL.md# Built-in (pseudocode, interactive-design, create-field, create-soal) + custom
-├── notes/<Field>/                # Catatan Markdown (.md) per Bidang (mendukung sub-folder)
-├── sources/<Field>/              # Sumber referensi eksternal (PDF, PPT, buku, dll.)
-├── practice/
-│   ├── questions/                # Latihan Soal (1 file = 1 soal + sub_questions rekursif)
-│   ├── coding/                   # Latihan Coding (.md + _solutions/<slug>/)
-│   └── study_cases/              # (Direncanakan sesuai syntax.md)
-├── assets/                       # (Direncanakan sesuai syntax.md: images/, data-sources/, 3d-models/)
-└── projects/                     # (Direncanakan sesuai syntax.md: Project-Based Learning)
+├── Note A.md                     # Catatan Markdown (.md) bebas di root atau sub-folder mana saja
+├── image1.png                    # Berkas aset/sumber (gambar, PDF, data JSON, model 3D, dll.) bebas di workspace
+├── data.json
+├── model.obj
+└── a folder/                     # Organisasi folder bebas oleh pengguna
+    ├── Note C.md
+    └── image2.png
 ```
 
 - Direktori `.silicon/` (case-insensitive) **tidak boleh** muncul di *File Tree* maupun hasil pencarian pengguna.

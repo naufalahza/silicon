@@ -4,6 +4,14 @@ import { existsSync } from 'fs'
 import { spawn } from 'child_process'
 import { evaluateSafeMathScript } from './utils/mathEvaluator.js'
 import { resolveSafeWorkspacePath, resolveSafeSubpath } from './utils/pathGuard.js'
+import {
+  getPracticeQuestionsDir,
+  getPracticeCodingDir,
+  getPracticeCodingSolutionsDir,
+  assertInsidePracticeDir,
+  collectPracticeMdFiles,
+  migrateLegacyPracticeDirectory as migrateLegacyPracticeDirectoryRaw
+} from './utils/practiceStorage.js'
 import { listWorkspaceSkills } from './settingsService.js'
 import { runStructuredAiCompletion, AiServiceError } from './aiChatService.js'
 import {
@@ -463,6 +471,14 @@ async function assertInsideWorkspace(workspacePath, targetPath) {
   return await resolveSafeWorkspacePath(workspacePath, targetPath, { allowRoot: false })
 }
 
+export async function migrateLegacyPracticeDirectory(workspacePath) {
+  return await migrateLegacyPracticeDirectoryRaw(workspacePath, {
+    onMigratedFile: (srcFile) => {
+      practiceSummaryCache.delete(srcFile)
+    }
+  })
+}
+
 async function resolveUniqueMdPath(dirPath, baseTitle) {
   await fs.mkdir(dirPath, { recursive: true })
   const base = sanitizeSlug(baseTitle)
@@ -761,27 +777,14 @@ function buildQuestionTreeFromAiPayload(rawPayload = {}, { fallbackField = 'Soft
 // 1. LIST & READ PRACTICE ITEMS
 // =============================================================================
 
-async function collectPracticeMdFiles(dirPath, results = []) {
-  if (!existsSync(dirPath)) return results
-  const entries = await fs.readdir(dirPath, { withFileTypes: true })
-  for (const entry of entries) {
-    if (entry.name.startsWith('.') || entry.name === '_solutions') continue
-    const full = join(dirPath, entry.name)
-    if (entry.isDirectory()) {
-      await collectPracticeMdFiles(full, results)
-    } else if (entry.isFile() && entry.name.toLowerCase().endsWith('.md')) {
-      results.push(full)
-    }
-  }
-  return results
-}
-
 export async function listPracticeItems(workspacePath) {
   if (!workspacePath) return []
 
+  await migrateLegacyPracticeDirectory(workspacePath)
+
   const categories = [
-    { dir: join(workspacePath, 'practice', 'questions'), category: 'questions' },
-    { dir: join(workspacePath, 'practice', 'coding'), category: 'coding' }
+    { dir: getPracticeQuestionsDir(workspacePath), category: 'questions' },
+    { dir: getPracticeCodingDir(workspacePath), category: 'coding' }
   ]
 
   const items = []
@@ -896,7 +899,7 @@ export async function listPracticeItems(workspacePath) {
 }
 
 export async function readPracticeItem(workspacePath, filePath) {
-  const safePath = await assertInsideWorkspace(workspacePath, filePath)
+  const safePath = await assertInsidePracticeDir(workspacePath, filePath)
   if (!existsSync(safePath)) {
     throw new Error('File latihan tidak ditemukan.')
   }
@@ -905,7 +908,7 @@ export async function readPracticeItem(workspacePath, filePath) {
   const relPath = relative(workspacePath, safePath).replace(/\\/g, '/')
   const fallbackTitle = basename(safePath, extname(safePath))
   const isCodingPath =
-    relPath.toLowerCase().startsWith('practice/coding/') ||
+    relPath.toLowerCase().startsWith('.silicon/practice/coding/') ||
     parsePracticeFrontmatter(raw, fallbackTitle).meta.type === 'coding'
 
   if (isCodingPath) {
@@ -920,7 +923,10 @@ export async function readPracticeItem(workspacePath, filePath) {
 
     if (parsed.meta.solution_file) {
       try {
-        const candidate = await assertInsideWorkspace(workspacePath, join(workspacePath, parsed.meta.solution_file))
+        const candidate = await assertInsidePracticeDir(
+          workspacePath,
+          join(workspacePath, parsed.meta.solution_file)
+        )
         solutionAbsPath = candidate
         solutionDirPath = dirname(candidate)
         if (existsSync(candidate)) {
@@ -933,7 +939,7 @@ export async function readPracticeItem(workspacePath, filePath) {
 
     if (!solutionDirPath) {
       const slug = sanitizeFolderSlug(basename(safePath, '.md'))
-      solutionDirPath = join(workspacePath, 'practice', 'coding', '_solutions', slug)
+      solutionDirPath = join(getPracticeCodingSolutionsDir(workspacePath), slug)
     }
     const savedLanguages = await listSavedCodingLanguages(solutionDirPath)
 
@@ -967,7 +973,7 @@ export async function readPracticeItem(workspacePath, filePath) {
 }
 
 export async function deletePracticeItem(workspacePath, filePath) {
-  const safePath = await assertInsideWorkspace(workspacePath, filePath)
+  const safePath = await assertInsidePracticeDir(workspacePath, filePath)
   if (!existsSync(safePath)) {
     throw new Error('File latihan tidak ditemukan.')
   }
@@ -976,9 +982,12 @@ export async function deletePracticeItem(workspacePath, filePath) {
     const raw = await fs.readFile(safePath, 'utf-8')
     const { meta } = parsePracticeFrontmatter(raw)
     if (meta.solution_file) {
-      const solAbs = await assertInsideWorkspace(workspacePath, join(workspacePath, meta.solution_file))
+      const solAbs = await assertInsidePracticeDir(
+        workspacePath,
+        join(workspacePath, meta.solution_file)
+      )
       const solDir = dirname(solAbs)
-      const solutionsRoot = resolve(workspacePath, 'practice', 'coding', '_solutions')
+      const solutionsRoot = resolve(getPracticeCodingSolutionsDir(workspacePath))
       const safeSolDir = await resolveSafeSubpath(solutionsRoot, solDir, {
         allowRoot: false,
         blockHiddenApp: true
@@ -1172,7 +1181,7 @@ Pastikan setiap leaf sub-soal memiliki "answer" yang valid (dan jika "multiple_c
   }
 
   const title = String(parsed?.title || `Latihan Soal ${subtopic || resolvedField}`).trim()
-  const targetDir = join(workspacePath, 'practice', 'questions')
+  const targetDir = getPracticeQuestionsDir(workspacePath)
   const filePath = await resolveUniqueMdPath(targetDir, title)
 
   const markdown = serializeQuestionPracticeDocument({
@@ -1358,7 +1367,7 @@ Pastikan minimal ada 4 testCases (2 visible isHidden: false, dan 2 hidden isHidd
 
   const resolvedField = String(parsed.field || field || 'Struktur Data dan Algoritma').trim()
   const title = String(parsed.title || `Latihan Coding ${subtopic || resolvedField}`).trim()
-  const codingDir = join(workspacePath, 'practice', 'coding')
+  const codingDir = getPracticeCodingDir(workspacePath)
   const filePath = await resolveUniqueMdPath(codingDir, title)
   const slug = sanitizeFolderSlug(basename(filePath, '.md'))
 
@@ -1518,7 +1527,7 @@ export async function createPracticeFromStructuredData({
     const langMeta = getLangMeta(effectiveLang)
 
     const resolvedTitle = String(title || `Latihan Coding ${cleanSubtopic || resolvedField}`).trim()
-    const codingDir = join(workspacePath, 'practice', 'coding')
+    const codingDir = getPracticeCodingDir(workspacePath)
     const filePath = await resolveUniqueMdPath(codingDir, resolvedTitle)
     const slug = sanitizeFolderSlug(basename(filePath, '.md'))
 
@@ -1629,7 +1638,7 @@ export async function createPracticeFromStructuredData({
   }
 
   const resolvedTitle = String(title || `Latihan Soal ${cleanSubtopic || resolvedField}`).trim()
-  const targetDir = join(workspacePath, 'practice', 'questions')
+  const targetDir = getPracticeQuestionsDir(workspacePath)
   const filePath = await resolveUniqueMdPath(targetDir, resolvedTitle)
 
   const markdown = serializeQuestionPracticeDocument({
@@ -1963,20 +1972,26 @@ async function ensureSolutionFile(workspacePath, doc, codeOverride = null, langu
     'Python'
   )
   const langMeta = getLangMeta(activeLang)
-  const codingDir = join(workspacePath, 'practice', 'coding')
+  const codingDir = getPracticeCodingDir(workspacePath)
   const slug = sanitizeFolderSlug(basename(doc.path, '.md'))
 
   let solutionDir = join(codingDir, '_solutions', slug)
   if (doc.meta.solution_file) {
     try {
-      const existingAbs = await assertInsideWorkspace(workspacePath, join(workspacePath, doc.meta.solution_file))
+      const existingAbs = await assertInsidePracticeDir(
+        workspacePath,
+        join(workspacePath, doc.meta.solution_file)
+      )
       solutionDir = dirname(existingAbs)
     } catch {
       solutionDir = join(codingDir, '_solutions', slug)
     }
   }
 
-  const solutionAbs = await assertInsideWorkspace(workspacePath, join(solutionDir, langMeta.fileName))
+  const solutionAbs = await assertInsidePracticeDir(
+    workspacePath,
+    join(solutionDir, langMeta.fileName)
+  )
   await fs.mkdir(solutionDir, { recursive: true })
 
   if (codeOverride !== null && codeOverride !== undefined) {

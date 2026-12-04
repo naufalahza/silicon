@@ -592,6 +592,8 @@
   const inFlightNoteReads = new Set()
   let isCreateNoteModalOpen = $state(false)
   let createNoteDefaultField = $state(null)
+  let createNoteTargetDirPath = $state('')
+  let createNoteTargetDirLabel = $state('')
   let nodeDragOrigin = { x: 0, y: 0, moved: false }
 
   // Floating AI Prompt Composer State
@@ -811,7 +813,10 @@
     }
     const activeLower = activeFilter.toLowerCase()
     const filteredNodes = (nodesList || []).filter(
-      (n) => String(n?.field || '').trim().toLowerCase() === activeLower
+      (n) =>
+        String(n?.field || '').trim().toLowerCase() === activeLower ||
+        (Array.isArray(n?.tags) &&
+          n.tags.some((t) => String(t || '').trim().toLowerCase() === activeLower))
     )
     const allowedIds = new Set(filteredNodes.map((n) => n.id))
     const filteredLinks = (linksList || []).filter((l) => {
@@ -1326,11 +1331,13 @@
     applyFieldFilterToSimulation()
   }
 
-  function openCreateNoteModal(defaultField = null) {
+  function openCreateNoteModal(defaultField = null, targetDir = null) {
     createNoteDefaultField =
       defaultField ??
       (activeMainPane === 'roadmap' ? activeRoadmapField : null) ??
       (selectedFieldFilter || null)
+    createNoteTargetDirPath = targetDir?.path || ''
+    createNoteTargetDirLabel = targetDir?.relativePath || ''
     isCreateNoteModalOpen = true
   }
 
@@ -1470,7 +1477,13 @@
     }
   }
 
-  async function handleCreateNoteFromModal({ title, field = null, tags = [], body = '' }) {
+  async function handleCreateNoteFromModal({
+    title,
+    field = null,
+    targetDirPath = null,
+    tags = [],
+    body = ''
+  }) {
     if (!workspace?.path || !title || isCreatingNote) return
     isCreatingNote = true
     try {
@@ -1478,6 +1491,7 @@
       const plainTags = Array.isArray(tags) ? tags.map((t) => String(t)) : []
       const res = await window.api?.workspace?.createNote({
         workspacePath: String(workspace.path),
+        targetDirPath: targetDirPath || null,
         title: String(title || ''),
         field: field ? String(field) : null,
         tags: plainTags,
@@ -1491,7 +1505,7 @@
         }
         onNotify(
           `Catatan "${title}" dibuat`,
-          res.note?.relativePath || (field ? `Disimpan di bidang ${field}` : 'Disimpan di folder notes')
+          res.note?.relativePath || 'Disimpan di workspace'
         )
       }
     } finally {
@@ -1568,10 +1582,19 @@
 
   function extractFieldFromFolderItem(dirItem) {
     const rel = normalizeSlashes(dirItem?.relativePath || '')
-    if (!rel || rel === 'notes') return null
-    if (rel.startsWith('notes/')) {
-      const parts = rel.slice('notes/'.length).split('/').filter(Boolean)
-      return parts[0] || null
+    if (!rel) return null
+    const segments = rel.split('/').filter(Boolean)
+    const registered = Array.isArray(fields) ? fields : []
+    for (const seg of segments) {
+      const segLower = seg.toLowerCase()
+      const matched = registered.find((f) => {
+        const name = String(f?.name || '').trim()
+        return (
+          name.toLowerCase() === segLower ||
+          sanitizeFolderName(name).toLowerCase() === segLower
+        )
+      })
+      if (matched?.name) return matched.name
     }
     return null
   }
@@ -1584,14 +1607,7 @@
   async function handleFileTreeOpen(item, { preview = false } = {}) {
     if (!item || item.type !== 'file') return
     selectedTreePath = item.relativePath || null
-    const rel = normalizeSlashes(item.relativePath).toLowerCase()
     if (item.extension === '.md' || item.name?.toLowerCase().endsWith('.md')) {
-      if (rel.startsWith('practice/')) {
-        if (!preview) {
-          openPracticeFileFromTree(item.path)
-        }
-        return
-      }
       openNoteByFilePath(item.path, { preview })
     } else if (!preview) {
       try {
@@ -1676,12 +1692,7 @@
     activeNotePath = updatedActivePath
     activePracticePath = updatedActivePracticePath
 
-    if (
-      oldRelNorm.toLowerCase().startsWith('practice/') ||
-      newRelNorm.toLowerCase().startsWith('practice/')
-    ) {
-      practiceHubRef?.refreshList?.()
-    }
+
   }
 
   function resolveDropTargetDirectory(targetItem) {
@@ -2486,9 +2497,6 @@
         }
 
         syncWorkspaceDataSnapshot(res)
-        if (delRelNorm.toLowerCase().startsWith('practice/')) {
-          practiceHubRef?.refreshList?.()
-        }
         pendingDeleteTreeItem = null
         onNotify(
           isDir ? 'Folder dihapus' : 'File dihapus',
@@ -3113,15 +3121,6 @@
       .trim()
   }
 
-  function isNoteInsideDeletedField(tab, fieldName) {
-    const rel = String(tab?.relativePath || '').replace(/\\/g, '/').toLowerCase()
-    const clean = String(fieldName || '').trim().toLowerCase()
-    const sanitized = sanitizeFolderName(fieldName).toLowerCase()
-    if (clean && rel.startsWith(`notes/${clean}/`)) return true
-    if (sanitized && rel.startsWith(`notes/${sanitized}/`)) return true
-    return false
-  }
-
   async function handleDeleteField(fieldName) {
     const cleanField = String(fieldName || '').trim()
     if (!workspace?.path || !cleanField) return
@@ -3132,18 +3131,12 @@
     })
 
     const lowerField = cleanField.toLowerCase()
-    const removedDirs = (res?.removedNoteDirs || []).map((d) =>
-      String(d).replace(/\\/g, '/').toLowerCase()
-    )
 
     const shouldCloseTab = (tab) => {
       if (tab.kind === 'roadmap') {
         return String(tab.fieldName || '').trim().toLowerCase() === lowerField
       }
-      if (tab.kind !== 'note') return false
-      if (isNoteInsideDeletedField(tab, cleanField)) return true
-      const tabPath = String(tab?.path || '').replace(/\\/g, '/').toLowerCase()
-      return removedDirs.some((dir) => tabPath.startsWith(`${dir}/`))
+      return false
     }
 
     const remainingTabs = workspaceTabs.filter((tab) => !shouldCloseTab(tab))
@@ -3180,7 +3173,7 @@
 
     onNotify(
       `Bidang "${cleanField}" dihapus`,
-      'Bidang beserta catatan, sumber belajar, dan roadmap telah dihapus.'
+      'Bidang dan data roadmap telah dihapus. Catatan serta berkas di workspace tetap dipertahankan.'
     )
   }
 
@@ -5006,6 +4999,8 @@
   {#if isCreateNoteModalOpen}
     <CreateNoteModal
       defaultField={createNoteDefaultField}
+      targetDirPath={createNoteTargetDirPath}
+      targetDirLabel={createNoteTargetDirLabel}
       isSubmitting={isCreatingNote}
       onClose={() => (isCreateNoteModalOpen = false)}
       onCreate={handleCreateNoteFromModal}
@@ -5115,7 +5110,7 @@
             role="menuitem"
             onclick={() => {
               closeTreeContextMenu()
-              openCreateNoteModal(ctxField)
+              openCreateNoteModal(ctxField, ctxDir)
             }}
             class="w-full px-3 py-1.5 text-left text-xs font-sans flex items-center gap-2 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
           >

@@ -30,15 +30,15 @@
    - **Field** (mirip mata kuliah perguruan tinggi) dikaitkan otomatis oleh AI dengan *Software Engineering*. Setiap Field memiliki **Roadmap DAG interaktif** berbasis **Svelte Flow (`@xyflow/svelte`)** dengan target **minimum 50 node topik ilmu**.
    - Saat pembuatan Field, AI melakukan **Probing awal 6–10 soal dasar** untuk memetakan pemahaman awal dan lubang pengetahuan (*knowledge gaps*).
 2. **Note Taking & Discovery-Based Learning:**
-   - AI menyusun silabus/roadmap kurikulum perguruan tinggi dan **tidak menyuapi materi penuh**, melainkan memandu pelajar membaca/menonton referensi eksternal (atau file di `sources/`) lalu meringkasnya pada **Node** catatan Markdown (`.md`) di editor **WYSIWYG / Source / Read**.
+   - AI menyusun silabus/roadmap kurikulum perguruan tinggi dan **tidak menyuapi materi penuh**, melainkan memandu pelajar membaca/menonton referensi eksternal (atau file referensi di dalam workspace) lalu meringkasnya pada **Node** catatan Markdown (`.md`) di editor **WYSIWYG / Source / Read**.
    - *(Dalam roadmap pengembangan: Active Recall / Blurting & Radar Chart performa pelajar dengan `plotly.js`.)*
 3. **Practice (Latihan Soal & Latihan Coding):**
-   - **Latihan Soal (`practice/questions/`):** Gaya `to_the_point` atau `long_form`, mendukung **`sub_questions` multi-lapis rekursif**, dengan **4 tipe jawaban**:
+   - **Latihan Soal (`.silicon/practice/questions/`):** Gaya `to_the_point` atau `long_form`, mendukung **`sub_questions` multi-lapis rekursif**, dengan **4 tipe jawaban**:
      1. **Pilihan Ganda (`multiple_choice`)**: **5 opsi (`A`–`E`)**
      2. **Isian Bilangan (`numeric`)**: angka/desimal/ilmiah/pecahan yang diverifikasi komputasi matematika aman
      3. **Isian Singkat (`short_text`)**
      4. **Teks Markdown (`markdown_text`)**
-   - **Latihan Coding (`practice/coding/`):** Mode **`implementation` (LeetCode-Style)** dan **`debugging` (2-tahap: identifikasi bug -> perbaiki kode)**, dengan mode bahasa **`restricted`** maupun **`free`**, editor **Monaco**, dan test runner lokal multi-bahasa.
+   - **Latihan Coding (`.silicon/practice/coding/`):** Mode **`implementation` (LeetCode-Style)** dan **`debugging` (2-tahap: identifikasi bug -> perbaiki kode)**, dengan mode bahasa **`restricted`** maupun **`free`**, editor **Monaco**, dan test runner lokal multi-bahasa.
    - **Skala Kesulitan `1–10`:** AI **dibatasi ketat pada tingkat `1–5`** (`MAX_AI_PRACTICE_DIFFICULTY = 5`); tingkat **`6–10`** (hingga setara olimpiade internasional) **hanya** berasal dari impor soal buatan manusia atau OCR.
 4. **Project-Based Learning *(direncanakan di `projects/`)*:**
    - AI merekomendasikan dan membimbing proyek perangkat lunak sesuai spesifikasi tanpa menuliskan keseluruhan proyek.
@@ -70,6 +70,9 @@
 ```text
 Nama_Workspace/
 ├── .silicon/                     # TERSEMBUNYI dari File Tree & pencarian user
+│   ├── practice/
+│   │   ├── questions/            # Latihan Soal (~~~question)
+│   │   └── coding/               # Latihan Coding (~~~coding-spec + _solutions/<slug>/)
 │   ├── settings.json             # Metadata workspace, mirror appearance, aiDefaults, fields[]
 │   ├── session.json              # State sesi UI (tab terbuka, dock, kamera graf, filter)
 │   ├── roadmaps.json             # Peta DAG kurikulum per Field (schema v4)
@@ -77,14 +80,13 @@ Nama_Workspace/
 │       ├── threads/              # index.json + <threadId>.json
 │       ├── agents/               # TEACHING_AGENT.md, RESEARCH_AGENT.md, CODING_AGENT.md, EVALUATION_AGENT.md
 │       └── skills/<slug>/SKILL.md# Built-in (pseudocode, interactive-design, create-field, create-soal) + custom
-├── notes/<Field>/                # Catatan Markdown (.md)
-├── sources/<Field>/              # Sumber referensi eksternal (PDF, PPT, buku, dll.)
-├── practice/
-│   ├── questions/                # Latihan Soal (~~~question)
-│   ├── coding/                   # Latihan Coding (~~~coding-spec + _solutions/<slug>/)
-│   └── study_cases/              # (Direncanakan sesuai syntax.md)
-├── assets/                       # (Direncanakan: images/, data-sources/, 3d-models/)
-└── projects/                     # (Direncanakan: Project-Based Learning)
+├── Note A.md                     # Catatan Markdown (.md) bebas di root atau sub-folder mana saja
+├── image1.png                    # Aset gambar, data, model 3D, PDF, dll. bebas di workspace
+├── data.json
+├── model.obj
+└── a folder/                     # Organisasi folder sepenuhnya bebas dikelola pengguna
+    ├── Note C.md
+    └── image2.png
 ```
 
 ---

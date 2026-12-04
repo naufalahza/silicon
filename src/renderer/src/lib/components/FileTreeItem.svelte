@@ -37,11 +37,7 @@
   const INVALID_NAME_CHARS_RE = /[<>:"/\\|?*\x00-\x1f]/
 
   let userToggled = $state(null)
-  let isExpanded = $derived(
-    userToggled !== null
-      ? userToggled
-      : depth === 0 && (item?.name === 'notes' || item?.name === 'practice')
-  )
+  let isExpanded = $derived(userToggled !== null ? userToggled : false)
 
   let renameValue = $state('')
   let renameInputEl = $state(null)

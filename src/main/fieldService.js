@@ -1,48 +1,11 @@
-import { join, resolve } from 'path'
+import { join } from 'path'
 import fs from 'fs/promises'
 import { existsSync } from 'fs'
-import { resolveSafeSubpath, sanitizeSafeFolderName } from './utils/pathGuard.js'
 import { invalidateWorkspaceSettingsCache } from './settingsService.js'
 
-async function removeDirectoryIfSafe(parentRoot, folderNames = []) {
-  if (!existsSync(parentRoot)) return []
-  const removedPaths = []
-  const seen = new Set()
-
-  for (const rawName of folderNames) {
-    const clean = String(rawName || '').trim()
-    if (!clean || clean === '.' || clean === '..') continue
-
-    let safeTarget = null
-    try {
-      safeTarget = await resolveSafeSubpath(parentRoot, join(parentRoot, clean), {
-        allowRoot: false,
-        blockHiddenApp: true
-      })
-    } catch {
-      continue
-    }
-
-    const key = resolve(safeTarget).toLowerCase()
-    if (seen.has(key)) continue
-    seen.add(key)
-
-    if (existsSync(safeTarget)) {
-      const stat = await fs.lstat(safeTarget)
-      if (stat.isSymbolicLink()) {
-        await fs.unlink(safeTarget)
-      } else {
-        await fs.rm(safeTarget, { recursive: true, force: true })
-      }
-      removedPaths.push(safeTarget)
-    }
-  }
-
-  return removedPaths
-}
-
 /**
- * Menghapus sebuah Bidang (Field) beserta roadmap, catatan, sumber, dan tautan thread AI-nya.
+ * Menghapus sebuah Bidang (Field) beserta data roadmap dan tautan thread AI-nya.
+ * Catatan dan berkas bebas milik pengguna di dalam workspace tetap dipertahankan.
  */
 export async function deleteFieldResources(workspacePath, fieldName) {
   const cleanField = String(fieldName || '').trim()
@@ -51,11 +14,6 @@ export async function deleteFieldResources(workspacePath, fieldName) {
   }
 
   const lowerTarget = cleanField.toLowerCase()
-  const sanitizedField = sanitizeSafeFolderName(cleanField, '')
-  const folderCandidates = [cleanField]
-  if (sanitizedField && sanitizedField.toLowerCase() !== lowerTarget) {
-    folderCandidates.push(sanitizedField)
-  }
 
   // 1. Hapus dari .silicon/settings.json (settings.fields)
   const settingsPath = join(workspacePath, '.silicon', 'settings.json')
@@ -159,16 +117,9 @@ export async function deleteFieldResources(workspacePath, fieldName) {
     }
   }
 
-  // 4. Hapus folder notes/<Field>/ dan sources/<Field>/
-  const removedNoteDirs = await removeDirectoryIfSafe(join(workspacePath, 'notes'), folderCandidates)
-  const removedSourceDirs = await removeDirectoryIfSafe(
-    join(workspacePath, 'sources'),
-    folderCandidates
-  )
-
   return {
     deletedField: cleanField,
-    removedNoteDirs,
-    removedSourceDirs
+    removedNoteDirs: [],
+    removedSourceDirs: []
   }
 }

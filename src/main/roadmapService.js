@@ -2,7 +2,11 @@ import { join, basename, relative, extname } from 'path'
 import fs from 'fs/promises'
 import { existsSync } from 'fs'
 import { listPracticeItems } from './practiceService.js'
-import { resolveSafeSubpath, sanitizeSafeFolderName } from './utils/pathGuard.js'
+import {
+  resolveSafeWorkspacePath,
+  sanitizeSafeFolderName,
+  isHiddenAppEntryName
+} from './utils/pathGuard.js'
 
 const ROADMAP_SCHEMA_VERSION = 4
 const ROADMAP_NODE_W = 240
@@ -2164,18 +2168,23 @@ function migrateLegacyRoadmapIfNeeded(roadmap, fieldName, fieldNodes = []) {
 }
 
 /**
- * Membaca pohon file khusus direktori sources/ untuk panel Sumber -> File di halaman Roadmap
+ * Membaca pohon berkas bebas di dalam workspace (mengecualikan direktori internal .silicon/)
+ * untuk daftar berkas referensi pada Roadmap.
  */
-export async function readFieldSourcesTree(workspacePath, fieldName = null) {
-  const sourcesRoot = join(workspacePath, 'sources')
-  if (!existsSync(sourcesRoot)) {
+export async function readFieldSourcesTree(workspacePath, _fieldName = null) {
+  if (!workspacePath || !existsSync(workspacePath)) {
     return []
   }
 
   async function scanDir(currentDir) {
     if (!existsSync(currentDir)) return []
     const entries = await fs.readdir(currentDir, { withFileTypes: true })
-    const visible = entries.filter((e) => !e.name.startsWith('.') && !e.isSymbolicLink())
+    const visible = entries.filter(
+      (e) =>
+        !e.isSymbolicLink() &&
+        !isHiddenAppEntryName(e.name) &&
+        !e.name.startsWith('.DS_Store')
+    )
     visible.sort((a, b) => {
       if (a.isDirectory() && !b.isDirectory()) return -1
       if (!a.isDirectory() && b.isDirectory()) return 1
@@ -2208,25 +2217,7 @@ export async function readFieldSourcesTree(workspacePath, fieldName = null) {
     return list
   }
 
-  if (fieldName) {
-    try {
-      const fieldSourceDir = await resolveSafeSubpath(
-        sourcesRoot,
-        join(sourcesRoot, sanitizeFolder(fieldName)),
-        { allowRoot: false, blockHiddenApp: true }
-      )
-      if (existsSync(fieldSourceDir)) {
-        const fieldItems = await scanDir(fieldSourceDir)
-        if (fieldItems.length > 0) {
-          return fieldItems
-        }
-      }
-    } catch {
-      // Abaikan folder field tidak valid
-    }
-  }
-
-  return await scanDir(sourcesRoot)
+  return await scanDir(workspacePath)
 }
 
 /**
@@ -2572,7 +2563,13 @@ export async function loadAllWorkspaceRoadmaps(
     const fieldName = typeof f === 'string' ? f : f?.name
     if (!fieldName) continue
 
-    const fieldNodes = allNodes.filter((n) => n.field === fieldName)
+    const lowerFieldName = String(fieldName).trim().toLowerCase()
+    const fieldNodes = allNodes.filter(
+      (n) =>
+        String(n?.field || '').trim().toLowerCase() === lowerFieldName ||
+        (Array.isArray(n?.tags) &&
+          n.tags.some((t) => String(t || '').trim().toLowerCase() === lowerFieldName))
+    )
     const { roadmap, migrated } = migrateLegacyRoadmapIfNeeded(savedMap[fieldName], fieldName, fieldNodes)
 
     if (migrated) {
@@ -2880,31 +2877,38 @@ export async function saveFieldRoadmapFromPlan(workspacePath, fieldName, plan = 
 }
 
 /**
- * Mengimpor file eksternal ke dalam folder sources/<Field>/ di Workspace
+ * Mengimpor file eksternal ke dalam direktori Workspace (bebas di root atau folder target yang dipilih)
  */
-export async function importFilesToFieldSources(workspacePath, fieldName, sourceFilePaths = []) {
-  if (!workspacePath || !fieldName) {
-    throw new Error('Workspace dan nama bidang wajib diisi.')
+export async function importFilesToFieldSources(
+  workspacePath,
+  fieldName,
+  sourceFilePaths = [],
+  targetDirPath = null
+) {
+  if (!workspacePath) {
+    throw new Error('Workspace wajib diisi.')
   }
-  const sourcesRoot = join(workspacePath, 'sources')
-  await fs.mkdir(sourcesRoot, { recursive: true })
-  const safeFieldFolder = sanitizeFolder(fieldName)
-  if (!safeFieldFolder) {
-    throw new Error('Nama bidang tidak valid untuk folder sumber.')
-  }
-  const targetDir = await resolveSafeSubpath(sourcesRoot, join(sourcesRoot, safeFieldFolder), {
-    allowRoot: false,
-    blockHiddenApp: true
-  })
+  const targetDir = await resolveSafeWorkspacePath(
+    workspacePath,
+    targetDirPath || workspacePath,
+    { allowRoot: true }
+  )
   await fs.mkdir(targetDir, { recursive: true })
 
   const imported = []
   for (const srcPath of sourceFilePaths) {
     if (!srcPath || !existsSync(srcPath)) continue
     const fileName = basename(srcPath)
-    const destPath = await resolveSafeSubpath(targetDir, join(targetDir, fileName), {
-      allowRoot: false,
-      blockHiddenApp: true
+    const ext = extname(fileName)
+    const base = basename(fileName, ext)
+    let candidate = join(targetDir, fileName)
+    let counter = 2
+    while (existsSync(candidate) && counter < 1000) {
+      candidate = join(targetDir, `${base} (${counter})${ext}`)
+      counter += 1
+    }
+    const destPath = await resolveSafeWorkspacePath(workspacePath, candidate, {
+      allowRoot: false
     })
     await fs.copyFile(srcPath, destPath)
     imported.push(destPath)

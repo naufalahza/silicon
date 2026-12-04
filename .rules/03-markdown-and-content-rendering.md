@@ -19,7 +19,7 @@
 
 ## 2. Frontmatter Catatan & Komponen Soal/Coding
 
-### 2.1. Properti Catatan (`notes/**/*.md`)
+### 2.1. Properti Catatan (`**/*.md` di Workspace, di luar `.silicon/`)
 ```markdown
 ---
 title: Judul Catatan
@@ -30,11 +30,11 @@ links:
   - Konsep Terkait
 ---
 ```
-- Ditampilkan sebagai *metadata property pills* interaktif di atas kanvas WYSIWYG (bukan YAML mentah), dan mendukung penulisan di sub-folder bertingkat (`notes/SubTopic/SubSubTopic/Node.md`).
+- Ditampilkan sebagai *metadata property pills* interaktif di atas kanvas WYSIWYG (bukan YAML mentah), dan mendukung penulisan bebas di root workspace maupun sub-folder bertingkat (`a folder/SubTopic/Node.md`).
 - **Standarisasi Parser YAML:** Hindari menduplikasi parser/escaper YAML tulisan tangan di banyak file (`practiceParser.js`, `noteSerializer.js`, `noteService.js`, `settingsService.js`, `index.js`). Gunakan library YAML standar (`yaml` / `js-yaml`) atau satu modul utilitas YAML teruji yang **benar menangani backslash ganda LaTeX**.
   - **Waspada Bug Backslash LaTeX:** Jangan pernah melakukan chained `.replace(/\\n/g, '\n')...replace(/\\\\/g, '\\')` pada string YAML—pola itu merusak setiap perintah LaTeX seperti `\theta` -> `\<TAB>heta`, `\nabla` -> `\<NEWLINE>abla`, `\rho` -> `\<CR>ho`! Wajib single-pass unescape atau parser YAML standar.
 
-### 2.2. Skema Latihan Soal (`practice/questions/*.md` — `app-spec.md` & `practiceParser.js`)
+### 2.2. Skema Latihan Soal (`.silicon/practice/questions/*.md` — `app-spec.md` & `practiceParser.js`)
 Sesuai `notebook-app/app-spec.md`, **Latihan Soal** mendukung:
 - **Gaya soal:** `to_the_point` (langsung) atau `long_form` (teks panjang / studi skenario).
 - **Multi-lapis `sub_questions` rekursif** (`a -> i -> 1 -> ...`) untuk soal beranak.
@@ -76,12 +76,12 @@ sub_questions:
 ~~~
 ```
 
-### 2.3. Skema Latihan Coding (`practice/coding/*.md` — `app-spec.md`)
+### 2.3. Skema Latihan Coding (`.silicon/practice/coding/*.md` — `app-spec.md`)
 - Mendukung 2 mode:
   1. **`implementation` (LeetCode-Style):** Template kode untuk dilengkapi pelajar + test case (visible & hidden).
   2. **`debugging` (2-Tahap):** Pelajar wajib mengidentifikasi akar penyebab bug terlebih dahulu (`bugIdentification` gate) sebelum editor perbaikan kode dibuka.
 - Mendukung `languageMode`: **`restricted`** (dikunci pada satu/beberapa bahasa) atau **`free`** (bebas memilih dari bahasa yang didukung).
-- Metadata spesifikasi coding disimpan pada blok `~~~coding-spec`, sedangkan file solusi pelajar disimpan di `practice/coding/_solutions/<slug>/`.
+- Metadata spesifikasi coding disimpan pada blok `~~~coding-spec`, sedangkan file solusi pelajar disimpan di `.silicon/practice/coding/_solutions/<slug>/`.
 
 ---
 
@@ -96,4 +96,4 @@ sub_questions:
 
 ## 4. Visualisasi Data, Persamaan, & Model 3D (Roadmap Konten)
 - **KaTeX:** Aktif penuh untuk inline (`$...$`, `\(...\)`) dan display (`$$...$$`, `\[...\]`), dengan opsi pecahan inline ringkas (`compactInlineMathHover`).
-- **`plotly.js` (Plot Data, Persamaan, & Radar Chart)** dan **3D Model Viewer (`assets/3d-models/*.obj`)**: Mengikuti spesifikasi `app-spec.md` & `syntax.md` saat fitur diaktifkan—gunakan tema transparan yang selaras dengan Atom One Dark/Light.
+- **`plotly.js` (Plot Data, Persamaan, & Radar Chart)** dan **3D Model Viewer (`*.obj` di workspace)**: Mengikuti spesifikasi `app-spec.md` & `syntax.md` saat fitur diaktifkan—gunakan tema transparan yang selaras dengan Atom One Dark/Light.

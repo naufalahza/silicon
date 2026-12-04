@@ -748,7 +748,7 @@ const AI_TOOLS = [
         relative_path: {
           type: 'string',
           description:
-            'Path relatif di dalam workspace (mis. "notes", "sources", atau "notes/Nama Topik/Catatan.md"). Kosongkan untuk melihat ringkasan folder catatan.'
+            'Path relatif di dalam workspace (mis. "", "Note A.md", atau "Folder/Catatan.md"). Kosongkan untuk melihat daftar file dan folder di direktori utama workspace.'
         }
       }
     }
@@ -1754,14 +1754,14 @@ export async function executeWebSearch(query, maxResults = 4, options = {}) {
     details: errors.slice(0, 4)
   }
 }
-async function executeReadWorkspaceFiles(workspacePath, relativePath = 'notes') {
-  const cleanRel = String(relativePath || 'notes')
+async function executeReadWorkspaceFiles(workspacePath, relativePath = '') {
+  const cleanRel = String(relativePath || '')
     .replace(/^[/\\]+/, '')
     .trim()
 
   let targetAbs
   try {
-    targetAbs = await resolveSafeWorkspacePath(workspacePath, cleanRel || 'notes', { allowRoot: true })
+    targetAbs = await resolveSafeWorkspacePath(workspacePath, cleanRel || '.', { allowRoot: true })
   } catch (err) {
     return { ok: false, error: err?.message || 'Akses path tidak diizinkan.' }
   }
@@ -1794,7 +1794,7 @@ async function executeReadWorkspaceFiles(workspacePath, relativePath = 'notes') 
         items.push({ type: 'file', name: entry.name, path: rel })
       }
     }
-    return { ok: true, type: 'directory', path: cleanRel || 'notes', items }
+    return { ok: true, type: 'directory', path: cleanRel || '/', items }
   }
 
   const content = await fs.readFile(targetAbs, 'utf-8')
@@ -1825,7 +1825,7 @@ function formatToolInputSummary(toolName, args = {}) {
     case 'web_search':
       return args?.query ? `query: "${sanitizeStepText(args.query, 90)}"` : ''
     case 'read_workspace_files':
-      return `path: "${sanitizeStepText(args?.relative_path || 'notes', 90) || 'notes'}"`
+      return `path: "${sanitizeStepText(args?.relative_path || '/', 90) || '/'}"`
     case 'ask_user_question': {
       const kindLabel =
         args?.kind === 'probing'
@@ -1899,7 +1899,7 @@ function formatToolOutputSummary(toolName, toolResult = {}, args = {}) {
         const extra = toolResult.items?.length > 3 ? ', ...' : ''
         return names.length > 0
           ? `${toolResult.items.length} item (${names.join(', ')}${extra})`
-          : `${toolResult.items?.length || 0} item di ${sanitizeStepText(toolResult.path || 'notes', 50)}`
+          : `${toolResult.items?.length || 0} item di ${sanitizeStepText(toolResult.path || '/', 50)}`
       }
       return `File ${sanitizeStepText(toolResult.path || '', 60)} dibaca (${String(toolResult.content || '').length} karakter)`
     case 'ask_user_question':
@@ -2491,7 +2491,7 @@ Fokus tugasmu:
 - Klarifikasi Interaktif: Selalu gunakan \`ask_user_question\` (satu pertanyaan per giliran) untuk menanyakan informasi yang belum lengkap sebelum memanggil \`create_practice_soal\`. Jangan membocorkan kunci jawaban pada teks soal maupun opsi.`
     : isCreateFieldMode
     ? `- Pendekatan Discovery-Based Learning: Saat membentuk bidang, fokuslah memetakan pemahaman awal dan menyusun roadmap referensi terpercaya tanpa menuliskan buku teks atau file catatan otomatis.
-- Larangan Membuat Folder & Catatan Saat Membentuk Bidang: Saat membuat atau menginisiasi bidang baru, AI DILARANG KERAS membuat folder (di notes/, sources/, dll.) maupun file catatan (.md) secara otomatis. AI hanya boleh mendaftarkan bidang dan roadmap-nya; folder baru dibuat otomatis saat pelajar menulis catatan.`
+- Larangan Membuat Folder & Catatan Saat Membentuk Bidang: Saat membuat atau menginisiasi bidang baru, AI DILARANG KERAS membuat folder maupun file catatan (.md) secara otomatis di workspace. AI hanya boleh mendaftarkan bidang dan roadmap-nya; catatan dan organisasi folder di workspace sepenuhnya bebas dikelola pelajar.`
     : `- Gaya Penjelasan untuk Pelajar: Jawab langsung secara jelas, terstruktur, dan mendidik (tidak kaku menolak menjelaskan konsep). Jika relevan, sertakan referensi bacaan atau latihan pemahaman singkat.`
 
   const customSkillNotice =
@@ -3785,7 +3785,7 @@ async function buildAcpSystemPrompt(workspacePath, thread) {
 - Setelah memanggil \`ask_user_question\`, tulis maksimal satu kalimat pengantar singkat dan akhiri giliranmu agar kartu interaktif di UI tampil.`
     : isCreateFieldMode
     ? `
-- LARANGAN FOLDER & CATATAN OTOMATIS: Saat membentuk bidang baru, DILARANG keras membuat folder (notes/, sources/, dll.) maupun file catatan (.md) apa pun (baik melalui alat, mkdir, maupun fs/write_text_file). Hanya daftarkan bidang & roadmap melalui \`create_topic_field\`.
+- LARANGAN FOLDER & CATATAN OTOMATIS: Saat membentuk bidang baru, DILARANG keras membuat folder maupun file catatan (.md) apa pun di workspace (baik melalui alat, mkdir, maupun fs/write_text_file). Hanya daftarkan bidang & roadmap melalui \`create_topic_field\`.
 - Alur Pembuatan Bidang yang sedang aktif:
   1) Kamu boleh menelusuri referensi singkat dengan \`web_search\` atau mengecek topik yang sudah ada dengan \`read_workspace_files\`.
   2) Panggil \`ask_user_question\` (SATU pertanyaan per giliran, \`kind: "preference"\`, \`allow_custom: true\`) untuk mengklarifikasi preferensi belajar pelajar terlebih dahulu, lalu lanjutkan 3-5 soal probing (\`kind: "probing"\`, \`show_idontknow: true\`, WAJIB isi \`correct_key\` dan \`explanation\` singkat) satu per giliran sebelum memanggil \`propose_topic_plan\`. Khusus soal probing, gunakan default 5 opsi (A–E, atau jumlah opsi lain minimal 2 bila sesuai) yang HANYA boleh berisi \`key\` dan \`title\` — DILARANG menyertakan \`description\` atau penjelasan/petunjuk alasan di bawah opsi jawaban agar tidak membocorkan jawaban (penjelasan hanya ditulis pada field \`explanation\` tingkat pertanyaan).

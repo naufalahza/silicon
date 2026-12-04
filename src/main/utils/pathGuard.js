@@ -1,9 +1,20 @@
-import { resolve, relative, sep, dirname, basename, isAbsolute } from 'path'
+import { resolve, relative, sep, dirname, basename, isAbsolute, join } from 'path'
 import fs from 'fs/promises'
 import fsSync from 'fs'
 
 const WINDOWS_RESERVED_NAMES = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i
 export const WORKSPACE_META_DIR = '.silicon'
+export const WORKSPACE_PRACTICE_SUBDIR = 'practice'
+
+/**
+ * Mengembalikan path direktori akar penyimpanan latihan internal (`.silicon/practice`).
+ */
+export function getPracticeRootDir(workspacePath) {
+  if (!workspacePath || typeof workspacePath !== 'string' || !workspacePath.trim()) {
+    throw new Error('Workspace aktif tidak valid atau belum terbuka.')
+  }
+  return join(workspacePath, WORKSPACE_META_DIR, WORKSPACE_PRACTICE_SUBDIR)
+}
 
 /**
  * Memeriksa apakah path relatif mengandung segmen folder internal `.silicon`
@@ -206,6 +217,45 @@ export async function resolveSafeWorkspacePath(
   return await resolveSafeSubpath(workspacePath, targetPath, {
     allowRoot,
     blockHiddenApp: !allowAppDir
+  })
+}
+
+/**
+ * Guard ketat khusus untuk berkas latihan di dalam `<workspace>/.silicon/practice/`.
+ * Mencegah pelarian ke `.silicon/settings.json`, `.silicon/roadmaps.json`, `.silicon/ai/`,
+ * maupun keluar dari direktori latihan internal.
+ *
+ * @param {string} workspacePath
+ * @param {string} targetPath
+ * @param {{ allowRoot?: boolean }} [options]
+ * @returns {Promise<string>} Path kanonik yang aman di dalam `.silicon/practice/`
+ */
+export async function resolveSafePracticePath(
+  workspacePath,
+  targetPath,
+  { allowRoot = false } = {}
+) {
+  const practiceRoot = getPracticeRootDir(workspacePath)
+  if (!targetPath || typeof targetPath !== 'string' || !targetPath.trim()) {
+    throw new Error('Path berkas latihan tidak valid.')
+  }
+  if (targetPath.includes('\0')) {
+    throw new Error('Path mengandung karakter tidak valid.')
+  }
+
+  let candidate = targetPath
+  if (!isAbsolute(targetPath)) {
+    const normalizedRel = targetPath.replace(/\\/g, '/').replace(/^\.\//, '')
+    if (/^\.silicon\/practice(?:\/|$)/i.test(normalizedRel)) {
+      candidate = resolve(workspacePath, normalizedRel)
+    } else {
+      candidate = resolve(practiceRoot, targetPath)
+    }
+  }
+
+  return await resolveSafeSubpath(practiceRoot, candidate, {
+    allowRoot,
+    blockHiddenApp: true
   })
 }
 

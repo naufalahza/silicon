@@ -4,7 +4,8 @@ import { existsSync } from 'fs'
 import {
   resolveSafeWorkspacePath,
   resolveSafeSubpathSync,
-  sanitizeSafeFolderName
+  sanitizeSafeFolderName,
+  isHiddenAppEntryName
 } from './utils/pathGuard.js'
 
 export function sanitizeNoteFileName(rawName) {
@@ -107,7 +108,13 @@ async function collectMarkdownFiles(dirPath, results = []) {
   if (!existsSync(dirPath)) return results
   const entries = await fs.readdir(dirPath, { withFileTypes: true })
   for (const entry of entries) {
-    if (entry.isSymbolicLink()) continue
+    if (
+      entry.isSymbolicLink() ||
+      isHiddenAppEntryName(entry.name) ||
+      entry.name.startsWith('.DS_Store')
+    ) {
+      continue
+    }
     const full = join(dirPath, entry.name)
     if (entry.isDirectory()) {
       await collectMarkdownFiles(full, results)
@@ -129,14 +136,21 @@ export async function findExistingNoteByTitle(workspacePath, title, preferredFie
   const cleanTarget = String(title || '').trim().toLowerCase()
   if (!workspacePath || !cleanTarget) return null
 
-  const sanitizedTarget = sanitizeNoteFileName(title).toLowerCase()
-  const notesDir = join(workspacePath, 'notes')
+  const sanitizedTitle = sanitizeNoteFileName(title)
+  const sanitizedTarget = sanitizedTitle.toLowerCase()
 
-  // Prioritaskan folder field yang dimaksud jika tersedia
+  const directCandidates = [join(workspacePath, `${sanitizedTitle}.md`)]
   if (preferredField) {
-    const directPath = join(notesDir, sanitizeNoteFileName(preferredField), `${sanitizeNoteFileName(title)}.md`)
+    const cleanFieldFolder = sanitizeNoteFileName(preferredField)
+    directCandidates.push(join(workspacePath, cleanFieldFolder, `${sanitizedTitle}.md`))
+    directCandidates.push(join(workspacePath, 'notes', cleanFieldFolder, `${sanitizedTitle}.md`))
+  }
+
+  for (const directPath of directCandidates) {
     try {
-      const safeDirect = await resolveSafeWorkspacePath(workspacePath, directPath, { allowRoot: false })
+      const safeDirect = await resolveSafeWorkspacePath(workspacePath, directPath, {
+        allowRoot: false
+      })
       if (existsSync(safeDirect)) {
         return safeDirect
       }
@@ -145,7 +159,7 @@ export async function findExistingNoteByTitle(workspacePath, title, preferredFie
     }
   }
 
-  const allFiles = await collectMarkdownFiles(notesDir, [])
+  const allFiles = await collectMarkdownFiles(workspacePath, [])
   for (const filePath of allFiles) {
     const baseName = basename(filePath, extname(filePath)).toLowerCase()
     if (baseName === cleanTarget || baseName === sanitizedTarget) {
@@ -173,6 +187,8 @@ export async function createNoteFile({
   workspacePath,
   title,
   field = null,
+  targetDirPath = null,
+  parentDirPath = null,
   tags = [],
   links = [],
   summary = '',
@@ -185,12 +201,14 @@ export async function createNoteFile({
   }
 
   const cleanTitle = String(title).trim()
-  const cleanField = field && String(field).trim() ? sanitizeNoteFileName(String(field).trim()) : null
+  const cleanField = field && String(field).trim() ? String(field).trim() : null
 
   if (openIfExists) {
     const existing = await findExistingNoteByTitle(workspacePath, cleanTitle, cleanField)
     if (existing) {
-      const safeExisting = await resolveSafeWorkspacePath(workspacePath, existing, { allowRoot: false })
+      const safeExisting = await resolveSafeWorkspacePath(workspacePath, existing, {
+        allowRoot: false
+      })
       const content = await fs.readFile(safeExisting, 'utf-8')
       return {
         path: safeExisting,
@@ -202,14 +220,16 @@ export async function createNoteFile({
     }
   }
 
-  const rawTargetDir = cleanField
-    ? join(workspacePath, 'notes', cleanField)
-    : join(workspacePath, 'notes')
-  const targetDir = await resolveSafeWorkspacePath(workspacePath, rawTargetDir, { allowRoot: false })
+  const requestedDir = targetDirPath || parentDirPath || workspacePath
+  const targetDir = await resolveSafeWorkspacePath(workspacePath, requestedDir, {
+    allowRoot: true
+  })
 
   await fs.mkdir(targetDir, { recursive: true })
   const rawTargetFilePath = await resolveUniqueNotePath(targetDir, cleanTitle)
-  const targetFilePath = await resolveSafeWorkspacePath(workspacePath, rawTargetFilePath, { allowRoot: false })
+  const targetFilePath = await resolveSafeWorkspacePath(workspacePath, rawTargetFilePath, {
+    allowRoot: false
+  })
   const resolvedBaseTitle = basename(targetFilePath, extname(targetFilePath))
   const effectiveTitle =
     syncTitleToFileName || cleanTitle.toLowerCase() === 'catatan baru'
@@ -258,7 +278,13 @@ export async function readNoteFile({ workspacePath = null, filePath }) {
   }
 }
 
-export async function saveNoteFile({ workspacePath, filePath, content, newTitle = null, renameFile = false }) {
+export async function saveNoteFile({
+  workspacePath,
+  filePath,
+  content,
+  newTitle = null,
+  renameFile = false
+}) {
   const safePath = await resolveSafeWorkspacePath(workspacePath, filePath, { allowRoot: false })
   await fs.mkdir(dirname(safePath), { recursive: true })
   await fs.writeFile(safePath, String(content ?? ''), 'utf-8')

@@ -25,9 +25,9 @@ Direktori `.silicon/ai/agents/` menyimpan instruksi 4 peran agen utama:
 | Agent | File Internal | Tanggung Jawab Pedagogis |
 | :--- | :--- | :--- |
 | **Teaching Agent** | `TEACHING_AGENT.md` | Mengaitkan setiap **Field** dengan *Software Engineering* (termasuk jalur karir seperti *Backend Engineer*, *DevOps*, *Quantitative Developer*, *AI Engineer*), menyusun **Roadmap kurikulum perguruan tinggi dengan minimum 50 node topik**, melakukan **probing awal 6–10 soal dasar**, memandu *Discovery-Based Learning* (tidak menyuapi materi penuh—arahkan ke sumber bacaan/video agar pelajar meringkas sendiri), serta membimbing *Project-Based Learning* tanpa membuat keseluruhan proyek. |
-| **Research Agent** | `RESEARCH_AGENT.md` | Meneliti topik secara mendalam, mencari referensi kredibel (silabus universitas, buku teks, paper, dokumentasi resmi, video, atau file di `sources/`), dan memverifikasi keakuratan teknis. |
+| **Research Agent** | `RESEARCH_AGENT.md` | Meneliti topik secara mendalam, mencari referensi kredibel (silabus universitas, buku teks, paper, dokumentasi resmi, video, atau berkas referensi di workspace), dan memverifikasi keakuratan teknis. |
 | **Coding Agent** | `CODING_AGENT.md` | Merancang soal **Latihan Coding** (`implementation` LeetCode-style & `debugging` 2-tahap) beserta test case, memverifikasi solusi via runner kode lokal, memberikan *code review*, dan membangun demo **Streamlit** bila diaktifkan. |
-| **Evaluation Agent** | `EVALUATION_AGENT.md` | Men-generate **Latihan Soal** (`practice/questions/`, kesulitan AI maksimal **1–5**, 4 tipe jawaban + MC 5 opsi A–E + `sub_questions` rekursif), memeriksa jawaban secara akurat, menilai sesi **Blurting**, dan memperbarui performa pelajar. |
+| **Evaluation Agent** | `EVALUATION_AGENT.md` | Men-generate **Latihan Soal** (`.silicon/practice/questions/`, kesulitan AI maksimal **1–5**, 4 tipe jawaban + MC 5 opsi A–E + `sub_questions` rekursif), memeriksa jawaban secara akurat, menilai sesi **Blurting**, dan memperbarui performa pelajar. |
 
 ---
 

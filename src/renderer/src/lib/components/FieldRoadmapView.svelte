@@ -3114,7 +3114,7 @@
           </button>
         </div>
         <p class="text-xs font-sans text-[var(--text-secondary)] mb-5 leading-relaxed">
-          Tindakan ini akan menghapus bidang <span class="font-sans font-medium text-[var(--text-primary)]">{fieldPendingDelete}</span> beserta seluruh catatan, file sumber belajar, dan data roadmap terkait secara permanen dari workspace.
+          Tindakan ini akan menghapus bidang <span class="font-sans font-medium text-[var(--text-primary)]">{fieldPendingDelete}</span> beserta data roadmap terkait secara permanen. Catatan dan berkas bebas Anda di workspace tetap aman dan tidak akan dihapus.
         </p>
         <div class="flex items-center justify-end gap-2">
           <button

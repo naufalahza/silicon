@@ -1588,13 +1588,7 @@ class AcpClientProcess {
         err.rpcCode = -32602
         throw err
       }
-      const relLower = String(check.relativePath || '').replace(/\\/g, '/').toLowerCase()
-      if (
-        this.activeTurnContext?.allowNoteCreation === false &&
-        ['notes', 'sources', 'projects', 'practice', 'assets'].some(
-          (dir) => relLower === dir || relLower.startsWith(`${dir}/`),
-        )
-      ) {
+      if (this.activeTurnContext?.allowNoteCreation === false) {
         const err = new Error(
           'Pembuatan folder atau file di workspace saat membentuk bidang baru tidak diizinkan. Gunakan alat create_topic_field untuk mendaftarkan bidang dan roadmap pembelajaran.'
         )

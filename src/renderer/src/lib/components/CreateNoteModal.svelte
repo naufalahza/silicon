@@ -9,6 +9,8 @@
 
   let {
     defaultField = null,
+    targetDirPath = '',
+    targetDirLabel = '',
     isSubmitting = false,
     onClose = () => {},
     onCreate = async () => {}
@@ -31,10 +33,10 @@
 
   let pathPreview = $derived.by(() => {
     const fileName = `${sanitizePreviewName(title)}.md`
-    if (selectedField) {
-      return `notes/${sanitizePreviewName(selectedField)}/${fileName}`
-    }
-    return `notes/${fileName}`
+    const cleanDir = String(targetDirLabel || '')
+      .replace(/\\/g, '/')
+      .replace(/^\/+|\/+$/g, '')
+    return cleanDir ? `${cleanDir}/${fileName}` : fileName
   })
 
   function addTagFromInput() {
@@ -76,6 +78,7 @@
       await onCreate({
         title: cleanTitle,
         field: selectedField || null,
+        targetDirPath: targetDirPath || null,
         tags: customTags.map((t) => String(t)),
         body: ''
       })
@@ -216,7 +219,7 @@
         <button
           type="submit"
           disabled={!title.trim() || isSubmitting}
-          class="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 disabled:opacity-45 transition-opacity"
+          class="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-sans font-medium bg-[var(--accent-blue)] text-[var(--on-accent)] hover:opacity-90 disabled:opacity-45 transition-opacity"
         >
           {#if isSubmitting}
             <span>Membuat...</span>
