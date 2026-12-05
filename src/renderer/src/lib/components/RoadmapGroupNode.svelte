@@ -1,21 +1,44 @@
 <script>
   import { NodeResizer } from '@xyflow/svelte'
+  import { GROUP_MIN_WIDTH, GROUP_MIN_HEIGHT } from '../roadmapGroupResize.js'
 
-  let { id, data, width, height, selected = false } = $props()
+  let { id, data, selected = false } = $props()
 
   let totalNodes = $derived(Number(data?.totalNodes) || 0)
   let completedNodes = $derived(Number(data?.completedNodes) || 0)
   let allDone = $derived(totalNodes > 0 && completedNodes >= totalNodes)
   let isEditorMode = $derived(Boolean(data?.isEditorMode))
+  let minWidth = $derived(
+    Number.isFinite(Number(data?.minWidth)) && Number(data?.minWidth) >= GROUP_MIN_WIDTH
+      ? Number(data.minWidth)
+      : GROUP_MIN_WIDTH
+  )
+  let minHeight = $derived(
+    Number.isFinite(Number(data?.minHeight)) && Number(data?.minHeight) >= GROUP_MIN_HEIGHT
+      ? Number(data.minHeight)
+      : GROUP_MIN_HEIGHT
+  )
 </script>
 
 <NodeResizer
   isVisible={isEditorMode && selected}
-  minWidth={288}
-  minHeight={152}
+  {minWidth}
+  {minHeight}
   color="var(--accent-blue)"
-  onResizeEnd={(_event, params) => {
-    data?.onResizeEnd?.(id, params)
+  shouldResize={(event, params) => {
+    if (data?.shouldResize) {
+      return data.shouldResize(id, params, event)
+    }
+    return true
+  }}
+  onResizeStart={(event, params) => {
+    data?.onResizeStart?.(id, params, event)
+  }}
+  onResize={(event, params) => {
+    data?.onResize?.(id, params, event)
+  }}
+  onResizeEnd={(event, params) => {
+    data?.onResizeEnd?.(id, params, event)
   }}
 />
 
@@ -23,7 +46,6 @@
   class="roadmap-group-node {allDone ? 'is-all-done' : ''} {isEditorMode ? 'is-editor-mode' : ''} {isEditorMode && selected
     ? 'is-selected'
     : ''}"
-  style="width: {width ? `${width}px` : '100%'}; height: {height ? `${height}px` : '100%'};"
 >
   <div class="group-header">
     <span class="group-title" title={data?.title || 'Kelompok Topik'}>
@@ -46,9 +68,13 @@
 <style>
   .roadmap-group-node {
     box-sizing: border-box;
+    width: 100%;
+    height: 100%;
+    min-width: 100%;
+    min-height: 100%;
     border-radius: 14px;
-    border: 1px solid var(--border-color, #d3d4d5);
-    background-color: color-mix(in srgb, var(--bg-secondary, #eaeaeb) 65%, #ffffff);
+    border: 1px solid var(--border-color);
+    background-color: color-mix(in srgb, var(--bg-secondary) 72%, var(--bg-primary));
     box-shadow: 0 2px 10px rgba(0, 0, 0, 0.06);
     pointer-events: all;
     transition:
@@ -59,23 +85,23 @@
   }
 
   :global(html.dark) .roadmap-group-node {
-    background-color: rgba(33, 37, 43, 0.58);
-    border-color: rgba(92, 99, 112, 0.38);
+    background-color: color-mix(in srgb, var(--bg-secondary) 64%, transparent);
+    border-color: color-mix(in srgb, var(--border-color) 75%, transparent);
     box-shadow: 0 4px 18px rgba(0, 0, 0, 0.28);
   }
 
   .roadmap-group-node:hover {
-    border-color: color-mix(in srgb, var(--accent-blue, #61afef) 45%, var(--border-color, #3e4451));
+    border-color: color-mix(in srgb, var(--accent-blue) 45%, var(--border-color));
   }
 
   .roadmap-group-node.is-all-done {
-    border-color: color-mix(in srgb, var(--accent-green, #98c379) 42%, var(--border-color, #3e4451));
+    border-color: color-mix(in srgb, var(--accent-green) 42%, var(--border-color));
   }
 
   .roadmap-group-node.is-selected {
-    border-color: var(--accent-blue, #61afef);
+    border-color: var(--accent-blue);
     box-shadow:
-      0 0 0 1px var(--accent-blue, #61afef),
+      0 0 0 1px var(--accent-blue),
       0 6px 22px rgba(0, 0, 0, 0.24);
   }
 
@@ -86,7 +112,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 10px;
-    border-bottom: 1px solid color-mix(in srgb, var(--border-color, #3e4451) 45%, transparent);
+    border-bottom: 1px solid color-mix(in srgb, var(--border-color) 55%, transparent);
     cursor: default;
     user-select: none;
   }
@@ -105,14 +131,10 @@
     font-weight: 700;
     letter-spacing: 0.06em;
     text-transform: uppercase;
-    color: var(--text-secondary, #696c77);
+    color: var(--text-secondary);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-  }
-
-  :global(html.dark) .group-title {
-    color: #9da5b4;
   }
 
   .group-meta {
@@ -128,8 +150,8 @@
     font-weight: 500;
     padding: 1px 6px;
     border-radius: 9999px;
-    color: var(--text-muted, #5c6370);
-    border: 1px solid color-mix(in srgb, var(--border-color, #3e4451) 65%, transparent);
+    color: var(--text-muted);
+    border: 1px solid color-mix(in srgb, var(--border-color) 75%, transparent);
   }
 
   .group-count {
@@ -138,21 +160,15 @@
     font-weight: 600;
     padding: 2px 7px;
     border-radius: 9999px;
-    background-color: color-mix(in srgb, var(--bg-surface, #e5e5e6) 80%, transparent);
-    color: var(--text-secondary, #696c77);
-    border: 1px solid color-mix(in srgb, var(--border-color, #d3d4d5) 75%, transparent);
+    background-color: color-mix(in srgb, var(--bg-surface) 85%, transparent);
+    color: var(--text-secondary);
+    border: 1px solid var(--border-color);
     flex-shrink: 0;
   }
 
-  :global(html.dark) .group-count {
-    background-color: rgba(44, 49, 58, 0.85);
-    color: #abb2bf;
-    border-color: rgba(92, 99, 112, 0.45);
-  }
-
   .group-count.is-complete {
-    background-color: color-mix(in srgb, var(--accent-green, #98c379) 16%, transparent);
-    color: var(--accent-green, #50a14f);
-    border-color: color-mix(in srgb, var(--accent-green, #98c379) 35%, transparent);
+    background-color: color-mix(in srgb, var(--accent-green) 16%, transparent);
+    color: var(--accent-green);
+    border-color: color-mix(in srgb, var(--accent-green) 35%, transparent);
   }
 </style>

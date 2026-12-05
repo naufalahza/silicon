@@ -41,6 +41,20 @@
     resolveNodeDescriptionAndReferences
   } from '../roadmapReferences.js'
   import { normalizeHexColor, resolveDefaultFieldColor } from '../fieldColors.js'
+  import {
+    GROUP_DEFAULT_WIDTH,
+    GROUP_DEFAULT_HEIGHT,
+    GROUP_MIN_WIDTH,
+    GROUP_MIN_HEIGHT,
+    GROUP_MIN_CHILD_X,
+    GROUP_MIN_CHILD_Y,
+    GROUP_PAD_RIGHT,
+    GROUP_PAD_BOTTOM,
+    normalizeGroupDimensions,
+    computeGroupMemberBounds,
+    canResizeGroupTo,
+    applyGroupResizeToRoadmap
+  } from '../roadmapGroupResize.js'
 
   import { isSafeMarkdownLink } from '../markdown/safeLink.js'
 
@@ -155,16 +169,13 @@
   let selectedNodeId = $state(null)
   let hoveredNodeId = $state(null)
 
-  const GROUP_MIN_CHILD_X = 12
-  const GROUP_MIN_CHILD_Y = 50
-  const GROUP_PAD_RIGHT = 12
-  const GROUP_PAD_BOTTOM = 12
-
   // State Mode Editor Roadmap
   let isEditorMode = $state(false)
   let selectedGroupId = $state(null)
   let selectedEdgeId = $state(null)
   let liveDragPos = $state(null)
+  let liveGroupResize = $state(null)
+  let activeResizeCursor = $state('')
   let isSnapToGrid = $state(true)
   let editorInspectorRef = $state(null)
   let workspacePracticeItems = $state([])
@@ -385,21 +396,28 @@
     if (!isSameMountedField) {
       hoveredNodeId = null
     }
-    const prevMeasuredById = isSameMountedField
-      ? new Map(
-          untrack(() => flowNodes)
-            .filter((fn) => fn?.measured?.width && fn?.measured?.height)
-            .map((fn) => [fn.id, fn.measured])
-        )
-      : new Map()
+    const prevFlowNodes = isSameMountedField ? untrack(() => flowNodes) : []
+    const prevMeasuredById = new Map(
+      prevFlowNodes
+        .filter((fn) => Number(fn?.measured?.width) > 0 && Number(fn?.measured?.height) > 0)
+        .map((fn) => [fn.id, fn.measured])
+    )
+    const prevNodePositionsById = new Map(
+      prevFlowNodes
+        .filter((fn) => fn?.id && fn?.position)
+        .map((fn) => [fn.id, fn.position])
+    )
+    const activeResize = isSameMountedField ? untrack(() => liveGroupResize) : null
+    const activeDrag = isSameMountedField ? untrack(() => liveDragPos) : null
     lastSyncedField = fieldKey
 
     const rawGroups = currentRoadmapGroups || []
     const rawNodes = currentRoadmapNodes || []
     const validGroupIds = new Set(rawGroups.map((g) => g?.id).filter(Boolean))
 
-    // Hitung progres per kelompok agar header group container menampilkan ringkasan selesai
+    // Hitung progres & daftar anggota per kelompok
     const groupStats = new Map()
+    const groupMembersMap = new Map()
     for (const n of rawNodes) {
       if (!n.groupId || !validGroupIds.has(n.groupId)) continue
       const prog = computeNodeProgress(n)
@@ -408,19 +426,53 @@
       prev.total += 1
       if (isDone) prev.completed += 1
       groupStats.set(n.groupId, prev)
+
+      const members = groupMembersMap.get(n.groupId) || []
+      members.push(n)
+      groupMembersMap.set(n.groupId, members)
     }
 
     const groupFlowNodes = rawGroups.map((g) => {
       const stats = groupStats.get(g.id) || { completed: 0, total: 0 }
+      const members = groupMembersMap.get(g.id) || []
+      const { width: baseGroupW, height: baseGroupH } = normalizeGroupDimensions(g)
+      const liveResize = activeResize?.id === g.id ? activeResize : null
+      const liveDrag = !liveResize && activeDrag?.id === g.id ? activeDrag : null
+      const groupX = liveResize
+        ? Math.round(liveResize.x)
+        : liveDrag
+          ? Math.round(liveDrag.x)
+          : Number.isFinite(g.position?.x)
+            ? g.position.x
+            : 0
+      const groupY = liveResize
+        ? Math.round(liveResize.y)
+        : liveDrag
+          ? Math.round(liveDrag.y)
+          : Number.isFinite(g.position?.y)
+            ? g.position.y
+            : 0
+      const groupW = liveResize ? Math.max(GROUP_MIN_WIDTH, Math.round(liveResize.width)) : baseGroupW
+      const groupH = liveResize ? Math.max(GROUP_MIN_HEIGHT, Math.round(liveResize.height)) : baseGroupH
+      const preservedMeasured = prevMeasuredById.get(g.id)
+      const seededMeasured = liveResize
+        ? { width: groupW, height: groupH }
+        : preservedMeasured &&
+            Math.abs(preservedMeasured.width - groupW) < 2 &&
+            Math.abs(preservedMeasured.height - groupH) < 2
+          ? preservedMeasured
+          : { width: groupW, height: groupH }
+
+      const memberBounds = computeGroupMemberBounds(g, members, prevMeasuredById)
+
       return {
         id: g.id,
         type: 'roadmapGroup',
-        position: {
-          x: Number.isFinite(g.position?.x) ? g.position.x : 0,
-          y: Number.isFinite(g.position?.y) ? g.position.y : 0
-        },
-        width: Number.isFinite(g.width) ? g.width : 288,
-        height: Number.isFinite(g.height) ? g.height : 200,
+        position: { x: groupX, y: groupY },
+        width: groupW,
+        height: groupH,
+        measured: seededMeasured,
+        ...(liveResize ? { resizing: true } : {}),
         zIndex: -1,
         selectable: isEditorMode,
         connectable: false,
@@ -432,6 +484,11 @@
           completedNodes: stats.completed,
           totalNodes: stats.total,
           isEditorMode,
+          minWidth: memberBounds.minSpanWidth,
+          minHeight: memberBounds.minSpanHeight,
+          shouldResize: (_id, params) => canResizeGroupTo(params, memberBounds),
+          onResizeStart: handleResizeGroupStart,
+          onResize: handleResizeGroup,
           onResizeEnd: handleResizeGroupEnd
         }
       }
@@ -443,16 +500,36 @@
       const preservedMeasured = prevMeasuredById.get(n.id)
       const parentGroup = n.groupId && validGroupIds.has(n.groupId) ? groupById.get(n.groupId) : null
       const hasValidParent = Boolean(parentGroup)
-      const rawX = Number.isFinite(n.position?.x) ? n.position.x : 0
-      const rawY = Number.isFinite(n.position?.y) ? n.position.y : 0
+      const liveParentResize = hasValidParent && activeResize?.id === n.groupId ? activeResize : null
+      const liveNodeDrag = activeDrag?.id === n.id ? activeDrag : null
+      const prevLiveChildPos = liveParentResize ? prevNodePositionsById.get(n.id) : null
+      const rawX = liveNodeDrag
+        ? liveNodeDrag.x
+        : prevLiveChildPos && Number.isFinite(prevLiveChildPos.x)
+          ? prevLiveChildPos.x
+          : Number.isFinite(n.position?.x)
+            ? n.position.x
+            : 0
+      const rawY = liveNodeDrag
+        ? liveNodeDrag.y
+        : prevLiveChildPos && Number.isFinite(prevLiveChildPos.y)
+          ? prevLiveChildPos.y
+          : Number.isFinite(n.position?.y)
+            ? n.position.y
+            : 0
       const childPos = hasValidParent
         ? {
             x: Math.max(GROUP_MIN_CHILD_X, rawX),
             y: Math.max(GROUP_MIN_CHILD_Y, rawY)
           }
         : { x: rawX, y: rawY }
-      const groupW = Number.isFinite(parentGroup?.width) ? parentGroup.width : 320
-      const groupH = Number.isFinite(parentGroup?.height) ? parentGroup.height : 220
+      const { width: baseParentW, height: baseParentH } = normalizeGroupDimensions(parentGroup)
+      const groupW = liveParentResize
+        ? Math.max(GROUP_MIN_WIDTH, Math.round(liveParentResize.width))
+        : baseParentW
+      const groupH = liveParentResize
+        ? Math.max(GROUP_MIN_HEIGHT, Math.round(liveParentResize.height))
+        : baseParentH
       const childExtent = hasValidParent
         ? [
             [GROUP_MIN_CHILD_X, GROUP_MIN_CHILD_Y],
@@ -653,6 +730,8 @@
       selectedEdgeId = null
       hoveredNodeId = null
       liveDragPos = null
+      liveGroupResize = null
+      activeResizeCursor = ''
       isAddingNote = false
       isAddingReference = false
       if (nextEditorModeOverride !== null) {
@@ -673,6 +752,8 @@
     selectedEdgeId = null
     hoveredNodeId = null
     liveDragPos = null
+    liveGroupResize = null
+    activeResizeCursor = ''
     isAddingNote = false
     isAddingReference = false
     onSelectField(fieldName)
@@ -687,6 +768,8 @@
     selectedEdgeId = null
     hoveredNodeId = null
     liveDragPos = null
+    liveGroupResize = null
+    activeResizeCursor = ''
     isAddingNote = false
     isAddingReference = false
     onSelectField(null)
@@ -700,6 +783,8 @@
       selectedGroupId = null
       selectedEdgeId = null
       liveDragPos = null
+      liveGroupResize = null
+      activeResizeCursor = ''
     } else {
       refreshWorkspacePracticeItems()
     }
@@ -1084,8 +1169,8 @@
       title: `Kelompok ${next.groups.length + 1}`,
       level: '',
       position: pos,
-      width: 320,
-      height: 220
+      width: GROUP_DEFAULT_WIDTH,
+      height: GROUP_DEFAULT_HEIGHT
     })
 
     commitRoadmapMutation(next, { immediate: true })
@@ -1119,30 +1204,76 @@
         y: Number.isFinite(patch.position.y) ? Math.round(patch.position.y) : Math.round(target.position?.y ?? 0)
       }
     }
+    const members = (next.nodes || []).filter((n) => n.groupId === groupId)
+    const liveMeasuredMap = new Map(
+      flowNodes
+        .filter((fn) => Number(fn?.measured?.width) > 0 && Number(fn?.measured?.height) > 0)
+        .map((fn) => [fn.id, fn.measured])
+    )
+    const memberBounds = computeGroupMemberBounds(target, members, liveMeasuredMap)
+
     if ('width' in patch && Number.isFinite(patch.width)) {
-      target.width = Math.max(288, Math.round(patch.width))
+      const minW = Math.max(GROUP_MIN_WIDTH, memberBounds.minWidthForRightEdge)
+      target.width = Math.max(minW, Math.round(patch.width))
     }
     if ('height' in patch && Number.isFinite(patch.height)) {
-      target.height = Math.max(152, Math.round(patch.height))
+      const minH = Math.max(GROUP_MIN_HEIGHT, memberBounds.minHeightForBottomEdge)
+      target.height = Math.max(minH, Math.round(patch.height))
     }
 
     commitRoadmapMutation(next, { immediate })
   }
 
-  function handleResizeGroupEnd(groupId, params) {
+  function handleResizeGroupStart(groupId, params, event) {
     if (!isEditorMode || !groupId || !params) return
-    handleUpdateGroup(
-      groupId,
-      {
-        position: {
-          x: Math.round(params.x),
-          y: Math.round(params.y)
-        },
-        width: Math.max(288, Math.round(params.width)),
-        height: Math.max(152, Math.round(params.height))
-      },
-      { immediate: true }
+    let resolvedCursor = ''
+    const srcTarget = event?.sourceEvent?.currentTarget || event?.sourceEvent?.target
+    if (srcTarget && typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+      const cssCursor = window.getComputedStyle(srcTarget).cursor
+      if (cssCursor && cssCursor !== 'auto' && cssCursor !== 'default') {
+        resolvedCursor = cssCursor
+      }
+    }
+    activeResizeCursor = resolvedCursor || 'nwse-resize'
+    liveGroupResize = {
+      id: groupId,
+      x: Math.round(params.x ?? 0),
+      y: Math.round(params.y ?? 0),
+      width: Math.max(GROUP_MIN_WIDTH, Math.round(params.width ?? GROUP_DEFAULT_WIDTH)),
+      height: Math.max(GROUP_MIN_HEIGHT, Math.round(params.height ?? GROUP_DEFAULT_HEIGHT))
+    }
+  }
+
+  function handleResizeGroup(groupId, params) {
+    if (!isEditorMode || !groupId || !params) return
+    if (
+      !Number.isFinite(params.x) ||
+      !Number.isFinite(params.y) ||
+      !Number.isFinite(params.width) ||
+      !Number.isFinite(params.height)
+    ) {
+      return
+    }
+    liveGroupResize = {
+      id: groupId,
+      x: Math.round(params.x),
+      y: Math.round(params.y),
+      width: Math.max(GROUP_MIN_WIDTH, Math.round(params.width)),
+      height: Math.max(GROUP_MIN_HEIGHT, Math.round(params.height))
+    }
+  }
+
+  function handleResizeGroupEnd(groupId, params) {
+    liveGroupResize = null
+    activeResizeCursor = ''
+    if (!isEditorMode || !currentRoadmap || !groupId || !params) return
+    const liveMeasuredMap = new Map(
+      flowNodes
+        .filter((fn) => Number(fn?.measured?.width) > 0 && Number(fn?.measured?.height) > 0)
+        .map((fn) => [fn.id, fn.measured])
     )
+    const next = applyGroupResizeToRoadmap(currentRoadmap, groupId, params, liveMeasuredMap)
+    commitRoadmapMutation(next, { immediate: true })
   }
 
   function handleDeleteGroup(groupId) {
@@ -1167,6 +1298,10 @@
 
     next.groups = (next.groups || []).filter((g) => g.id !== groupId)
     if (selectedGroupId === groupId) selectedGroupId = null
+    if (liveGroupResize?.id === groupId) {
+      liveGroupResize = null
+      activeResizeCursor = ''
+    }
 
     commitRoadmapMutation(next, { immediate: true })
   }
@@ -2020,7 +2155,10 @@
         </div>
 
         <!-- Kanvas Interaktif Svelte Flow -->
-        <div class="roadmap-flow-wrapper mt-3.5 flex-1 min-h-0 relative rounded-2xl border border-[var(--border-color)] overflow-hidden">
+        <div
+          class="roadmap-flow-wrapper {liveGroupResize ? 'is-resizing-group' : ''} mt-3.5 flex-1 min-h-0 relative rounded-2xl border border-[var(--border-color)] overflow-hidden"
+          style={activeResizeCursor ? `--roadmap-resize-cursor: ${activeResizeCursor};` : ''}
+        >
           <!-- Definisi panah SVG berbasis token warna tema sistem -->
           <svg aria-hidden="true" class="pointer-events-none absolute w-0 h-0 overflow-hidden">
             <defs>
@@ -2155,7 +2293,7 @@
               bind:nodes={flowNodes}
               bind:edges={flowEdges}
               {nodeTypes}
-              fitView
+              fitView={(currentRoadmapNodes?.length || 0) + (currentRoadmapGroups?.length || 0) > 0}
               fitViewOptions={flowFitViewOptions}
               minZoom={0.08}
               maxZoom={1.8}
@@ -2301,6 +2439,7 @@
           {selectedNodeRelations}
           {selectedNodeProgress}
           {liveDragPos}
+          {liveGroupResize}
           defaultGraphColor={resolveDefaultFieldColor(activeField, fields).hex}
           onUpdateFieldDescription={handleUpdateFieldDescription}
           onUpdateFieldColor={handleUpdateFieldColor}
@@ -3238,6 +3377,25 @@
 
   .roadmap-flow-wrapper :global(.svelte-flow__controls-button:last-child) {
     border-bottom: none;
+  }
+
+  .roadmap-flow-wrapper.is-resizing-group :global(.svelte-flow__pane.draggable::before),
+  .roadmap-flow-wrapper.is-resizing-group :global(.svelte-flow__node) {
+    cursor: var(--roadmap-resize-cursor, nwse-resize) !important;
+  }
+
+  .roadmap-flow-wrapper :global(.svelte-flow__node-roadmapGroup .svelte-flow__resize-control.handle) {
+    width: 8px;
+    height: 8px;
+    border-radius: 2px;
+    border: 1.5px solid var(--bg-primary);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-blue) 45%, transparent);
+  }
+
+  .roadmap-flow-wrapper :global(.svelte-flow__node-roadmapGroup .svelte-flow__resize-control::before) {
+    content: '';
+    position: absolute;
+    inset: -5px;
   }
 
   .roadmap-field-card:hover,

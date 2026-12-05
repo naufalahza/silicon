@@ -27,6 +27,12 @@
     RotateCcw
   } from 'lucide-svelte'
   import { FIELD_COLOR_PRESETS, normalizeHexColor } from '../fieldColors.js'
+  import {
+    GROUP_MIN_WIDTH,
+    GROUP_MIN_HEIGHT,
+    normalizeGroupDimensions,
+    computeGroupMemberBounds
+  } from '../roadmapGroupResize.js'
 
   let {
     activeField = '',
@@ -40,6 +46,7 @@
     selectedNodeRelations = { initialNodes: [], terminalNodes: [] },
     selectedNodeProgress = null,
     liveDragPos = null,
+    liveGroupResize = null,
     defaultGraphColor = '#61AFEF',
     onUpdateFieldDescription = () => {},
     onUpdateFieldColor = () => {},
@@ -262,6 +269,9 @@
 
   let displayedGroupX = $derived.by(() => {
     if (!selectedGroup) return 0
+    if (liveGroupResize && liveGroupResize.id === selectedGroup.id) {
+      return Math.round(liveGroupResize.x)
+    }
     if (liveDragPos && liveDragPos.id === selectedGroup.id) {
       return Math.round(liveDragPos.x)
     }
@@ -270,10 +280,29 @@
 
   let displayedGroupY = $derived.by(() => {
     if (!selectedGroup) return 0
+    if (liveGroupResize && liveGroupResize.id === selectedGroup.id) {
+      return Math.round(liveGroupResize.y)
+    }
     if (liveDragPos && liveDragPos.id === selectedGroup.id) {
       return Math.round(liveDragPos.y)
     }
     return Math.round(selectedGroup.position?.y ?? 0)
+  })
+
+  let displayedGroupW = $derived.by(() => {
+    if (!selectedGroup) return GROUP_MIN_WIDTH
+    if (liveGroupResize && liveGroupResize.id === selectedGroup.id) {
+      return Math.max(GROUP_MIN_WIDTH, Math.round(liveGroupResize.width))
+    }
+    return normalizeGroupDimensions(selectedGroup).width
+  })
+
+  let displayedGroupH = $derived.by(() => {
+    if (!selectedGroup) return GROUP_MIN_HEIGHT
+    if (liveGroupResize && liveGroupResize.id === selectedGroup.id) {
+      return Math.max(GROUP_MIN_HEIGHT, Math.round(liveGroupResize.height))
+    }
+    return normalizeGroupDimensions(selectedGroup).height
   })
 
   let candidatePrereqNodes = $derived.by(() => {
@@ -291,6 +320,13 @@
   let groupMemberNodes = $derived.by(() => {
     if (!selectedGroup) return []
     return allNodes.filter((n) => n.groupId === selectedGroup.id)
+  })
+
+  let selectedGroupBounds = $derived.by(() => {
+    if (!selectedGroup) {
+      return { minWidthForRightEdge: GROUP_MIN_WIDTH, minHeightForBottomEdge: GROUP_MIN_HEIGHT }
+    }
+    return computeGroupMemberBounds(selectedGroup, groupMemberNodes)
   })
 
   let selectedEdgeEndpoints = $derived.by(() => {
@@ -442,10 +478,12 @@
         position: { x: displayedGroupX, y: displayedGroupY + delta * mult }
       })
     } else if (key === 'w') {
-      const nextW = Math.max(288, Math.round((selectedGroup.width ?? 320) + delta * mult))
+      const minW = Math.max(GROUP_MIN_WIDTH, selectedGroupBounds.minWidthForRightEdge)
+      const nextW = Math.max(minW, Math.round(displayedGroupW + delta * mult))
       onUpdateGroup(selectedGroup.id, { width: nextW })
     } else if (key === 'h') {
-      const nextH = Math.max(152, Math.round((selectedGroup.height ?? 220) + delta * mult))
+      const minH = Math.max(GROUP_MIN_HEIGHT, selectedGroupBounds.minHeightForBottomEdge)
+      const nextH = Math.max(minH, Math.round(displayedGroupH + delta * mult))
       onUpdateGroup(selectedGroup.id, { height: nextH })
     }
   }
@@ -2022,11 +2060,12 @@
                 <span class="text-[11px] font-sans font-semibold text-[var(--text-muted)] mr-2">W</span>
                 <input
                   type="number"
-                  min="288"
+                  min={Math.max(GROUP_MIN_WIDTH, selectedGroupBounds.minWidthForRightEdge)}
                   aria-label="Lebar Kelompok"
-                  value={Math.round(selectedGroup.width ?? 320)}
+                  value={displayedGroupW}
                   oninput={(e) => {
-                    const nextW = Math.max(288, parseNumberInput(e.currentTarget.value, selectedGroup.width ?? 320))
+                    const minW = Math.max(GROUP_MIN_WIDTH, selectedGroupBounds.minWidthForRightEdge)
+                    const nextW = Math.max(minW, parseNumberInput(e.currentTarget.value, displayedGroupW))
                     onUpdateGroup(selectedGroup.id, { width: nextW })
                   }}
                   class="inspector-number-input w-full min-w-0 bg-transparent text-xs font-sans text-[var(--text-primary)] focus:outline-none select-text"
@@ -2059,11 +2098,12 @@
                 <span class="text-[11px] font-sans font-semibold text-[var(--text-muted)] mr-2">H</span>
                 <input
                   type="number"
-                  min="152"
+                  min={Math.max(GROUP_MIN_HEIGHT, selectedGroupBounds.minHeightForBottomEdge)}
                   aria-label="Tinggi Kelompok"
-                  value={Math.round(selectedGroup.height ?? 220)}
+                  value={displayedGroupH}
                   oninput={(e) => {
-                    const nextH = Math.max(152, parseNumberInput(e.currentTarget.value, selectedGroup.height ?? 220))
+                    const minH = Math.max(GROUP_MIN_HEIGHT, selectedGroupBounds.minHeightForBottomEdge)
+                    const nextH = Math.max(minH, parseNumberInput(e.currentTarget.value, displayedGroupH))
                     onUpdateGroup(selectedGroup.id, { height: nextH })
                   }}
                   class="inspector-number-input w-full min-w-0 bg-transparent text-xs font-sans text-[var(--text-primary)] focus:outline-none select-text"
