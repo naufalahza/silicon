@@ -32,6 +32,7 @@
   } from '../markdown/mathUtils.js'
   import { getCompactInlineMathHover } from '$lib/stores/mathPreferences.svelte.js'
   import { buildHighlightedCodeBlockHtml } from '$lib/code/codeHighlight.js'
+  import { isMermaidLanguage, buildMermaidBlockHtml, mermaidAction } from '$lib/markdown/mermaidRenderer.js'
   import RoadmapFlowNode from './RoadmapFlowNode.svelte'
   import RoadmapGroupNode from './RoadmapGroupNode.svelte'
   import RoadmapEditorInspector from './RoadmapEditorInspector.svelte'
@@ -69,6 +70,9 @@
     const token = tokens[idx]
     const info = token.info ? token.info.trim().split(/\s+/)[0] : 'plaintext'
     const code = token.content.replace(/\n$/, '')
+    if (isMermaidLanguage(info)) {
+      return buildMermaidBlockHtml(code, false) + '\n'
+    }
     return buildHighlightedCodeBlockHtml(info || 'plaintext', code, false) + '\n'
   }
 
@@ -2493,6 +2497,7 @@
               </h2>
               {#if renderedNodeDescription}
                 <div
+                  use:mermaidAction
                   class="roadmap-node-desc mt-2 text-xs font-sans text-[var(--text-secondary)] leading-relaxed break-words"
                 >
                   {@html renderedNodeDescription}

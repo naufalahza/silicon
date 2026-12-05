@@ -30,10 +30,21 @@ import {
   callOpenAICompatible,
   callOllama
 } from './ai/llmAdapters.js'
+import {
+  MIN_ROADMAP_NODES,
+  getFieldDraftKey,
+  normalizeProposedPlan,
+  mergeRoadmapPlans,
+  validateRoadmapPlan
+} from './ai/roadmapPlanUtils.js'
+import {
+  buildUnifiedSystemPrompt,
+  buildUnifiedAcpAppendix
+} from './ai/systemPromptBuilder.js'
 
 export { AiServiceError, DEFAULT_CLOUD_MODEL, CLOUD_MODEL_CATALOG, normalizeCloudModelName }
 
-const MAX_TOOL_ITERATIONS = 8
+const MAX_TOOL_ITERATIONS = 20
 const ACTIVE_CHAT_TURNS = new Map()
 
 function createTurnCancelledError() {
@@ -172,18 +183,12 @@ export async function writeThread(workspacePath, thread) {
 
   const index = await readThreadsIndex(workspacePath)
   const existingIdx = index.threads.findIndex((t) => t.id === thread.id)
-  const resolvedMode =
-    thread.mode ||
-    (thread.topicName
-      ? 'topic-linked'
-      : thread.proposedPlan
-        ? 'create-field'
-        : 'general')
+  thread.mode = 'general'
   const summary = {
     id: thread.id,
     topicName: thread.topicName || null,
     title: thread.customTitle || thread.topicName || thread.title || 'Thread Baru',
-    mode: resolvedMode,
+    mode: 'general',
     createdAt: thread.createdAt,
     updatedAt: thread.updatedAt
   }
@@ -262,13 +267,7 @@ export async function listWorkspaceThreads(workspacePath) {
     Array.from(idSet).map(async (id) => {
       const thread = await readThread(workspacePath, id)
       if (!thread?.id) return null
-      const resolvedMode =
-        thread.mode ||
-        (thread.topicName
-          ? 'topic-linked'
-          : thread.proposedPlan
-            ? 'create-field'
-            : 'general')
+      const resolvedMode = 'general'
       let acpName = thread.acpAgentId ? acpNameMap.get(thread.acpAgentId) || '' : ''
       if (thread.acpAgentId && !acpName) {
         const agentEntry = await getInstalledAcpAgentById(thread.acpAgentId).catch(() => null)
@@ -355,7 +354,7 @@ export async function linkThreadToTopic(workspacePath, threadId, topicName) {
   if (!thread.customTitle) {
     thread.title = topicName
   }
-  thread.mode = 'topic-linked'
+  thread.mode = 'general'
   return await writeThread(workspacePath, thread)
 }
 
@@ -448,19 +447,15 @@ export function buildProbingRandomizationDirective(thread) {
 
 export function resolveEffectiveTemperature(thread) {
   const skillIds = Array.isArray(thread?.activeSkills) ? thread.activeSkills : []
-  const isCreateSoal =
-    thread?.mode === 'create-soal' ||
-    thread?.activeSkill === 'create-soal' ||
-    skillIds.includes('create-soal')
-  const isCreateFieldProbing =
-    !isCreateSoal &&
-    (thread?.mode === 'create-field' ||
-      thread?.activeSkill === 'create-field' ||
-      skillIds.includes('create-field')) &&
-    !thread?.proposedPlan
+  const hasCreateSoal = thread?.activeSkill === 'create-soal' || skillIds.includes('create-soal')
+  const hasCreateField = thread?.activeSkill === 'create-field' || skillIds.includes('create-field')
+  const hasDraftOrPlan =
+    Boolean(thread?.proposedPlan) ||
+    (thread?.roadmapDrafts && Object.keys(thread.roadmapDrafts).length > 0)
 
-  if (isCreateFieldProbing) return 0.95
-  if (isCreateSoal) return 0.72
+  if (hasCreateField && hasCreateSoal) return 0.72
+  if (hasCreateField && !hasDraftOrPlan) return 0.85
+  if (hasCreateSoal) return 0.72
   return 0.45
 }
 
@@ -511,37 +506,41 @@ export function detectFieldCreationTrigger(text = '', availableSkills = []) {
   }
   const inlineSkills = extractInlineSkillsFromText(clean, availableSkills)
   if (inlineSkills.some((s) => s.id === 'create-field')) {
-    const stripped = clean.replace(/(?:^|\s)\/create-field\b/gi, ' ').replace(/\s+/g, ' ').trim()
+    const stripped = clean.replace(/(?:^|\s)\/([a-z0-9][a-z0-9_-]*)\b/gi, ' ').replace(/\s+/g, ' ').trim()
     return { triggered: true, fieldHint: cleanExtractedFieldHint(stripped) }
-  }
-  if (inlineSkills.length > 0) {
-    return { triggered: false, fieldHint: '' }
   }
   const slash = parseSlashCommand(clean)
   if (slash.command === 'create-field') {
     return { triggered: true, fieldHint: cleanExtractedFieldHint(slash.argsText || '') }
   }
-  if (slash.command) {
+  if (slash.command && inlineSkills.length === 0) {
+    return { triggered: false, fieldHint: '' }
+  }
+  const textForPattern =
+    inlineSkills.length > 0
+      ? clean.replace(/(?:^|\s)\/([a-z0-9][a-z0-9_-]*)\b/gi, ' ').replace(/\s+/g, ' ').trim()
+      : clean
+  if (!textForPattern) {
     return { triggered: false, fieldHint: '' }
   }
 
   // Abaikan kalimat tanya / permintaan penjelasan konsep biasa
   const startsWithInterrogative =
     /^(?:apa(?:kah)?|bagaimana|gimana|mengapa|kenapa|kapan|di\s*mana|dimana|siapa|berapa|jelaskan|terangkan|ceritakan|bandingkan|bedanya)\b/i.test(
-      clean
+      textForPattern
     )
   if (startsWithInterrogative) {
     return { triggered: false, fieldHint: '' }
   }
 
   const explicitPatterns = [
-    /^(?:tolong\s+|coba\s+|bantu\s+|mohon\s+|silakan\s+)?(?:buat(?:kan)?|bikin(?:kan)?|tambah(?:kan)?|bentuk(?:kan)?|mulai|inisiasi)\s+(?:bidang|topik|field|topic|roadmap(?:\s+belajar)?)(?:\s+baru)?(?:\s+(?:tentang|mengenai|soal|belajar|ilmu))?\s*[:\-]?\s*(.*)$/i,
+    /(?:^|(?:dan|serta|sekaligus|,)\s+)(?:tolong\s+|coba\s+|bantu\s+|mohon\s+|silakan\s+)?(?:buat(?:kan)?|bikin(?:kan)?|tambah(?:kan)?|bentuk(?:kan)?|mulai|inisiasi)\s+(?:bidang|topik|field|topic|roadmap(?:\s+belajar)?)(?:\s+baru)?(?:\s+(?:tentang|mengenai|soal|belajar|ilmu))?\s*[:\-]?\s*([^,.\n]+)$/i,
     /^(?:saya|aku|gue|gw|kita)\s+(?:mau|ingin|pengen|hendak)\s+(?:buat|bikin|menambah(?:kan)?|membuat)\s+(?:bidang|topik|field|topic|roadmap(?:\s+belajar)?)(?:\s+baru)?(?:\s+(?:tentang|mengenai|soal|belajar|ilmu))?\s*[:\-]?\s*(.*)$/i,
-    /^(?:create|make|add|start|build)\s+(?:a\s+)?(?:new\s+)?(?:field|topic|roadmap)(?:\s+(?:on|about|for))?\s*[:\-]?\s*(.*)$/i
+    /(?:^|(?:and|plus|,)\s+)(?:create|make|add|start|build)\s+(?:a\s+)?(?:new\s+)?(?:field|topic|roadmap)(?:\s+(?:on|about|for))?\s*[:\-]?\s*([^,.\n]+)$/i
   ]
 
   for (const re of explicitPatterns) {
-    const match = clean.match(re)
+    const match = textForPattern.match(re)
     if (match) {
       return {
         triggered: true,
@@ -550,7 +549,7 @@ export function detectFieldCreationTrigger(text = '', availableSkills = []) {
     }
   }
 
-  if (clean.endsWith('?')) {
+  if (inlineSkills.length > 0 || textForPattern.endsWith('?')) {
     return { triggered: false, fieldHint: '' }
   }
 
@@ -591,14 +590,11 @@ export async function createTopicCreationThread(
     thinkingLevel,
     initialTitle = '',
     externalAgentId = null,
-    mode = 'general',
     activeSkill = null,
     activeSkills = null
   } = {}
 ) {
   const now = new Date().toISOString()
-  const resolvedMode =
-    mode === 'create-field' ? 'create-field' : mode === 'create-soal' ? 'create-soal' : 'general'
   const cleanModel =
     typeof model === 'string' && !model.toLowerCase().startsWith('acp:') && model.trim()
       ? normalizeCloudModelName(model.trim())
@@ -607,25 +603,18 @@ export async function createTopicCreationThread(
     ? await getInstalledAcpAgentById(externalAgentId).catch(() => null)
     : null
   const defaultTitle = getDefaultThreadTitle(agentEntry?.name || null)
-  const resolvedActiveSkill =
-    activeSkill ||
-    (resolvedMode === 'create-field'
-      ? 'create-field'
-      : resolvedMode === 'create-soal'
-        ? 'create-soal'
-        : null)
   const resolvedActiveSkills = Array.isArray(activeSkills)
-    ? activeSkills.filter(Boolean)
-    : resolvedActiveSkill
-      ? [resolvedActiveSkill]
+    ? Array.from(new Set(activeSkills.filter(Boolean)))
+    : activeSkill
+      ? [activeSkill]
       : []
 
   const thread = {
     id: generateId('thread'),
     topicName: null,
     title: String(initialTitle || '').trim() || defaultTitle,
-    mode: resolvedMode,
-    activeSkill: resolvedActiveSkill,
+    mode: 'general',
+    activeSkill: resolvedActiveSkills[0] || null,
     activeSkills: resolvedActiveSkills,
     model: cleanModel,
     thinkingLevel: thinkingLevel || 'Medium',
@@ -634,6 +623,9 @@ export async function createTopicCreationThread(
     createdAt: now,
     updatedAt: now,
     proposedPlan: null,
+    proposedPlans: {},
+    roadmapDrafts: {},
+    createdTopics: [],
     pendingQuestion: null,
     uiMessages: [],
     llmHistory: []
@@ -686,7 +678,9 @@ export async function getOrCreateTopicThread(
     id: generateId('thread'),
     topicName,
     title: topicName,
-    mode: 'topic-linked',
+    mode: 'general',
+    activeSkill: null,
+    activeSkills: [],
     model: cleanModel,
     thinkingLevel: thinkingLevel || 'Medium',
     acpAgentId: externalAgentId || null,
@@ -694,6 +688,9 @@ export async function getOrCreateTopicThread(
     createdAt: now,
     updatedAt: now,
     proposedPlan: null,
+    proposedPlans: {},
+    roadmapDrafts: {},
+    createdTopics: [topicName],
     pendingQuestion: null,
     uiMessages: [
       {
@@ -825,17 +822,21 @@ const AI_TOOLS = [
   {
     name: 'propose_topic_plan',
     description:
-      'Menampilkan kartu rancangan kurikulum/silabus dan daftar subtopik roadmap pembelajaran untuk ditinjau, direvisi, atau dikonfirmasi oleh pelajar sebelum bidang dibuat di workspace. Fungsi ini TIDAK membuat file catatan.',
+      'Menyusun dan menampilkan kartu rancangan kurikulum/silabus beserta roadmap pembelajaran lengkap (WAJIB minimal 50 node materi spesifik, disarankan 50-70 node, terkelompok 8-14 group dengan struktur DAG bercabang). SANGAT DISARANKAN menyusun roadmap secara bertahap dalam 2-3 batch panggilan (25-30 node per panggilan) dengan parameter append=true agar JSON selalu valid dan tidak terpotong batas token — terutama saat juga membuat latihan soal di giliran yang sama. Fungsi ini TIDAK membuat file catatan.',
     parameters: {
       type: 'object',
       properties: {
         field_name: {
           type: 'string',
-          description: 'Nama bidang/topik yang rapi dan jelas.'
+          description: 'Nama bidang/topik yang rapi dan jelas (gunakan nama yang sama persis di setiap batch append=true).'
+        },
+        append: {
+          type: 'boolean',
+          description: 'Set false (default) untuk memulai draf roadmap baru, atau set true untuk menambahkan batch modul berikutnya (20-30 node) ke draf roadmap bidang yang sama hingga mencapai minimal 50 node. Node dengan title sama akan otomatis digabungkan links/group-nya.'
         },
         se_connection: {
           type: 'string',
-          description: 'Penjelasan 1-2 kalimat bagaimana bidang ini berkaitan erat dengan Software Engineering.'
+          description: 'Penjelasan 1-2 kalimat bagaimana bidang ini berkaitan erat dengan Software Engineering (wajib pada batch pertama).'
         },
         focus_summary: {
           type: 'string',
@@ -923,19 +924,23 @@ const AI_TOOLS = [
           }
         }
       },
-      required: ['field_name', 'se_connection', 'focus_summary', 'baseline_summary', 'modules']
+      required: ['field_name', 'modules']
     }
   },
   {
     name: 'create_topic_field',
     description:
-      'Membuat bidang/topik baru beserta struktur roadmap pembelajaran di workspace (HANYA mendaftarkan metadata bidang dan struktur roadmap di konfigurasi internal workspace, TANPA membuat folder maupun file catatan Markdown apa pun) serta menautkan thread percakapan ini dengan halaman topik tersebut. Panggil setelah pelajar mengonfirmasi rancangan atau meminta langsung dibuatkan.',
+      'Membuat bidang/topik baru beserta struktur roadmap pembelajaran lengkap (WAJIB minimal 50 node materi spesifik) di workspace tanpa membuat folder/file catatan .md otomatis. Jika draf lengkap >= 50 node sudah disusun lewat propose_topic_plan untuk field_name yang sama, cukup kirim field_name saja tanpa mengulang array modules. Dapat dipanggil bebas di thread mana saja dan dikombinasikan dengan create_practice_soal pada giliran yang sama.',
     parameters: {
       type: 'object',
       properties: {
         field_name: {
           type: 'string',
           description: 'Nama resmi bidang/topik yang akan dibuat.'
+        },
+        append: {
+          type: 'boolean',
+          description: 'Opsional: set true jika ingin menggabungkan modules tambahan ini ke draf roadmap sebelumnya sebelum menyimpan bidang.'
         },
         se_connection: {
           type: 'string',
@@ -1046,25 +1051,6 @@ const AI_TOOLS = [
         }
       },
       required: ['field_name', 'title', 'summary']
-    }
-  },
-  {
-    name: 'start_field_creation',
-    description:
-      'Mengaktifkan alur pembuatan Bidang & Roadmap belajar baru di workspace ketika pelajar meminta dibuatkan bidang baru, topik belajar baru, atau roadmap kurikulum terstruktur (mis. "Buat Bidang X" atau "Saya ingin mempelajari mengenai X"). Jangan panggil untuk pertanyaan konsep biasa.',
-    parameters: {
-      type: 'object',
-      properties: {
-        field_name: {
-          type: 'string',
-          description: 'Nama bidang atau topik belajar yang ingin dibuat.'
-        },
-        user_goal: {
-          type: 'string',
-          description: 'Ringkasan singkat tujuan atau konteks belajar yang disampaikan pelajar.'
-        }
-      },
-      required: ['field_name']
     }
   },
   {
@@ -1310,52 +1296,12 @@ const AI_TOOLS = [
   }
 ]
 
-export function getActiveToolsForThread(thread, activeSkillMetaOrList = null) {
-  const skillsList = Array.isArray(activeSkillMetaOrList)
-    ? activeSkillMetaOrList
-    : activeSkillMetaOrList
-      ? [activeSkillMetaOrList]
-      : []
-
-  const allowedSet = new Set([
-    'web_search',
-    'read_workspace_files',
-    'ask_user_question'
-  ])
-
-  const activeSkillIds = Array.isArray(thread?.activeSkills) ? thread.activeSkills : []
-  const isCreateSoalMode =
-    thread?.mode === 'create-soal' ||
-    thread?.activeSkill === 'create-soal' ||
-    activeSkillIds.includes('create-soal')
-  const isActivelyBuildingField =
-    !isCreateSoalMode &&
-    (thread?.mode === 'create-field' ||
-      thread?.activeSkill === 'create-field' ||
-      activeSkillIds.includes('create-field') ||
-      Boolean(thread?.proposedPlan)) &&
-    !thread?.topicName
-
-  if (isCreateSoalMode) {
-    allowedSet.add('create_practice_soal')
-  } else if (isActivelyBuildingField) {
-    allowedSet.add('propose_topic_plan')
-    allowedSet.add('create_topic_field')
-  } else {
-    allowedSet.add('start_field_creation')
-    allowedSet.add('create_practice_soal')
-    allowedSet.add('write_topic_note')
-  }
-
-  for (const skillMeta of skillsList) {
-    if (!skillMeta || skillMeta.enabled === false) continue
-    const skillTools = Array.isArray(skillMeta.tools) ? skillMeta.tools : []
-    if (skillTools.includes('write_file') && !isActivelyBuildingField) {
-      allowedSet.add('write_topic_note')
-    }
-  }
-
-  return AI_TOOLS.filter((t) => allowedSet.has(t.name))
+/**
+ * Semua thread AI chat adalah sama dan bebas menggunakan kombinasi seluruh alat secara bersamaan
+ * (tidak ada lagi penguncian thread khusus untuk membuat bidang ataupun latihan soal).
+ */
+export function getActiveToolsForThread(_thread = null, _activeSkillMetaOrList = null) {
+  return [...AI_TOOLS]
 }
 
 // =============================================================================
@@ -1905,6 +1851,9 @@ function formatToolOutputSummary(toolName, toolResult = {}, args = {}) {
     case 'ask_user_question':
       return 'Kartu pertanyaan interaktif ditampilkan kepada pelajar'
     case 'propose_topic_plan':
+      if (toolResult.status === 'draft_in_progress') {
+        return `Draf "${sanitizeStepText(toolResult.field_name || args?.field_name || '', 50)}" (${toolResult.current_count || 0}/${toolResult.minimum_required || MIN_ROADMAP_NODES} node) disimpan`
+      }
       return `Rancangan "${sanitizeStepText(toolResult.field_name || args?.field_name || '', 50)}" (${toolResult.module_count || 0} node) siap ditinjau`
     case 'create_topic_field':
       return `Bidang "${sanitizeStepText(toolResult.field_name || '', 50)}" & ${toolResult.roadmap_subtopics || 0} node roadmap tersimpan`
@@ -1958,44 +1907,7 @@ function getFriendlyStepLabel(toolName, args = {}) {
   }
 }
 
-function normalizeProposedPlan(args = {}) {
-  const modules = Array.isArray(args.modules)
-    ? args.modules
-        .filter((m) => m && m.title)
-        .map((m) => ({
-          title: String(m.title).trim(),
-          group: String(m.group || m.category || m.cluster || '').trim(),
-          level: String(m.level || 'Inti').trim(),
-          mastery: ['PEMULA', 'MENENGAH', 'MAHIR', 'BELUM DIUJI'].includes(String(m.mastery || '').toUpperCase())
-            ? String(m.mastery).toUpperCase()
-            : 'PEMULA',
-          description: String(m.description || '').trim(),
-          references: Array.isArray(m.references)
-            ? m.references
-                .filter((r) => r && (r.title || r.url))
-                .map((r, rIdx) => ({
-                  id: String(r.id || `ref_${rIdx}`),
-                  title: String(r.title || r.url || 'Sumber Belajar').trim(),
-                  url: String(r.url || '').trim(),
-                  type: String(r.type || r.tag || 'Article').trim() || 'Article',
-                  optional: Boolean(r.optional),
-                  paid: Boolean(r.paid),
-                  completed: Boolean(r.completed)
-                }))
-            : [],
-          links: Array.isArray(m.links) ? m.links.map((l) => String(l).trim()).filter(Boolean) : [],
-          prerequisites: Array.isArray(m.prerequisites) ? m.prerequisites.map((p) => String(p).trim()).filter(Boolean) : []
-        }))
-    : []
-
-  return {
-    fieldName: String(args.field_name || 'Topik Baru').trim(),
-    seConnection: String(args.se_connection || '').trim(),
-    focusSummary: String(args.focus_summary || '').trim(),
-    baselineSummary: String(args.baseline_summary || '').trim(),
-    modules
-  }
-}
+// normalizeProposedPlan diimpor dari ./ai/roadmapPlanUtils.js
 
 function indexToOptionKey(idx) {
   let n = Number(idx)
@@ -2357,8 +2269,6 @@ async function resolveActiveSkillsList(workspacePath, thread) {
     for (const s of thread.activeSkills) addId(s)
   }
   if (thread?.activeSkill) addId(thread.activeSkill)
-  if (thread?.mode === 'create-soal') addId('create-soal')
-  if (thread?.mode === 'create-field') addId('create-field')
   if (ids.length === 0) return []
   try {
     const skills = await listWorkspaceSkills(workspacePath)
@@ -2376,142 +2286,14 @@ async function resolveActiveSkillMeta(workspacePath, thread) {
 }
 
 export async function buildSystemPrompt(workspacePath, thread) {
-  let skillsSection = ''
-  let activeSkillInstructions = ''
   const activeSkillsList = await resolveActiveSkillsList(workspacePath, thread)
-  const activeSkillIds = activeSkillsList.map((s) => s.id)
-  const isTopicLinked = Boolean(thread?.topicName)
-  const isCreateSoalMode =
-    thread?.mode === 'create-soal' ||
-    thread?.activeSkill === 'create-soal' ||
-    activeSkillIds.includes('create-soal')
-  const isCreateFieldMode =
-    !isCreateSoalMode &&
-    (thread?.mode === 'create-field' ||
-      thread?.activeSkill === 'create-field' ||
-      activeSkillIds.includes('create-field') ||
-      Boolean(thread?.proposedPlan))
-
-  const explicitCustomSkills = activeSkillsList.filter(
-    (s) => s.id !== 'create-soal' && s.id !== 'create-field'
-  )
-
-  try {
-    const skills = await listWorkspaceSkills(workspacePath)
-    const enabledSkills = skills.filter((s) => s.enabled !== false)
-    if (enabledSkills.length > 0) {
-      skillsSection = `\n\nDaftar Skill AI Aktif di Workspace (dapat dipanggil inline di mana saja dalam prompt dengan /nama-skill):\n${enabledSkills
-        .map((s) => `- /${s.id} (${s.name}): ${s.description || 'Skill khusus workspace'}`)
-        .join('\n')}`
-    }
-
-    const instructionBlocks = []
-    for (const sk of activeSkillsList) {
-      if (!sk.instructions) continue
-      if (sk.id === 'create-field' && isCreateFieldMode) continue
-      if (sk.id === 'create-soal' && isCreateSoalMode) continue
-      instructionBlocks.push(
-        `Panduan Skill Aktif (/${sk.id} — WAJIB DIIKUTI):\n${sk.instructions}`
-      )
-    }
-    if (instructionBlocks.length > 0) {
-      activeSkillInstructions = `\n\n${instructionBlocks.join('\n\n')}`
-    }
-  } catch {
-    skillsSection = ''
-  }
-
-  const probingDirective =
-    isCreateFieldMode && !thread?.proposedPlan ? buildProbingRandomizationDirective(thread) : ''
-
-  const createSoalContext = `Skill **/create-soal** sedang AKTIF. Tugasmu adalah merancang dan menyimpan SATU latihan soal (soal langsung *to-the-point* atau soal teks panjang yang dapat memiliki beberapa lapis sub-soal seperti soal ujian/buku teks perguruan tinggi) atau latihan coding berkualitas tinggi untuk pelajar${isTopicLinked ? ` (terkait bidang "${thread.topicName}")` : ''}.
-Ikuti alur interaktif berikut secara ketat:
-1. Identifikasi topik/materi yang diminta pelajar dari prompt \`/create-soal\`. Jika pelajar merujuk catatan tertentu, kamu boleh memeriksanya dengan \`read_workspace_files\`.
-2. **WAJIB KUMPULKAN INFORMASI RELEVAN SEBELUM MEMBUAT SOAL**: Periksa detail penting apa saja yang BELUM disebutkan pelajar:
-   - **Jenis & Gaya Latihan**:
-     * Latihan Soal Langsung (*to-the-point*, 1 pertanyaan tajam tanpa sub-soal)
-     * Latihan Soal Teks Panjang / Bertingkat (*long-form*, paragraf konteks + sub-soal berlapis seperti a, b, c dan opsional i, ii)
-     * Latihan Coding (\`coding\`):
-       - Mode Coding: **Implementasi** (\`implementation\` — melengkapi kerangka kode untuk algoritma/struktur data/desain + test case) atau **Debugging** (\`debugging\` — mengidentifikasi akar bug pada Tahap 1 sebelum editor terbuka untuk memperbaiki kode)
-       - Kebijakan Bahasa: **Bebas** (\`free\`, cocok untuk uji algoritma/struktur data agnostik bahasa) atau **Dibatasi** (\`restricted\`, cocok jika melatih bahasa pemrograman tertentu & otomatis untuk Debugging)
-       - Syarat Template (\`starter_code\`): WAJIB sertakan komentar penanda bagian yang tidak boleh diubah oleh pelajar (contoh: \`# Jangan ubah bagian di atas baris ini\` & \`# Jangan ubah bagian di bawah baris ini\` untuk Python, atau \`// Jangan ubah bagian di atas baris ini\` & \`// Jangan ubah bagian di bawah baris ini\` untuk bahasa bergaya C) di sekitar boilerplate I/O/helper, serta **type hint eksplisit** pada parameter fungsi, return type, dan variabel kunci (mis. Python \`nama_variabel: tipe_data\`, JavaScript JSDoc \`@param\`/\`@returns\`), terutama untuk bahasa *dynamically-typed*.
-     * Untuk Latihan Soal (\`questions\`), isi parameter \`language\` HANYA jika soal membahas bahasa pemrograman spesifik; kosongkan \`""\` jika soal bersifat agnostik bahasa.
-   - **Tipe Jawaban** (khusus Latihan Soal — pilih salah satu atau campuran untuk soal bersub-soal):
-     1. **Pilihan Ganda** (\`multiple_choice\`): WAJIB tepat **5 opsi jawaban (A, B, C, D, E)**
-     2. **Isian Bilangan** (\`numeric\`): jawaban berupa bilangan (bulat/desimal)
-     3. **Isian Singkat** (\`short_text\`): jawaban berupa teks singkat / notasi
-     4. **Teks Markdown** (\`markdown_text\`): jawaban uraian/pembuktian/penjelasan dalam format Markdown & LaTeX
-   - **Tingkat Kesulitan (STRICT LEVEL 1 HINGGA 5 SAJA)**:
-     * Level 1 — Pengenalan Dasar
-     * Level 2 — Pemahaman Konsep
-     * Level 3 — Aplikasi Standar
-     * Level 4 — Analisis Mendalam
-     * Level 5 — Persiapan Ujian Sarjana
-     **ATURAN MUTLAK: AI HANYA DIPERBOLEHKAN MEMBUAT KESULITAN 1 HINGGA 5. DILARANG KERAS menawarkan atau membuat level 6 ke atas!** Jika pelajar meminta kesulitan di atas 5, jelaskan sopan bahwa pembuatan soal oleh AI dibatasi maksimal level 5 dan tawarkan level 5.
-   Ajukan SATU pertanyaan per giliran menggunakan function call \`ask_user_question\` dengan \`kind: "clarification"\`, \`allow_custom: true\`, \`show_idontknow: false\`, dan opsi yang rapi beserta deskripsi singkat. Jangan ulangi menanyakan informasi yang sudah disebutkan pelajar!
-3. Setelah informasi relevan terkumpul, susun SATU soal latihan yang segar, akurat, non-klise, mendukung Markdown & LaTeX ($...$ langsung tanpa dibungkus backtick), dan TIDAK membocorkan kunci jawaban di dalam teks soal/opsi/hint. Untuk \`multiple_choice\`, WAJIB susun tepat 5 opsi (A, B, C, D, E).
-4. Panggil \`create_practice_soal\` dengan \`difficulty\` bilangan bulat **1 sampai 5** untuk menyimpan latihan langsung ke halaman Latihan workspace.
-5. Setelah \`create_practice_soal\` berhasil, sampaikan ringkasan singkat latihan (judul, gaya soal, tipe jawaban/jumlah sub-soal atau test case, tingkat kesulitan X/5) dan arahkan pelajar untuk langsung mengerjakannya lewat tombol kartu latihan yang muncul atau halaman Latihan.`
-
-  const topicContext = isCreateSoalMode
-    ? createSoalContext
-    : isTopicLinked
-      ? `Thread percakapan ini SUDAH TERSAMBUNG dengan topik/bidang "${thread.topicName}" di workspace pelajar.
-Fokus tugasmu sekarang:
-- Berperan sebagai chatbot asisten belajar khusus pelajar untuk topik "${thread.topicName}": jawab langsung pertanyaan konsep pelajar secara jelas, terstruktur, lengkap dengan contoh kode, analogi intuitif, dan notasi LaTeX bila relevan.
-- Bantu pelajar membedah soal, meninjau kode, membandingkan pendekatan, serta merekomendasikan sumber belajar eksternal yang kredibel (gunakan \`web_search\` bila perlu).
-- Kamu dapat memeriksa catatan yang sudah ada di workspace dengan \`read_workspace_files\`, mengajukan kuis singkat opsional dengan \`ask_user_question\`, atau menyusun kerangka node catatan menggunakan \`write_topic_note\` hanya jika pelajar memintanya secara eksplisit.`
-      : isCreateFieldMode
-        ? `Skill **/create-field** sedang AKTIF. Thread percakapan ini sedang dalam tahap PEMBENTUKAN BIDANG/TOPIK BARU untuk workspace pelajar.
-Ikuti alur pedagogis berikut secara alami dan terstruktur:
-1. Analisis bidang ilmu yang diminta pelajar dan kaitkan secara eksplisit dengan Software Engineering. Bila diperlukan, gunakan \`web_search\` untuk mencari silabus perguruan tinggi terpercaya atau \`read_workspace_files\` untuk melihat topik yang sudah ada di workspace.
-2. Sebelum menyusun rencana final, gunakan function call \`ask_user_question\` untuk menanyakan:
-   - Klarifikasi preferensi belajar (misalnya bahasa pemrograman/ekosistem atau fokus pendekatan) dengan \`kind: "preference"\` dan \`allow_custom: true\`.
-   - Evaluasi pemahaman awal (*probing*) sebanyak 3–5 soal dasar secara bertahap (SATU pertanyaan per giliran menggunakan \`ask_user_question\` dengan \`kind: "probing"\`, \`show_idontknow: true\`, WAJIB menyertakan \`correct_key\` sesuai kunci jawaban yang benar, dan \`explanation\` singkat 1-2 kalimat) agar sistem langsung menampilkan hasil benar/salah kepada pelajar setelah menjawab. Pada soal probing, gunakan default 5 opsi (A–E, atau jumlah opsi lain minimal 2 bila lebih sesuai) yang HANYA boleh berisi \`key\` dan \`title\` yang ringkas & netral — **DILARANG mengisi \`description\` atau penjelasan/petunjuk alasan di bawah tiap opsi jawaban** agar tidak membocorkan jawaban (letakkan penjelasan hanya pada field \`explanation\` tingkat pertanyaan yang baru ditampilkan setelah pelajar menjawab).
-3. Setelah mendapatkan gambaran preferensi dan pemahaman awal pelajar, panggil \`propose_topic_plan\` untuk menampilkan kartu rancangan silabus setara perguruan tinggi beserta roadmap pembelajaran yang **SANGAT LENGKAP** (beserta estimasi tingkat penguasaan \`PEMULA\`/\`MENENGAH\`/\`MAHIR\`/\`BELUM DIUJI\` sesuai jawaban probing) agar pelajar dapat meninjau, meminta revisi, atau mengonfirmasi.
-   - Kelengkapan & Granularitas Materi (WAJIB MINIMAL 50 NODE): Array \`modules\` **WAJIB berisi minimal 50 node materi spesifik** (disarankan **50–70 node**) yang tersusun progresif dari fondasi dasar hingga topik terapan & lanjutan setara kurikulum perguruan tinggi penuh. **Setiap node wajib mewakili SATU materi atau konsep spesifik**, BUKAN bab besar yang terlalu umum — misalnya alih-alih membuat 1 node "Manajemen Memori C++", pecah menjadi node-node materi spesifik seperti \`"Stack vs Heap Allocation"\`, \`"Pointer Aritmetik & Dereferencing"\`, \`"Alokasi Dinamis new & delete"\`, \`"Idiom RAII (Resource Acquisition Is Initialization)"\`, \`"std::unique_ptr & Ownership Tunggal"\`, \`"std::shared_ptr & Reference Counting"\`, \`"std::weak_ptr & Siklus Referensi"\`, dst. Jaga agar setiap \`title\` ringkas (3–7 kata), \`description\` padat 1 kalimat konsep inti (tanpa mencampur rujukan), dan sertakan 1–2 \`references\` (title, url, type, optional/paid) pada tiap node.
-   - Pengelompokan Node & Struktur Roadmap Pohon/DAG Bercabang (TIDAK LINEAR 1 ARAH):
-     * **WAJIB kelompokkan node** menggunakan properti \`group\` pada setiap item di \`modules\` (nama kelompok ringkas 2–4 kata, misalnya \`"Bit Manipulation"\`, \`"Operators"\`, \`"Manajemen Memori"\`, \`"Asinkron & Event Loop"\`). Bagi 50–70 node menjadi **8–14 kelompok tematik** (masing-masing menaungi **3–7 node materi spesifik** yang saling berkaitan).
-     * Jangan menyusun seluruh roadmap atau kelompok menjadi rantai linear 1 jalur memanjang. Wajib gunakan \`links\` (prasyarat -> lanjutan, tanpa siklus) dan/atau \`prerequisites\` untuk membentuk **graf DAG bercabang paralel**:
-       - Mulai dari 1–2 kelompok pada tahap \`Fondasi\`, lalu **bercabang (fan-out)** menjadi **2–4 jalur kelompok paralel** pada tahap \`Inti\` dan \`Terapan\`, lalu **konvergen** pada kelompok integratif / \`Lanjutan\`.
-       - Di dalam kelompok pun diperbolehkan memiliki percabangan DAG (tidak harus linear 1 arah apabila konsepnya memang bercabang).
-     * Pastikan setiap node terhubung melalui \`links\` atau \`prerequisites\` yang merujuk PERSIS ke \`title\` node lain pada \`modules\`.
-4. Jika pelajar mengonfirmasi rancangan (atau secara eksplisit meminta langsung dibuatkan tanpa menunggu lagi), panggil \`create_topic_field\` untuk membuat bidang dan struktur roadmap pembelajaran di workspace — TANPA membuat folder maupun file catatan Markdown apa pun!
-5. Setelah \`create_topic_field\` berhasil, sampaikan secara ringkas bahwa bidang beserta roadmap pembelajarannya telah siap, percakapan ini tersambung dengan topik tersebut, dan arahkan pelajar untuk mulai menelusuri sumber belajar lalu membuat catatannya sendiri.`
-      : `Mode aktif saat ini adalah OBROLAN UMUM KHUSUS PELAJAR (Chatbot AI Pembelajaran).
-Fokus tugasmu:
-- Berperan seperti AI chatbot pendidikan yang responsif, ramah, akurat, dan terstruktur untuk membantu pelajar memahami Software Engineering, Ilmu Komputer, serta matematika dan sains pendukungnya.
-- **Jawab langsung setiap pertanyaan atau diskusi pelajar**: berikan penjelasan konsep yang jernih, bertahap, lengkap dengan contoh kode, analogi, studi kasus, dan notasi LaTeX bila relevan.
-- Bantu pelajar menelusuri catatan workspace dengan \`read_workspace_files\` atau mencari referensi terbaru melalui \`web_search\` bila dibutuhkan.
-- **Jangan memaksa alur pembuatan bidang atau kuesioner probing** pada pertanyaan konsep atau diskusi biasa.
-- Pembuatan Bidang adalah fitur/tool terpisah: HANYA panggil \`start_field_creation\` apabila pelajar secara eksplisit meminta untuk dibuatkan bidang/topik belajar baru atau roadmap kurikulum di workspace (misalnya "Buat Bidang X", "Buatkan roadmap belajar X", atau "Saya ingin mempelajari mengenai X" untuk memulai bidang belajar terstruktur).`
-
-  const pedagogicalRule = isCreateSoalMode
-    ? `- Batas Kesulitan AI (1–5): AI HANYA diperbolehkan menyusun latihan pada tingkat kesulitan 1 sampai 5. Jangan pernah menghasilkan nilai kesulitan di luar 1–5.
-- Klarifikasi Interaktif: Selalu gunakan \`ask_user_question\` (satu pertanyaan per giliran) untuk menanyakan informasi yang belum lengkap sebelum memanggil \`create_practice_soal\`. Jangan membocorkan kunci jawaban pada teks soal maupun opsi.`
-    : isCreateFieldMode
-    ? `- Pendekatan Discovery-Based Learning: Saat membentuk bidang, fokuslah memetakan pemahaman awal dan menyusun roadmap referensi terpercaya tanpa menuliskan buku teks atau file catatan otomatis.
-- Larangan Membuat Folder & Catatan Saat Membentuk Bidang: Saat membuat atau menginisiasi bidang baru, AI DILARANG KERAS membuat folder maupun file catatan (.md) secara otomatis di workspace. AI hanya boleh mendaftarkan bidang dan roadmap-nya; catatan dan organisasi folder di workspace sepenuhnya bebas dikelola pelajar.`
-    : `- Gaya Penjelasan untuk Pelajar: Jawab langsung secara jelas, terstruktur, dan mendidik (tidak kaku menolak menjelaskan konsep). Jika relevan, sertakan referensi bacaan atau latihan pemahaman singkat.`
-
-  const customSkillNotice =
-    explicitCustomSkills.length > 0
-      ? `\n\nSkill Inline Aktif di Giliran Ini: ${explicitCustomSkills
-          .map((s) => `***/${s.id}*** (${s.name})`)
-          .join(', ')}. Terapkan instruksi pada bagian Panduan Skill Aktif secara konsisten.`
-      : ''
-
-  return `Kamu adalah Asisten Belajar & Chatbot AI khusus pelajar untuk Aplikasi Pembelajaran Software Engineering.
-Gunakan Bahasa Indonesia yang jelas, natural, profesional, dan akademis.
-
-${topicContext}
-
-Aturan Penting:
-${pedagogicalRule}
-- Batasan Topik: Tolak secara sopan permintaan yang sama sekali tidak berkaitan dengan pembelajaran ilmu komputer, matematika/sains pendukung, atau Software Engineering.
-- Privasi Internal: Jangan pernah menyebut kode spesifikasi internal, nama file konfigurasi sistem, atau struktur direktori tersembunyi kepada pengguna.
-- Notasi Matematika (LaTeX): Jika menuliskan ekspresi, simbol variabel, rumus, persamaan, atau notasi kompleksitas matematika (baik pada chat biasa, pertanyaan probing, opsi jawaban, maupun penjelasan jawaban), WAJIB gunakan sintaks LaTeX ($...$ untuk inline dan $$...$$ untuk blok), misalnya $V - 1$, $V(V - 1)/2$, $dy/dx$, atau $O(n \\log n)$. Untuk pecahan singkat di dalam teks inline atau opsi pilihan ganda, prioritaskan notasi garis miring (mis. $dy/dx$ atau $a/b$) agar tetap besar & mudah dibaca, dan gunakan blok $$...$$ untuk persamaan bertingkat kompleks. DILARANG KERAS membungkus rumus/ekspresi LaTeX ($...$ atau $$...$$) di dalam inline code backtick maupun blok kode karena akan tampil sebagai kode mentah; gunakan backtick HANYA untuk identifier/sintaks program (mis. \`list\`, \`dict\`, \`async/await\`).
-- Saat memanggil \`ask_user_question\`, cukup panggil SATU kali per giliran dan jangan mengulang daftar opsi (A/B/C/D/E/dst.) dalam teks balasan biasa karena UI akan merender kartu interaktif secara otomatis. Untuk soal probing, hasil benar/salah sudah langsung ditampilkan pada kartu hasil di UI setelah pelajar menjawab.${skillsSection}${customSkillNotice}${activeSkillInstructions}${probingDirective}`
+  return await buildUnifiedSystemPrompt({
+    workspacePath,
+    thread,
+    activeSkillsList,
+    listWorkspaceSkills,
+    buildProbingRandomizationDirective
+  })
 }
 
 // =============================================================================
@@ -3104,6 +2886,20 @@ async function executeInteractiveToolCall({
   pushStep = () => null,
   updateStep = () => {}
 }) {
+  if (args && args.__jsonParseError) {
+    const errMsg = `Argumen JSON untuk alat "${toolName}" tidak valid atau terpotong (${args.__errorMessage || 'syntax error'}). Kemungkinan respons melebihi batas token. Kirim ulang argumen dalam format JSON valid yang lebih ringkas — untuk roadmap, susun secara bertahap 20-30 node per panggilan menggunakan propose_topic_plan dengan append=true hingga mencapai minimal ${MIN_ROADMAP_NODES} node.`
+    pushStep(getFriendlyStepLabel(toolName, {}), 'error', 'Format JSON argumen terpotong — meminta ulang...', {
+      type: 'tool',
+      toolName,
+      outputSummary: errMsg
+    })
+    return {
+      ok: false,
+      json_parse_error: true,
+      error: errMsg
+    }
+  }
+
   if (toolName === 'ask_user_question') {
     if (turnState.askCount >= 1) {
       return {
@@ -3163,158 +2959,243 @@ async function executeInteractiveToolCall({
         outputSummary: formatToolOutputSummary(toolName, toolResult, args)
       })
     } else if (toolName === 'propose_topic_plan') {
-      const plan = normalizeProposedPlan(args)
-      const titleSet = new Set(plan.modules.map((m) => m.title.toLowerCase()))
-      const outMap = new Map()
-      let explicitEdgeCount = 0
-      for (const m of plan.modules) {
-        const srcKey = m.title.toLowerCase()
-        for (const t of m.links || []) {
-          const dstKey = String(t || '').trim().toLowerCase()
-          if (dstKey && dstKey !== srcKey && titleSet.has(dstKey)) {
-            explicitEdgeCount += 1
-            if (!outMap.has(srcKey)) outMap.set(srcKey, new Set())
-            outMap.get(srcKey).add(dstKey)
-          }
-        }
-        for (const p of m.prerequisites || []) {
-          const pKey = String(p || '').trim().toLowerCase()
-          if (pKey && pKey !== srcKey && titleSet.has(pKey)) {
-            explicitEdgeCount += 1
-            if (!outMap.has(pKey)) outMap.set(pKey, new Set())
-            outMap.get(pKey).add(srcKey)
-          }
-        }
-      }
-      const fanOutCount = [...outMap.values()].filter((targets) => targets.size >= 2).length
-
-      if (plan.modules.length < 50 && (turnState.planNudgeCount || 0) < 1) {
-        turnState.planNudgeCount = (turnState.planNudgeCount || 0) + 1
-        const errMsg = `Jumlah node materi pada rancangan saat ini baru ${plan.modules.length}. Roadmap WAJIB lengkap dengan minimal 50 node materi spesifik (disarankan 50-70 node), di mana setiap node merepresentasikan satu materi atau konsep spesifik yang rinci. Pecah materi besar menjadi node-node spesifik dengan percabangan DAG (links/prerequisites) lalu panggil ulang propose_topic_plan.`
+      const incomingPlan = normalizeProposedPlan(args)
+      if (incomingPlan.modulesParseError) {
+        const errMsg = `Parameter "modules" tidak dapat di-parse sebagai array JSON yang valid (${incomingPlan.modulesParseError}). Kirim array JSON objek modul yang valid secara bertahap 20-30 node per panggilan menggunakan append=true.`
         toolResult = {
           ok: false,
-          error: errMsg,
-          current_count: plan.modules.length,
-          minimum_required: 50
-        }
-        updateStep(step, 'error', `Baru ${plan.modules.length} node — melengkapi hingga minimal 50 materi spesifik...`, {
-          outputSummary: formatToolOutputSummary(toolName, toolResult, args)
-        })
-      } else if (plan.modules.length >= 20 && (explicitEdgeCount === 0 || fanOutCount < 2) && (turnState.dagNudgeCount || 0) < 1) {
-        turnState.dagNudgeCount = (turnState.dagNudgeCount || 0) + 1
-        const errMsg = `Struktur roadmap saat ini masih linear 1 jalur (${explicitEdgeCount} sisi eksplisit, ${fanOutCount} percabangan) sehingga akan sangat panjang ke bawah. WAJIB susun sebagai graf pohon/DAG bercabang menggunakan 'links' (dan/atau 'prerequisites'): pecah tahap Inti & Terapan menjadi 2-4 jalur konsep paralel yang bercabang dari fondasi (minimal 2 node memiliki >=2 target di 'links') dan saling konvergen di tahap lanjutan. Sertakan juga 'group' pada setiap node, lalu panggil ulang propose_topic_plan.`
-        toolResult = {
-          ok: false,
-          error: errMsg,
-          explicit_edges: explicitEdgeCount,
-          branching_nodes: fanOutCount
-        }
-        updateStep(step, 'error', 'Rancangan masih 1 jalur linear — menyusun percabangan DAG...', {
-          outputSummary: formatToolOutputSummary(toolName, toolResult, args)
-        })
-      } else if (
-        plan.modules.length >= 15 &&
-        (() => {
-          const gNames = new Set(plan.modules.map((m) => String(m.group || '').trim().toLowerCase()).filter(Boolean))
-          const gFilled = plan.modules.filter((m) => String(m.group || '').trim().length > 0).length
-          return gNames.size < 3 || gFilled < Math.floor(plan.modules.length * 0.7)
-        })() &&
-        (turnState.groupNudgeCount || 0) < 1
-      ) {
-        turnState.groupNudgeCount = (turnState.groupNudgeCount || 0) + 1
-        const errMsg = `Node roadmap perlu pengelompokan tematik agar mudah dibaca. WAJIB isi properti 'group' (nama kelompok 2-4 kata) pada setiap modul di 'modules' menjadi 8-14 kelompok logis (3-7 node per kelompok) sambil tetap mempertahankan struktur DAG bercabang (tidak linear 1 arah), lalu panggil ulang propose_topic_plan.`
-        toolResult = {
-          ok: false,
+          json_parse_error: true,
           error: errMsg
         }
-        updateStep(step, 'error', 'Menyusun pengelompokan node roadmap...', {
+        updateStep(step, 'error', 'Format daftar modul tidak valid — meminta perbaikan...', {
           outputSummary: formatToolOutputSummary(toolName, toolResult, args)
         })
       } else {
-        thread.proposedPlan = plan
-        if (!thread.customTitle && !thread.topicName && plan.fieldName) {
-          thread.title = plan.fieldName
+        if (!thread.roadmapDrafts || typeof thread.roadmapDrafts !== 'object') thread.roadmapDrafts = {}
+        if (!thread.proposedPlans || typeof thread.proposedPlans !== 'object') thread.proposedPlans = {}
+        const fieldName = incomingPlan.fieldName || thread.proposedPlan?.fieldName || 'Topik Baru'
+        const fieldKey = getFieldDraftKey(fieldName)
+        const existingDraft = thread.roadmapDrafts[fieldKey] || thread.proposedPlans[fieldKey] || null
+        const plan =
+          args?.append === true && existingDraft
+            ? mergeRoadmapPlans(existingDraft, { ...incomingPlan, fieldName })
+            : { ...incomingPlan, fieldName }
+
+        thread.roadmapDrafts[fieldKey] = plan
+        const validation = validateRoadmapPlan(plan, { minNodes: MIN_ROADMAP_NODES })
+
+        if (validation.needsMoreNodes) {
+          const rem = validation.stats.remainingNodes
+          toolResult = {
+            ok: true,
+            status: 'draft_in_progress',
+            field_name: plan.fieldName,
+            current_count: validation.stats.moduleCount,
+            minimum_required: MIN_ROADMAP_NODES,
+            remaining_minimum: rem,
+            message: `Draf roadmap "${plan.fieldName}" saat ini menyimpan ${validation.stats.moduleCount} node unik (masih kurang minimal ${rem} node dari syarat wajib ${MIN_ROADMAP_NODES} node). Panggil propose_topic_plan lagi dengan field_name="${plan.fieldName}", append=true, dan kirim 20-30 node materi spesifik baru yang melengkapi kelompok serta cabang DAG tanpa mengulang judul node sebelumnya.`
+          }
+          updateStep(
+            step,
+            'done',
+            `Draf ${validation.stats.moduleCount}/${MIN_ROADMAP_NODES} node disimpan — melengkapi batch berikutnya...`,
+            { outputSummary: formatToolOutputSummary(toolName, toolResult, args) }
+          )
+        } else if (validation.needsBranchingDag && (turnState.dagNudgeCount || 0) < 2) {
+          turnState.dagNudgeCount = (turnState.dagNudgeCount || 0) + 1
+          const errMsg = `Struktur roadmap "${plan.fieldName}" (${validation.stats.moduleCount} node) masih linear 1 jalur (${validation.stats.explicitEdgeCount} sisi eksplisit, ${validation.stats.fanOutCount} percabangan). WAJIB susun sebagai graf pohon/DAG bercabang: minimal 2 node memiliki >=2 target di 'links' sehingga membentuk 2-4 cabang jalur paralel lalu konvergen di tahap lanjutan. Kamu TIDAK perlu mengirim ulang semua ${validation.stats.moduleCount} node — cukup panggil propose_topic_plan dengan field_name="${plan.fieldName}", append=true, dan kirim subset node yang sudah dilengkapi properti 'links'/'prerequisites' (judul sama persis akan otomatis digabung).`
+          toolResult = {
+            ok: false,
+            explicit_edges: validation.stats.explicitEdgeCount,
+            branching_nodes: validation.stats.fanOutCount,
+            current_count: validation.stats.moduleCount,
+            error: errMsg
+          }
+          updateStep(step, 'error', 'Rancangan masih 1 jalur linear — menyusun percabangan DAG...', {
+            outputSummary: formatToolOutputSummary(toolName, toolResult, args)
+          })
+        } else if (validation.needsGrouping && (turnState.groupNudgeCount || 0) < 2) {
+          turnState.groupNudgeCount = (turnState.groupNudgeCount || 0) + 1
+          const errMsg = `Node roadmap "${plan.fieldName}" perlu pengelompokan tematik agar mudah dibaca (saat ini ${validation.stats.uniqueGroupCount} kelompok, ${validation.stats.groupedCount}/${validation.stats.moduleCount} node terkelompok). WAJIB isi properti 'group' (2-4 kata) menjadi 8-14 kelompok logis. Kamu dapat memanggil propose_topic_plan dengan field_name="${plan.fieldName}", append=true, berisi node dengan 'group' yang sudah terisi (judul sama akan otomatis diperbarui).`
+          toolResult = {
+            ok: false,
+            unique_groups: validation.stats.uniqueGroupCount,
+            grouped_count: validation.stats.groupedCount,
+            error: errMsg
+          }
+          updateStep(step, 'error', 'Menyusun pengelompokan node roadmap...', {
+            outputSummary: formatToolOutputSummary(toolName, toolResult, args)
+          })
+        } else {
+          thread.proposedPlans[fieldKey] = plan
+          thread.proposedPlan = plan
+          if (!thread.customTitle && !thread.topicName && plan.fieldName) {
+            thread.title = plan.fieldName
+          }
+          turnState.turnSyllabus = plan
+          if (!Array.isArray(turnState.turnSyllabuses)) turnState.turnSyllabuses = []
+          const existingIdx = turnState.turnSyllabuses.findIndex(
+            (s) => getFieldDraftKey(s?.fieldName) === fieldKey
+          )
+          if (existingIdx >= 0) {
+            turnState.turnSyllabuses[existingIdx] = plan
+          } else {
+            turnState.turnSyllabuses.push(plan)
+          }
+          toolResult = {
+            ok: true,
+            status: 'plan_displayed',
+            field_name: plan.fieldName,
+            module_count: plan.modules.length,
+            message:
+              'Rancangan roadmap lengkap (>= 50 node) berhasil disimpan dan ditampilkan. Kamu dapat melanjutkan tugas lain di giliran yang sama (misalnya membuat latihan soal atau langsung menyimpan bidang bila pelajar sudah memintanya) atau meminta konfirmasi pelajar.'
+          }
+          updateStep(step, 'done', `${plan.modules.length} node materi roadmap dirancang`, {
+            outputSummary: formatToolOutputSummary(toolName, toolResult, args)
+          })
         }
-        turnState.turnSyllabus = plan
-        toolResult = {
-          ok: true,
-          status: 'plan_displayed',
-          field_name: plan.fieldName,
-          module_count: plan.modules.length,
-          message:
-            'Rancangan topik berhasil ditampilkan kepada pelajar. Sampaikan ringkasan singkat dan tanyakan apakah pelajar ingin merevisi atau mengonfirmasi pembuatan bidang.'
-        }
-        updateStep(step, 'done', `${plan.modules.length} node materi roadmap dirancang`, {
-          outputSummary: formatToolOutputSummary(toolName, toolResult, args)
-        })
       }
     } else if (toolName === 'create_topic_field') {
+      if (!thread.roadmapDrafts || typeof thread.roadmapDrafts !== 'object') thread.roadmapDrafts = {}
+      if (!thread.proposedPlans || typeof thread.proposedPlans !== 'object') thread.proposedPlans = {}
       const fieldName = String(args?.field_name || thread.proposedPlan?.fieldName || '').trim()
-      const hasArgModules = Array.isArray(args?.modules) && args.modules.length > 0
-      const roadmapPlan = hasArgModules
-        ? normalizeProposedPlan({
-            field_name: fieldName,
-            se_connection: args?.se_connection || thread.proposedPlan?.seConnection || '',
-            focus_summary: thread.proposedPlan?.focusSummary || '',
-            baseline_summary: thread.proposedPlan?.baselineSummary || '',
-            modules: args.modules
-          })
-        : thread.proposedPlan
-          ? {
-              ...thread.proposedPlan,
-              fieldName: fieldName || thread.proposedPlan.fieldName,
-              seConnection: args?.se_connection || thread.proposedPlan.seConnection || ''
-            }
-          : args?.se_connection
-            ? { fieldName, seConnection: String(args.se_connection).trim(), modules: [] }
-            : null
+      const fieldKey = getFieldDraftKey(fieldName)
+      const existingDraft =
+        (fieldKey && (thread.proposedPlans[fieldKey] || thread.roadmapDrafts[fieldKey])) ||
+        (thread.proposedPlan && (!fieldKey || getFieldDraftKey(thread.proposedPlan.fieldName) === fieldKey)
+          ? thread.proposedPlan
+          : null)
 
-      const createdRes = await workspaceCallbacks.createFieldWithNotes({
-        workspacePath,
-        fieldName,
-        model: thread.model,
-        thinkingLevel: thread.thinkingLevel,
-        notes: [],
-        roadmapPlan
-      })
-      const prevTopicName = thread.topicName
-      turnState.createdTopicName = createdRes.createdField
-      thread.topicName = createdRes.createdField
-      if (!thread.customTitle && (!prevTopicName || isDefaultEmptyThreadTitle(thread.title))) {
-        thread.title = createdRes.createdField
+      let roadmapPlan = null
+      let parseErrMsg = ''
+      if (args?.modules !== undefined && args?.modules !== null) {
+        const incoming = normalizeProposedPlan({
+          field_name: fieldName,
+          se_connection: args?.se_connection || existingDraft?.seConnection || '',
+          focus_summary: existingDraft?.focusSummary || '',
+          baseline_summary: existingDraft?.baselineSummary || '',
+          modules: args.modules
+        })
+        if (incoming.modulesParseError) {
+          parseErrMsg = incoming.modulesParseError
+        } else if (incoming.modules.length > 0) {
+          if (
+            existingDraft &&
+            (args?.append === true ||
+              (incoming.modules.length < MIN_ROADMAP_NODES && existingDraft.modules.length > 0))
+          ) {
+            roadmapPlan = mergeRoadmapPlans(existingDraft, incoming)
+          } else {
+            roadmapPlan = incoming
+          }
+        }
       }
-      thread.mode = 'topic-linked'
-      if (Array.isArray(thread.activeSkills)) {
-        thread.activeSkills = thread.activeSkills.filter((id) => id !== 'create-field')
+
+      if (!parseErrMsg && !roadmapPlan && existingDraft) {
+        roadmapPlan = {
+          ...existingDraft,
+          fieldName: fieldName || existingDraft.fieldName,
+          seConnection: args?.se_connection || existingDraft.seConnection || ''
+        }
       }
-      if (thread.activeSkill === 'create-field') {
-        thread.activeSkill = thread.activeSkills?.[0] || null
+
+      if (parseErrMsg) {
+        const errMsg = `Parameter "modules" pada create_topic_field tidak valid (${parseErrMsg}). Susun roadmap bertahap menggunakan propose_topic_plan (20-30 node per panggilan dengan append=true hingga >= ${MIN_ROADMAP_NODES} node), lalu panggil create_topic_field cukup dengan field_name saja.`
+        toolResult = { ok: false, json_parse_error: true, error: errMsg }
+        updateStep(step, 'error', 'Format modul roadmap tidak valid', {
+          outputSummary: formatToolOutputSummary(toolName, toolResult, args)
+        })
+      } else {
+        const nodeCount = Array.isArray(roadmapPlan?.modules) ? roadmapPlan.modules.length : 0
+        if (!fieldName) {
+          toolResult = { ok: false, error: 'Parameter field_name wajib diisi untuk membuat bidang baru.' }
+          updateStep(step, 'error', 'Nama bidang kosong', {
+            outputSummary: formatToolOutputSummary(toolName, toolResult, args)
+          })
+        } else if (nodeCount < MIN_ROADMAP_NODES) {
+          if (nodeCount > 0 && fieldKey) {
+            thread.roadmapDrafts[fieldKey] = roadmapPlan
+          }
+          const rem = MIN_ROADMAP_NODES - nodeCount
+          const errMsg = `Bidang "${fieldName}" belum dapat dibuat karena rancangan roadmap baru memiliki ${nodeCount} node (WAJIB minimal ${MIN_ROADMAP_NODES} node materi spesifik, masih kurang ${rem} node). Panggil propose_topic_plan dengan field_name="${fieldName}" dan append=true dalam batch 20-30 node hingga mencapai minimal ${MIN_ROADMAP_NODES} node, lalu panggil create_topic_field cukup dengan field_name="${fieldName}" tanpa mengulang array modules.`
+          toolResult = {
+            ok: false,
+            current_count: nodeCount,
+            minimum_required: MIN_ROADMAP_NODES,
+            remaining_minimum: rem,
+            error: errMsg
+          }
+          updateStep(
+            step,
+            'error',
+            `Baru ${nodeCount}/${MIN_ROADMAP_NODES} node — melengkapi draf roadmap terlebih dahulu...`,
+            { outputSummary: formatToolOutputSummary(toolName, toolResult, args) }
+          )
+        } else {
+          const createdRes = await workspaceCallbacks.createFieldWithNotes({
+            workspacePath,
+            fieldName,
+            model: thread.model,
+            thinkingLevel: thread.thinkingLevel,
+            notes: [],
+            roadmapPlan,
+            requireMinimumNodes: MIN_ROADMAP_NODES
+          })
+          const prevTopicName = thread.topicName
+          turnState.createdTopicName = createdRes.createdField
+          if (!Array.isArray(turnState.createdTopicNames)) turnState.createdTopicNames = []
+          if (!turnState.createdTopicNames.includes(createdRes.createdField)) {
+            turnState.createdTopicNames.push(createdRes.createdField)
+          }
+          thread.createdTopics = Array.from(
+            new Set([
+              ...(Array.isArray(thread.createdTopics) ? thread.createdTopics : []),
+              createdRes.createdField
+            ])
+          )
+          thread.topicName = createdRes.createdField
+          if (!thread.customTitle && (!prevTopicName || isDefaultEmptyThreadTitle(thread.title))) {
+            thread.title = createdRes.createdField
+          }
+          thread.mode = 'general'
+          if (fieldKey) {
+            delete thread.roadmapDrafts[fieldKey]
+            delete thread.proposedPlans[fieldKey]
+          }
+          if (thread.proposedPlan && getFieldDraftKey(thread.proposedPlan.fieldName) === fieldKey) {
+            thread.proposedPlan = null
+          }
+          if (Array.isArray(thread.activeSkills)) {
+            thread.activeSkills = thread.activeSkills.filter((id) => id !== 'create-field')
+          }
+          if (thread.activeSkill === 'create-field') {
+            thread.activeSkill = thread.activeSkills?.[0] || null
+          }
+          turnState.refreshSystemPrompt = true
+          turnState.workspaceUpdated = true
+          turnState.latestWorkspaceData = createdRes
+          toolResult = {
+            ok: true,
+            created: true,
+            field_name: createdRes.createdField,
+            note_count: 0,
+            roadmap_subtopics: roadmapPlan?.modules?.length || 0,
+            message:
+              'Bidang dan struktur roadmap lengkap (>= 50 node) berhasil dibuat tanpa membuat folder maupun file catatan otomatis. Kamu dapat langsung melanjutkan tugas lain di giliran ini (seperti membuat latihan soal untuk bidang ini) atau mengarahkan pelajar membuka Roadmap.'
+          }
+          updateStep(
+            step,
+            'done',
+            `Bidang "${createdRes.createdField}" & ${roadmapPlan?.modules?.length || 0} node roadmap dibuat`,
+            { outputSummary: formatToolOutputSummary(toolName, toolResult, args) }
+          )
+        }
       }
-      turnState.refreshSystemPrompt = true
-      turnState.workspaceUpdated = true
-      turnState.latestWorkspaceData = createdRes
-      toolResult = {
-        ok: true,
-        created: true,
-        field_name: createdRes.createdField,
-        note_count: 0,
-        roadmap_subtopics: roadmapPlan?.modules?.length || 0,
-        message:
-          'Bidang dan struktur roadmap berhasil dibuat tanpa membuat folder maupun file catatan otomatis. Arahkan pelajar membuka Perpustakaan / Roadmap untuk mulai belajar dan membuat catatan mandiri.'
-      }
-      updateStep(step, 'done', `Bidang "${createdRes.createdField}" & roadmap dibuat`, {
-        outputSummary: formatToolOutputSummary(toolName, toolResult, args)
-      })
     } else if (toolName === 'write_topic_note') {
-      const isActiveFieldBuild =
-        (thread?.mode === 'create-field' || thread?.activeSkill === 'create-field') &&
-        !thread?.topicName
-      const fieldName = String(args?.field_name || thread?.topicName || '').trim()
-      if (isActiveFieldBuild || !fieldName) {
-        const errorMsg = isActiveFieldBuild
-          ? 'AI tidak diperbolehkan membuat file catatan saat membentuk bidang baru. Gunakan create_topic_field untuk membuat bidang dan roadmap saja; catatan dibuat mandiri oleh pelajar.'
-          : 'Parameter field_name wajib diisi karena thread belum tertaut ke satu bidang tertentu.'
-        updateStep(step, 'error', 'Ditolak: nama bidang catatan belum siap', {
+      const fieldName = String(args?.field_name || turnState.createdTopicName || thread?.topicName || '').trim()
+      if (!fieldName) {
+        const errorMsg = 'Parameter field_name wajib diisi agar catatan tertaut ke bidang ilmu yang tepat.'
+        updateStep(step, 'error', 'Ditolak: nama bidang catatan belum ditentukan', {
           outputSummary: errorMsg
         })
         return { ok: false, error: errorMsg }
@@ -3351,7 +3232,7 @@ async function executeInteractiveToolCall({
         workspacePath,
         category: args?.category === 'coding' ? 'coding' : 'questions',
         title: args?.title || '',
-        field: args?.field || thread?.topicName || 'Software Engineering',
+        field: args?.field || turnState.createdTopicName || thread?.topicName || 'Software Engineering',
         subtopic: args?.subtopic || '',
         difficulty: clampedDifficulty,
         goal: args?.goal || '',
@@ -3383,7 +3264,7 @@ async function executeInteractiveToolCall({
           : []
       })
       const createdItem = practiceRes?.item || null
-      turnState.createdPractice = createdItem
+      const practiceSummary = createdItem
         ? {
             path: createdItem.path,
             relativePath: createdItem.relativePath || '',
@@ -3409,30 +3290,26 @@ async function executeInteractiveToolCall({
                 : 1
           }
         : null
+      if (practiceSummary) {
+        turnState.createdPractice = practiceSummary
+        if (!Array.isArray(turnState.createdPractices)) turnState.createdPractices = []
+        turnState.createdPractices.push(practiceSummary)
+      }
       turnState.workspaceUpdated = true
       turnState.latestWorkspaceData = practiceRes
-      if (Array.isArray(thread?.activeSkills)) {
-        thread.activeSkills = thread.activeSkills.filter((id) => id !== 'create-soal')
-      }
-      if (thread?.activeSkill === 'create-soal') {
-        thread.activeSkill = thread.activeSkills?.[0] || null
-      }
-      if (thread?.mode === 'create-soal') {
-        thread.mode = thread.topicName ? 'topic-linked' : 'general'
-      }
-      turnState.refreshSystemPrompt = true
+      thread.mode = 'general'
       toolResult = {
         ok: true,
         saved: true,
-        path: turnState.createdPractice?.relativePath || '',
-        title: turnState.createdPractice?.title || args?.title || '',
-        category: turnState.createdPractice?.category || 'questions',
-        style: turnState.createdPractice?.style || 'to_the_point',
+        path: practiceSummary?.relativePath || '',
+        title: practiceSummary?.title || args?.title || '',
+        category: practiceSummary?.category || 'questions',
+        style: practiceSummary?.style || 'to_the_point',
         difficulty: clampedDifficulty,
-        sub_question_count: turnState.createdPractice?.subQuestionCount || 0,
-        total_parts: turnState.createdPractice?.totalParts || 1,
+        sub_question_count: practiceSummary?.subQuestionCount || 0,
+        total_parts: practiceSummary?.totalParts || 1,
         message:
-          'Latihan soal berhasil dibuat dan disimpan ke halaman Latihan. Sampaikan ringkasan singkat dan arahkan pelajar membukanya melalui tombol kartu latihan di bawah atau halaman Latihan.'
+          'Latihan soal berhasil dibuat dan disimpan ke halaman Latihan. Kamu dapat membuat latihan tambahan, menyusun/menyimpan bidang baru di giliran yang sama, atau menyampaikan ringkasan hasil kepada pelajar.'
       }
       updateStep(
         step,
@@ -3442,30 +3319,20 @@ async function executeInteractiveToolCall({
       )
     } else if (toolName === 'start_field_creation') {
       const fieldName = String(args?.field_name || '').trim() || 'Bidang Baru'
-      thread.mode = 'create-field'
-      thread.proposedPlan = null
-      thread.activeSkill = 'create-field'
+      thread.mode = 'general'
       thread.activeSkills = Array.from(
         new Set([...(Array.isArray(thread.activeSkills) ? thread.activeSkills : []), 'create-field'])
       )
+      if (!thread.activeSkill) thread.activeSkill = 'create-field'
       if (!thread.topicName && (isDefaultEmptyThreadTitle(thread.title) || thread.title.length > 48)) {
         thread.title = fieldName
       }
-      turnState.refreshSystemPrompt = true
-      toolResult = turnState.isExternalAcp
-        ? {
-            ok: true,
-            mode: 'create-field',
-            field_name: fieldName,
-            message: `Mode pembuatan bidang untuk "${fieldName}" telah diaktifkan. Sampaikan konfirmasi singkat bahwa alur pembuatan bidang "${fieldName}" siap dimulai dan ajak pelajar membalas "Lanjut" (atau menyebutkan fokus awalnya) untuk memulai pemetaan pemahaman awal.`
-          }
-        : {
-            ok: true,
-            mode: 'create-field',
-            field_name: fieldName,
-            message: `Mode pembuatan bidang untuk "${fieldName}" kini aktif dan alat ask_user_question, propose_topic_plan, serta create_topic_field sudah tersedia. Segera lanjutkan dengan memanggil ask_user_question (kind: "preference") untuk klarifikasi fokus belajar.`
-          }
-      updateStep(step, 'done', `Mode pembuatan bidang "${fieldName}" aktif`, {
+      toolResult = {
+        ok: true,
+        field_name: fieldName,
+        message: `Semua alat (ask_user_question, propose_topic_plan, create_topic_field, create_practice_soal) sudah tersedia langsung di thread ini tanpa perpindahan mode. Lanjutkan langsung untuk "${fieldName}".`
+      }
+      updateStep(step, 'done', `Siap menyusun bidang "${fieldName}"`, {
         outputSummary: formatToolOutputSummary(toolName, toolResult, args)
       })
     } else {
@@ -3510,8 +3377,11 @@ async function runAgentLoop({
     workspaceUpdated: false,
     latestWorkspaceData: null,
     createdTopicName: null,
+    createdTopicNames: [],
     createdPractice: null,
+    createdPractices: [],
     turnSyllabus: null,
+    turnSyllabuses: [],
     pendingQuestion: null,
     questionStepId: null,
     askCount: 0,
@@ -3681,7 +3551,14 @@ async function runAgentLoop({
       const persistedSteps = turnSteps.filter(
         (s) => (s.type !== 'status' && s.type !== 'thinking-status') || s.status === 'error'
       )
-      if (finalAssistantText || persistedSteps.length > 0 || turnState.turnSyllabus || combinedThinking) {
+      if (
+        finalAssistantText ||
+        persistedSteps.length > 0 ||
+        turnState.turnSyllabus ||
+        turnState.createdTopicNames.length > 0 ||
+        turnState.createdPractices.length > 0 ||
+        combinedThinking
+      ) {
         thread.uiMessages.push({
           id: generateId('msg'),
           role: 'assistant',
@@ -3689,8 +3566,11 @@ async function runAgentLoop({
           text: finalAssistantText || '',
           ...(combinedThinking ? { thinking: combinedThinking } : {}),
           ...(turnState.turnSyllabus ? { syllabus: turnState.turnSyllabus } : {}),
+          ...(turnState.turnSyllabuses.length > 0 ? { syllabuses: turnState.turnSyllabuses } : {}),
           ...(turnState.createdTopicName ? { createdTopicName: turnState.createdTopicName } : {}),
-          ...(turnState.createdPractice ? { createdPractice: turnState.createdPractice } : {})
+          ...(turnState.createdTopicNames.length > 0 ? { createdTopicNames: turnState.createdTopicNames } : {}),
+          ...(turnState.createdPractice ? { createdPractice: turnState.createdPractice } : {}),
+          ...(turnState.createdPractices.length > 0 ? { createdPractices: turnState.createdPractices } : {})
         })
       }
 
@@ -3702,8 +3582,10 @@ async function runAgentLoop({
         workspaceUpdated: turnState.workspaceUpdated,
         workspaceData: turnState.latestWorkspaceData,
         linkedTopic: turnState.createdTopicName || thread.topicName || null,
-        practiceUpdated: Boolean(turnState.createdPractice),
-        createdPractice: turnState.createdPractice || null
+        createdTopics: turnState.createdTopicNames,
+        practiceUpdated: turnState.createdPractices.length > 0,
+        createdPractice: turnState.createdPractice || null,
+        createdPractices: turnState.createdPractices
       }
     }
   }
@@ -3716,24 +3598,38 @@ async function runAgentLoop({
     finalAssistantText ||
     persistedSteps.length > 0 ||
     turnState.turnSyllabus ||
-    turnState.createdPractice ||
+    turnState.createdTopicNames.length > 0 ||
+    turnState.createdPractices.length > 0 ||
     combinedThinking
   ) {
+    const autoFallbackText = (() => {
+      if (finalAssistantText) return finalAssistantText
+      const parts = []
+      if (turnState.createdTopicNames.length > 0) {
+        parts.push(`Bidang ${turnState.createdTopicNames.map((n) => `**${n}**`).join(', ')} beserta roadmap lengkapnya berhasil dibuat.`)
+      } else if (turnState.turnSyllabuses.length > 0) {
+        parts.push('Berikut rancangan rencana pembelajaran yang telah disusun:')
+      }
+      if (turnState.createdPractices.length === 1) {
+        parts.push(`Latihan "${turnState.createdPractices[0].title}" berhasil dibuat.`)
+      } else if (turnState.createdPractices.length > 1) {
+        parts.push(`${turnState.createdPractices.length} latihan soal berhasil dibuat.`)
+      }
+      return parts.join(' ')
+    })()
+
     thread.uiMessages.push({
       id: generateId('msg'),
       role: 'assistant',
       steps: persistedSteps,
-      text:
-        finalAssistantText ||
-        (turnState.turnSyllabus
-          ? 'Berikut rancangan rencana pembelajaran yang telah disusun:'
-          : turnState.createdPractice
-            ? `Latihan "${turnState.createdPractice.title}" berhasil dibuat.`
-            : ''),
+      text: autoFallbackText,
       ...(combinedThinking ? { thinking: combinedThinking } : {}),
       ...(turnState.turnSyllabus ? { syllabus: turnState.turnSyllabus } : {}),
+      ...(turnState.turnSyllabuses.length > 0 ? { syllabuses: turnState.turnSyllabuses } : {}),
       ...(turnState.createdTopicName ? { createdTopicName: turnState.createdTopicName } : {}),
-      ...(turnState.createdPractice ? { createdPractice: turnState.createdPractice } : {})
+      ...(turnState.createdTopicNames.length > 0 ? { createdTopicNames: turnState.createdTopicNames } : {}),
+      ...(turnState.createdPractice ? { createdPractice: turnState.createdPractice } : {}),
+      ...(turnState.createdPractices.length > 0 ? { createdPractices: turnState.createdPractices } : {})
     })
   }
 
@@ -3745,8 +3641,10 @@ async function runAgentLoop({
     workspaceUpdated: turnState.workspaceUpdated,
     workspaceData: turnState.latestWorkspaceData,
     linkedTopic: turnState.createdTopicName || thread.topicName || null,
-    practiceUpdated: Boolean(turnState.createdPractice),
-    createdPractice: turnState.createdPractice || null
+    createdTopics: turnState.createdTopicNames,
+    practiceUpdated: turnState.createdPractices.length > 0,
+    createdPractice: turnState.createdPractice || null,
+    createdPractices: turnState.createdPractices
   }
   } finally {
     if (ownsToken) {
@@ -3762,49 +3660,8 @@ async function runAgentLoop({
 async function buildAcpSystemPrompt(workspacePath, thread) {
   const basePrompt = await buildSystemPrompt(workspacePath, thread)
   const activeSkillsList = await resolveActiveSkillsList(workspacePath, thread)
-  const activeSkillIds = activeSkillsList.map((s) => s.id)
-  const activeToolNames = getActiveToolsForThread(thread, activeSkillsList).map((t) => `\`${t.name}\``)
-  const isTopicLinked = Boolean(thread?.topicName)
-  const isCreateSoalMode =
-    thread?.mode === 'create-soal' ||
-    thread?.activeSkill === 'create-soal' ||
-    activeSkillIds.includes('create-soal')
-  const isCreateFieldMode =
-    !isCreateSoalMode &&
-    (thread?.mode === 'create-field' ||
-      thread?.activeSkill === 'create-field' ||
-      activeSkillIds.includes('create-field') ||
-      Boolean(thread?.proposedPlan))
-
-  const allowedMcpList = activeToolNames.join(', ')
-
-  const modeSpecificBlock = isCreateSoalMode
-    ? `
-- Mode Skill /create-soal aktif: WAJIB klarifikasi detail yang belum lengkap (gaya soal: Langsung to-the-point / Teks Panjang bersub-soal / Coding [mode Implementasi atau Debugging + bahasa Bebas atau Dibatasi], tipe jawaban untuk Latihan Soal: Pilihan Ganda 5 opsi A-E / Isian Bilangan / Isian Singkat / Teks Markdown / Campuran, serta tingkat kesulitan 1-5 SAJA) menggunakan \`ask_user_question\` (\`kind: "clarification"\`, satu pertanyaan per giliran) sebelum memanggil \`create_practice_soal\`.
-- AI DILARANG KERAS membuat latihan dengan tingkat kesulitan di atas 5 (STRICT 1 sampai 5 saja).
-- Setelah memanggil \`ask_user_question\`, tulis maksimal satu kalimat pengantar singkat dan akhiri giliranmu agar kartu interaktif di UI tampil.`
-    : isCreateFieldMode
-    ? `
-- LARANGAN FOLDER & CATATAN OTOMATIS: Saat membentuk bidang baru, DILARANG keras membuat folder maupun file catatan (.md) apa pun di workspace (baik melalui alat, mkdir, maupun fs/write_text_file). Hanya daftarkan bidang & roadmap melalui \`create_topic_field\`.
-- Alur Pembuatan Bidang yang sedang aktif:
-  1) Kamu boleh menelusuri referensi singkat dengan \`web_search\` atau mengecek topik yang sudah ada dengan \`read_workspace_files\`.
-  2) Panggil \`ask_user_question\` (SATU pertanyaan per giliran, \`kind: "preference"\`, \`allow_custom: true\`) untuk mengklarifikasi preferensi belajar pelajar terlebih dahulu, lalu lanjutkan 3-5 soal probing (\`kind: "probing"\`, \`show_idontknow: true\`, WAJIB isi \`correct_key\` dan \`explanation\` singkat) satu per giliran sebelum memanggil \`propose_topic_plan\`. Khusus soal probing, gunakan default 5 opsi (A–E, atau jumlah opsi lain minimal 2 bila sesuai) yang HANYA boleh berisi \`key\` dan \`title\` — DILARANG menyertakan \`description\` atau penjelasan/petunjuk alasan di bawah opsi jawaban agar tidak membocorkan jawaban (penjelasan hanya ditulis pada field \`explanation\` tingkat pertanyaan).
-  3) Saat memanggil \`propose_topic_plan\` (dan \`create_topic_field\`), WAJIB susun \`modules\` secara **lengkap minimal 50 node materi spesifik** (disarankan 50–70 node) dari fondasi sampai lanjutan. Setiap node harus mewakili SATU materi/konsep spesifik yang granular (bukan bab besar), dengan \`title\` ringkas (3–7 kata), \`description\` 1 kalimat konsep inti (tanpa mencampur rujukan), \`references\` berisi 1–2 sumber belajar (\`title\`, \`url\`, \`type\`, \`optional\`, \`paid\`), serta **struktur pohon/DAG bercabang yang rapi** (WAJIB isi \`links\` dan/atau \`prerequisites\` antar node untuk memecah tahap Inti & Terapan menjadi 2–4 cabang jalur konsep paralel dari fondasi hingga konvergen di tahap lanjutan — JANGAN buat 1 jalur linear lurus 50 node ke bawah).
-- Setelah memanggil \`ask_user_question\`, tulis maksimal satu kalimat pengantar singkat (jangan ulangi daftar opsi (A/B/C/D/E/dst.) di teks) lalu akhiri giliranmu agar kartu interaktif di UI tampil dan pelajar dapat menjawab.`
-    : isTopicLinked
-      ? `
-- Mode Chatbot Topik: Jawab pertanyaan konsep pelajar secara langsung, jelas, dan mendidik (dengan contoh kode atau LaTeX bila relevan). Gunakan \`write_topic_note\` HANYA jika pelajar meminta dibuatkan catatan secara eksplisit.`
-      : `
-- Mode Chatbot Pelajar Umum: Jawab pertanyaan konsep, coding, atau diskusi pelajar secara langsung, ramah, lengkap, dan terstruktur layaknya chatbot AI pendidikan.
-- JANGAN menolak menjelaskan materi atau menjalankan probing untuk pertanyaan konsep biasa (seperti "Apa itu Python?", "Jelaskan Dijkstra", dsb.).
-- Panggil \`start_field_creation\` HANYA jika pelajar secara eksplisit meminta dibuatkan bidang belajar baru atau roadmap pembelajaran di workspace.`
-
-  return `${basePrompt}
-
-INSTRUKSI KHUSUS LINGKUNGAN APLIKASI (WAJIB DIPATUHI):
-- Kamu sedang berjalan di dalam aplikasi Silicon (pembelajaran Software Engineering) melalui server MCP \`silicon_app\`.
-- JANGAN menjalankan perintah shell/terminal (\`dir\`, \`ls\`, \`pwd\`, \`find\`, dll.) atau membuat file secara manual untuk mengelola topik atau catatan. Gunakan HANYA alat MCP dari \`silicon_app\`: ${allowedMcpList}.${modeSpecificBlock}
-- Saat membuat pertanyaan, opsi jawaban, penjelasan, atau balasan yang memuat sintaks/notasi/rumus matematika, WAJIB gunakan sintaks LaTeX ($...$ inline atau $$...$$ blok) secara langsung di teks biasa; untuk pecahan inline singkat utamakan notasi garis miring seperti $dy/dx$ atau $V(V-1)/2$. DILARANG membungkus notasi LaTeX ($...$ / $$...$$) di dalam inline code backtick maupun blok kode; gunakan backtick hanya untuk sintaks kode pemrograman.`
+  const activeToolNames = getActiveToolsForThread(thread, activeSkillsList).map((t) => t.name)
+  return `${basePrompt}${buildUnifiedAcpAppendix(activeToolNames)}`
 }
 
 async function resolveActiveAcpAgent({ externalAgentId, model, thread } = {}) {
@@ -3853,10 +3710,21 @@ async function executeExternalAcpTurn({
     : null
   const beforeFieldNames = new Set((beforeSnapshot?.fields || []).map((f) => f.name))
 
+  const activeSkillsList = await resolveActiveSkillsList(workspacePath, thread)
   const acpSystemPrompt = await buildAcpSystemPrompt(workspacePath, thread)
-  const effectivePrompt = thread.pendingAcpPlanConfirmed
-    ? `[Catatan Sistem: Pelajar telah mengonfirmasi dan membuat bidang "${thread.pendingAcpPlanConfirmed}" di workspace. Thread ini kini terhubung langsung dengan halaman topik tersebut.]\n\n${promptText}`
-    : promptText
+  const promptPrefixes = []
+  if (thread.pendingAcpPlanConfirmed) {
+    promptPrefixes.push(
+      `[Catatan Sistem: Pelajar telah mengonfirmasi dan membuat bidang "${thread.pendingAcpPlanConfirmed}" di workspace.]`
+    )
+  }
+  if (thread.acpAgentId === acpAgent.id && thread.acpSessionId && activeSkillsList.length > 0) {
+    promptPrefixes.push(
+      `[Skill Aktif di Giliran Ini: ${activeSkillsList.map((s) => `/${s.id}`).join(', ')} — Semua alat (propose_topic_plan dengan append=true, create_topic_field, create_practice_soal, ask_user_question, dll.) tersedia bersamaan di sesi ini.]`
+    )
+  }
+  const effectivePrompt =
+    promptPrefixes.length > 0 ? `${promptPrefixes.join('\n')}\n\n${promptText}` : promptText
 
   const turnState = {
     isExternalAcp: true,
@@ -3864,8 +3732,11 @@ async function executeExternalAcpTurn({
     workspaceUpdated: false,
     latestWorkspaceData: null,
     createdTopicName: null,
+    createdTopicNames: [],
     createdPractice: null,
+    createdPractices: [],
     turnSyllabus: null,
+    turnSyllabuses: [],
     pendingQuestion: null,
     questionStepId: null,
     askCount: 0,
@@ -3883,8 +3754,8 @@ async function executeExternalAcpTurn({
     systemPreamble: acpSystemPrompt,
     model: thread.model,
     thinkingLevel: thread.thinkingLevel,
-    mcpTools: getActiveToolsForThread(thread, await resolveActiveSkillsList(workspacePath, thread)),
-    allowNoteCreation: !(thread?.mode === 'create-field' && !thread?.topicName),
+    mcpTools: getActiveToolsForThread(thread, activeSkillsList),
+    allowNoteCreation: true,
     onMcpToolCall: async (toolName, toolArgs, { pushStep, updateStep }) => {
       return await executeInteractiveToolCall({
         toolName,
@@ -3904,7 +3775,7 @@ async function executeExternalAcpTurn({
   })
 
   thread.acpAgentId = acpAgent.id
-  thread.acpSessionId = turnState.refreshSystemPrompt ? null : acpRes.sessionId
+  thread.acpSessionId = acpRes.sessionId || thread.acpSessionId || null
   thread.pendingAcpPlanConfirmed = null
 
   if (acpRes.workspaceModified && workspaceCallbacks?.reloadWorkspaceData) {
@@ -3918,13 +3789,25 @@ async function executeExternalAcpTurn({
       turnState.workspaceUpdated = true
       turnState.latestWorkspaceData = afterSnapshot
     }
-    if (!thread.topicName && addedFields.length > 0) {
-      turnState.createdTopicName = addedFields[0]
-      thread.topicName = addedFields[0]
-      if (!thread.customTitle) {
-        thread.title = addedFields[0]
+    if (addedFields.length > 0) {
+      for (const addedField of addedFields) {
+        if (!turnState.createdTopicNames.includes(addedField)) {
+          turnState.createdTopicNames.push(addedField)
+        }
       }
-      thread.mode = 'topic-linked'
+      thread.createdTopics = Array.from(
+        new Set([...(Array.isArray(thread.createdTopics) ? thread.createdTopics : []), ...addedFields])
+      )
+      if (!turnState.createdTopicName) {
+        turnState.createdTopicName = addedFields[0]
+      }
+      if (!thread.topicName) {
+        thread.topicName = addedFields[0]
+        if (!thread.customTitle) {
+          thread.title = addedFields[0]
+        }
+      }
+      thread.mode = 'general'
     }
   }
 
@@ -3963,8 +3846,11 @@ async function executeExternalAcpTurn({
       text: assistantText,
       ...(acpRes.thinking ? { thinking: acpRes.thinking } : {}),
       ...(turnState.turnSyllabus ? { syllabus: turnState.turnSyllabus } : {}),
+      ...(turnState.turnSyllabuses.length > 0 ? { syllabuses: turnState.turnSyllabuses } : {}),
       ...(turnState.createdTopicName ? { createdTopicName: turnState.createdTopicName } : {}),
-      ...(turnState.createdPractice ? { createdPractice: turnState.createdPractice } : {})
+      ...(turnState.createdTopicNames.length > 0 ? { createdTopicNames: turnState.createdTopicNames } : {}),
+      ...(turnState.createdPractice ? { createdPractice: turnState.createdPractice } : {}),
+      ...(turnState.createdPractices.length > 0 ? { createdPractices: turnState.createdPractices } : {})
     })
   }
 
@@ -3980,8 +3866,10 @@ async function executeExternalAcpTurn({
     workspaceUpdated: turnState.workspaceUpdated,
     workspaceData: turnState.latestWorkspaceData,
     linkedTopic: turnState.createdTopicName || thread.topicName || null,
-    practiceUpdated: Boolean(turnState.createdPractice),
-    createdPractice: turnState.createdPractice || null
+    createdTopics: turnState.createdTopicNames,
+    practiceUpdated: turnState.createdPractices.length > 0,
+    createdPractice: turnState.createdPractice || null,
+    createdPractices: turnState.createdPractices
   }
 }
 
@@ -4027,18 +3915,31 @@ export async function sendChatMessage({
     .replace(/\s+/g, ' ')
     .trim()
 
+  const fieldTrigger = detectFieldCreationTrigger(cleanText, enabledWorkspaceSkills)
+  const combinedSkillIds = Array.from(
+    new Set([
+      ...inlineSkillIds,
+      ...(fieldTrigger.triggered ? ['create-field'] : [])
+    ])
+  )
+
   const buildAutoTitleForFirstPrompt = () => {
-    const trigger = detectFieldCreationTrigger(cleanText, enabledWorkspaceSkills)
-    if (inlineSkillIds.includes('create-soal')) {
+    if (combinedSkillIds.includes('create-field') && combinedSkillIds.includes('create-soal')) {
+      return cleanTextWithoutSkills
+        ? cleanTextWithoutSkills.slice(0, 56)
+        : 'Bidang & Latihan Baru'
+    }
+    if (combinedSkillIds.includes('create-soal')) {
       return cleanTextWithoutSkills
         ? `Latihan: ${cleanTextWithoutSkills.slice(0, 52)}`
         : 'Buat Latihan Soal'
     }
-    if (inlineSkillIds.includes('create-field')) {
-      return cleanExtractedFieldHint(cleanTextWithoutSkills) || 'Thread Baru'
-    }
-    if (trigger.triggered && trigger.fieldHint) {
-      return trigger.fieldHint
+    if (combinedSkillIds.includes('create-field')) {
+      return (
+        fieldTrigger.fieldHint ||
+        cleanExtractedFieldHint(cleanTextWithoutSkills) ||
+        'Thread Baru'
+      )
     }
     if (matchedPrimarySkill) {
       return cleanTextWithoutSkills
@@ -4058,82 +3959,45 @@ export async function sendChatMessage({
       })
       thread = loaded.thread
     } else {
-      const trigger = detectFieldCreationTrigger(cleanText, enabledWorkspaceSkills)
-      const initialMode = inlineSkillIds.includes('create-soal')
-        ? 'create-soal'
-        : inlineSkillIds.includes('create-field') || trigger.triggered
-          ? 'create-field'
-          : 'general'
-      const initialSkillIds =
-        inlineSkillIds.length > 0
-          ? inlineSkillIds
-          : initialMode === 'create-field'
-            ? ['create-field']
-            : []
       thread = await createTopicCreationThread(workspacePath, {
         model,
         thinkingLevel,
         initialTitle: buildAutoTitleForFirstPrompt(),
         externalAgentId: externalAgentId || null,
-        mode: initialMode,
-        activeSkill: initialSkillIds[0] || null,
-        activeSkills: initialSkillIds
+        activeSkill: combinedSkillIds[0] || null,
+        activeSkills: combinedSkillIds
       })
     }
   }
 
   if (!thread.pendingQuestion) {
-    const prevMode = thread.mode
-    const prevSkill = thread.activeSkill
-    const prevSkillsKey = Array.isArray(thread.activeSkills) ? thread.activeSkills.join(',') : ''
     const hasNoMessagesYet = !Array.isArray(thread.uiMessages) || thread.uiMessages.length === 0
     const canAutoRename =
       !thread.customTitle &&
       !thread.topicName &&
       (hasNoMessagesYet || isDefaultEmptyThreadTitle(thread.title))
 
-    const trigger = detectFieldCreationTrigger(cleanText, enabledWorkspaceSkills)
-    if (inlineSkillIds.includes('create-soal')) {
-      thread.mode = 'create-soal'
-      thread.activeSkills = inlineSkillIds
-      thread.activeSkill = 'create-soal'
-    } else if (inlineSkillIds.includes('create-field')) {
-      thread.mode = 'create-field'
-      thread.proposedPlan = null
-      thread.activeSkills = inlineSkillIds
-      thread.activeSkill = 'create-field'
-    } else if (inlineSkillIds.length > 0) {
-      if (!thread.proposedPlan && (thread.mode === 'create-field' || thread.mode === 'create-soal')) {
-        thread.mode = thread.topicName ? 'topic-linked' : 'general'
+    thread.mode = 'general'
+    const hasActiveRoadmapDraft =
+      Boolean(thread.proposedPlan) ||
+      (thread.roadmapDrafts && Object.keys(thread.roadmapDrafts).length > 0)
+
+    if (combinedSkillIds.length > 0) {
+      const nextSkills = [...combinedSkillIds]
+      if (hasActiveRoadmapDraft && !nextSkills.includes('create-field')) {
+        nextSkills.push('create-field')
       }
-      thread.activeSkills = inlineSkillIds
-      thread.activeSkill = inlineSkillIds[0]
-    } else if (trigger.triggered && thread.mode !== 'create-field') {
-      thread.mode = 'create-field'
-      thread.proposedPlan = null
-      thread.activeSkills = ['create-field']
-      thread.activeSkill = 'create-field'
+      thread.activeSkills = nextSkills
+      thread.activeSkill = nextSkills[0] || null
     } else {
-      // Giliran chat biasa tanpa /skill: bersihkan skill sekali pakai sebelumnya (kecuali alur field/soal aktif)
-      if (thread.mode !== 'create-field' && thread.mode !== 'create-soal') {
-        thread.activeSkills = []
-        thread.activeSkill = null
-      }
+      // Giliran chat tanpa /skill: pertahankan create-field bila ada draf roadmap yang sedang berjalan
+      thread.activeSkills = hasActiveRoadmapDraft ? ['create-field'] : []
+      thread.activeSkill = thread.activeSkills[0] || null
     }
 
     if (canAutoRename) {
       const nextAutoTitle = buildAutoTitleForFirstPrompt()
       if (nextAutoTitle) thread.title = nextAutoTitle
-    }
-
-    const nextSkillsKey = Array.isArray(thread.activeSkills) ? thread.activeSkills.join(',') : ''
-    if (
-      (prevMode !== thread.mode ||
-        prevSkill !== thread.activeSkill ||
-        prevSkillsKey !== nextSkillsKey) &&
-      thread.acpSessionId
-    ) {
-      thread.acpSessionId = null
     }
   }
 
@@ -4580,7 +4444,12 @@ export async function confirmAndLinkTopicFromThread({
     throw new Error('Thread percakapan tidak ditemukan.')
   }
 
-  const plan = thread.proposedPlan
+  const overrideKey = fieldNameOverride ? getFieldDraftKey(fieldNameOverride) : ''
+  const plan =
+    (overrideKey && thread.proposedPlans?.[overrideKey]) ||
+    (overrideKey && thread.roadmapDrafts?.[overrideKey]) ||
+    thread.proposedPlan ||
+    null
   const targetName = String(fieldNameOverride || plan?.fieldName || thread.title || '').trim()
   if (!targetName) {
     throw new Error('Nama bidang belum ditentukan.')
@@ -4596,12 +4465,29 @@ export async function confirmAndLinkTopicFromThread({
     ),
     thinkingLevel: thinkingLevel || thread.thinkingLevel || 'Medium',
     notes: [],
-    roadmapPlan: plan || null
+    roadmapPlan: plan || null,
+    requireMinimumNodes: MIN_ROADMAP_NODES
   })
 
+  const targetKey = getFieldDraftKey(createdRes.createdField)
   thread.topicName = createdRes.createdField
-  thread.title = createdRes.createdField
-  thread.mode = 'topic-linked'
+  if (!thread.customTitle && isDefaultEmptyThreadTitle(thread.title)) {
+    thread.title = createdRes.createdField
+  }
+  thread.mode = 'general'
+  thread.createdTopics = Array.from(
+    new Set([
+      ...(Array.isArray(thread.createdTopics) ? thread.createdTopics : []),
+      createdRes.createdField
+    ])
+  )
+  if (thread.proposedPlans && targetKey) delete thread.proposedPlans[targetKey]
+  if (thread.roadmapDrafts && targetKey) delete thread.roadmapDrafts[targetKey]
+  if (overrideKey && thread.proposedPlans) delete thread.proposedPlans[overrideKey]
+  if (overrideKey && thread.roadmapDrafts) delete thread.roadmapDrafts[overrideKey]
+  if (thread.proposedPlan && getFieldDraftKey(thread.proposedPlan.fieldName) === targetKey) {
+    thread.proposedPlan = null
+  }
   thread.pendingQuestion = null
   if (thread.acpAgentId) {
     thread.pendingAcpPlanConfirmed = createdRes.createdField
@@ -4617,7 +4503,8 @@ export async function confirmAndLinkTopicFromThread({
       }
     ],
     text: `Bidang **${createdRes.createdField}** beserta roadmap pembelajarannya telah dibuat (tanpa membuat folder maupun file catatan otomatis agar kamu dapat merangkum pemahamanmu sendiri). Kamu dapat membuka Roadmap untuk melihat subtopik dan mulai membuat catatan, atau melanjutkan diskusi di sini.`,
-    createdTopicName: createdRes.createdField
+    createdTopicName: createdRes.createdField,
+    createdTopicNames: [createdRes.createdField]
   })
 
   thread.llmHistory.push({

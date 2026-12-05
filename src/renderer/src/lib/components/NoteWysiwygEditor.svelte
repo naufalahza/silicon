@@ -52,12 +52,14 @@
     editorDomToMarkdown,
     renderKatexHtml,
     buildCodeBlockHtml,
+    buildMermaidBlockHtml,
     buildMathBlockHtml,
     buildInlineMathHtml,
     buildWikilinkHtml,
     computeNoteStats
   } from '$lib/markdown/noteSerializer.js'
   import { renderEnhancedKatexHtml } from '$lib/markdown/mathUtils.js'
+  import { isMermaidLanguage, mermaidAction } from '$lib/markdown/mermaidRenderer.js'
   import { getCompactInlineMathHover } from '$lib/stores/mathPreferences.svelte.js'
   import { matchesHotkeyEvent } from '$lib/hotkeys.js'
   import { highlightCodeHtml } from '$lib/code/codeHighlight.js'
@@ -236,6 +238,7 @@
     { id: 'task', label: 'Daftar Periksa', desc: 'Checklist tugas interaktif', keywords: 'todo task checklist centang', icon: ListTodo },
     { id: 'quote', label: 'Kutipan', desc: 'Blok kutipan atau catatan penting', keywords: 'quote blockquote kutipan callout', icon: Quote },
     { id: 'code', label: 'Blok Kode', desc: 'Kode dengan pilihan bahasa', keywords: 'code kode snippet program', icon: FileCode2 },
+    { id: 'mermaid', label: 'Diagram Mermaid', desc: 'Flowchart, sequence, ERD, state diagram', keywords: 'mermaid diagram flowchart chart grafik alur sequence', icon: Cpu },
     { id: 'math-block', label: 'Rumus Matematika (Blok)', desc: 'Persamaan LaTeX terpusat', keywords: 'math latex rumus persamaan katex', icon: Sigma },
     { id: 'math-inline', label: 'Rumus Inline', desc: 'Persamaan LaTeX di dalam baris', keywords: 'inline math rumus kecil', icon: Sigma },
     { id: 'wikilink', label: 'Tautan Catatan [[...]]', desc: 'Hubungkan ke catatan lain di graf', keywords: 'wikilink link catatan koneksi graf', icon: Link2 },
@@ -1188,7 +1191,7 @@
     if (!sel || sel.rangeCount === 0) return false
     let node = sel.anchorNode
     while (node && node !== editorEl) {
-      if (node.nodeType === Node.ELEMENT_NODE && node.classList?.contains('wysiwyg-code-block')) {
+      if (node.nodeType === Node.ELEMENT_NODE && (node.classList?.contains('wysiwyg-code-block') || node.classList?.contains('wysiwyg-mermaid-block'))) {
         return true
       }
       node = node.parentNode
@@ -1337,7 +1340,25 @@
   }
 
   function insertCodeBlock(lang = 'plaintext', initialCode = '') {
+    if (isMermaidLanguage(lang)) {
+      insertMermaidBlock(initialCode)
+      return
+    }
     insertHtmlBlockAtSelection(buildCodeBlockHtml(lang, initialCode, true), 'pre code')
+  }
+
+  function insertMermaidBlock(initialCode = 'flowchart TD\n    A[Mulai] --> B[Proses]\n    B --> C[Selesai]') {
+    const node = insertHtmlBlockAtSelection(buildMermaidBlockHtml(initialCode, true), null)
+    if (node) {
+      node.setAttribute('data-view', 'code')
+      const toggleBtn = node.querySelector('[data-action="toggle-mermaid-view"]')
+      if (toggleBtn) toggleBtn.textContent = 'Diagram'
+      const codeEl = node.querySelector('.wysiwyg-mermaid-source code')
+      if (codeEl) {
+        codeEl.focus()
+        placeCaretAtEnd(codeEl)
+      }
+    }
   }
 
   function insertTaskItem(initialText = '') {
@@ -1765,6 +1786,7 @@
     else if (cmdId === 'task') insertTaskItem('')
     else if (cmdId === 'quote') execFormat('formatBlock', 'blockquote')
     else if (cmdId === 'code') insertCodeBlock('plaintext', '')
+    else if (cmdId === 'mermaid') insertMermaidBlock()
     else if (cmdId === 'math-block') openMathEditor({ displayMode: true, targetEl: null })
     else if (cmdId === 'math-inline') openMathEditor({ displayMode: false, targetEl: null })
     else if (cmdId === 'wikilink') triggerWikilinkFromToolbar()
@@ -1868,6 +1890,25 @@
     if (fenceMatch) {
       const lang = fenceMatch[1] || 'plaintext'
       const wrapper = document.createElement('div')
+      if (isMermaidLanguage(lang)) {
+        wrapper.innerHTML = buildMermaidBlockHtml('', true)
+        const mBlock = wrapper.firstElementChild
+        mBlock.setAttribute('data-view', 'code')
+        const toggleBtn = mBlock.querySelector('[data-action="toggle-mermaid-view"]')
+        if (toggleBtn) toggleBtn.textContent = 'Diagram'
+        block.replaceWith(mBlock)
+        if (!mBlock.nextElementSibling) {
+          const p = document.createElement('p')
+          p.innerHTML = '<br>'
+          mBlock.after(p)
+        }
+        const codeEl = mBlock.querySelector('.wysiwyg-mermaid-source code')
+        if (codeEl) {
+          codeEl.focus()
+          placeCaretAtEnd(codeEl)
+        }
+        return true
+      }
       wrapper.innerHTML = buildCodeBlockHtml(lang, '', true)
       const codeBlock = wrapper.firstElementChild
       block.replaceWith(codeBlock)
@@ -2493,6 +2534,15 @@
       const codeBlock = codeEl.closest('.wysiwyg-code-block')
       if (codeBlock) refreshCodeBlockHighlighting(codeBlock)
     }
+    const mermaidCodeEl = target.closest('.wysiwyg-mermaid-block .wysiwyg-mermaid-source code')
+    if (mermaidCodeEl) {
+      const mBlock = mermaidCodeEl.closest('.wysiwyg-mermaid-block')
+      if (mBlock) {
+        const updated = (mermaidCodeEl.textContent || '').replace(/\r\n/g, '\n')
+        mBlock.setAttribute('data-mermaid', updated)
+        syncMarkdownFromDom()
+      }
+    }
   }
 
   function handleEditorClick(e) {
@@ -2533,7 +2583,20 @@
       return
     }
 
-    // 3. Klik Hapus Blok Kode
+    // 3. Klik Hapus Blok Kode / Diagram Mermaid
+    const delMermaidBtn = target.closest('[data-action="delete-mermaid"]')
+    if (delMermaidBtn) {
+      const mBlock = delMermaidBtn.closest('.wysiwyg-mermaid-block')
+      if (mBlock) {
+        mBlock.remove()
+        if (editorEl && !editorEl.innerHTML.trim()) {
+          editorEl.innerHTML = '<p><br></p>'
+        }
+        syncMarkdownFromDom()
+      }
+      return
+    }
+
     const delCodeBtn = target.closest('[data-action="delete-code"]')
     if (delCodeBtn) {
       const codeBlock = delCodeBtn.closest('.wysiwyg-code-block')
@@ -2583,6 +2646,17 @@
     if (target instanceof HTMLSelectElement && target.classList.contains('wysiwyg-code-lang-select')) {
       const codeBlock = target.closest('.wysiwyg-code-block')
       if (codeBlock) {
+        if (isMermaidLanguage(target.value)) {
+          const rawCode = (codeBlock.querySelector('pre code')?.textContent || '').replace(/\r\n/g, '\n')
+          const wrapper = document.createElement('div')
+          wrapper.innerHTML = buildMermaidBlockHtml(rawCode, true)
+          const mBlock = wrapper.firstElementChild
+          if (mBlock) {
+            codeBlock.replaceWith(mBlock)
+            syncMarkdownFromDom()
+          }
+          return
+        }
         codeBlock.setAttribute('data-lang', target.value)
         refreshCodeBlockHighlighting(codeBlock, target.value)
         syncMarkdownFromDom()
@@ -3308,6 +3382,7 @@
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div
           bind:this={editorEl}
+          use:mermaidAction
           contenteditable="true"
           role="textbox"
           tabindex="0"
@@ -3357,7 +3432,7 @@
       {:else}
         <!-- svelte-ignore a11y_click_events_have_key_events -->
         <!-- svelte-ignore a11y_no_static_element_interactions -->
-        <div onclick={handleReadModeClick} oncopy={handleReadModeCopy} class="note-wysiwyg-prose is-read-mode flex-1 min-h-[280px] pb-12">
+        <div use:mermaidAction onclick={handleReadModeClick} oncopy={handleReadModeCopy} class="note-wysiwyg-prose is-read-mode flex-1 min-h-[280px] pb-12">
           {#if readHtml}
             {@html readHtml}
           {:else}

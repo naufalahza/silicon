@@ -8,6 +8,7 @@
   } from '../markdown/mathUtils.js'
   import { getCompactInlineMathHover } from '$lib/stores/mathPreferences.svelte.js'
   import { buildHighlightedCodeBlockHtml } from '$lib/code/codeHighlight.js'
+  import { isMermaidLanguage, buildMermaidBlockHtml, mermaidAction } from '$lib/markdown/mermaidRenderer.js'
   import {
     Sparkles,
     Brain,
@@ -57,6 +58,9 @@
     const token = tokens[idx]
     const info = token.info ? token.info.trim().split(/\s+/)[0] : 'plaintext'
     const code = token.content.replace(/\n$/, '')
+    if (isMermaidLanguage(info)) {
+      return buildMermaidBlockHtml(code, false) + '\n'
+    }
     return buildHighlightedCodeBlockHtml(info || 'plaintext', code, false) + '\n'
   }
 
@@ -531,25 +535,46 @@
       activeError = null
     }
 
-    if (res?.practiceUpdated && res?.createdPractice) {
-      onPracticeCreated(res.createdPractice)
+    const createdPracticesList =
+      Array.isArray(res?.createdPractices) && res.createdPractices.length > 0
+        ? res.createdPractices
+        : res?.createdPractice
+          ? [res.createdPractice]
+          : []
+    const createdTopicsList =
+      Array.isArray(res?.createdTopics) && res.createdTopics.length > 0
+        ? res.createdTopics
+        : []
+
+    if (res?.practiceUpdated && createdPracticesList.length > 0) {
+      for (const item of createdPracticesList) {
+        onPracticeCreated(item)
+      }
     }
 
     if (res?.workspaceUpdated && res?.workspaceData) {
-      const createdPracticeTitle = res?.createdPractice?.title || ''
+      const hasFields = createdTopicsList.length > 0
+      const hasPractices = createdPracticesList.length > 0
+      let notifyTitle = 'Workspace diperbarui oleh AI'
+      let notifySubtitle = 'Perubahan catatan telah disimpan ke workspace.'
+      if (hasFields && hasPractices) {
+        notifyTitle = `Bidang "${createdTopicsList[0]}" & ${createdPracticesList.length} latihan dibuat`
+        notifySubtitle = 'Roadmap pembelajaran dan paket latihan siap dibuka.'
+      } else if (hasPractices) {
+        notifyTitle =
+          createdPracticesList.length > 1
+            ? `${createdPracticesList.length} latihan baru dibuat`
+            : `Latihan "${createdPracticesList[0]?.title || 'Baru'}" dibuat`
+        notifySubtitle = 'Paket latihan siap dikerjakan di halaman Latihan.'
+      } else if (hasFields || res.linkedTopic) {
+        notifyTitle = `Bidang "${createdTopicsList[0] || res.linkedTopic}" diperbarui`
+        notifySubtitle = 'Graf pengetahuan dan roadmap telah disinkronkan.'
+      }
       onWorkspaceDataUpdated({
         workspaceData: res.workspaceData,
         linkedTopic: res.linkedTopic || res.thread?.topicName || null,
-        notifyTitle: createdPracticeTitle
-          ? `Latihan "${createdPracticeTitle}" dibuat`
-          : res.linkedTopic
-            ? `Bidang "${res.linkedTopic}" diperbarui`
-            : 'Workspace diperbarui oleh AI',
-        notifySubtitle: createdPracticeTitle
-          ? 'Paket latihan siap dikerjakan di halaman Latihan.'
-          : res.linkedTopic
-            ? 'Graf pengetahuan dan roadmap telah disinkronkan.'
-            : 'Perubahan catatan telah disimpan ke workspace.'
+        notifyTitle,
+        notifySubtitle
       })
     }
 
@@ -677,7 +702,37 @@
     }
   }
 
-  async function createAndDispatchThread(promptText, mode = 'general', mentions = []) {
+  function getMsgSyllabuses(msg) {
+    if (Array.isArray(msg?.syllabuses) && msg.syllabuses.length > 0) return msg.syllabuses
+    return msg?.syllabus ? [msg.syllabus] : []
+  }
+
+  function getMsgCreatedTopics(msg) {
+    if (Array.isArray(msg?.createdTopicNames) && msg.createdTopicNames.length > 0) return msg.createdTopicNames
+    return msg?.createdTopicName ? [msg.createdTopicName] : []
+  }
+
+  function getMsgCreatedPractices(msg) {
+    if (Array.isArray(msg?.createdPractices) && msg.createdPractices.length > 0) return msg.createdPractices
+    return msg?.createdPractice ? [msg.createdPractice] : []
+  }
+
+  function isSyllabusFieldAlreadyCreated(fieldName) {
+    const key = String(fieldName || '').trim().toLowerCase()
+    if (!key) return false
+    if (Array.isArray(fields) && fields.some((f) => String(f?.name || '').trim().toLowerCase() === key)) {
+      return true
+    }
+    if (
+      Array.isArray(activeThread?.createdTopics) &&
+      activeThread.createdTopics.some((t) => String(t || '').trim().toLowerCase() === key)
+    ) {
+      return true
+    }
+    return false
+  }
+
+  async function createAndDispatchThread(promptText, _mode = 'general', mentions = []) {
     const cleanPrompt = String(promptText || '').trim()
     if (!cleanPrompt || !workspacePath) return
 
@@ -687,26 +742,24 @@
       ? activeSkillsPool.find((sk) => sk.id === parsedSlash.command) || null
       : null
 
-    const inferredMode =
-      parsedSlash.command === 'create-soal'
-        ? 'create-soal'
-        : parsedSlash.command === 'create-field'
-          ? 'create-field'
-          : mode
-    const activeSkill =
-      matchedSkill?.id ||
-      (inferredMode === 'create-soal' ? 'create-soal' : inferredMode === 'create-field' ? 'create-field' : null)
+    const strippedPrompt = cleanPrompt
+      .replace(/(?:^|\s)\/([a-z0-9][a-z0-9_-]*)/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+    const hasFieldSkill = /(?:^|\s)\/create-field\b/i.test(cleanPrompt)
+    const hasSoalSkill = /(?:^|\s)\/create-soal\b/i.test(cleanPrompt)
 
-    const cleanedTitleSource = parsedSlash.command ? parsedSlash.argsText : cleanPrompt
     let initialTitle = ''
-    if (inferredMode === 'create-soal') {
-      initialTitle = cleanedTitleSource ? `Latihan: ${cleanedTitleSource.slice(0, 52)}` : 'Buat Latihan Soal'
+    if (hasFieldSkill && hasSoalSkill) {
+      initialTitle = strippedPrompt ? strippedPrompt.slice(0, 56) : 'Bidang & Latihan Baru'
+    } else if (hasSoalSkill) {
+      initialTitle = strippedPrompt ? `Latihan: ${strippedPrompt.slice(0, 52)}` : 'Buat Latihan Soal'
     } else if (matchedSkill && matchedSkill.id !== 'create-field') {
-      initialTitle = cleanedTitleSource
-        ? `${matchedSkill.name}: ${cleanedTitleSource.slice(0, 48)}`
+      initialTitle = strippedPrompt
+        ? `${matchedSkill.name}: ${strippedPrompt.slice(0, 48)}`
         : matchedSkill.name
     } else {
-      initialTitle = (cleanedTitleSource || cleanPrompt).slice(0, 64)
+      initialTitle = (strippedPrompt || cleanPrompt).slice(0, 64)
     }
 
     activeError = null
@@ -730,8 +783,7 @@
         thinkingLevel: effectiveThinkingForRequest,
         externalAgentId: selectedExternalAgentId || null,
         initialTitle,
-        mode: inferredMode,
-        activeSkill
+        mode: 'general'
       })
       activeThread = created
       onThreadsUpdated()
@@ -1647,14 +1699,16 @@
 
               {#if msg.text}
                 <div
+                  use:mermaidAction
                   class="ai-markdown w-full bg-transparent px-0.5 py-1 text-sm font-sans text-[var(--text-primary)] leading-relaxed break-words"
                 >
                   {@html renderMarkdown(msg.text)}
                 </div>
               {/if}
 
-              <!-- Rencana Pembelajaran / Silabus Card dari function call propose_topic_plan -->
-              {#if msg.syllabus}
+              <!-- Rencana Pembelajaran / Silabus Card (mendukung 1 atau beberapa bidang dalam 1 giliran) -->
+              {#each getMsgSyllabuses(msg) as syllabus, sylIdx (`${syllabus.fieldName || 'syl'}-${sylIdx}`)}
+                {@const isCreatedField = isSyllabusFieldAlreadyCreated(syllabus.fieldName)}
                 <div
                   class="w-full rounded-xl bg-[var(--bg-surface)] p-3.5 shadow-lg flex flex-col gap-3"
                 >
@@ -1663,16 +1717,16 @@
                       <div class="flex items-center gap-2">
                         <Layers class="w-4 h-4 text-[var(--accent-blue)] shrink-0" />
                         <h3 class="text-sm font-sans font-semibold text-[var(--text-primary)] break-words">
-                          Rencana Bidang: {msg.syllabus.fieldName}
+                          Rencana Bidang: {syllabus.fieldName}
                         </h3>
                       </div>
-                      {#if msg.syllabus.seConnection}
+                      {#if syllabus.seConnection}
                         <p class="text-[13px] text-[var(--text-secondary)] mt-1.5 leading-relaxed">
-                          {msg.syllabus.seConnection}
+                          {syllabus.seConnection}
                         </p>
                       {/if}
                     </div>
-                    {#if linkedTopicName}
+                    {#if isCreatedField}
                       <span
                         class="text-[10px] font-sans px-2 py-0.5 rounded bg-[color-mix(in_srgb,var(--accent-green)_14%,transparent)] text-[var(--accent-green)] shrink-0"
                       >
@@ -1690,10 +1744,10 @@
                   <div class="grid grid-cols-1 {isSidebarMode ? '' : 'sm:grid-cols-2'} gap-2 text-xs">
                     <div class="rounded-lg bg-[var(--bg-secondary)] px-3 py-2">
                       <span class="text-[10px] font-sans uppercase tracking-wider text-[var(--text-muted)] block">
-                        Fokus & Preferensi
+                        Fokus &amp; Preferensi
                       </span>
                       <span class="text-[var(--text-primary)] font-medium mt-0.5 block leading-snug">
-                        {msg.syllabus.focusSummary || 'Keseimbangan Teori & Implementasi SE'}
+                        {syllabus.focusSummary || 'Keseimbangan Teori & Implementasi SE'}
                       </span>
                     </div>
                     <div class="rounded-lg bg-[var(--bg-secondary)] px-3 py-2">
@@ -1701,18 +1755,18 @@
                         Pemetaan Pemahaman Awal
                       </span>
                       <span class="text-[var(--text-primary)] font-medium mt-0.5 block leading-snug">
-                        {msg.syllabus.baselineSummary || 'Pemetaan bertahap dari fondasi hingga lanjutan'}
+                        {syllabus.baselineSummary || 'Pemetaan bertahap dari fondasi hingga lanjutan'}
                       </span>
                     </div>
                   </div>
 
-                  {#if Array.isArray(msg.syllabus.modules) && msg.syllabus.modules.length > 0}
+                  {#if Array.isArray(syllabus.modules) && syllabus.modules.length > 0}
                     <div class="space-y-2">
                       <div class="text-[11px] font-sans text-[var(--text-secondary)]">
-                        Node Materi Roadmap ({msg.syllabus.modules.length} materi spesifik):
+                        Node Materi Roadmap ({syllabus.modules.length} materi spesifik):
                       </div>
                       <div class="grid grid-cols-1 gap-1.5 max-h-[320px] overflow-y-auto pr-1">
-                        {#each msg.syllabus.modules as mod, mIdx (mIdx)}
+                        {#each syllabus.modules as mod, mIdx (mIdx)}
                           <div
                             class="rounded-lg bg-[var(--bg-primary)] px-3 py-2 flex items-start justify-between gap-2.5"
                           >
@@ -1759,10 +1813,10 @@
                   {/if}
 
                   <div class="pt-1 flex items-center justify-end gap-2">
-                    {#if linkedTopicName}
+                    {#if isCreatedField}
                       <button
                         type="button"
-                        onclick={() => onOpenRoadmap(linkedTopicName)}
+                        onclick={() => onOpenRoadmap(syllabus.fieldName)}
                         class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-sans font-medium bg-[color-mix(in_srgb,var(--accent-blue)_10%,transparent)] text-[var(--accent-blue)] hover:bg-[color-mix(in_srgb,var(--accent-blue)_20%,transparent)] transition-colors"
                       >
                         <FolderOpen class="w-3.5 h-3.5" />
@@ -1771,9 +1825,9 @@
                     {:else}
                       <button
                         type="button"
-                        onclick={() => handleConfirmTopicPlan(msg.syllabus.fieldName)}
+                        onclick={() => handleConfirmTopicPlan(syllabus.fieldName)}
                         disabled={isBusy}
-                        class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 disabled:opacity-50 transition-opacity shadow-sm"
+                        class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-sans font-medium bg-[var(--accent-blue)] text-[var(--on-accent,#21252B)] hover:opacity-90 disabled:opacity-50 transition-opacity shadow-sm"
                       >
                         <span>{isConfirmingPlan ? 'Membuat Bidang...' : 'Konfirmasi & Buat Bidang'}</span>
                         <ArrowUpRight class="w-3.5 h-3.5" />
@@ -1781,32 +1835,32 @@
                     {/if}
                   </div>
                 </div>
-              {/if}
+              {/each}
 
-              <!-- Banner Konfirmasi saat Bidang Berhasil Dibuat -->
-              {#if msg.createdTopicName}
+              <!-- Banner Konfirmasi saat Bidang Berhasil Dibuat (mendukung banyak bidang) -->
+              {#each getMsgCreatedTopics(msg) as topicLabel, tIdx (`${topicLabel}-${tIdx}`)}
                 <div
                   class="w-full rounded-xl bg-[color-mix(in_srgb,var(--accent-green)_10%,transparent)] px-3.5 py-2.5 flex items-center justify-between gap-2.5"
                 >
                   <div class="flex items-center gap-2 text-xs font-sans text-[var(--text-primary)] min-w-0">
                     <CheckCircle2 class="w-4 h-4 text-[var(--accent-green)] shrink-0" />
                     <span class="truncate">
-                      Bidang <strong class="font-semibold">{msg.createdTopicName}</strong> siap dipelajari.
+                      Bidang <strong class="font-semibold">{topicLabel}</strong> siap dipelajari.
                     </span>
                   </div>
                   <button
                     type="button"
-                    onclick={() => onOpenRoadmap(msg.createdTopicName)}
-                    class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-sans font-medium bg-[var(--accent-green)] text-[#21252B] hover:opacity-90 transition-opacity shrink-0"
+                    onclick={() => onOpenRoadmap(topicLabel)}
+                    class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-sans font-medium bg-[var(--accent-green)] text-[var(--on-accent,#21252B)] hover:opacity-90 transition-opacity shrink-0"
                   >
                     <span>Buka Roadmap</span>
                     <ArrowUpRight class="w-3 h-3" />
                   </button>
                 </div>
-              {/if}
+              {/each}
 
-              <!-- Banner Konfirmasi saat Latihan Soal/Coding Berhasil Dibuat -->
-              {#if msg.createdPractice}
+              <!-- Banner Konfirmasi saat Latihan Soal/Coding Berhasil Dibuat (mendukung banyak latihan) -->
+              {#each getMsgCreatedPractices(msg) as practiceItem, pIdx (`${practiceItem.path || practiceItem.title || 'prac'}-${pIdx}`)}
                 <div
                   class="w-full rounded-xl bg-[color-mix(in_srgb,var(--accent-blue)_10%,transparent)] px-3.5 py-3 flex items-center justify-between gap-3"
                 >
@@ -1816,35 +1870,35 @@
                     </div>
                     <div class="min-w-0">
                       <div class="text-xs font-sans font-semibold text-[var(--text-primary)] truncate">
-                        {msg.createdPractice.title}
+                        {practiceItem.title}
                       </div>
                       <div class="mt-0.5 flex items-center gap-1.5 flex-wrap text-[10px] font-sans text-[var(--text-secondary)]">
-                        <span>{msg.createdPractice.category === 'coding'
-                          ? `Coding · ${msg.createdPractice.codingMode === 'debugging' ? 'Debugging' : 'Implementasi'} · ${msg.createdPractice.languageMode === 'free' ? 'Bahasa Bebas' : (msg.createdPractice.language || 'Python')}`
-                          : msg.createdPractice.subQuestionCount > 0
-                            ? `Teks Panjang · ${msg.createdPractice.totalParts || msg.createdPractice.subQuestionCount} Bagian`
-                            : msg.createdPractice.style === 'long_form'
+                        <span>{practiceItem.category === 'coding'
+                          ? `Coding · ${practiceItem.codingMode === 'debugging' ? 'Debugging' : 'Implementasi'} · ${practiceItem.languageMode === 'free' ? 'Bahasa Bebas' : (practiceItem.language || 'Python')}`
+                          : practiceItem.subQuestionCount > 0
+                            ? `Teks Panjang · ${practiceItem.totalParts || practiceItem.subQuestionCount} Bagian`
+                            : practiceItem.style === 'long_form'
                               ? 'Soal Teks Panjang'
                               : 'Soal Langsung'}</span>
                         <span>·</span>
-                        <span>Level {Math.min(5, Math.max(1, Number(msg.createdPractice.difficulty) || 3))}/5</span>
-                        {#if msg.createdPractice.field}
+                        <span>Level {Math.min(5, Math.max(1, Number(practiceItem.difficulty) || 3))}/5</span>
+                        {#if practiceItem.field}
                           <span>·</span>
-                          <span class="truncate max-w-[140px]">{msg.createdPractice.field}</span>
+                          <span class="truncate max-w-[140px]">{practiceItem.field}</span>
                         {/if}
                       </div>
                     </div>
                   </div>
                   <button
                     type="button"
-                    onclick={() => onOpenPracticeFile(msg.createdPractice.path)}
-                    class="inline-flex items-center gap-1 px-3 py-1.5 rounded-md text-[11px] font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 transition-opacity shrink-0"
+                    onclick={() => onOpenPracticeFile(practiceItem.path)}
+                    class="inline-flex items-center gap-1 px-3 py-1.5 rounded-md text-[11px] font-sans font-medium bg-[var(--accent-blue)] text-[var(--on-accent,#21252B)] hover:opacity-90 transition-opacity shrink-0"
                   >
                     <span>Buka Latihan</span>
                     <ArrowUpRight class="w-3 h-3" />
                   </button>
                 </div>
-              {/if}
+              {/each}
             </div>
           {/if}
         {/each}
@@ -1979,6 +2033,7 @@
 
             {#if streamingText}
               <div
+                use:mermaidAction={{ streaming: true }}
                 class="ai-markdown w-full bg-transparent px-0.5 py-1 text-sm font-sans text-[var(--text-primary)] leading-relaxed break-words"
               >
                 {@html renderMarkdown(streamingText)}

@@ -47,6 +47,7 @@
     "katex": "^0.16.11",
     "lucide-svelte": "^0.468.0",
     "markdown-it": "^14.1.0",
+    "mermaid": "^12.4.1",
     "monaco-editor": "^0.58.0",
     "postcss": "^8.4.49",
     "prettier": "^3.10.1",

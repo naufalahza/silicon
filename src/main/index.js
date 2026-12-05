@@ -526,7 +526,7 @@ async function scaffoldWorkspaceStructure(workspacePath, options = {}) {
   if (!existsSync(createFieldSkillPath)) {
     await fs.writeFile(
       createFieldSkillPath,
-      `---\nname: create-field\ndescription: Memandu pembuatan Bidang & Roadmap pembelajaran Software Engineering terstruktur lengkap dengan pemetaan pemahaman awal (probing) yang variatif dan acak.\nenabled: true\nagents:\n  - TEACHING_AGENT\n  - RESEARCH_AGENT\ntools:\n  - web_search\n  - read_file\n---\n\n# Skill /create-field\n1. Aktifkan penuh alur pembuatan bidang baru dan kaitkan topik yang diminta secara eksplisit dengan Software Engineering.\n2. Lakukan klarifikasi preferensi belajar (1 pertanyaan interaktif) lalu lanjutkan 3-5 soal probing pemahaman awal (SATU soal per giliran).\n3. WAJIB buat setiap soal probing benar-benar acak, segar, dan variatif di setiap sesi (hindari contoh buku teks klise yang berulang, acak skenario/angka/dimensi kognitif, gunakan default 5 opsi (A–E, atau jumlah opsi lain minimal 2 bila lebih sesuai) serta acak posisi kunci jawaban) sambil tetap 100% relevan dengan bidang yang diminta.\n4. Susun rancangan roadmap perguruan tinggi yang lengkap (minimal 50 node materi spesifik yang terkelompok dalam struktur DAG bercabang) dan tampilkan untuk ditinjau/dikonfirmasi pelajar sebelum membuat bidang.\n5. Jangan membuat folder atau file catatan Markdown secara otomatis saat membentuk bidang.\n`,
+      `---\nname: create-field\ndescription: Memandu pembuatan Bidang & Roadmap pembelajaran Software Engineering terstruktur lengkap dengan pemetaan pemahaman awal (probing) yang variatif dan acak.\nenabled: true\nagents:\n  - TEACHING_AGENT\n  - RESEARCH_AGENT\ntools:\n  - web_search\n  - read_file\n---\n\n# Skill /create-field\n1. Aktifkan penuh alur pembuatan bidang baru dan kaitkan topik yang diminta secara eksplisit dengan Software Engineering.\n2. Lakukan klarifikasi preferensi belajar (1 pertanyaan interaktif) lalu lanjutkan 3-5 soal probing pemahaman awal (SATU soal per giliran).\n3. WAJIB buat setiap soal probing benar-benar acak, segar, dan variatif di setiap sesi (hindari contoh buku teks klise yang berulang, acak skenario/angka/dimensi kognitif, gunakan default 5 opsi (A–E, atau jumlah opsi lain minimal 2 bila lebih sesuai) serta acak posisi kunci jawaban) sambil tetap 100% relevan dengan bidang yang diminta.\n4. Susun rancangan roadmap perguruan tinggi yang lengkap (WAJIB minimal 50 node materi spesifik, disarankan 50-70 node, terkelompok dalam 8-14 group dengan struktur DAG bercabang). Kamu dapat mengirim modul secara bertahap (2-3 batch @ 25-30 node dengan append: true pada propose_topic_plan) agar JSON selalu valid dan tidak terpotong — termasuk ketika diminta bersamaan dengan /create-soal di thread yang sama.\n5. Jangan membuat folder atau file catatan Markdown secara otomatis saat membentuk bidang.\n`,
       'utf-8'
     )
   }
@@ -1504,6 +1504,7 @@ app.whenReady().then(() => {
     model = DEFAULT_CLOUD_MODEL,
     thinkingLevel = 'Medium',
     roadmapPlan = null,
+    requireMinimumNodes = 0,
     isEmpty = false,
     description = ''
   }) {
@@ -1527,6 +1528,16 @@ app.whenReady().then(() => {
     if (isEmpty && alreadyExists) {
       throw new Error(`Bidang "${cleanField}" sudah ada di workspace ini.`)
     }
+
+    // Daftarkan & validasi roadmap terlebih dahulu sebelum mencatat bidang ke settings.json (Zero-Fallback)
+    if (isEmpty) {
+      await createEmptyFieldRoadmap(workspacePath, cleanField, description)
+    } else {
+      await saveFieldRoadmapFromPlan(workspacePath, cleanField, roadmapPlan, {
+        requireMinimumNodes
+      })
+    }
+
     if (!alreadyExists) {
       existingFields.push(cleanField)
     }
@@ -1539,14 +1550,6 @@ app.whenReady().then(() => {
     }
     await fs.writeFile(settingsPath, JSON.stringify(settings, null, 2), 'utf-8')
     invalidateWorkspaceSettingsCache(workspacePath)
-
-    // Daftarkan bidang di konfigurasi internal workspace tanpa membuat folder atau file catatan otomatis
-    if (isEmpty) {
-      await createEmptyFieldRoadmap(workspacePath, cleanField, description)
-    } else {
-      // Simpan rancangan roadmap pembelajaran dari silabus (dengan notes: [] pada tiap subtopik)
-      await saveFieldRoadmapFromPlan(workspacePath, cleanField, roadmapPlan)
-    }
 
     const [fileTree, graphData] = await Promise.all([
       readWorkspaceFileTree(workspacePath),

@@ -54,6 +54,22 @@ hljs.registerLanguage('pseudocode', () => ({
   ]
 }))
 
+hljs.registerLanguage('mermaid', () => ({
+  name: 'mermaid',
+  case_insensitive: false,
+  keywords: {
+    keyword:
+      'graph flowchart sequenceDiagram classDiagram stateDiagram stateDiagram-v2 erDiagram gantt pie journey gitGraph mindmap timeline quadrantChart subgraph end participant actor note over left right of loop alt else opt par and rect activate deactivate style classDef class click direction TB TD BT RL LR',
+    literal: 'true false'
+  },
+  contains: [
+    { className: 'comment', begin: /%%/, end: /$/ },
+    hljs.QUOTE_STRING_MODE,
+    { className: 'operator', begin: /-->|==>|-.->|--x|--o|<-->|---|-.-|<<|>>/ },
+    hljs.C_NUMBER_MODE
+  ]
+}))
+
 export const CODE_LANGUAGES = [
   'plaintext',
   'javascript',
@@ -71,7 +87,8 @@ export const CODE_LANGUAGES = [
   'html',
   'css',
   'markdown',
-  'pseudocode'
+  'pseudocode',
+  'mermaid'
 ]
 
 const LANGUAGE_ALIASES = {
@@ -104,7 +121,8 @@ const LANGUAGE_ALIASES = {
   text: 'plaintext',
   txt: 'plaintext',
   plain: 'plaintext',
-  pseudo: 'pseudocode'
+  pseudo: 'pseudocode',
+  mmd: 'mermaid'
 }
 
 export function escapeHtml(str) {
@@ -128,6 +146,7 @@ export function normalizeDisplayLanguage(lang = 'plaintext') {
   if (raw === 'yml') return 'yaml'
   if (raw === 'sh' || raw === 'zsh' || raw === 'shell') return 'bash'
   if (raw === 'text' || raw === 'txt' || raw === 'plain') return 'plaintext'
+  if (raw === 'mmd') return 'mermaid'
   return raw
 }
 

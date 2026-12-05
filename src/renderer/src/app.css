@@ -934,3 +934,208 @@ body {
   color: var(--text-muted);
   font-style: italic;
 }
+
+/* ============================================================================
+   Mermaid Diagram Renderer (Atom One Dark & Light)
+   ============================================================================ */
+.wysiwyg-mermaid-block {
+  margin: 0.9rem 0;
+  border-radius: 10px;
+  border: 1px solid var(--border-color);
+  background-color: var(--bg-secondary);
+  overflow: hidden;
+}
+
+.wysiwyg-mermaid-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.4rem 0.75rem;
+  background-color: var(--bg-surface);
+  border-bottom: 1px solid var(--border-subtle);
+  user-select: none;
+}
+
+.wysiwyg-mermaid-badge {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--accent-cyan);
+  text-transform: lowercase;
+}
+
+.wysiwyg-mermaid-btn {
+  padding: 0.16rem 0.5rem;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 120ms ease, background-color 120ms ease, border-color 120ms ease;
+}
+
+.wysiwyg-mermaid-btn:hover {
+  color: var(--text-primary);
+  background-color: var(--bg-hover);
+  border-color: var(--border-color);
+}
+
+.wysiwyg-mermaid-preview {
+  padding: 1rem 1.1rem;
+  overflow-x: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 76px;
+  background-color: var(--bg-secondary);
+}
+
+.wysiwyg-mermaid-preview svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.wysiwyg-mermaid-source {
+  display: none;
+  margin: 0;
+  padding: 0.85rem 1rem;
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-primary);
+  background-color: var(--bg-secondary);
+  border: none;
+}
+
+.wysiwyg-mermaid-source code {
+  display: block;
+  outline: none;
+  white-space: pre;
+  font-family: inherit;
+  font-size: inherit;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  min-height: 2.2em;
+}
+
+.wysiwyg-mermaid-block[data-view='code'] .wysiwyg-mermaid-preview {
+  display: none;
+}
+
+.wysiwyg-mermaid-block[data-view='code'] .wysiwyg-mermaid-source {
+  display: block;
+}
+
+.wysiwyg-mermaid-loading {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  color: var(--text-muted);
+  padding: 0.5rem 0;
+}
+
+.wysiwyg-mermaid-error {
+  width: 100%;
+  padding: 0.65rem 0.85rem;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--accent-red) 35%, transparent);
+  background-color: color-mix(in srgb, var(--accent-red) 8%, transparent);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-primary);
+}
+
+.wysiwyg-mermaid-error-title {
+  font-weight: 600;
+  color: var(--accent-red);
+  margin-bottom: 0.2rem;
+}
+
+.wysiwyg-mermaid-error-detail {
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  word-break: break-word;
+}
+
+/* Lightbox Zoom / Pan Modal untuk Diagram Mermaid */
+.mermaid-zoom-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background-color: color-mix(in srgb, var(--bg-primary) 88%, black);
+  backdrop-filter: blur(6px);
+  display: flex;
+  flex-direction: column;
+}
+
+.mermaid-zoom-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.4rem;
+  padding: 0.65rem 1rem;
+  background-color: var(--bg-surface);
+  border-bottom: 1px solid var(--border-color);
+  user-select: none;
+}
+
+.mermaid-zoom-label {
+  min-width: 48px;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.mermaid-zoom-btn {
+  padding: 0.3rem 0.65rem;
+  border-radius: 6px;
+  border: 1px solid var(--border-color);
+  background-color: var(--bg-secondary);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.mermaid-zoom-btn:hover {
+  background-color: var(--bg-hover);
+  border-color: var(--accent-blue);
+}
+
+.mermaid-zoom-stage {
+  flex: 1;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: grab;
+  user-select: none;
+  padding: 2rem;
+}
+
+.mermaid-zoom-stage.is-dragging {
+  cursor: grabbing;
+}
+
+.mermaid-zoom-content {
+  transform-origin: center center;
+  will-change: transform;
+  padding: 1.5rem;
+  border-radius: 12px;
+  border: 1px solid var(--border-color);
+  background-color: var(--bg-secondary);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+}

@@ -9,7 +9,8 @@ import {
   CODE_LANGUAGES,
   buildHighlightedCodeBlockHtml,
   escapeHtml as escapeCodeHtml
-} from '$lib/code/codeHighlight.js'
+} from '../code/codeHighlight.js'
+import { isMermaidLanguage, buildMermaidBlockHtml } from './mermaidRenderer.js'
 
 const MAX_READ_HTML_CACHE_ENTRIES = 400
 const readHtmlCache = new Map()
@@ -26,7 +27,7 @@ function setReadHtmlCache(key, value) {
   readHtmlCache.set(key, value)
 }
 
-export { CODE_LANGUAGES }
+export { CODE_LANGUAGES, buildMermaidBlockHtml }
 
 export const NOTE_TEMPLATES = [
   {
@@ -266,11 +267,14 @@ function createMarkdownRenderer(editable = true) {
   })
   md.validateLink = isSafeMarkdownLink
 
-  // Render fenced code blocks menjadi widget blok kode interaktif
+  // Render fenced code blocks menjadi widget diagram Mermaid atau blok kode interaktif
   md.renderer.rules.fence = (tokens, idx) => {
     const token = tokens[idx]
     const info = token.info ? token.info.trim().split(/\s+/)[0] : 'plaintext'
     const code = token.content.replace(/\n$/, '')
+    if (isMermaidLanguage(info)) {
+      return buildMermaidBlockHtml(code, editable) + '\n'
+    }
     return buildCodeBlockHtml(info || 'plaintext', code, editable) + '\n'
   }
 
@@ -556,6 +560,15 @@ function serializeBlockNode(node) {
   if (el.classList.contains('wysiwyg-math-block')) {
     const latex = (el.getAttribute('data-latex') || '').trim()
     return latex ? `$$\n${latex}\n$$` : ''
+  }
+
+  if (el.classList.contains('wysiwyg-mermaid-block')) {
+    const codeEl = el.querySelector('.wysiwyg-mermaid-source code')
+    const rawFromCode = codeEl ? (codeEl.textContent || '').replace(/\r\n/g, '\n').replace(/\n$/, '') : ''
+    const rawFromAttr = (el.getAttribute('data-mermaid') || '').replace(/\r\n/g, '\n').replace(/\n$/, '')
+    const rawCode = codeEl?.isContentEditable ? rawFromCode : rawFromAttr || rawFromCode
+    const fence = rawCode.includes('```') ? '~~~~' : '```'
+    return `${fence}mermaid\n${rawCode}\n${fence}`
   }
 
   if (el.classList.contains('wysiwyg-code-block')) {

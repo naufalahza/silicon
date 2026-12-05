@@ -42,6 +42,7 @@
   import MonacoEditor from '../MonacoEditor.svelte'
   import ProgrammingLanguageIcon from '../ProgrammingLanguageIcon.svelte'
   import { formatCodeSnippet } from '$lib/code/codeFormatter.js'
+  import { mermaidAction } from '$lib/markdown/mermaidRenderer.js'
 
   let {
     item,
@@ -923,7 +924,7 @@
       </div>
 
       <!-- Konten Panel Kiri -->
-      <div class="flex-1 overflow-y-auto p-5 space-y-5">
+      <div use:mermaidAction class="flex-1 overflow-y-auto p-5 space-y-5">
         {#if leftTab === 'description'}
           <div class="note-wysiwyg-prose text-[13.5px] leading-relaxed text-[var(--text-primary)]">
             {@html renderPracticeMarkdown(item?.descriptionMarkdown || '')}

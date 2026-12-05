@@ -4,6 +4,7 @@
  */
 
 import { normalizeThinkingLevelString, resolveGeminiThinkingBudget } from './modelCatalog.js'
+import { safeParseToolArguments } from './roadmapPlanUtils.js'
 
 export class AiServiceError extends Error {
   constructor(message, { code = 'AI_ERROR', provider = '', isRateLimit = false, needsSettings = false } = {}) {
@@ -139,7 +140,9 @@ export async function callGoogleGemini({
     }
   }
 
-  const generationConfig = {}
+  const generationConfig = {
+    maxOutputTokens: 32768
+  }
   if (!omitTemperature && Number.isFinite(Number(temperature))) {
     generationConfig.temperature = Math.min(1.5, Math.max(0, Number(temperature)))
   }
@@ -216,10 +219,11 @@ export async function callGoogleGemini({
       }
     }
     if (part.functionCall?.name) {
+      const parsed = safeParseToolArguments(part.functionCall.args || {})
       toolCalls.push({
         id: generateCallId(),
         name: part.functionCall.name,
-        args: part.functionCall.args || {},
+        args: parsed.args,
         ...(part.thoughtSignature ? { thoughtSignature: part.thoughtSignature } : {})
       })
     }
@@ -240,6 +244,7 @@ export async function callGoogleGemini({
     content: textSegments.join('\n\n').trim(),
     thoughtText: thoughtSegments.join('\n\n').trim(),
     toolCalls,
+    finishReason: String(candidate?.finishReason || ''),
     ...(textThoughtSignature ? { textThoughtSignature } : {}),
     ...(gUsage ? { usage: gUsage } : {})
   }
@@ -358,10 +363,11 @@ export async function callAnthropic({
     } else if (block.type === 'text' && block.text) {
       textSegments.push(block.text)
     } else if (block.type === 'tool_use' && block.name) {
+      const parsed = safeParseToolArguments(block.input || {})
       toolCalls.push({
         id: block.id || generateCallId(),
         name: block.name,
-        args: block.input || {}
+        args: parsed.args
       })
     }
   }
@@ -375,6 +381,7 @@ export async function callAnthropic({
     content: textSegments.join('\n\n').trim(),
     thoughtText: thoughtSegments.join('\n\n').trim(),
     toolCalls,
+    finishReason: String(data?.stop_reason || ''),
     ...(thinkingBlocks.length > 0 ? { thinkingBlocks } : {}),
     ...(aUsage ? { usage: aUsage } : {})
   }
@@ -461,7 +468,8 @@ export async function callOpenAICompatible({
   }
 
   const data = await res.json()
-  const message = data?.choices?.[0]?.message
+  const choice = data?.choices?.[0]
+  const message = choice?.message
   if (!message) {
     throw new AiServiceError(`${providerLabel} tidak mengembalikan respons yang valid.`, {
       code: 'EMPTY_RESPONSE',
@@ -472,19 +480,11 @@ export async function callOpenAICompatible({
   const toolCalls = []
   if (Array.isArray(message.tool_calls)) {
     for (const tc of message.tool_calls) {
-      let parsedArgs = {}
-      try {
-        parsedArgs =
-          typeof tc.function?.arguments === 'string'
-            ? JSON.parse(tc.function.arguments || '{}')
-            : tc.function?.arguments || {}
-      } catch {
-        parsedArgs = {}
-      }
+      const parsed = safeParseToolArguments(tc.function?.arguments)
       toolCalls.push({
         id: tc.id || generateCallId(),
         name: tc.function?.name || '',
-        args: parsedArgs
+        args: parsed.args
       })
     }
   }
@@ -504,6 +504,7 @@ export async function callOpenAICompatible({
     content: String(message.content || '').trim(),
     thoughtText: String(message.reasoning_content || message.reasoning || '').trim(),
     toolCalls: toolCalls.filter((t) => t.name),
+    finishReason: String(choice?.finish_reason || ''),
     ...(oUsage ? { usage: oUsage } : {})
   }
 }
@@ -587,19 +588,12 @@ export async function callOllama({
   const toolCalls = []
   if (Array.isArray(message.tool_calls)) {
     for (const tc of message.tool_calls) {
-      let args = tc.function?.arguments || {}
-      if (typeof args === 'string') {
-        try {
-          args = JSON.parse(args)
-        } catch {
-          args = {}
-        }
-      }
+      const parsed = safeParseToolArguments(tc.function?.arguments)
       if (tc.function?.name) {
         toolCalls.push({
           id: generateCallId(),
           name: tc.function.name,
-          args
+          args: parsed.args
         })
       }
     }
@@ -613,6 +607,7 @@ export async function callOllama({
     content: String(message.content || '').trim(),
     thoughtText: String(message.thinking || message.reasoning || '').trim(),
     toolCalls,
+    finishReason: String(data?.done_reason || ''),
     ...(olUsage ? { usage: olUsage } : {})
   }
 }

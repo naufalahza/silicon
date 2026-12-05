@@ -2694,7 +2694,7 @@ export async function saveWorkspaceFieldRoadmap(workspacePath, fieldName, update
 /**
  * Menyimpan struktur roadmap awal dari rencana pembelajaran AI (tanpa membuat file catatan otomatis)
  */
-export async function saveFieldRoadmapFromPlan(workspacePath, fieldName, plan = null) {
+export async function saveFieldRoadmapFromPlan(workspacePath, fieldName, plan = null, options = {}) {
   if (!workspacePath || !fieldName) {
     throw new Error('Workspace dan nama bidang wajib diisi.')
   }
@@ -2705,6 +2705,12 @@ export async function saveFieldRoadmapFromPlan(workspacePath, fieldName, plan = 
   const modules = Array.isArray(plan?.modules)
     ? plan.modules.filter((m) => m && String(m.title || '').trim())
     : []
+  const requireMinimumNodes = Math.max(0, Number(options?.requireMinimumNodes) || 0)
+  if (requireMinimumNodes > 0 && modules.length < requireMinimumNodes) {
+    throw new Error(
+      `Rancangan roadmap untuk "${fieldName}" belum lengkap (${modules.length} dari minimal ${requireMinimumNodes} node materi spesifik). Lengkapi daftar modul hingga minimal ${requireMinimumNodes} node terlebih dahulu.`
+    )
+  }
 
   let roadmapObj = null
 

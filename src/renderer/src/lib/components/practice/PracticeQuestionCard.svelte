@@ -1,6 +1,7 @@
 <script>
   import AnswerInputSection from './AnswerInputSection.svelte'
   import SubQuestionTreeNode from './SubQuestionTreeNode.svelte'
+  import { mermaidAction } from '$lib/markdown/mermaidRenderer.js'
   import {
     getDifficultyMeta,
     getFieldBadgeStyle,
@@ -29,6 +30,7 @@
 </script>
 
 <article
+  use:mermaidAction
   class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)]/85 shadow-sm overflow-hidden"
 >
   <header

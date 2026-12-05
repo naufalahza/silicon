@@ -14,6 +14,7 @@
   } from 'lucide-svelte'
   import AnswerInputSection from './AnswerInputSection.svelte'
   import SubQuestionTreeNode from './SubQuestionTreeNode.svelte'
+  import { mermaidAction } from '$lib/markdown/mermaidRenderer.js'
   import ProgrammingLanguageIcon from '../ProgrammingLanguageIcon.svelte'
   import {
     getDifficultyMeta,
@@ -602,6 +603,7 @@
     <!-- Area Konten Soal Utama -->
     <div
       bind:this={contentScrollEl}
+      use:mermaidAction
       class="flex-1 min-w-0 h-full overflow-y-auto px-6 py-6"
     >
       <div class="max-w-4xl mx-auto pb-12 space-y-5">
