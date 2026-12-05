@@ -119,6 +119,31 @@
   --accent-cyan: #0184BC;
   --inline-mention-color: #4078F2;
   --inline-skill-color: #A626A4;
+
+  /* Pele Diagram Renderer Tokens (Atom One Light) */
+  --pele-bg: var(--bg-secondary);
+  --pele-fg: var(--text-primary);
+  --pele-fg-on-light: #2c313a;
+  --pele-fg-on-dark: #e6edf3;
+  --pele-muted: var(--text-secondary);
+  --pele-line: var(--text-secondary);
+  --pele-surface: var(--bg-primary);
+  --pele-surface-alt: var(--bg-surface);
+  --pele-border: color-mix(in srgb, var(--text-secondary) 45%, var(--border-color));
+  --pele-accent: var(--accent-blue);
+  --pele-critical: var(--accent-red);
+  --pele-error: var(--accent-red);
+  --pele-font: var(--font-sans);
+  --pele-font-mono: var(--font-mono);
+  --pele-radius: 6px;
+  --pele-series-1: var(--accent-blue);
+  --pele-series-2: var(--accent-green);
+  --pele-series-3: var(--accent-yellow);
+  --pele-series-4: var(--accent-purple);
+  --pele-series-5: var(--accent-cyan);
+  --pele-series-6: var(--accent-red);
+  --pele-series-7: #c18401;
+  --pele-series-8: #50a14f;
 }
 
 html.dark {
@@ -141,6 +166,28 @@ html.dark {
   --accent-cyan: #56B6C2;
   --inline-mention-color: #61AFEF;
   --inline-skill-color: #C678DD;
+
+  /* Pele Diagram Renderer Tokens (Atom One Dark) */
+  --pele-bg: var(--bg-secondary);
+  --pele-fg: var(--text-primary);
+  --pele-fg-on-light: #2c313a;
+  --pele-fg-on-dark: #e6edf3;
+  --pele-muted: var(--text-secondary);
+  --pele-line: var(--text-secondary);
+  --pele-surface: var(--bg-surface);
+  --pele-surface-alt: var(--bg-hover);
+  --pele-border: color-mix(in srgb, var(--text-secondary) 45%, var(--border-color));
+  --pele-accent: var(--accent-blue);
+  --pele-critical: var(--accent-red);
+  --pele-error: var(--accent-red);
+  --pele-series-1: var(--accent-blue);
+  --pele-series-2: var(--accent-green);
+  --pele-series-3: var(--accent-yellow);
+  --pele-series-4: var(--accent-purple);
+  --pele-series-5: var(--accent-cyan);
+  --pele-series-6: var(--accent-red);
+  --pele-series-7: #d19a66;
+  --pele-series-8: #7c89a6;
 }
 
 * {
@@ -936,7 +983,7 @@ body {
 }
 
 /* ============================================================================
-   Mermaid Diagram Renderer (Atom One Dark & Light)
+   Pele Mermaid Diagram Renderer (Atom One Dark & Light)
    ============================================================================ */
 .wysiwyg-mermaid-block {
   margin: 0.9rem 0;
@@ -995,10 +1042,17 @@ body {
   background-color: var(--bg-secondary);
 }
 
-.wysiwyg-mermaid-preview svg {
+.wysiwyg-mermaid-preview svg,
+.wysiwyg-mermaid-preview svg.pele {
   display: block;
   max-width: 100%;
   height: auto;
+}
+
+.wysiwyg-mermaid-preview svg.pele a:hover,
+.mermaid-zoom-content svg.pele a:hover {
+  opacity: 0.85;
+  cursor: pointer;
 }
 
 .wysiwyg-mermaid-source {
@@ -1138,4 +1192,8 @@ body {
   border: 1px solid var(--border-color);
   background-color: var(--bg-secondary);
   box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+}
+
+.mermaid-zoom-content svg.pele {
+  display: block;
 }

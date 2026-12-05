@@ -3,113 +3,12 @@ import { escapeHtml, highlightCodeHtml } from '../code/codeHighlight.js'
 const MAX_SVG_CACHE_ENTRIES = 150
 const svgCache = new Map()
 
-let mermaidModulePromise = null
-let activeThemeKey = ''
+let peleModulePromise = null
 let renderIdCounter = 0
-let renderQueue = Promise.resolve()
-
-const mountedContainers = new Set()
-let themeObserver = null
 
 export function isMermaidLanguage(lang = '') {
   const clean = String(lang || '').trim().toLowerCase()
   return clean === 'mermaid' || clean === 'mmd'
-}
-
-function getCurrentThemeKey() {
-  if (typeof document === 'undefined') return 'dark'
-  return document.documentElement.classList.contains('dark') ? 'dark' : 'light'
-}
-
-function getMermaidThemeConfig(themeKey) {
-  const isDark = themeKey === 'dark'
-  const fontFamily = 'var(--font-sans, "Segoe UI", Roboto, sans-serif)'
-  if (isDark) {
-    return {
-      startOnLoad: false,
-      securityLevel: 'strict',
-      suppressErrorRendering: true,
-      theme: 'base',
-      flowchart: { useMaxWidth: true, htmlLabels: true, curve: 'basis' },
-      sequence: { useMaxWidth: true, mirrorActors: false },
-      themeVariables: {
-        darkMode: true,
-        background: '#21252b',
-        primaryColor: '#2c313c',
-        primaryTextColor: '#d7dae0',
-        primaryBorderColor: '#61afef',
-        secondaryColor: '#282c34',
-        secondaryTextColor: '#abb2bf',
-        secondaryBorderColor: '#c678dd',
-        tertiaryColor: '#252932',
-        tertiaryTextColor: '#abb2bf',
-        tertiaryBorderColor: '#98c379',
-        lineColor: '#7f848e',
-        textColor: '#d7dae0',
-        mainBkg: '#2c313c',
-        nodeBorder: '#61afef',
-        clusterBkg: '#252932',
-        clusterBorder: '#3e4451',
-        titleColor: '#e5c07b',
-        edgeLabelBackground: '#282c34',
-        actorBkg: '#2c313c',
-        actorBorder: '#61afef',
-        actorTextColor: '#d7dae0',
-        signalColor: '#abb2bf',
-        signalTextColor: '#d7dae0',
-        labelBoxBkgColor: '#2c313c',
-        labelBoxBorderColor: '#3e4451',
-        labelTextColor: '#d7dae0',
-        noteBkgColor: '#353b45',
-        noteBorderColor: '#e5c07b',
-        noteTextColor: '#d7dae0',
-        fontFamily,
-        fontSize: '13px'
-      }
-    }
-  }
-  return {
-    startOnLoad: false,
-    securityLevel: 'strict',
-    suppressErrorRendering: true,
-    theme: 'base',
-    flowchart: { useMaxWidth: true, htmlLabels: true, curve: 'basis' },
-    sequence: { useMaxWidth: true, mirrorActors: false },
-    themeVariables: {
-      darkMode: false,
-      background: '#ffffff',
-      primaryColor: '#f0f2f5',
-      primaryTextColor: '#2c313a',
-      primaryBorderColor: '#4078f2',
-      secondaryColor: '#f5f6f8',
-      secondaryTextColor: '#383a42',
-      secondaryBorderColor: '#a626a4',
-      tertiaryColor: '#fafafa',
-      tertiaryTextColor: '#383a42',
-      tertiaryBorderColor: '#50a14f',
-      lineColor: '#696c77',
-      textColor: '#2c313a',
-      mainBkg: '#f0f2f5',
-      nodeBorder: '#4078f2',
-      clusterBkg: '#fafafa',
-      clusterBorder: '#d0d3d8',
-      titleColor: '#2c313a',
-      edgeLabelBackground: '#ffffff',
-      actorBkg: '#f0f2f5',
-      actorBorder: '#4078f2',
-      actorTextColor: '#2c313a',
-      signalColor: '#383a42',
-      signalTextColor: '#2c313a',
-      labelBoxBkgColor: '#f5f6f8',
-      labelBoxBorderColor: '#d0d3d8',
-      labelTextColor: '#2c313a',
-      noteBkgColor: '#fef9e7',
-      noteBorderColor: '#c18401',
-      noteTextColor: '#2c313a',
-      fontFamily,
-      fontSize: '13px'
-    }
-  }
 }
 
 function setCachedSvg(cacheKey, svg) {
@@ -122,11 +21,43 @@ function setCachedSvg(cacheKey, svg) {
   svgCache.set(cacheKey, svg)
 }
 
-async function loadMermaid() {
-  if (!mermaidModulePromise) {
-    mermaidModulePromise = import('mermaid').then((mod) => mod.default || mod)
+async function loadPele() {
+  if (!peleModulePromise) {
+    peleModulePromise = import('pele/lazy')
   }
-  return mermaidModulePromise
+  return peleModulePromise
+}
+
+function getResolvedFonts(el) {
+  const fallbackSans = "'Segoe UI', 'Roboto', system-ui, -apple-system, sans-serif"
+  const fallbackMono = "'Consolas', 'Roboto Mono', monospace"
+  if (typeof window === 'undefined' || !el || typeof window.getComputedStyle !== 'function') {
+    return { fontFamily: fallbackSans, fontFamilyMono: fallbackMono }
+  }
+  try {
+    const computed = window.getComputedStyle(el)
+    const fontFamily = (computed.fontFamily || '').trim() || fallbackSans
+    const rootComputed = window.getComputedStyle(document.documentElement)
+    const monoVar = rootComputed.getPropertyValue('--font-mono').trim()
+    return {
+      fontFamily,
+      fontFamilyMono: monoVar || fallbackMono
+    }
+  } catch {
+    return { fontFamily: fallbackSans, fontFamilyMono: fallbackMono }
+  }
+}
+
+function isSafeSvgHref(val) {
+  const trimmed = String(val || '').trim()
+  if (!trimmed) return false
+  if (trimmed.startsWith('#')) return true
+  try {
+    const parsed = new URL(trimmed)
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:'
+  } catch {
+    return false
+  }
 }
 
 function sanitizeRenderedSvgElement(svgMarkup) {
@@ -138,17 +69,16 @@ function sanitizeRenderedSvgElement(svgMarkup) {
   if (parseErr || !svgEl || svgEl.tagName.toLowerCase() !== 'svg') {
     return null
   }
-  // Defense-in-depth di atas securityLevel:'strict'
-  for (const dangerous of svgEl.querySelectorAll('script, iframe, object, embed')) {
+  // Defense-in-depth di atas sanitasi bawaan Pele
+  for (const dangerous of svgEl.querySelectorAll('script, iframe, object, embed, foreignObject')) {
     dangerous.remove()
   }
   for (const el of [svgEl, ...svgEl.querySelectorAll('*')]) {
     for (const attr of Array.from(el.attributes)) {
       const name = attr.name.toLowerCase()
-      const val = String(attr.value || '').trim().toLowerCase()
       if (name.startsWith('on')) {
         el.removeAttribute(attr.name)
-      } else if ((name === 'href' || name === 'xlink:href') && val.startsWith('javascript:')) {
+      } else if ((name === 'href' || name === 'xlink:href') && !isSafeSvgHref(attr.value)) {
         el.removeAttribute(attr.name)
       }
     }
@@ -158,9 +88,40 @@ function sanitizeRenderedSvgElement(svgMarkup) {
   return svgEl
 }
 
+function openExternalDiagramLink(href) {
+  const raw = String(href || '').trim()
+  if (!raw || raw.startsWith('#')) return false
+  try {
+    const parsed = new URL(raw)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return false
+    }
+    if (typeof window !== 'undefined' && window.api?.workspace?.openExternalUrl) {
+      void window.api.workspace.openExternalUrl(parsed.toString())
+    }
+    return true
+  } catch {
+    return false
+  }
+}
+
+function handleSvgLinkClick(e) {
+  const linkEl = e.target?.closest?.('a[href], a[xlink\\:href]')
+  if (!linkEl) return
+  const href =
+    linkEl.getAttribute('href') ||
+    linkEl.getAttributeNS?.('http://www.w3.org/1999/xlink', 'href') ||
+    ''
+  if (!href || href.startsWith('#')) return
+  e.preventDefault()
+  e.stopPropagation()
+  openExternalDiagramLink(href)
+}
+
 /**
  * Membangun HTML statis awal untuk blok diagram Mermaid pada pipeline Markdown.
- * Konten diagram akan dihidrasi secara lazy menjadi SVG oleh Svelte action `mermaidAction`.
+ * Konten diagram akan dihidrasi secara lazy menjadi SVG oleh Svelte action `mermaidAction`
+ * menggunakan renderer Pele.
  */
 export function buildMermaidBlockHtml(code = '', editable = false) {
   const rawCode = String(code ?? '').replace(/\r\n/g, '\n')
@@ -171,7 +132,7 @@ export function buildMermaidBlockHtml(code = '', editable = false) {
   const previewCeAttr = editable ? ' contenteditable="false"' : ''
   const codeCeAttrs = editable ? ' contenteditable="true" spellcheck="false"' : ''
   const deleteBtn = editable
-    ? '<button type="button" class="wysiwyg-code-delete" data-action="delete-mermaid" title="Hapus diagram Mermaid">×</button>'
+    ? '<button type="button" class="wysiwyg-code-delete" data-action="delete-mermaid" title="Hapus diagram">×</button>'
     : ''
 
   return (
@@ -193,58 +154,64 @@ export function buildMermaidBlockHtml(code = '', editable = false) {
   )
 }
 
-export async function renderMermaidSvg(code = '', themeKey = getCurrentThemeKey()) {
+export async function renderMermaidSvg(code = '', optionsOrTheme = {}) {
   const cleanCode = String(code ?? '').replace(/\r\n/g, '\n').trim()
   if (!cleanCode) {
-    return { ok: false, empty: true, error: 'Diagram Mermaid masih kosong.' }
+    return { ok: false, empty: true, error: 'Diagram masih kosong.' }
   }
 
-  const cacheKey = `${themeKey}|${cleanCode}`
+  const opts = typeof optionsOrTheme === 'object' && optionsOrTheme !== null ? optionsOrTheme : {}
+  const fontFamily = String(opts.fontFamily || "'Segoe UI', 'Roboto', system-ui, sans-serif")
+  const fontFamilyMono = String(opts.fontFamilyMono || "'Consolas', 'Roboto Mono', monospace")
+  const fontSize = Number.isFinite(Number(opts.fontSize)) ? Number(opts.fontSize) : 13
+  const padding = Number.isFinite(Number(opts.padding)) ? Number(opts.padding) : 16
+
+  const cacheKey = `${fontSize}|${fontFamily}|${fontFamilyMono}|${cleanCode}`
   if (svgCache.has(cacheKey)) {
     return { ok: true, svg: svgCache.get(cacheKey), cached: true }
   }
 
-  const task = renderQueue.then(async () => {
-    // Cek ulang cache bila batch sebelumnya baru selesai merender kode yang sama
-    if (svgCache.has(cacheKey)) {
-      return { ok: true, svg: svgCache.get(cacheKey), cached: true }
-    }
-    const mermaid = await loadMermaid()
-    if (activeThemeKey !== themeKey) {
-      mermaid.initialize(getMermaidThemeConfig(themeKey))
-      activeThemeKey = themeKey
-    }
+  try {
+    const pele = await loadPele()
     renderIdCounter += 1
-    const renderId = `silicon-mmd-${renderIdCounter}`
-    try {
-      const result = await mermaid.render(renderId, cleanCode)
-      const svgStr = typeof result === 'string' ? result : result?.svg || ''
-      if (!svgStr) {
-        return { ok: false, error: 'Diagram tidak menghasilkan gambar SVG.' }
-      }
-      setCachedSvg(cacheKey, svgStr)
-      return { ok: true, svg: svgStr }
-    } catch (err) {
-      // Bersihkan elemen sementara yang mungkin disisipkan Mermaid ke body saat error
-      if (typeof document !== 'undefined') {
-        const stray = document.getElementById(`d${renderId}`) || document.getElementById(renderId)
-        if (stray && stray.parentNode === document.body) {
-          stray.remove()
-        }
-      }
-      const rawMsg = String(err?.message || err?.str || 'Sintaks diagram Mermaid tidak valid.')
-        .replace(/\s+/g, ' ')
-        .trim()
-      return {
-        ok: false,
-        error: rawMsg.length > 220 ? `${rawMsg.slice(0, 219)}…` : rawMsg
-      }
-    }
-  })
+    const result = await pele.renderAsync(cleanCode, {
+      fontFamily,
+      fontFamilyMono,
+      fontSize,
+      padding,
+      idPrefix: `silicon-pele-${renderIdCounter}-`,
+      responsive: true,
+      linkSchemes: ['http', 'https'],
+      imageSchemes: ['https'],
+      linkRel: 'noopener noreferrer',
+      limit: 50000,
+      maxEdges: 1000
+    })
 
-  renderQueue = task.catch(() => {})
-  return task
+    const svgStr = typeof result?.svg === 'string' ? result.svg : ''
+    if (!svgStr) {
+      return { ok: false, error: 'Diagram tidak menghasilkan gambar SVG.' }
+    }
+    setCachedSvg(cacheKey, svgStr)
+    return {
+      ok: true,
+      svg: svgStr,
+      width: result.width,
+      height: result.height,
+      type: result.type
+    }
+  } catch (err) {
+    const rawMsg = String(err?.message || 'Sintaks diagram tidak valid.')
+      .replace(/\s+/g, ' ')
+      .trim()
+    return {
+      ok: false,
+      error: rawMsg.length > 240 ? `${rawMsg.slice(0, 239)}…` : rawMsg
+    }
+  }
 }
+
+export const renderPeleSvg = renderMermaidSvg
 
 function getBlockSourceCode(blockEl) {
   const codeEl = blockEl.querySelector('.wysiwyg-mermaid-source code')
@@ -269,10 +236,10 @@ async function hydrateSingleMermaidBlock(blockEl, { streaming = false, force = f
   const previewEl = blockEl.querySelector('.wysiwyg-mermaid-preview')
   if (!previewEl) return
 
-  const themeKey = getCurrentThemeKey()
+  const fonts = getResolvedFonts(previewEl)
   const code = getBlockSourceCode(blockEl)
   const trimmed = code.trim()
-  const signature = `${themeKey}|${trimmed}`
+  const signature = `${fonts.fontFamily}|${fonts.fontFamilyMono}|${trimmed}`
 
   if (!force && blockEl.dataset.mermaidRendered === signature && previewEl.querySelector('svg')) {
     return
@@ -280,15 +247,14 @@ async function hydrateSingleMermaidBlock(blockEl, { streaming = false, force = f
 
   if (!trimmed) {
     blockEl.dataset.mermaidRendered = signature
-    mountPreviewState(previewEl, 'loading', 'Ketik sintaks Mermaid pada tampilan Kode...')
+    mountPreviewState(previewEl, 'loading', 'Ketik sintaks diagram pada tampilan Kode...')
     return
   }
 
-  // Tandai sedang merender agar tidak tumpang tindih
   const renderToken = String(++renderIdCounter)
   blockEl.dataset.mermaidPendingToken = renderToken
 
-  const res = await renderMermaidSvg(trimmed, themeKey)
+  const res = await renderMermaidSvg(trimmed, fonts)
   if (!blockEl.isConnected || blockEl.dataset.mermaidPendingToken !== renderToken) return
 
   if (res.ok && res.svg) {
@@ -313,7 +279,7 @@ async function hydrateSingleMermaidBlock(blockEl, { streaming = false, force = f
   errWrap.className = 'wysiwyg-mermaid-error'
   const titleEl = document.createElement('div')
   titleEl.className = 'wysiwyg-mermaid-error-title'
-  titleEl.textContent = 'Diagram Mermaid tidak dapat dirender'
+  titleEl.textContent = 'Diagram tidak dapat dirender'
   const detailEl = document.createElement('div')
   detailEl.className = 'wysiwyg-mermaid-error-detail'
   detailEl.textContent = res.error || 'Periksa kembali sintaks diagram pada tampilan Kode.'
@@ -341,7 +307,7 @@ function openMermaidZoomModal(blockEl) {
   overlay.className = 'mermaid-zoom-overlay'
   overlay.setAttribute('role', 'dialog')
   overlay.setAttribute('aria-modal', 'true')
-  overlay.setAttribute('aria-label', 'Pratinjau Diagram Mermaid')
+  overlay.setAttribute('aria-label', 'Pratinjau Diagram')
 
   const toolbar = document.createElement('div')
   toolbar.className = 'mermaid-zoom-toolbar'
@@ -368,9 +334,9 @@ function openMermaidZoomModal(blockEl) {
 
   const clonedSvg = svgEl.cloneNode(true)
   clonedSvg.style.maxWidth = 'none'
-  clonedSvg.style.width = 'auto'
   clonedSvg.style.height = 'auto'
   content.appendChild(clonedSvg)
+  content.addEventListener('click', handleSvgLinkClick)
   stage.appendChild(content)
 
   const applyTransform = () => {
@@ -437,6 +403,7 @@ function openMermaidZoomModal(blockEl) {
 
   stage.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return
+    if (e.target?.closest?.('a[href], a[xlink\\:href]')) return
     dragging = true
     startX = e.clientX - tx
     startY = e.clientY - ty
@@ -468,31 +435,6 @@ function openMermaidZoomModal(blockEl) {
   window.addEventListener('keydown', onKeyDown)
 }
 
-function ensureThemeObserver() {
-  if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return
-  if (themeObserver) return
-  let lastTheme = getCurrentThemeKey()
-  themeObserver = new MutationObserver(() => {
-    const nextTheme = getCurrentThemeKey()
-    if (nextTheme === lastTheme) return
-    lastTheme = nextTheme
-    for (const entry of mountedContainers) {
-      entry.scheduleHydrate(true)
-    }
-  })
-  themeObserver.observe(document.documentElement, {
-    attributes: true,
-    attributeFilter: ['class']
-  })
-}
-
-function teardownThemeObserverIfIdle() {
-  if (mountedContainers.size === 0 && themeObserver) {
-    themeObserver.disconnect()
-    themeObserver = null
-  }
-}
-
 /**
  * Svelte Action `use:mermaidAction` untuk menghidrasi blok `.wysiwyg-mermaid-block`
  * pada seluruh permukaan render Markdown (Catatan Visual/Read, Chat AI, Latihan, Roadmap).
@@ -522,6 +464,11 @@ export function mermaidAction(node, initialParams = {}) {
   }
 
   const handleClick = (e) => {
+    if (e.target?.closest?.('.wysiwyg-mermaid-preview a[href], .wysiwyg-mermaid-preview a[xlink\\:href]')) {
+      handleSvgLinkClick(e)
+      return
+    }
+
     const btn = e.target?.closest?.('[data-action]')
     if (!btn || !node.contains(btn)) return
     const action = btn.getAttribute('data-action')
@@ -594,10 +541,6 @@ export function mermaidAction(node, initialParams = {}) {
     attributeFilter: ['data-mermaid']
   })
   node.addEventListener('click', handleClick)
-
-  const entry = { scheduleHydrate }
-  mountedContainers.add(entry)
-  ensureThemeObserver()
   scheduleHydrate(false)
 
   return {
@@ -614,8 +557,6 @@ export function mermaidAction(node, initialParams = {}) {
       if (rafId) window.cancelAnimationFrame(rafId)
       observer.disconnect()
       node.removeEventListener('click', handleClick)
-      mountedContainers.delete(entry)
-      teardownThemeObserverIfIdle()
     }
   }
 }

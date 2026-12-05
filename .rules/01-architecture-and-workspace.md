@@ -11,10 +11,10 @@
   - **`d3-force`** — Graph View catatan & klaster Field (`WorkspaceGraphView.svelte`)
   - **`@xyflow/svelte` (Svelte Flow)** — Roadmap DAG interaktif per Field (`FieldRoadmapView.svelte`)
   - **`monaco-editor`** — Editor kode pada Latihan Coding (`MonacoEditor.svelte`)
-- **Markdown, Math, & Code Tooling:**
-  - **`markdown-it`**, **KaTeX**, **`highlight.js/lib/core`** (tree-shaken), **`prettier`**, **`sql-formatter`**
+- **Markdown, Math, Diagram, & Code Tooling:**
+  - **`markdown-it`**, **KaTeX**, **`pele`** (`pele/lazy` untuk diagram Mermaid SVG), **`highlight.js/lib/core`** (tree-shaken), **`prettier`**, **`sql-formatter`**
 - **Ikon & Font:** **`lucide-svelte`**, **`font-list`** (ditambah font lokal variable `.woff2` `Roboto` dan `Roboto Mono`)
-- **Direncanakan di `app-spec.md` (Belum Terpasang di `package.json`):** `plotly.js` (Radar Chart / plot grafik & persamaan), `Pele` — jangan mengimpor library ini sebelum benar-benar dipasang.
+- **Direncanakan di `app-spec.md` (Belum Terpasang di `package.json`):** `plotly.js` (Radar Chart / plot grafik & persamaan) — jangan mengimpor library ini sebelum benar-benar dipasang.
 
 ### Pemisahan Layer & Multi-Window Architecture
 1. **Main Process (`src/main/`):**

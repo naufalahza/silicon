@@ -52,8 +52,8 @@
 - **UI Framework & Styling:** **Svelte 5 (Runes-only)**, Tailwind CSS v3 (`darkMode: 'class'`), tema **Atom One Dark / Light**
 - **Tipografi:** Default sistem (**`Segoe UI`** & **`Consolas`**) + fallback font lokal variable `.woff2` (**`Roboto`** & **`Roboto Mono`**) serta deteksi font sistem via **`font-list`**
 - **Visualisasi & Editor:** **`d3-force`** (Graph View), **`@xyflow/svelte`** (Svelte Flow Roadmap DAG), **`monaco-editor`** (Coding Practice)
-- **Markdown, Math, & Code Tooling:** **`markdown-it`**, **KaTeX**, **`highlight.js/lib/core`**, **`prettier`**, **`sql-formatter`**, **`lucide-svelte`**
-- **Direncanakan di `app-spec.md` (Belum Terpasang):** `plotly.js`, `Pele` *(jangan diimpor sebelum dipasang)*.
+- **Markdown, Math, Diagram, & Code Tooling:** **`markdown-it`**, **KaTeX**, **`pele`** (`pele/lazy` untuk diagram Mermaid SVG), **`highlight.js/lib/core`**, **`prettier`**, **`sql-formatter`**, **`lucide-svelte`**
+- **Direncanakan di `app-spec.md` (Belum Terpasang):** `plotly.js` *(jangan diimpor sebelum dipasang)*.
 
 ### Arsitektur Multi-Window & Proses Electron
 - **Main Process (`src/main/`):**
