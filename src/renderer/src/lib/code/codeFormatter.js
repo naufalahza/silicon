@@ -5,7 +5,10 @@ let sqlFormatterPromise = null
 
 async function getSqlFormatter() {
   if (!sqlFormatterPromise) {
-    sqlFormatterPromise = import('sql-formatter')
+    sqlFormatterPromise = import('sql-formatter').catch((err) => {
+      sqlFormatterPromise = null
+      throw err
+    })
   }
   return sqlFormatterPromise
 }
@@ -13,7 +16,10 @@ const pluginCache = new Map()
 
 async function getPrettier() {
   if (!prettierStandalonePromise) {
-    prettierStandalonePromise = import('prettier/standalone')
+    prettierStandalonePromise = import('prettier/standalone').catch((err) => {
+      prettierStandalonePromise = null
+      throw err
+    })
   }
   return prettierStandalonePromise
 }
@@ -46,7 +52,13 @@ async function getPlugin(name) {
       default:
         throw new Error(`Plugin formatter tidak dikenal: ${name}`)
     }
-    pluginCache.set(name, p)
+    const tracked = p.catch((err) => {
+      if (pluginCache.get(name) === tracked) {
+        pluginCache.delete(name)
+      }
+      throw err
+    })
+    pluginCache.set(name, tracked)
   }
   return pluginCache.get(name)
 }

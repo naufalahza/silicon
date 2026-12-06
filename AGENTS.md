@@ -10,14 +10,14 @@
 > [!CAUTION]
 > **1. LARANGAN MUTLAK MENAMPILKAN DATA INTERNAL SISTEM & KODE REQUIREMENT (`FR-XX-XX`) DI UI PENGGUNA!**
 > Aplikasi yang di-deliver ke pengguna **WAJIB BUTA (blind) terhadap metadata spesifikasi & detail internal developer**:
-> - **DILARANG KERAS** merender kode `FR-XX-XX`, nama file wireframe (`*.png`), path tersembunyi (`.silicon/`, `settings.json`), nama file definisi agen (`TEACHING_AGENT.md`, `RESEARCH_AGENT.md`), sintaks mentah (`~~~question`), atau identifier internal mentah (`oauth-personal`, `selectedNode.id`, `step.toolName` mentah) di teks UI, badge, tombol, tooltip, placeholder, toast, maupun pesan error.
+> - **DILARANG KERAS** merender kode `FR-XX-XX`, nama file wireframe (`*.png`), path tersembunyi (`.silicon/`, `settings.json`), nama file definisi agen (`TEACHING_AGENT.md`, `RESEARCH_AGENT.md`), sintaks mentah (`~~~question`), atau identifier internal mentah (`oauth-personal`, `selectedNode.id`, `step.toolName` mentah, `agent.id` mentah, `stopReason` mentah) di teks UI, badge, tombol, tooltip, placeholder, toast, maupun pesan error.
 >
 > **2. LARANGAN PLACEHOLDER WIREFRAME / SKELETON MENTAH!**
 > - **DILARANG KERAS** membiarkan kotak kosong bergaris putus-putus (`border-dashed`), border hitam tebal `2px solid black`, teks placeholder mentah, atau gambar statis `roadmap.sh` di UI produksi.
 > - **WAJIB** membangun UI aplikasi desktop modern berstandar **Obsidian**, **Zed**, dan **JetBrains IDE** menggunakan token semantik **Atom One Dark & Light** (`--bg-*`, `--text-*`, `--accent-*`, `--on-accent`), border halus `1px`, dan ikon **Lucide**.
 >
 > **3. KEBIJAKAN TRANSPARANSI AI & ZERO-FALLBACK!**
-> - **DILARANG KERAS** berpindah diam-diam ke bank soal lokal, respons AI tiruan, template roadmap statis mini (4–9 node) saat `plan.modules` kosong, atau model default lain saat AI gagal (koneksi, API key kosong, 429, server lokal offline, atau output invalid). Seluruh kegagalan wajib dilaporkan secara jujur dan ramah pengguna dengan aksi pemulihan (Coba Lagi / Buka Setelan AI).
+> - **DILARANG KERAS** berpindah diam-diam ke bank soal lokal, respons AI tiruan, template roadmap statis mini (4–9 node) saat `plan.modules` kosong, URL pencarian sintetis, atau model default lain saat AI gagal (koneksi, API key kosong, 429, server lokal offline, atau output invalid). Seluruh kegagalan (termasuk kegagalan lazy-load UI) wajib dilaporkan secara jujur dan ramah pengguna dengan aksi pemulihan (Coba Lagi / Buka Setelan AI).
 
 ---
 
@@ -58,7 +58,7 @@
 ### Arsitektur Multi-Window & Proses Electron
 - **Main Process (`src/main/`):**
   - Mengelola 2 `BrowserWindow` frameless (`mainWindow` + `settingsWindow` di `?window=settings`) dengan ikon aplikasi Silicon (`resources/icon.ico` / `resources/icon.png`).
-  - Layanan inti: `index.js` (lifecycle & IPC), `fileService.js`, `fieldService.js`, `noteService.js`, `settingsService.js`, `roadmapService.js`, `practiceService.js`, `practiceParser.js`, `aiChatService.js`, `acpService.js`, `acpMcpBridge.js`.
+  - Layanan inti: `index.js` (lifecycle & IPC), `fileService.js`, `fieldService.js`, `noteService.js`, `settingsService.js`, `roadmapService.js`, `practiceService.js`, `practiceParser.js` (migrasi legacy + domain), `aiChatService.js`, `acpService.js`, `acpMcpBridge.js`, `ai/*`, dan `utils/*`.
   - **Dual-Mode AI:** Direct LLM Providers (**Google**, **Anthropic**, **OpenAI**, **Ollama**, **llama.cpp**) + **External ACP Agents (Agent Client Protocol)** melalui JSON-RPC 2.0 stdio dan **Localhost Streamable HTTP MCP Bridge** (`127.0.0.1:0`, server `silicon_app`).
 - **Preload (`src/preload/index.js`):** Ekspos `window.api` via `contextBridge` (`window`, `system`, `settings`, `workspace`, `practice`, `ai`, `acp`) dengan `contextIsolation: true`, `nodeIntegration: false`, dan `sandbox: true`.
 - **Renderer (`src/renderer/src/`):** 100% Svelte 5 runes; mendukung unified tab bar (`graph`, `note`, `roadmap`, `skill`, `practice`, `practice-item`, `acp-registry`).
@@ -95,31 +95,39 @@ Nama_Workspace/
 
 Setiap perubahan kode di repo ini **wajib** mematuhi batas keamanan dan kualitas berikut (detail lengkap ada di `.rules/05-security-performance-and-code-quality.md`):
 
-1. **Path Guard Tunggal & Aman di Windows:** Gunakan satu fungsi path guard terpusat yang memeriksa `fs.realpath()`, `fs.lstat()`, **`path.isAbsolute(rel)`** (anti cross-drive bypass `D:\` -> `C:\`), dan blokir segmen `.silicon` (case-insensitive + trailing dot NTFS). Jangan pernah izinkan operasi file saat `workspacePath` kosong.
-2. **Validasi URL Ketat & Anti-RCE:**
-   - Validasi `new URL()` hanya `http:`/`https:` pada `setWindowOpenHandler`, `will-navigate`, `will-redirect`, `openExternal`, `md.validateLink`, dan ikon/registry eksternal.
-   - **Dilarang keras** menggunakan `node:vm`, `eval()`, atau `new Function()` pada output AI (ganti dengan parser matematika murni berbasis AST).
-   - Eksekutor kode latihan wajib menyaring `process.env`, mematikan seluruh *process tree* (`taskkill /T /F` di Windows), dan menyensor hidden test case dari IPC.
-   - **ACP & MCP:** MCP HTTP bridge wajib Bearer token + cek `Host`/`Origin`; ACP installer wajib `https:`, verifikasi SHA-256, bebas Zip-Slip, containment binary, tanpa `cmd.exe /c` dengan argumen mentah, dan `safeStorage` untuk `customEnv`.
-3. **Anti-XSS & Strict CSP:** Jangan pernah menyisipkan teks mentah ke `innerHTML` di editor WYSIWYG; aktifkan `sandbox: true` dan hilangkan `'unsafe-inline'` dari `script-src` di produksi; hindari substitusi placeholder yang bisa menembus atribut HTML.
-4. **Integritas Data & Konkurensi:**
-   - Gunakan atomic write (temp + `rename`) + per-file mutex + invalidasi cache konsisten untuk file JSON.
-   - Gunakan library YAML standar (atau single-pass unescape yang benar) agar perintah LaTeX (`\theta`, `\nabla`, `\rho`) tidak pernah rusak saat save/reload.
-   - Gunakan ID model produksi nyata (contoh: Google=`gemini-4-hydrogen` Claude=`claude-sonnet-5-5` OpenAI=`gpt-6.2-sol`) (bukan model fiktif dan outdated seperti `gemini-3.8-flash`).
-   - Daftarkan listener IPC di `onMount` secara **sinkron sebelum `await` pertama**; gunakan sequence token pada operasi async & capture `(path, language)` pada debounced save.
-   - Gunakan `Map<sessionId, TurnContext>` + `initPromise` pada `AcpClientProcess` dan pastikan tombol Cancel menghentikan baik direct LLM maupun ACP.
-5. **Performa & Modularitas (Anti God-File):**
-   - Lazy-load modul berat (`monaco-editor`, `prettier`) agar startup chunk renderer tetap < 1.5 MB.
-   - Gunakan `$state.raw` untuk `d3-force`/`@xyflow/svelte`, hindari `feGaussianBlur` & `transition-all` pada tick 60fps, throttle streaming Markdown dengan `requestAnimationFrame`.
-   - **Batas ukuran file:** Peringatan lunak > 600 baris, wajib pecah > 1.000 baris. Jangan menambah fitur besar baru ke dalam mega-file eksisting tanpa mengekstrak modul/komponen terisolasi.
+1. **Otorisasi Workspace & Path Guard Tunggal di Windows:**
+   - Main Process adalah satu-satunya otoritas `workspacePath` (validasi terhadap `activeWorkspaceContext.path` / allowlist workspace terverifikasi; jangan percaya `workspacePath` arbitrer dari renderer IPC).
+   - Gunakan satu path guard terpusat (`src/main/utils/pathGuard.js`) yang memeriksa `fs.realpath()`, `fs.lstat()` (**termasuk saat `ENOENT` untuk mencegah dangling-symlink write-escape**), **`path.isAbsolute(rel)`** (anti cross-drive `D:\` -> `C:\`), menolak **NTFS Alternate Data Streams (`:`)**, dan memblokir segmen `.silicon` (case-insensitive + trailing dot NTFS).
+2. **Validasi URL Ketat, Anti-SSRF, & Anti-RCE:**
+   - Validasi `new URL()` hanya `http:`/`https:` pada `setWindowOpenHandler`, `will-navigate`, `will-redirect`, `openExternal`, `md.validateLink`, dan `AcpAgentIcon` (`https:` saja).
+   - Batasi `saveNoteFile` hanya ke berkas `.md`/`.markdown` dan terapkan denylist ekstensi executable OS pada `shell.openPath()`.
+   - **Dilarang keras** menggunakan `node:vm`, `eval()`, atau `new Function()` pada output AI (gunakan AST evaluator di `mathEvaluator.js`).
+   - Eksekutor kode latihan wajib menyaring `process.env` ke allowlist minimal, mematikan seluruh *process tree* (`taskkill /T /F` di Windows, `-pid` di POSIX), dan menyensor hidden test case (`isHidden: true`) dari IPC.
+   - **ACP & MCP:** MCP HTTP bridge wajib Bearer token + cek `Host`/`Origin`; ACP installer wajib `https:`, `redirect: 'manual'` dengan validasi tiap hop, blokir IP privat & IPv4-mapped IPv6 (`::ffff:`), verifikasi SHA-256, bebas Zip-Slip, containment binary, tanpa `cmd.exe /c` dengan argumen mentah, `safeStorage` + `sanitizeRegistryEnv` untuk `customEnv`, serta `fs/write_text_file` & auto-approve permission yang **fail-closed**.
+3. **Anti-XSS & Strict CSP:** Jangan pernah menyisipkan teks mentah ke `innerHTML` di editor WYSIWYG; aktifkan `sandbox: true` dan hilangkan `'unsafe-inline'` dari `script-src` di produksi; hindari substitusi placeholder statis (`@@...@@`) yang dapat menembus atribut HTML (`href`, `alt`) atau blok kode.
+4. **Anti-Hidden State Machines & Side-Effect Hygiene:**
+   - Modelkan state multi-mode/eksklusif dengan **state machine eksplisit / discriminated union**, bukan kumpulan boolean atau sentinel temporal rapuh (`nextEditorModeOverride`, `isSettingsWindowReady`/`shouldShowSettingsWhenReady`, `selectedNodeId/GroupId/EdgeId`).
+   - Bungkus setiap flag suppress/guard sementara (`suppressChangeEvent`, `isApplyingSessionState`, `isCancelingTurn`) dengan **`try ... finally`** agar tidak pernah stuck; bersihkan drag/pan/resize pada **`window.blur`** selain `window.mouseup`.
+   - **Jalur baca murni read-only:** Fungsi `get*`/`list*`/`load*`/`parse*` dilarang diam-diam menulis disk, memigrasi file, menghapus cache, atau memutasi argumen in-place. Perbarui cache hanya *setelah* atomic write sukses, dan selalu evict promise cache saat `.catch` (`loadPele`, `loadPrettier*`, `loadMonacoRuntime`).
+   - Daftarkan listener IPC di `onMount` secara **sinkron sebelum `await` pertama**; snapshot `(targetPath, targetLang, reqSeq)` sebelum setiap `await` dan cek ulang di `try`/`catch`/`finally`; gunakan `untrack()` untuk pembacaan non-trigger di `$effect`.
+5. **Integritas Data, Konkurensi AI/ACP, & Katalog Model:**
+   - Gunakan atomic write (temp + `rename`) + per-file mutex + invalidasi cache konsisten untuk seluruh file JSON state.
+   - Gunakan parser YAML aman (single-pass unescape, hormati single-quote YAML, blokir `__proto__`/`constructor`) agar perintah LaTeX (`\theta`, `\nabla`, `\rho`) tidak pernah rusak.
+   - Gunakan ID model default yang dikonfigurasi proyek (`gemini-4-hydrogen`, `claude-sonnet-5-5`, `gpt-6.2-sol`) serta model produksi valid di `modelCatalog.js`; larang ID fiktif/usang di luar `LEGACY_CLOUD_MODEL_ALIASES` dan larang silent model rewrite.
+   - Gunakan `Map<sessionId, TurnContext>` + `initPromise` pada `AcpClientProcess`, pastikan tombol Cancel menghentikan baik direct LLM maupun ACP, dan jaga pasangan `assistant(toolCalls)` <-> `role: 'tool'` di `llmHistory` tetap utuh.
+6. **Performa, Modularitas (Anti God-File), & Kebersihan Komentar/Kode:**
+   - Lazy-load modul berat (`monaco-editor`, `prettier`) agar startup chunk `dist/renderer/assets/App-*.js` tetap **< 1.5 MB**.
+   - Gunakan `$state.raw` untuk `d3-force`/`@xyflow/svelte`, throttle streaming Markdown dengan `requestAnimationFrame` + sticky bottom scroll, dan hindari deep clone `JSON.parse(JSON.stringify(...))` per keystroke.
+   - **Batas ukuran file:** Peringatan lunak > **600 baris**, wajib pecah > **1.000 baris**. Jangan menambah fitur besar baru ke dalam mega-file eksisting tanpa mengekstrak modul/komponen terisolasi.
+   - **Komentar & Anti Dead Code:** Komentar hanya menjelaskan *mengapa* (invarian/trade-off), bukan mengulang *apa* yang dilakukan kode. Hapus komentar kontradiktif/basi (`FR-XX-XX`, `NUMERIC VM`, `~~~question`, `notes/<Field>/`), kode mati, komponen/ekspor tak terpakai, dan `$state` write-only.
 
 ---
 
 ## 5. Daftar Aturan Modular (`.rules/`) & Skill Review
 
-- [`.rules/01-architecture-and-workspace.md`](./.rules/01-architecture-and-workspace.md) — Tech stack aktual, multi-window Electron, struktur `userData` & Workspace, path guard terpusat, atomic writes, dan keamanan eksekusi kode.
+- [`.rules/01-architecture-and-workspace.md`](./.rules/01-architecture-and-workspace.md) — Tech stack aktual, multi-window Electron, otorisasi workspace IPC, struktur `userData` & Workspace, path guard terpusat, atomic writes, jalur baca murni read-only, dan keamanan eksekusi kode.
 - [`.rules/02-ui-ux-and-design-system.md`](./.rules/02-ui-ux-and-design-system.md) — Zero Internal-Data Exposure, anti-placeholder wireframe, token semantik Atom One Dark/Light (`--on-accent`), tipografi `Segoe UI` / `Consolas` (fallback `Roboto` / `Roboto Mono`), aksesibilitas, dan standar layar utama.
-- [`.rules/03-markdown-and-content-rendering.md`](./.rules/03-markdown-and-content-rendering.md) — Pipeline terpusat `markdown-it` + KaTeX + `highlight.js`, anti-XSS WYSIWYG, YAML round-trip aman LaTeX, serta skema `~~~question` (4 tipe jawaban + `sub_questions`) & `~~~coding-spec`.
-- [`.rules/04-ai-agents-skills-and-tools.md`](./.rules/04-ai-agents-skills-and-tools.md) — Arsitektur Dual-Mode (Direct LLM + ACP/MCP), 4 AI Agents, built-in & custom `SKILL.md`, status AI Tools, katalog model nyata, Zero-Fallback, dan keamanan ACP/MCP.
-- [`.rules/05-security-performance-and-code-quality.md`](./.rules/05-security-performance-and-code-quality.md) — Daftar periksa keamanan non-negotiable, integritas data & konkurensi Svelte 5/Electron, anggaran performa & bundle, batas ukuran file, serta gerbang verifikasi.
+- [`.rules/03-markdown-and-content-rendering.md`](./.rules/03-markdown-and-content-rendering.md) — Pipeline terpusat `markdown-it` + KaTeX + `pele` Mermaid + `highlight.js`, anti-XSS WYSIWYG, YAML round-trip aman LaTeX, serta skema JSON Latihan Soal (`.silicon/practice/questions/*.json`) & Latihan Coding (`coding/<slug>/problem.json`).
+- [`.rules/04-ai-agents-skills-and-tools.md`](./.rules/04-ai-agents-skills-and-tools.md) — Arsitektur Dual-Mode (Direct LLM + ACP/MCP), 4 AI Agents, built-in & custom `SKILL.md`, status AI Tools, katalog model, Zero-Fallback, integritas `llmHistory`, dan keamanan ACP/MCP.
+- [`.rules/05-security-performance-and-code-quality.md`](./.rules/05-security-performance-and-code-quality.md) — Daftar periksa keamanan non-negotiable, anti-hidden state machines, side-effect hygiene, komentar & anti dead code, anggaran performa & bundle, batas ukuran file, serta gerbang verifikasi.
 - [`.agents/skills/code-review/SKILL.md`](./.agents/skills/code-review/SKILL.md) — Skill code review iteratif 5-pass khusus proyek Silicon.

@@ -256,14 +256,75 @@
   }
 
   onMount(() => {
+    let destroyed = false
     let unsubMax = null
     let unsubSettings = null
     let unsubOpenRegistry = null
     let unsubOpenSkillTab = null
 
+    try {
+      unsubMax = window.api?.window?.onMaximizedChanged?.((val) => {
+        isMaximized = val
+      })
+    } catch {
+      // Abaikan bila bukan di Electron
+    }
+
+    try {
+      unsubSettings = window.api?.settings?.onApplied?.((payload) => {
+        handleSettingsApplied(payload)
+      })
+    } catch {
+      // Abaikan bila bukan di Electron
+    }
+
+    try {
+      unsubOpenRegistry = window.api?.acp?.onOpenRegistryTab?.(() => {
+        isStartupResolving = false
+        isAppMenuOpen = false
+        if (activeView === 'workspace' && activeWorkspace) {
+          workspaceGraphRef?.openAcpRegistryTab?.()
+        } else {
+          activeView = 'acp-registry'
+        }
+      })
+    } catch {
+      // Abaikan bila bukan di Electron
+    }
+
+    try {
+      unsubOpenSkillTab = window.api?.settings?.onOpenSkillTab?.(async (payload) => {
+        if (destroyed || !payload?.skillId || !payload?.workspacePath) return
+        isStartupResolving = false
+        isAppMenuOpen = false
+        if (activeWorkspace?.path !== payload.workspacePath) {
+          try {
+            const res = await window.api?.workspace?.openPath(payload.workspacePath)
+            if (destroyed) return
+            if (res?.workspace) {
+              recentWorkspaces = res.recent || recentWorkspaces
+              enterWorkspaceGraphView(res.workspace)
+              await tick()
+            }
+          } catch {
+            return
+          }
+        } else if (activeView !== 'workspace') {
+          activeView = 'workspace'
+          await tick()
+        }
+        if (!destroyed) {
+          workspaceGraphRef?.openSkillTab?.(payload)
+        }
+      })
+    } catch {
+      // Abaikan bila bukan di Electron
+    }
+
     ;(async () => {
       try {
         const loaded = await window.api?.settings?.load(null)
+        if (destroyed) return
         if (loaded?.appSettings) {
           appSettings = loaded.appSettings
           applyAppearanceTokens(loaded.appSettings.appearance)
@@ -274,6 +335,7 @@
 
       try {
         const recent = await window.api?.workspace?.listRecent()
+        if (destroyed) return
         if (Array.isArray(recent)) {
           recentWorkspaces = recent
         }
@@ -283,6 +345,7 @@
 
       try {
         const lastOpened = await window.api?.workspace?.openLast?.()
+        if (destroyed) return
         if (lastOpened?.workspace) {
           recentWorkspaces = lastOpened.recent || recentWorkspaces
           enterWorkspaceGraphView(lastOpened.workspace)
@@ -290,68 +353,23 @@
       } catch {
         // Fallback ke halaman daftar workspace bila membuka workspace terakhir gagal
       } finally {
-        isStartupResolving = false
-      }
-
-      try {
-        isMaximized = (await window.api?.window?.isMaximized()) || false
-        unsubMax = window.api?.window?.onMaximizedChanged((val) => {
-          isMaximized = val
-        })
-      } catch {
-        // Abaikan bila bukan di Electron
-      }
-
-      try {
-        unsubSettings = window.api?.settings?.onApplied((payload) => {
-          handleSettingsApplied(payload)
-        })
-      } catch {
-        // Abaikan bila bukan di Electron
-      }
-
-      try {
-        unsubOpenRegistry = window.api?.acp?.onOpenRegistryTab?.(() => {
+        if (!destroyed) {
           isStartupResolving = false
-          isAppMenuOpen = false
-          if (activeView === 'workspace' && activeWorkspace) {
-            workspaceGraphRef?.openAcpRegistryTab?.()
-          } else {
-            activeView = 'acp-registry'
-          }
-        })
-      } catch {
-        // Abaikan bila bukan di Electron
+        }
       }
 
       try {
-        unsubOpenSkillTab = window.api?.settings?.onOpenSkillTab?.(async (payload) => {
-          if (!payload?.skillId || !payload?.workspacePath) return
-          isStartupResolving = false
-          isAppMenuOpen = false
-          if (activeWorkspace?.path !== payload.workspacePath) {
-            try {
-              const res = await window.api?.workspace?.openPath(payload.workspacePath)
-              if (res?.workspace) {
-                recentWorkspaces = res.recent || recentWorkspaces
-                enterWorkspaceGraphView(res.workspace)
-                await tick()
-              }
-            } catch {
-              return
-            }
-          } else if (activeView !== 'workspace') {
-            activeView = 'workspace'
-            await tick()
-          }
-          workspaceGraphRef?.openSkillTab?.(payload)
-        })
+        const maxState = (await window.api?.window?.isMaximized()) || false
+        if (!destroyed) {
+          isMaximized = maxState
+        }
       } catch {
         // Abaikan bila bukan di Electron
       }
     })()
 
     return () => {
+      destroyed = true
       unsubMax?.()
       unsubSettings?.()
       unsubOpenRegistry?.()

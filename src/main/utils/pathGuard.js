@@ -46,7 +46,7 @@ export function isHiddenAppEntryName(entryName) {
 /**
  * Menyelesaikan realpath kanonik untuk path yang mungkin belum ada pada segmen akhirnya,
  * dengan menelusuri direktori induk terdekat yang sudah ada di disk.
- * Mencegah bypass melalui symlink atau NTFS junction pada direktori induk maupun target.
+ * Menolak dangling symlink saat `realpath` melempar ENOENT agar operasi tulis tidak kabur keluar workspace.
  */
 async function resolveExistingRealpath(targetPath) {
   const resolved = resolve(targetPath)
@@ -59,6 +59,17 @@ async function resolveExistingRealpath(targetPath) {
       return missingSegments.length > 0 ? resolve(realCurrent, ...missingSegments.reverse()) : realCurrent
     } catch (err) {
       if (err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) {
+        // Cek apakah `current` adalah dangling symlink agar write tidak mengikuti symlink ke luar root
+        try {
+          const lstat = await fs.lstat(current)
+          if (lstat.isSymbolicLink()) {
+            throw new Error('Akses path ditolak: tautan simbolik tidak valid atau menunjuk ke luar direktori.')
+          }
+        } catch (lstatErr) {
+          if (lstatErr && lstatErr.code !== 'ENOENT' && lstatErr.code !== 'ENOTDIR') {
+            throw lstatErr
+          }
+        }
         const parent = dirname(current)
         if (parent === current) {
           return resolved
@@ -83,6 +94,16 @@ function resolveExistingRealpathSync(targetPath) {
       return missingSegments.length > 0 ? resolve(realCurrent, ...missingSegments.reverse()) : realCurrent
     } catch (err) {
       if (err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) {
+        try {
+          const lstat = fsSync.lstatSync(current)
+          if (lstat.isSymbolicLink()) {
+            throw new Error('Akses path ditolak: tautan simbolik tidak valid atau menunjuk ke luar direktori.')
+          }
+        } catch (lstatErr) {
+          if (lstatErr && lstatErr.code !== 'ENOENT' && lstatErr.code !== 'ENOTDIR') {
+            throw lstatErr
+          }
+        }
         const parent = dirname(current)
         if (parent === current) {
           return resolved
@@ -99,6 +120,7 @@ function resolveExistingRealpathSync(targetPath) {
 /**
  * Memeriksa apakah `rel` menunjukkan path yang aman di dalam root:
  * - Menolak cross-drive di Windows (`path.isAbsolute(rel)` atau prefix drive `C:`)
+ * - Menolak NTFS Alternate Data Streams (`:`) di segmen mana pun
  * - Menolak traversal keluar (`..`, `..\`, `../`)
  * - Menolak root itu sendiri bila `allowRoot` false
  */
@@ -115,6 +137,11 @@ function assertRelativeWithinRoot(rel, { allowRoot = false, blockHiddenApp = fal
     throw new Error('Akses path ditolak: lokasi berada di luar direktori yang diizinkan.')
   }
 
+  // Tolak NTFS Alternate Data Streams (mis. `file.md:stream` atau `.silicon:ads`)
+  if (rel.includes(':')) {
+    throw new Error('Akses path ditolak: karakter titik dua tidak diizinkan pada path relatif.')
+  }
+
   if (rel === '..' || rel.startsWith(`..${sep}`) || rel.startsWith('../') || rel.startsWith('..\\')) {
     throw new Error('Akses path ditolak: lokasi berada di luar direktori yang diizinkan.')
   }
@@ -124,9 +151,25 @@ function assertRelativeWithinRoot(rel, { allowRoot = false, blockHiddenApp = fal
   }
 }
 
+function assertValidPathInputs(rootDir, targetPath) {
+  if (!rootDir || typeof rootDir !== 'string' || !rootDir.trim()) {
+    throw new Error('Direktori dasar tidak valid.')
+  }
+  if (!targetPath || typeof targetPath !== 'string' || !targetPath.trim()) {
+    throw new Error('Path target tidak valid.')
+  }
+  if (rootDir.includes('\0') || targetPath.includes('\0')) {
+    throw new Error('Path mengandung karakter tidak valid.')
+  }
+  // Tolak path drive-relative Windows (mis. `C:foo.md` tanpa slash setelah `:`)
+  if (!isAbsolute(targetPath) && /^[a-zA-Z]:/.test(targetPath)) {
+    throw new Error('Akses path ditolak: format path relatif drive tidak diizinkan.')
+  }
+}
+
 /**
  * Memastikan `targetPath` berada di dalam `rootDir` (mendukung pengecekan symlink/junction,
- * cross-drive Windows, sibling prefix, dan pemblokiran folder internal).
+ * dangling symlink, cross-drive Windows, NTFS ADS, sibling prefix, dan pemblokiran folder internal).
  *
  * @param {string} rootDir
  * @param {string} targetPath
@@ -138,24 +181,16 @@ export async function resolveSafeSubpath(
   targetPath,
   { allowRoot = false, blockHiddenApp = false } = {}
 ) {
-  if (!rootDir || typeof rootDir !== 'string' || !rootDir.trim()) {
-    throw new Error('Direktori dasar tidak valid.')
-  }
-  if (!targetPath || typeof targetPath !== 'string' || !targetPath.trim()) {
-    throw new Error('Path target tidak valid.')
-  }
-  if (rootDir.includes('\0') || targetPath.includes('\0')) {
-    throw new Error('Path mengandung karakter tidak valid.')
-  }
+  assertValidPathInputs(rootDir, targetPath)
 
   const rawRoot = resolve(rootDir)
   const rawCandidate = isAbsolute(targetPath) ? resolve(targetPath) : resolve(rawRoot, targetPath)
 
-  // Cek awal terhadap path mentah (mencegah akses ke symlink yang berada di dalam `.silicon/`)
+  // Cek awal terhadap path mentah (mencegah akses ke symlink yang berada di dalam `.silicon/` atau ADS)
   const rawRel = relative(rawRoot, rawCandidate)
   assertRelativeWithinRoot(rawRel, { allowRoot, blockHiddenApp })
 
-  // Cek kanonik melalui realpath untuk mencegah pelarian via symlink / NTFS junction
+  // Cek kanonik melalui realpath untuk mencegah pelarian via symlink / NTFS junction / dangling symlink
   const canonicalRoot = await resolveExistingRealpath(rawRoot)
   const canonicalTarget = await resolveExistingRealpath(rawCandidate)
   const canonicalRel = relative(canonicalRoot, canonicalTarget)
@@ -172,15 +207,7 @@ export function resolveSafeSubpathSync(
   targetPath,
   { allowRoot = false, blockHiddenApp = false } = {}
 ) {
-  if (!rootDir || typeof rootDir !== 'string' || !rootDir.trim()) {
-    throw new Error('Direktori dasar tidak valid.')
-  }
-  if (!targetPath || typeof targetPath !== 'string' || !targetPath.trim()) {
-    throw new Error('Path target tidak valid.')
-  }
-  if (rootDir.includes('\0') || targetPath.includes('\0')) {
-    throw new Error('Path mengandung karakter tidak valid.')
-  }
+  assertValidPathInputs(rootDir, targetPath)
 
   const rawRoot = resolve(rootDir)
   const rawCandidate = isAbsolute(targetPath) ? resolve(targetPath) : resolve(rawRoot, targetPath)

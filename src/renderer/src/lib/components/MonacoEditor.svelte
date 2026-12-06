@@ -1,8 +1,5 @@
-<script>
-  import { onMount } from 'svelte'
-  import { Loader2 } from 'lucide-svelte'
-
-  // Lazy singleton loader agar monaco-editor + 5 web worker (~9 MB) tidak masuk bundle awal aplikasi
+<script module>
+  // Lazy singleton loader di level modul agar monaco-editor + 5 web worker tidak masuk bundle awal
   let monacoRuntimePromise = null
   async function loadMonacoRuntime() {
     if (!monacoRuntimePromise) {
@@ -13,19 +10,29 @@
         import('monaco-editor/languages/features/json/json.worker.js?worker'),
         import('monaco-editor/languages/features/css/css.worker.js?worker'),
         import('monaco-editor/languages/features/html/html.worker.js?worker')
-      ]).then(([monaco, editorW, tsW, jsonW, cssW, htmlW]) => ({
-        monaco,
-        workers: {
-          editor: editorW.default,
-          ts: tsW.default,
-          json: jsonW.default,
-          css: cssW.default,
-          html: htmlW.default
-        }
-      }))
+      ])
+        .then(([monaco, editorW, tsW, jsonW, cssW, htmlW]) => ({
+          monaco,
+          workers: {
+            editor: editorW.default,
+            ts: tsW.default,
+            json: jsonW.default,
+            css: cssW.default,
+            html: htmlW.default
+          }
+        }))
+        .catch((err) => {
+          monacoRuntimePromise = null
+          throw err
+        })
     }
     return monacoRuntimePromise
   }
+</script>
+
+<script>
+  import { onMount } from 'svelte'
+  import { Loader2 } from 'lucide-svelte'
 
   let {
     value = '',
@@ -42,6 +49,7 @@
   let containerEl = $state(null)
   let monacoApi = null
   let editor = null
+  let editorReady = $state(false)
   let isLoadingEditor = $state(true)
   let loadError = $state('')
   let isDarkTheme = $state(true)
@@ -302,6 +310,7 @@
           editor?.layout()
         })
         resizeObserver.observe(containerEl)
+        editorReady = true
         isLoadingEditor = false
       })
       .catch((err) => {
@@ -319,35 +328,45 @@
       editor?.dispose()
       attachedModel?.dispose()
       editor = null
+      editorReady = false
     }
   })
 
-  // Sinkronisasi perubahan nilai teks eksternal (misal ganti soal, ganti bahasa, reset, atau rapikan kode)
+  // Sinkronisasi perubahan nilai teks eksternal tanpa memutus riwayat Undo Monaco
   $effect(() => {
     const incoming = String(value ?? '')
-    if (!editor) return
+    if (!editorReady || !editor) return
     const current = editor.getValue()
     if (incoming !== current) {
       const prevSelection = editor.getSelection()
+      const model = editor.getModel()
       suppressChangeEvent = true
-      editor.setValue(incoming)
-      if (prevSelection) {
-        const model = editor.getModel()
+      try {
         if (model) {
+          editor.pushUndoStop()
+          editor.executeEdits('external-sync', [
+            { range: model.getFullModelRange(), text: incoming }
+          ])
+          editor.pushUndoStop()
+        } else {
+          editor.setValue(incoming)
+        }
+        if (prevSelection && model) {
           const lineCount = model.getLineCount()
           const clampedLine = Math.min(prevSelection.positionLineNumber, lineCount)
           const clampedCol = Math.min(prevSelection.positionColumn, model.getLineMaxColumn(clampedLine))
           editor.setPosition({ lineNumber: clampedLine, column: clampedCol })
         }
+      } finally {
+        suppressChangeEvent = false
       }
-      suppressChangeEvent = false
     }
   })
 
   // Sinkronisasi perubahan bahasa
   $effect(() => {
     const targetLang = resolveMonacoLanguage(language)
-    if (!editor || !monacoApi) return
+    if (!editorReady || !editor || !monacoApi) return
     const model = editor.getModel()
     if (model && model.getLanguageId() !== targetLang) {
       monacoApi.editor.setModelLanguage(model, targetLang)
@@ -357,7 +376,7 @@
   // Sinkronisasi konfigurasi editor & readOnly secara live
   $effect(() => {
     const nextOptions = resolveEditorOptions(editorSettings, language, readOnly)
-    if (!editor) return
+    if (!editorReady || !editor) return
     editor.updateOptions(nextOptions)
   })
 </script>

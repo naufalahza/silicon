@@ -967,7 +967,7 @@
     if (!sync) {
       try {
         await noteEditorRef?.flushSave?.()
-        fieldRoadmapRef?.flushPendingPersist?.()
+        await fieldRoadmapRef?.flushPendingPersist?.()
         await flushActiveCodingPracticeSave()
       } catch {
         // Lanjutkan menyimpan snapshot sesi
@@ -1267,13 +1267,18 @@
     }
   }
 
+  let refreshTreeSeq = 0
+
   async function refreshWorkspaceRoadmapsAndTree() {
-    if (!workspace?.path) return
+    const targetWs = workspace?.path
+    if (!targetWs) return
+    const reqSeq = ++refreshTreeSeq
     try {
       const [tree, data] = await Promise.all([
-        window.api?.workspace?.readTree?.(workspace.path),
-        window.api?.workspace?.loadData?.(workspace.path)
+        window.api?.workspace?.readTree?.(targetWs),
+        window.api?.workspace?.loadData?.(targetWs)
       ])
+      if (reqSeq !== refreshTreeSeq || workspace?.path !== targetWs) return
       if (Array.isArray(tree)) fileTree = tree
       if (data) syncWorkspaceDataSnapshot(data)
     } catch {
@@ -1290,7 +1295,7 @@
 
   async function openFieldRoadmapPage(fieldName = null) {
     await noteEditorRef?.flushSave?.()
-    fieldRoadmapRef?.flushPendingPersist?.()
+    await fieldRoadmapRef?.flushPendingPersist?.()
     await flushActiveCodingPracticeSave()
     isAiChatExpanded = false
     const cleanField = String(fieldName || '').trim()
@@ -2708,19 +2713,28 @@
     }
   }
 
+  let loadThreadsSeq = 0
+
   async function loadWorkspaceThreads() {
-    if (!workspace?.path) {
+    const targetWs = workspace?.path
+    const reqSeq = ++loadThreadsSeq
+    if (!targetWs) {
       workspaceThreads = []
+      isLoadingThreads = false
       return
     }
     isLoadingThreads = true
     try {
-      const list = await window.api?.ai?.listThreads?.(workspace.path)
+      const list = await window.api?.ai?.listThreads?.(targetWs)
+      if (reqSeq !== loadThreadsSeq || workspace?.path !== targetWs) return
       workspaceThreads = Array.isArray(list) ? list : []
     } catch {
+      if (reqSeq !== loadThreadsSeq || workspace?.path !== targetWs) return
       workspaceThreads = []
     } finally {
-      isLoadingThreads = false
+      if (reqSeq === loadThreadsSeq && workspace?.path === targetWs) {
+        isLoadingThreads = false
+      }
     }
   }
 
@@ -3325,6 +3339,9 @@
       threadMenuOpenId = null
       renamingThreadId = null
       renamingThreadTitle = ''
+      inFlightNoteReads.clear()
+      pendingNoteOpenPreview.clear()
+      latestRequestedNotePath = null
       loadWorkspaceGraph()
       loadWorkspaceThreads()
     }
@@ -3393,6 +3410,7 @@
   onbeforeunload={() => flushSessionState({ sync: true })}
   onmousemove={handleGlobalMouseMove}
   onmouseup={handleGlobalMouseUp}
+  onblur={handleGlobalMouseUp}
   onkeydown={handleWorkspaceKeydown}
   onclick={(e) => {
     if (

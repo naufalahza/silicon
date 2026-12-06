@@ -101,6 +101,8 @@
   let saveTimer = null
   let pendingDraft = null // { workspacePath, filePath, language, code }
   let draftSaveSeq = 0
+  let actionSeq = 0
+  let activeResizeCleanup = null
 
   const spec = $derived(item?.spec || {})
   const codingMode = $derived(spec?.codingMode || item?.meta?.coding_mode || 'implementation')
@@ -169,6 +171,8 @@
       }
     }
     return () => {
+      activeResizeCleanup?.()
+      activeResizeCleanup = null
       const draftToFlush = pendingDraft
       clearScheduledSave(true)
       if (draftToFlush) {
@@ -189,10 +193,16 @@
       if (prevDraft && prevDraft.filePath !== item?.path) {
         void persistDraft(prevDraft)
       }
+      actionSeq += 1
       loadedFileId = id
       loadedLangKey = langKey
       code = item?.studentCode ?? item?.spec?.starterCode ?? ''
       saveState = 'saved'
+      isRunning = false
+      isSubmitting = false
+      isEvaluatingBug = false
+      isFormatting = false
+      isSwitchingLanguage = false
       activeRunResult = item?.spec?.lastRun || null
       activeReview = item?.spec?.lastReview || null
       lastAiError = null
@@ -333,18 +343,20 @@
       return
     }
 
+    const targetWs = workspacePath
     const targetPath = item.path
+    const reqSeq = ++actionSeq
     const currentCode = code
     clearScheduledSave(true)
     isSwitchingLanguage = true
     try {
       const res = await window.api.practice.switchCodingLanguage({
-        workspacePath,
+        workspacePath: targetWs,
         filePath: targetPath,
         targetLanguage: nextLang,
         currentCode
       })
-      if (item?.path !== targetPath) return
+      if (reqSeq !== actionSeq || item?.path !== targetPath || workspacePath !== targetWs) return
       if (!res?.ok) {
         onNotify({
           type: 'error',
@@ -364,12 +376,15 @@
         })
       }
     } catch (err) {
+      if (reqSeq !== actionSeq || item?.path !== targetPath) return
       onNotify({
         type: 'error',
         message: err?.message || `Gagal mengganti bahasa ke ${nextLang}.`
       })
     } finally {
-      isSwitchingLanguage = false
+      if (reqSeq === actionSeq && item?.path === targetPath) {
+        isSwitchingLanguage = false
+      }
     }
   }
 
@@ -393,19 +408,23 @@
       return
     }
 
+    const targetWs = workspacePath
+    const targetPath = item.path
+    const reqSeq = ++actionSeq
     isEvaluatingBug = true
     bugEvalError = null
 
     try {
       const res = await window.api.practice.evaluateBugIdentification({
-        workspacePath,
-        filePath: item.path,
+        workspacePath: targetWs,
+        filePath: targetPath,
         selected: isMc ? bugSelectedOption : null,
         answer: isMc ? '' : bugAnswerText,
         model: selectedModel,
         thinkingLevel: selectedThinking,
         externalAgentId: selectedExternalAgentId
       })
+      if (reqSeq !== actionSeq || item?.path !== targetPath || workspacePath !== targetWs) return
 
       if (!res?.ok) {
         bugEvalError = res?.error || {
@@ -425,11 +444,14 @@
         })
       }
     } catch (err) {
+      if (reqSeq !== actionSeq || item?.path !== targetPath) return
       bugEvalError = {
         message: err?.message || 'Terjadi kesalahan saat mengevaluasi identifikasi bug.'
       }
     } finally {
-      isEvaluatingBug = false
+      if (reqSeq === actionSeq && item?.path === targetPath) {
+        isEvaluatingBug = false
+      }
     }
   }
 
@@ -446,30 +468,38 @@
       onNotify({ type: 'info', message: 'Editor kode masih kosong.' })
       return
     }
+    const targetPath = item?.path || ''
+    const targetLang = language
+    const sourceCode = code
+    const reqSeq = ++actionSeq
     isFormatting = true
     try {
-      const res = await formatCodeSnippet(code, language)
+      const res = await formatCodeSnippet(sourceCode, targetLang)
+      if (reqSeq !== actionSeq || (item?.path || '') !== targetPath || language !== targetLang) return
       if (!res.ok) {
         onNotify({
           type: 'warning',
-          message: res.error || `Gagal merapikan sintaks ${language}.`
+          message: res.error || `Gagal merapikan sintaks ${targetLang}.`
         })
         return
       }
-      if (res.changed) {
+      if (res.changed && code === sourceCode) {
         code = res.formatted
         scheduleSaveDraft(res.formatted)
         onNotify({ type: 'info', message: 'Kode berhasil dirapikan.' })
-      } else {
+      } else if (!res.changed) {
         onNotify({ type: 'info', message: 'Format kode sudah rapi.' })
       }
     } catch (err) {
+      if (reqSeq !== actionSeq || (item?.path || '') !== targetPath) return
       onNotify({
         type: 'warning',
         message: err?.message || 'Gagal menjalankan formatter kode.'
       })
     } finally {
-      isFormatting = false
+      if (reqSeq === actionSeq && (item?.path || '') === targetPath) {
+        isFormatting = false
+      }
     }
   }
 
@@ -488,9 +518,11 @@
 
   async function handleRunVisibleTests() {
     if (isRunning || isSubmitting || !window.api?.practice?.runCodingTests || !item?.path) return
+    const targetWs = workspacePath
     const targetPath = item.path
     const targetLang = language
     const submittedCode = code
+    const reqSeq = ++actionSeq
     clearScheduledSave(true)
     isRunning = true
     consoleExpanded = true
@@ -498,12 +530,12 @@
 
     try {
       const res = await window.api.practice.runCodingTests({
-        workspacePath,
+        workspacePath: targetWs,
         filePath: targetPath,
         code: submittedCode,
         includeHidden: false
       })
-      if (item?.path !== targetPath) return
+      if (reqSeq !== actionSeq || item?.path !== targetPath || workspacePath !== targetWs) return
       if (code === submittedCode && language === targetLang) {
         saveState = 'saved'
       }
@@ -513,6 +545,7 @@
         consoleTab = 'raw'
       }
     } catch (err) {
+      if (reqSeq !== actionSeq || item?.path !== targetPath) return
       activeRunResult = {
         ok: false,
         error: err?.message || 'Gagal menjalankan eksekusi lokal.',
@@ -520,15 +553,19 @@
       }
       consoleTab = 'raw'
     } finally {
-      isRunning = false
+      if (reqSeq === actionSeq && item?.path === targetPath) {
+        isRunning = false
+      }
     }
   }
 
   async function handleRunCustomInput() {
     if (isRunning || isSubmitting || !window.api?.practice?.runCodingTests || !item?.path) return
+    const targetWs = workspacePath
     const targetPath = item.path
     const targetLang = language
     const submittedCode = code
+    const reqSeq = ++actionSeq
     clearScheduledSave(true)
     isRunning = true
     consoleExpanded = true
@@ -536,12 +573,12 @@
 
     try {
       const res = await window.api.practice.runCodingTests({
-        workspacePath,
+        workspacePath: targetWs,
         filePath: targetPath,
         code: submittedCode,
         customInput
       })
-      if (item?.path !== targetPath) return
+      if (reqSeq !== actionSeq || item?.path !== targetPath || workspacePath !== targetWs) return
       if (code === submittedCode && language === targetLang) {
         saveState = 'saved'
       }
@@ -551,12 +588,15 @@
         consoleTab = 'raw'
       }
     } catch (err) {
+      if (reqSeq !== actionSeq || item?.path !== targetPath) return
       customRunResult = {
         ok: false,
         error: err?.message || 'Gagal menjalankan input kustom.'
       }
     } finally {
-      isRunning = false
+      if (reqSeq === actionSeq && item?.path === targetPath) {
+        isRunning = false
+      }
     }
   }
 
@@ -570,9 +610,11 @@
       return
     }
     if (isRunning || isSubmitting || !window.api?.practice?.submitCoding || !item?.path) return
+    const targetWs = workspacePath
     const targetPath = item.path
     const targetLang = language
     const submittedCode = code
+    const reqSeq = ++actionSeq
     clearScheduledSave(true)
     isSubmitting = true
     lastAiError = null
@@ -580,14 +622,14 @@
 
     try {
       const res = await window.api.practice.submitCoding({
-        workspacePath,
+        workspacePath: targetWs,
         filePath: targetPath,
         code: submittedCode,
         model: selectedModel,
         thinkingLevel: selectedThinking,
         externalAgentId: selectedExternalAgentId
       })
-      if (item?.path !== targetPath) return
+      if (reqSeq !== actionSeq || item?.path !== targetPath || workspacePath !== targetWs) return
       if (code === submittedCode && language === targetLang) {
         saveState = 'saved'
       }
@@ -617,17 +659,21 @@
         onItemUpdated(res.item, res.list || null)
       }
     } catch (err) {
+      if (reqSeq !== actionSeq || item?.path !== targetPath) return
       lastAiError = {
         message: err?.message || 'Terjadi kesalahan saat mengevaluasi solusi kode.'
       }
       leftTab = 'review'
     } finally {
-      isSubmitting = false
+      if (reqSeq === actionSeq && item?.path === targetPath) {
+        isSubmitting = false
+      }
     }
   }
 
   function startSplitResize(e) {
     e.preventDefault()
+    activeResizeCleanup?.()
     isResizingSplit = true
     const onMove = (moveEvent) => {
       if (!splitContainerEl) return
@@ -636,18 +682,23 @@
       const pct = ((moveEvent.clientX - rect.left) / rect.width) * 100
       leftWidthPct = Math.min(65, Math.max(28, pct))
     }
-    const onUp = () => {
+    const cleanup = () => {
       isResizingSplit = false
       window.removeEventListener('mousemove', onMove)
-      window.removeEventListener('mouseup', onUp)
+      window.removeEventListener('mouseup', cleanup)
+      window.removeEventListener('blur', cleanup)
+      if (activeResizeCleanup === cleanup) activeResizeCleanup = null
     }
+    activeResizeCleanup = cleanup
     window.addEventListener('mousemove', onMove)
-    window.addEventListener('mouseup', onUp)
+    window.addEventListener('mouseup', cleanup)
+    window.addEventListener('blur', cleanup)
   }
 
   function startConsoleResize(e) {
     e.preventDefault()
     if (!rightPaneEl) return
+    activeResizeCleanup?.()
     if (!consoleExpanded) {
       consoleExpanded = true
     }
@@ -665,14 +716,17 @@
       consoleHeightPx = Math.round(Math.min(maxH, Math.max(minH, startHeight + deltaY)))
     }
 
-    const onUp = () => {
+    const cleanup = () => {
       isResizingConsole = false
       window.removeEventListener('mousemove', onMove)
-      window.removeEventListener('mouseup', onUp)
+      window.removeEventListener('mouseup', cleanup)
+      window.removeEventListener('blur', cleanup)
+      if (activeResizeCleanup === cleanup) activeResizeCleanup = null
     }
-
+    activeResizeCleanup = cleanup
     window.addEventListener('mousemove', onMove)
-    window.addEventListener('mouseup', onUp)
+    window.addEventListener('mouseup', cleanup)
+    window.addEventListener('blur', cleanup)
   }
 
   function resetConsoleHeight() {
@@ -1002,6 +1056,7 @@
                 <div class="space-y-2">
                   {#each bugOptionEntries as [optKey, optText] (optKey)}
                     {@const isSelected = bugSelectedOption === optKey}
+                    {@const isSubmittedIncorrectOption = isBugIncorrect && bugIdentification.selected === optKey}
                     <button
                       type="button"
                       disabled={isBugCorrect || isEvaluatingBug}
@@ -1012,7 +1067,7 @@
                       class="w-full text-left flex items-start gap-2.5 px-3 py-2.5 rounded-lg border text-xs transition-colors disabled:cursor-default
                         {isSelected && isBugCorrect
                           ? 'border-[var(--accent-green)] bg-[var(--accent-green)]/12 text-[var(--text-primary)]'
-                          : isSelected && isBugIncorrect
+                          : isSelected && isSubmittedIncorrectOption
                             ? 'border-[var(--accent-red)] bg-[var(--accent-red)]/12 text-[var(--text-primary)]'
                             : isSelected
                               ? 'border-[var(--accent-blue)] bg-[var(--accent-blue)]/12 text-[var(--text-primary)]'
@@ -1022,7 +1077,7 @@
                         class="w-5 h-5 rounded-md flex items-center justify-center font-sans text-[11px] font-semibold shrink-0 border
                           {isSelected && isBugCorrect
                             ? 'bg-[var(--accent-green)] text-[#1E222A] border-[var(--accent-green)]'
-                            : isSelected && isBugIncorrect
+                            : isSelected && isSubmittedIncorrectOption
                               ? 'bg-[var(--accent-red)] text-[#1E222A] border-[var(--accent-red)]'
                               : isSelected
                                 ? 'bg-[var(--accent-blue)] text-[#1E222A] border-[var(--accent-blue)]'

@@ -213,6 +213,9 @@
 
   let savedSelectionRange = null
   let autoSaveTimer = null
+  let focusOutTimer = null
+  let loadSeq = 0
+  let saveSeq = 0
 
   const SKILL_AGENT_OPTIONS = [
     { id: 'TEACHING_AGENT', label: 'Tutor AI' },
@@ -655,7 +658,10 @@
 
   async function loadNoteIntoEditor(targetNote) {
     if (!targetNote?.path) return
+    const myLoadSeq = ++loadSeq
     clearTimeout(autoSaveTimer)
+    clearTimeout(focusOutTimer)
+    focusOutTimer = null
     loadedNotePath = targetNote.path
     if (isSkillDoc) {
       const sData = targetNote.skillData || {}
@@ -693,12 +699,15 @@
       onDirtyChange(targetNote.path, isDirty)
       closeAllPopovers()
       await hydrateVisualDom()
+      if (myLoadSeq !== loadSeq) return
       await hydrateSourceDom()
+      if (myLoadSeq !== loadSeq) return
       resetVisualUndoHistory()
       resetSourceUndoHistory()
       const isNewStarterSkill = !skillMeta.isBuiltIn && /^skill-baru(?:-\d+)?$/i.test(sId)
       if (isNewStarterSkill && editorMode !== 'read' && editorMode !== 'raw') {
         await tick()
+        if (myLoadSeq !== loadSeq) return
         titleInputEl?.focus()
         titleInputEl?.select()
       }
@@ -718,13 +727,16 @@
     onDirtyChange(targetNote.path, isDirty)
     closeAllPopovers()
     await hydrateVisualDom()
+    if (myLoadSeq !== loadSeq) return
     await hydrateSourceDom()
+    if (myLoadSeq !== loadSeq) return
     resetVisualUndoHistory()
     resetSourceUndoHistory()
     const isUntitledEmpty =
       !parsed.body.trim() && /^Catatan Baru(\s+\d+)?$/i.test(parsed.frontmatter.title || '')
     if (isUntitledEmpty && editorMode !== 'read') {
       await tick()
+      if (myLoadSeq !== loadSeq) return
       titleInputEl?.focus()
       titleInputEl?.select()
     }
@@ -799,7 +811,9 @@
   }
 
   function handleContainerFocusOut() {
-    setTimeout(() => {
+    clearTimeout(focusOutTimer)
+    focusOutTimer = setTimeout(() => {
+      focusOutTimer = null
       if (
         fileSaveMode === 'onBlur' &&
         isDirty &&
@@ -847,7 +861,11 @@
   }
 
   async function persistNote(renameFile = false) {
-    if (!note?.path || !workspacePath) return
+    const targetNote = note
+    const targetPath = targetNote?.path
+    const targetWs = workspacePath
+    if (!targetPath || !targetWs) return
+    const mySaveSeq = ++saveSeq
     clearTimeout(autoSaveTimer)
 
     if (editorMode === 'visual' && editorEl) {
@@ -857,8 +875,8 @@
     }
 
     if (isSkillDoc) {
-      const nextSnap = buildSkillSnapshot()
-      if (!renameFile && nextSnap === lastSavedContent && !isDirty) {
+      const savedSnap = buildSkillSnapshot()
+      if (!renameFile && savedSnap === lastSavedContent && !isDirty) {
         saveState = 'saved'
         return
       }
@@ -871,8 +889,8 @@
           .map((t) => String(t || '').trim())
           .filter(Boolean)
         const res = await window.api?.settings?.saveSkillFile({
-          workspacePath: String(workspacePath || ''),
-          skillId: String(skillMeta.id || note.skillId || ''),
+          workspacePath: String(targetWs || ''),
+          skillId: String(skillMeta.id || targetNote.skillId || ''),
           name: String((frontmatter.title || skillMeta.id || '').trim() || skillMeta.id || ''),
           description: String(skillMeta.description || ''),
           enabled: skillMeta.enabled !== false,
@@ -883,24 +901,35 @@
         })
         if (res?.skill) {
           const nextTabPath = `skill:${res.skill.id}`
-          skillMeta = {
-            id: res.skill.id,
-            description: res.skill.description || '',
-            enabled: res.skill.enabled !== false,
-            agents: [...(res.skill.agents || ['TEACHING_AGENT'])],
-            tools: [...(res.skill.tools || ['read_file'])],
-            isBuiltIn: Boolean(res.skill.isBuiltIn)
+          const stillActive = note?.path === targetPath && workspacePath === targetWs
+          const hasUnflushedEdits = stillActive && buildSkillSnapshot() !== savedSnap
+          if (stillActive && mySaveSeq === saveSeq) {
+            if (!hasUnflushedEdits) {
+              skillMeta = {
+                id: res.skill.id,
+                description: res.skill.description || '',
+                enabled: res.skill.enabled !== false,
+                agents: [...(res.skill.agents || ['TEACHING_AGENT'])],
+                tools: [...(res.skill.tools || ['read_file'])],
+                isBuiltIn: Boolean(res.skill.isBuiltIn)
+              }
+              frontmatter = { ...frontmatter, title: res.skill.name || res.skill.id }
+              loadedNotePath = nextTabPath
+              lastSavedContent = buildSkillSnapshot()
+              isDirty = false
+              saveState = 'saved'
+              onDirtyChange(nextTabPath, false)
+            } else {
+              loadedNotePath = nextTabPath
+              lastSavedContent = savedSnap
+              isDirty = true
+              saveState = 'dirty'
+            }
           }
-          frontmatter = { ...frontmatter, title: res.skill.name || res.skill.id }
-          loadedNotePath = nextTabPath
-          lastSavedContent = buildSkillSnapshot()
-          isDirty = false
-          saveState = 'saved'
-          onDirtyChange(nextTabPath, false)
           onSaved({
-            previousPath: note.path,
+            previousPath: targetPath,
             note: {
-              ...note,
+              ...targetNote,
               id: nextTabPath,
               path: nextTabPath,
               skillId: res.skill.id,
@@ -916,14 +945,17 @@
           }
         }
       } catch (err) {
-        saveState = 'error'
+        if (note?.path === targetPath && mySaveSeq === saveSeq) {
+          saveState = 'error'
+        }
         onNotify('Gagal menyimpan skill', err?.message || 'Tidak dapat menulis perubahan skill.')
       }
       return
     }
 
-    const fullContent = buildFullMarkdown()
-    if (!renameFile && fullContent === lastSavedContent && !isDirty) {
+    const savedSnap = buildFullMarkdown()
+    const savedTitle = String(frontmatter.title || '')
+    if (!renameFile && savedSnap === lastSavedContent && !isDirty) {
       saveState = 'saved'
       return
     }
@@ -931,32 +963,48 @@
     saveState = 'saving'
     try {
       const res = await window.api?.workspace?.saveNote({
-        workspacePath: String(workspacePath || ''),
-        filePath: String(note.path || ''),
-        content: String(fullContent || ''),
-        newTitle: String(frontmatter.title || ''),
+        workspacePath: String(targetWs || ''),
+        filePath: String(targetPath || ''),
+        content: String(savedSnap || ''),
+        newTitle: savedTitle,
         renameFile: Boolean(renameFile)
       })
       if (res?.note) {
-        lastSavedContent = fullContent
-        loadedNotePath = res.note.path
-        isDirty = false
-        saveState = 'saved'
-        onDirtyChange(res.note.path, false)
+        const stillActive = note?.path === targetPath && workspacePath === targetWs
+        const currentSnap = stillActive
+          ? editorMode === 'visual' && editorEl
+            ? serializeNoteDocument(frontmatter, editorDomToMarkdown(editorEl))
+            : buildFullMarkdown()
+          : savedSnap
+        const hasUnflushedEdits = stillActive && currentSnap !== savedSnap
+        if (stillActive && mySaveSeq === saveSeq) {
+          lastSavedContent = savedSnap
+          loadedNotePath = res.note.path
+          if (!hasUnflushedEdits) {
+            isDirty = false
+            saveState = 'saved'
+            onDirtyChange(res.note.path, false)
+          } else {
+            isDirty = true
+            saveState = 'dirty'
+          }
+        }
         onSaved({
-          previousPath: note.path,
+          previousPath: targetPath,
           note: {
             ...res.note,
-            title: frontmatter.title
+            title: savedTitle
           },
           workspaceData: res
         })
-        if (renameFile && res.note.path !== note.path) {
+        if (renameFile && res.note.path !== targetPath) {
           onNotify('Nama file disinkronkan', res.note.fileName)
         }
       }
     } catch (err) {
-      saveState = 'error'
+      if (note?.path === targetPath && mySaveSeq === saveSeq) {
+        saveState = 'error'
+      }
       onNotify('Gagal menyimpan catatan', err?.message || 'Tidak dapat menulis perubahan ke disk.')
     }
   }
@@ -2947,6 +2995,8 @@
 
   onDestroy(() => {
     clearTimeout(autoSaveTimer)
+    clearTimeout(focusOutTimer)
+    focusOutTimer = null
     clearTimeout(visualSyncTimer)
     visualSyncTimer = null
     cancelPendingSourceHighlight()

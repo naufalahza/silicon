@@ -1109,73 +1109,89 @@
   })
 
   onMount(() => {
-    loadSettingsData()
-
+    let destroyed = false
+    let contextSeq = 0
     let unsubMax = null
     let unsubContext = null
     let unsubApplied = null
     let unsubSkills = null
 
+    try {
+      unsubMax = window.api?.window?.onMaximizedChanged?.((val) => {
+        isMaximized = val
+      })
+    } catch {
+      // Abaikan bila di luar Electron
+    }
+
+    try {
+      unsubSkills = window.api?.settings?.onSkillsUpdated?.((payload) => {
+        if (payload?.workspacePath && payload.workspacePath === workspacePath && Array.isArray(payload.skills)) {
+          skills = payload.skills
+        }
+      })
+    } catch {
+      // Abaikan bila di luar Electron
+    }
+
+    try {
+      unsubApplied = window.api?.settings?.onApplied?.((payload) => {
+        if (payload?.appSettings?.ai?.acp !== undefined) {
+          syncActiveAcpAgentFromExternal(payload.appSettings.ai.acp.activeAgentId || null)
+        }
+      })
+    } catch {
+      // Abaikan bila di luar Electron
+    }
+
+    try {
+      unsubContext = window.api?.settings?.onContextChanged?.(async (ctx) => {
+        const mySeq = ++contextSeq
+        const nextPath = ctx?.workspacePath || ''
+        const nextName = ctx?.workspaceName || ''
+        const pathChanged = nextPath !== workspacePath
+        if (ctx?.tab && ALLOWED_TABS.includes(ctx.tab)) {
+          activeTab = ctx.tab
+          expandedMenus = {
+            ai: ['llm-providers', 'external-agents', 'skills'].includes(ctx.tab)
+          }
+        }
+        if (pathChanged) {
+          if (saveDebounceTimer) {
+            clearTimeout(saveDebounceTimer)
+            saveDebounceTimer = null
+            performAutoSave()
+          }
+          if (inFlightSavePromise) {
+            await inFlightSavePromise.catch(() => {})
+          }
+          if (destroyed || mySeq !== contextSeq) return
+          workspacePath = nextPath
+          workspaceDisplayName = nextName
+          hasLoadedAiMetadata = false
+        } else if (nextName && nextName !== workspaceDisplayName) {
+          workspaceDisplayName = nextName
+        }
+        if (ctx?.initialData) {
+          if (!saveDebounceTimer && !inFlightSavePromise) {
+            loadSettingsData(ctx.initialData)
+          }
+        } else if (pathChanged) {
+          loadSettingsData()
+        }
+      })
+    } catch {
+      // Abaikan bila di luar Electron
+    }
+
+    loadSettingsData()
+
     ;(async () => {
       try {
-        isMaximized = (await window.api?.window?.isMaximized()) || false
-        unsubMax = window.api?.window?.onMaximizedChanged((val) => {
-          isMaximized = val
-        })
-      } catch {
-        // Abaikan bila di luar Electron
-      }
-
-      try {
-        unsubSkills = window.api?.settings?.onSkillsUpdated?.((payload) => {
-          if (payload?.workspacePath && payload.workspacePath === workspacePath && Array.isArray(payload.skills)) {
-            skills = payload.skills
-          }
-        })
-      } catch {
-        // Abaikan bila di luar Electron
-      }
-
-      try {
-        unsubApplied = window.api?.settings?.onApplied((payload) => {
-          if (payload?.appSettings?.ai?.acp !== undefined) {
-            syncActiveAcpAgentFromExternal(payload.appSettings.ai.acp.activeAgentId || null)
-          }
-        })
-      } catch {
-        // Abaikan bila di luar Electron
-      }
-
-      try {
-        unsubContext = window.api?.settings?.onContextChanged((ctx) => {
-          const nextPath = ctx?.workspacePath || ''
-          const nextName = ctx?.workspaceName || ''
-          const pathChanged = nextPath !== workspacePath
-          if (ctx?.tab && ALLOWED_TABS.includes(ctx.tab)) {
-            activeTab = ctx.tab
-            expandedMenus = {
-              ai: ['llm-providers', 'external-agents', 'skills'].includes(ctx.tab)
-            }
-          }
-          if (pathChanged) {
-            if (saveDebounceTimer) {
-              clearTimeout(saveDebounceTimer)
-              saveDebounceTimer = null
-            }
-            workspacePath = nextPath
-            workspaceDisplayName = nextName
-            hasLoadedAiMetadata = false
-          } else if (nextName && nextName !== workspaceDisplayName) {
-            workspaceDisplayName = nextName
-          }
-          if (ctx?.initialData) {
-            if (!saveDebounceTimer && !inFlightSavePromise) {
-              loadSettingsData(ctx.initialData)
-            }
-          } else if (pathChanged) {
-            loadSettingsData()
-          }
-        })
+        const maxState = (await window.api?.window?.isMaximized()) || false
+        if (!destroyed) {
+          isMaximized = maxState
+        }
       } catch {
         // Abaikan bila di luar Electron
       }
@@ -1191,6 +1207,7 @@
     window.addEventListener('beforeunload', handleBeforeUnload)
 
     return () => {
+      destroyed = true
       window.removeEventListener('beforeunload', handleBeforeUnload)
       if (saveDebounceTimer) {
         clearTimeout(saveDebounceTimer)

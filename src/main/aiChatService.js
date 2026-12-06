@@ -13,10 +13,12 @@ import {
   getInstalledAcpAgentById,
   getInstalledAcpAgentBySelection,
   runAcpPromptTurn,
+  cancelActiveAcpTurn,
   AcpError
 } from './acpService.js'
 import { loadAllWorkspaceRoadmaps } from './roadmapService.js'
 import { resolveSafeWorkspacePath, isHiddenAppEntryName } from './utils/pathGuard.js'
+import { withFileLock, writeJsonAtomic } from './utils/atomicFile.js'
 import {
   DEFAULT_CLOUD_MODEL,
   CLOUD_MODEL_CATALOG,
@@ -136,10 +138,15 @@ async function readThreadsIndex(workspacePath) {
   }
 }
 
+async function writeThreadsIndexUnlocked(workspacePath, indexData) {
+  await writeJsonAtomic(getThreadsIndexPath(workspacePath), indexData)
+}
+
 async function writeThreadsIndex(workspacePath, indexData) {
-  const dir = getThreadsDir(workspacePath)
-  await fs.mkdir(dir, { recursive: true })
-  await fs.writeFile(getThreadsIndexPath(workspacePath), JSON.stringify(indexData, null, 2), 'utf-8')
+  const indexPath = getThreadsIndexPath(workspacePath)
+  await withFileLock(indexPath, async () => {
+    await writeThreadsIndexUnlocked(workspacePath, indexData)
+  })
 }
 
 export async function readThread(workspacePath, threadId) {
@@ -176,31 +183,36 @@ function isDefaultEmptyThreadTitle(title = '') {
 
 export async function writeThread(workspacePath, thread) {
   if (!workspacePath || !thread?.id) return null
-  const dir = getThreadsDir(workspacePath)
-  await fs.mkdir(dir, { recursive: true })
-  thread.updatedAt = new Date().toISOString()
-  await fs.writeFile(getThreadFilePath(workspacePath, thread.id), JSON.stringify(thread, null, 2), 'utf-8')
-
-  const index = await readThreadsIndex(workspacePath)
-  const existingIdx = index.threads.findIndex((t) => t.id === thread.id)
+  const threadFilePath = getThreadFilePath(workspacePath, thread.id)
+  const indexPath = getThreadsIndexPath(workspacePath)
   thread.mode = 'general'
-  const summary = {
-    id: thread.id,
-    topicName: thread.topicName || null,
-    title: thread.customTitle || thread.topicName || thread.title || 'Thread Baru',
-    mode: 'general',
-    createdAt: thread.createdAt,
-    updatedAt: thread.updatedAt
-  }
-  if (existingIdx !== -1) {
-    index.threads[existingIdx] = summary
-  } else {
-    index.threads.unshift(summary)
-  }
-  if (thread.topicName) {
-    index.topicToThread[thread.topicName] = thread.id
-  }
-  await writeThreadsIndex(workspacePath, index)
+  thread.updatedAt = new Date().toISOString()
+
+  await withFileLock(threadFilePath, async () => {
+    await writeJsonAtomic(threadFilePath, thread)
+  })
+
+  await withFileLock(indexPath, async () => {
+    const index = await readThreadsIndex(workspacePath)
+    const existingIdx = index.threads.findIndex((t) => t.id === thread.id)
+    const summary = {
+      id: thread.id,
+      topicName: thread.topicName || null,
+      title: thread.customTitle || thread.topicName || thread.title || 'Thread Baru',
+      mode: 'general',
+      createdAt: thread.createdAt,
+      updatedAt: thread.updatedAt
+    }
+    if (existingIdx !== -1) {
+      index.threads[existingIdx] = summary
+    } else {
+      index.threads.unshift(summary)
+    }
+    if (thread.topicName) {
+      index.topicToThread[thread.topicName] = thread.id
+    }
+    await writeThreadsIndexUnlocked(workspacePath, index)
+  })
   return thread
 }
 
@@ -2147,7 +2159,9 @@ export async function resolveChatMentionsContext(workspacePath, mentions = [], o
   const getRoadmaps = async () => {
     if (roadmapsCache !== null) return roadmapsCache
     try {
-      roadmapsCache = (await loadAllWorkspaceRoadmaps(workspacePath)) || {}
+      const wsSettings = await readWorkspaceSettingsCached(workspacePath)
+      const fields = Array.isArray(wsSettings?.fields) ? wsSettings.fields : []
+      roadmapsCache = (await loadAllWorkspaceRoadmaps(workspacePath, fields)) || {}
     } catch {
       roadmapsCache = {}
     }
@@ -2763,7 +2777,17 @@ export function optimizeLlmHistoryForRequest(llmHistory = [], { maxCharsBudget =
   while (trimmed.length > 0 && trimmed[0]?.role !== 'user') {
     trimmed.shift()
   }
-  return trimmed.length > 0 ? trimmed : compacted.slice(-4)
+  if (trimmed.length > 0) return trimmed
+  for (let gIdx = groups.length - 1; gIdx >= 0; gIdx -= 1) {
+    if (groups[gIdx].items[0]?.role === 'user') {
+      const tail = []
+      for (let k = gIdx; k < groups.length; k += 1) {
+        tail.push(...groups[k].items)
+      }
+      return tail
+    }
+  }
+  return groups.length > 0 ? groups[groups.length - 1].items : []
 }
 
 async function invokeProviderModel({ modelDisplayName, thinkingLevel, temperature = 0.45, systemPrompt, llmHistory, tools = AI_TOOLS, signal }) {
@@ -3517,6 +3541,9 @@ async function runAgentLoop({
         updateStep
       })
 
+      if (turnState.workspaceUpdated && turnToken) {
+        turnToken.workspaceUpdated = true
+      }
       thread.llmHistory.push({
         role: 'tool',
         toolCallId: tc.id,
@@ -3820,7 +3847,7 @@ async function executeExternalAcpTurn({
         : acpRes.stopReason === 'cancelled'
           ? 'Respons AI dihentikan oleh pengguna.'
           : acpRes.stopReason
-            ? `Sesi selesai (${acpRes.stopReason}).`
+            ? 'Sesi selesai.'
             : '')
 
   const uiSteps = (acpRes.steps || []).filter(
@@ -4047,7 +4074,12 @@ export async function sendChatMessage({
   await writeThread(workspacePath, thread)
 
   const acpAgent = await resolveActiveAcpAgent({ externalAgentId, model, thread })
+  const turnToken = registerChatTurnToken(thread.id)
   if (acpAgent) {
+    const onAbortAcp = () => {
+      cancelActiveAcpTurn(acpAgent.id, workspacePath, thread.id).catch(() => {})
+    }
+    turnToken.controller.signal.addEventListener('abort', onAbortAcp, { once: true })
     try {
       return await executeExternalAcpTurn({
         acpAgent,
@@ -4063,10 +4095,27 @@ export async function sendChatMessage({
       })
     } catch (err) {
       const isAcpErr = err instanceof AcpError
-      thread.llmHistory = thread.llmHistory.slice(0, prevLlmLen)
-      const targetUiLen = isRetrySameUserMsg ? prevUiLen : prevUiLen + 1
-      if (thread.uiMessages.length > targetUiLen) {
-        thread.uiMessages = thread.uiMessages.slice(0, targetUiLen)
+      const wasCancelled = turnToken.controller.signal.aborted
+      if (!err?.workspaceUpdated) {
+        thread.llmHistory = thread.llmHistory.slice(0, prevLlmLen)
+        const targetUiLen = isRetrySameUserMsg ? prevUiLen : prevUiLen + 1
+        if (thread.uiMessages.length > targetUiLen) {
+          thread.uiMessages = thread.uiMessages.slice(0, targetUiLen)
+        }
+      }
+      if (wasCancelled) {
+        thread.uiMessages.push({
+          id: generateId('msg'),
+          role: 'assistant',
+          steps: [],
+          text: 'Respons AI dihentikan oleh pengguna.'
+        })
+        await writeThread(workspacePath, thread)
+        return {
+          ok: true,
+          cancelled: true,
+          thread
+        }
       }
       await writeThread(workspacePath, thread)
 
@@ -4088,6 +4137,9 @@ export async function sendChatMessage({
           }
         }
       }
+    } finally {
+      turnToken.controller.signal.removeEventListener('abort', onAbortAcp)
+      releaseChatTurnToken(turnToken)
     }
   }
 
@@ -4095,7 +4147,6 @@ export async function sendChatMessage({
     thread.acpAgentId = null
   }
 
-  const turnToken = registerChatTurnToken(thread.id)
   try {
     return await runAgentLoop({
       workspacePath,
@@ -4112,10 +4163,22 @@ export async function sendChatMessage({
         ? err
         : new AiServiceError(err?.message || 'Terjadi kesalahan saat memproses permintaan AI.')
 
-    thread.llmHistory = thread.llmHistory.slice(0, prevLlmLen)
-    const targetUiLen = isRetrySameUserMsg ? prevUiLen : prevUiLen + 1
-    if (thread.uiMessages.length > targetUiLen) {
-      thread.uiMessages = thread.uiMessages.slice(0, targetUiLen)
+    if (!turnToken.workspaceUpdated) {
+      thread.llmHistory = thread.llmHistory.slice(0, prevLlmLen)
+      const targetUiLen = isRetrySameUserMsg ? prevUiLen : prevUiLen + 1
+      if (thread.uiMessages.length > targetUiLen) {
+        thread.uiMessages = thread.uiMessages.slice(0, targetUiLen)
+      }
+    } else {
+      // Pertahankan histori alat yang sudah mengubah workspace, namun pangkas assistant toolCalls menggantung tanpa respons tool
+      while (
+        thread.llmHistory.length > prevLlmLen &&
+        thread.llmHistory[thread.llmHistory.length - 1]?.role === 'assistant' &&
+        Array.isArray(thread.llmHistory[thread.llmHistory.length - 1]?.toolCalls) &&
+        thread.llmHistory[thread.llmHistory.length - 1].toolCalls.length > 0
+      ) {
+        thread.llmHistory.pop()
+      }
     }
     if (aiErr.code === 'TURN_CANCELLED') {
       thread.uiMessages.push({
@@ -4247,7 +4310,14 @@ export async function answerPendingQuestion({
     })
   }
 
-  if (resolvedToolCallId) {
+  const lastLlmMsg = thread.llmHistory[thread.llmHistory.length - 1]
+  const hasMatchingPendingToolCall =
+    Boolean(resolvedToolCallId) &&
+    lastLlmMsg?.role === 'assistant' &&
+    Array.isArray(lastLlmMsg.toolCalls) &&
+    lastLlmMsg.toolCalls.some((tc) => tc?.id === resolvedToolCallId)
+
+  if (hasMatchingPendingToolCall) {
     thread.llmHistory.push({
       role: 'tool',
       toolCallId: resolvedToolCallId,
@@ -4278,6 +4348,7 @@ export async function answerPendingQuestion({
   await writeThread(workspacePath, thread)
 
   const acpAgent = await resolveActiveAcpAgent({ externalAgentId, model, thread })
+  const turnToken = registerChatTurnToken(thread.id)
   if (acpAgent) {
     const acpEvalNote =
       probingEval?.outcome === 'correct'
@@ -4293,6 +4364,10 @@ export async function answerPendingQuestion({
       ? `Jawaban pelajar atas pertanyaan "${pendingQ.prompt}":\n${cleanAnswer}${acpEvalNote}`
       : `Jawaban pelajar: ${cleanAnswer}${acpEvalNote}`
 
+    const onAbortAcp = () => {
+      cancelActiveAcpTurn(acpAgent.id, workspacePath, thread.id).catch(() => {})
+    }
+    turnToken.controller.signal.addEventListener('abort', onAbortAcp, { once: true })
     try {
       return await executeExternalAcpTurn({
         acpAgent,
@@ -4308,10 +4383,18 @@ export async function answerPendingQuestion({
       })
     } catch (err) {
       const isAcpErr = err instanceof AcpError
+      const wasCancelled = turnToken.controller.signal.aborted
       thread.pendingQuestion = pendingQ || null
       thread.llmHistory = thread.llmHistory.slice(0, prevLlmLen)
       thread.uiMessages = thread.uiMessages.slice(0, prevUiLen)
       await writeThread(workspacePath, thread)
+      if (wasCancelled) {
+        return {
+          ok: true,
+          cancelled: true,
+          thread
+        }
+      }
 
       return {
         ok: false,
@@ -4332,14 +4415,15 @@ export async function answerPendingQuestion({
           }
         }
       }
+    } finally {
+      turnToken.controller.signal.removeEventListener('abort', onAbortAcp)
+      releaseChatTurnToken(turnToken)
     }
   }
 
   if (externalAgentId === null || externalAgentId === '') {
     thread.acpAgentId = null
   }
-
-  const turnToken = registerChatTurnToken(thread.id)
   try {
     return await runAgentLoop({
       workspacePath,
@@ -4488,6 +4572,7 @@ export async function confirmAndLinkTopicFromThread({
   if (thread.proposedPlan && getFieldDraftKey(thread.proposedPlan.fieldName) === targetKey) {
     thread.proposedPlan = null
   }
+  const pendingToolCallId = thread.pendingQuestion?.toolCallId || null
   thread.pendingQuestion = null
   if (thread.acpAgentId) {
     thread.pendingAcpPlanConfirmed = createdRes.createdField
@@ -4507,6 +4592,24 @@ export async function confirmAndLinkTopicFromThread({
     createdTopicNames: [createdRes.createdField]
   })
 
+  const lastHistoryMsg = thread.llmHistory[thread.llmHistory.length - 1]
+  if (
+    pendingToolCallId &&
+    lastHistoryMsg?.role === 'assistant' &&
+    Array.isArray(lastHistoryMsg.toolCalls) &&
+    lastHistoryMsg.toolCalls.some((tc) => tc?.id === pendingToolCallId)
+  ) {
+    thread.llmHistory.push({
+      role: 'tool',
+      toolCallId: pendingToolCallId,
+      name: 'ask_user_question',
+      result: {
+        status: 'confirmed',
+        confirmed_field: createdRes.createdField,
+        note: 'Pelajar langsung mengonfirmasi pembuatan bidang dan roadmap.'
+      }
+    })
+  }
   thread.llmHistory.push({
     role: 'user',
     content: `[Sistem] Pelajar telah mengonfirmasi dan membuat bidang "${createdRes.createdField}" beserta roadmap pembelajarannya di workspace (tanpa catatan otomatis). Thread ini kini terhubung langsung dengan halaman topik "${createdRes.createdField}".`

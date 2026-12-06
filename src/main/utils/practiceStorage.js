@@ -8,10 +8,10 @@ import {
   parseCodingPracticeDocument
 } from '../practiceParser.js'
 import { serializeQuestionPracticeJson, serializeCodingPracticeJson } from './practiceJson.js'
+import { withFileLock, writeFileAtomic } from './atomicFile.js'
 
 const WINDOWS_RESERVED_DEVICE_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i
-const fileWriteQueues = new Map()
-let atomicTempCounter = 0
+const MIGRATION_IN_FLIGHT = new Map()
 
 export function getPracticeQuestionsDir(workspacePath) {
   return join(getPracticeRootDir(workspacePath), 'questions')
@@ -38,37 +38,24 @@ export function derivePracticeFallbackTitle(filePath = '') {
 }
 
 export function withPracticeFileLock(filePath, fn) {
-  const key = resolve(String(filePath || '')).toLowerCase()
-  const prev = fileWriteQueues.get(key) || Promise.resolve()
-  const next = prev.catch(() => {}).then(() => fn())
-  const tracked = next.finally(() => {
-    if (fileWriteQueues.get(key) === tracked) {
-      fileWriteQueues.delete(key)
-    }
-  })
-  fileWriteQueues.set(key, tracked)
-  return next
+  return withFileLock(filePath, fn)
+}
+
+export async function writeTextAtomicUnlocked(filePath, content) {
+  await writeFileAtomic(filePath, String(content ?? ''))
+}
+
+export async function writeJsonAtomicUnlocked(filePath, dataOrString) {
+  const content =
+    typeof dataOrString === 'string'
+      ? dataOrString
+      : `${JSON.stringify(dataOrString, null, 2)}\n`
+  await writeTextAtomicUnlocked(filePath, content)
 }
 
 export async function writeTextAtomic(filePath, content) {
   return await withPracticeFileLock(filePath, async () => {
-    const dir = dirname(filePath)
-    await fs.mkdir(dir, { recursive: true })
-    atomicTempCounter = (atomicTempCounter + 1) % 1000000
-    const tmpPath = `${filePath}.${process.pid}.${atomicTempCounter}.tmp`
-    try {
-      await fs.writeFile(tmpPath, String(content ?? ''), 'utf-8')
-      await fs.rename(tmpPath, filePath)
-    } catch (err) {
-      try {
-        if (existsSync(tmpPath)) {
-          await fs.unlink(tmpPath)
-        }
-      } catch {
-        // Abaikan kegagalan hapus file sementara
-      }
-      throw err
-    }
+    await writeTextAtomicUnlocked(filePath, content)
   })
 }
 
@@ -420,7 +407,20 @@ async function remapMigratedPracticeReferences(workspacePath, pathMap = []) {
  */
 export async function migrateLegacyPracticeDirectory(workspacePath, { onMigratedFile = null } = {}) {
   if (!workspacePath) return { migratedCount: 0, pathMap: [] }
+  const wsKey = resolve(String(workspacePath)).toLowerCase()
+  if (MIGRATION_IN_FLIGHT.has(wsKey)) {
+    return await MIGRATION_IN_FLIGHT.get(wsKey)
+  }
+  const task = runMigrateLegacyPracticeDirectory(workspacePath, { onMigratedFile }).finally(() => {
+    if (MIGRATION_IN_FLIGHT.get(wsKey) === task) {
+      MIGRATION_IN_FLIGHT.delete(wsKey)
+    }
+  })
+  MIGRATION_IN_FLIGHT.set(wsKey, task)
+  return await task
+}
 
+async function runMigrateLegacyPracticeDirectory(workspacePath, { onMigratedFile = null } = {}) {
   const targetQDir = getPracticeQuestionsDir(workspacePath)
   const targetCDir = getPracticeCodingDir(workspacePath)
   const legacyRoot = join(workspacePath, 'practice')

@@ -12,6 +12,39 @@ function normalizeRel(workspacePath, targetPath) {
   return relative(resolve(workspacePath), resolve(targetPath)).replace(/\\/g, '/')
 }
 
+/**
+ * Memastikan entri sumber (sebelum dereference symlink) bukan symlink
+ * dan direktori induknya berada aman di dalam workspace.
+ */
+async function resolveNonSymlinkEntry(workspacePath, targetPath, { allowSymlink = false } = {}) {
+  const rawRoot = resolve(workspacePath)
+  const rawCandidate = isAbsolute(targetPath) ? resolve(targetPath) : resolve(rawRoot, targetPath)
+  const parentDir = dirname(rawCandidate)
+  const safeParent = await resolveSafeWorkspacePath(workspacePath, parentDir, { allowRoot: true })
+  const entryName = assertSafeEntryName(basename(rawCandidate))
+  const directPath = join(safeParent, entryName)
+
+  let directStat = null
+  try {
+    directStat = await fs.lstat(directPath)
+  } catch (err) {
+    if (err && err.code === 'ENOENT') {
+      throw new Error('File atau folder tidak ditemukan.')
+    }
+    throw err
+  }
+
+  if (directStat.isSymbolicLink()) {
+    if (!allowSymlink) {
+      throw new Error('Operasi ini tidak didukung pada tautan simbolik.')
+    }
+    return { path: directPath, stat: directStat }
+  }
+
+  const safePath = await resolveSafeWorkspacePath(workspacePath, directPath, { allowRoot: false })
+  return { path: safePath, stat: directStat }
+}
+
 export function assertWorkspaceEntry(workspacePath, targetPath, { allowRoot = false } = {}) {
   if (!workspacePath || !targetPath) {
     throw new Error('Lokasi file atau folder tidak valid.')
@@ -29,12 +62,13 @@ export function sanitizeEntryName(rawName) {
 }
 
 export async function moveWorkspaceEntry({ workspacePath, sourcePath, targetDirPath }) {
-  const safeSource = await resolveSafeWorkspacePath(workspacePath, sourcePath, { allowRoot: false })
+  const { path: safeSource, stat: sourceStat } = await resolveNonSymlinkEntry(
+    workspacePath,
+    sourcePath,
+    { allowSymlink: false }
+  )
   const safeTargetDir = await resolveSafeWorkspacePath(workspacePath, targetDirPath, { allowRoot: true })
 
-  if (!existsSync(safeSource)) {
-    throw new Error('File atau folder sumber tidak ditemukan.')
-  }
   if (!existsSync(safeTargetDir)) {
     throw new Error('Folder tujuan tidak ditemukan.')
   }
@@ -44,7 +78,6 @@ export async function moveWorkspaceEntry({ workspacePath, sourcePath, targetDirP
     throw new Error('Tujuan pemindahan harus berupa folder.')
   }
 
-  const sourceStat = await fs.lstat(safeSource)
   if (sourceStat.isDirectory()) {
     const relToSource = relative(safeSource, safeTargetDir)
     if (
@@ -91,13 +124,11 @@ export async function moveWorkspaceEntry({ workspacePath, sourcePath, targetDirP
 }
 
 export async function renameWorkspaceEntry({ workspacePath, targetPath, newName }) {
-  const safeTarget = await resolveSafeWorkspacePath(workspacePath, targetPath, { allowRoot: false })
-  if (!existsSync(safeTarget)) {
-    throw new Error('File atau folder tidak ditemukan.')
-  }
+  const { path: safeTarget, stat } = await resolveNonSymlinkEntry(workspacePath, targetPath, {
+    allowSymlink: false
+  })
 
   const cleanName = assertSafeEntryName(newName)
-  const stat = await fs.lstat(safeTarget)
   const parentDir = dirname(safeTarget)
   const destPath = await resolveSafeWorkspacePath(workspacePath, join(parentDir, cleanName), {
     allowRoot: false
@@ -134,12 +165,11 @@ export async function renameWorkspaceEntry({ workspacePath, targetPath, newName 
 }
 
 export async function deleteWorkspaceEntry({ workspacePath, targetPath }) {
-  const safeTarget = await resolveSafeWorkspacePath(workspacePath, targetPath, { allowRoot: false })
-  if (!existsSync(safeTarget)) {
-    throw new Error('File atau folder tidak ditemukan.')
-  }
+  // allowSymlink: true agar bila entri berupa symlink, hanya symlink-nya yang di-unlink (bukan targetnya)
+  const { path: safeTarget, stat } = await resolveNonSymlinkEntry(workspacePath, targetPath, {
+    allowSymlink: true
+  })
 
-  const stat = await fs.lstat(safeTarget)
   const isDirectory = stat.isDirectory() && !stat.isSymbolicLink()
   const deletedRelativePath = normalizeRel(workspacePath, safeTarget)
 
@@ -157,11 +187,9 @@ export async function deleteWorkspaceEntry({ workspacePath, targetPath }) {
 }
 
 export async function duplicateWorkspaceFile({ workspacePath, filePath }) {
-  const safeSource = await resolveSafeWorkspacePath(workspacePath, filePath, { allowRoot: false })
-  if (!existsSync(safeSource)) {
-    throw new Error('File sumber tidak ditemukan.')
-  }
-  const stat = await fs.lstat(safeSource)
+  const { path: safeSource, stat } = await resolveNonSymlinkEntry(workspacePath, filePath, {
+    allowSymlink: false
+  })
   if (stat.isSymbolicLink() || stat.isDirectory()) {
     throw new Error('Duplikasi hanya didukung untuk file.')
   }

@@ -490,6 +490,7 @@
   )
   let headerTitle = $derived(displayTitle || defaultThreadTitle)
   let isBusy = $derived(isLoadingThread || isThinking || isConfirmingPlan || isAuthenticatingAcp)
+  let threadOpSeq = 0
 
   function getMasteryBadgeClass(mastery) {
     const m = String(mastery || '').toUpperCase()
@@ -833,7 +834,9 @@
 
   export async function openLinkedTopicThread(topicName, fieldNodes = []) {
     const cleanName = String(topicName || '').trim()
-    if (!cleanName || !workspacePath) return
+    const targetWs = workspacePath
+    if (!cleanName || !targetWs || isThinking || isConfirmingPlan || isAuthenticatingAcp) return
+    const opSeq = ++threadOpSeq
 
     activeError = null
     inFlightSteps = []
@@ -850,19 +853,21 @@
 
     try {
       const res = await window.api?.ai?.getTopicThread({
-        workspacePath,
+        workspacePath: targetWs,
         topicName: cleanName,
         model: effectiveModelForRequest,
         thinkingLevel: effectiveThinkingForRequest,
         externalAgentId: selectedExternalAgentId || null,
         fieldNodes
       })
+      if (opSeq !== threadOpSeq || workspacePath !== targetWs) return
       if (res?.thread) {
         activeThread = res.thread
         isLinkedFromCreation = Boolean(res.isLinkedFromCreation)
         onThreadsUpdated()
       }
     } catch (err) {
+      if (opSeq !== threadOpSeq || workspacePath !== targetWs) return
       activeError = {
         code: 'THREAD_LOAD_ERROR',
         provider: '',
@@ -870,14 +875,18 @@
         needsSettings: false
       }
     } finally {
-      isLoadingThread = false
-      await scrollToBottom(false)
+      if (opSeq === threadOpSeq && workspacePath === targetWs) {
+        isLoadingThread = false
+        await scrollToBottom(false)
+      }
     }
   }
 
   export async function openThreadById(threadId) {
     const cleanId = String(threadId || '').trim()
-    if (!cleanId || !workspacePath) return
+    const targetWs = workspacePath
+    if (!cleanId || !targetWs || isThinking || isConfirmingPlan || isAuthenticatingAcp) return
+    const opSeq = ++threadOpSeq
 
     activeError = null
     inFlightSteps = []
@@ -894,14 +903,16 @@
 
     try {
       const loaded = await window.api?.ai?.getThread({
-        workspacePath,
+        workspacePath: targetWs,
         threadId: cleanId
       })
+      if (opSeq !== threadOpSeq || workspacePath !== targetWs) return
       if (loaded?.id) {
         activeThread = loaded
         isLinkedFromCreation = Boolean(loaded.topicName)
       }
     } catch (err) {
+      if (opSeq !== threadOpSeq || workspacePath !== targetWs) return
       activeError = {
         code: 'THREAD_LOAD_ERROR',
         provider: '',
@@ -909,13 +920,18 @@
         needsSettings: false
       }
     } finally {
-      isLoadingThread = false
-      await scrollToBottom(false)
+      if (opSeq === threadOpSeq && workspacePath === targetWs) {
+        isLoadingThread = false
+        await scrollToBottom(false)
+      }
     }
   }
 
   async function dispatchUserMessage(cleanText, mentions = []) {
-    if (!cleanText || !workspacePath || isBusy) return
+    const targetWs = workspacePath
+    if (!cleanText || !targetWs || isBusy) return
+    const targetThreadId = activeThread?.id || null
+    const opSeq = ++threadOpSeq
     const cleanMentions = Array.isArray(mentions)
       ? mentions.map((m) => ({
           type: m.type,
@@ -932,6 +948,7 @@
     streamingText = ''
     pendingPermission = null
     isCancelingTurn = false
+    optimisticPermissionResults = []
     isThinking = true
 
     const lastExisting = messages[messages.length - 1]
@@ -948,8 +965,8 @@
 
     try {
       const res = await window.api?.ai?.sendMessage({
-        workspacePath,
-        threadId: activeThread?.id || null,
+        workspacePath: targetWs,
+        threadId: targetThreadId,
         topicName: activeThread?.topicName || null,
         messageText: cleanText,
         mentions: cleanMentions,
@@ -957,9 +974,18 @@
         thinkingLevel: effectiveThinkingForRequest,
         externalAgentId: selectedExternalAgentId || null
       })
+      if (
+        opSeq !== threadOpSeq ||
+        workspacePath !== targetWs ||
+        (targetThreadId && activeThread?.id && activeThread.id !== targetThreadId)
+      ) {
+        return
+      }
       applyAiResponse(res, 'Tidak dapat memproses pesan ke layanan AI.')
     } catch (err) {
+      if (opSeq !== threadOpSeq || workspacePath !== targetWs) return
       optimisticUserMsg = null
+      optimisticPermissionResults = []
       inFlightSteps = []
       streamingThinking = ''
       streamingText = ''
@@ -973,20 +999,28 @@
         retryPayload: { type: 'message', text: cleanText, mentions: cleanMentions }
       }
     } finally {
-      isThinking = false
-      await scrollToBottom()
+      if (opSeq === threadOpSeq && workspacePath === targetWs) {
+        isThinking = false
+        await scrollToBottom()
+      }
     }
   }
 
   async function submitQuestionResponse(answerText, answerKey, toolCallIdOverride = null) {
     const currentQ = activeThread?.pendingQuestion
     const targetToolCallId = toolCallIdOverride || currentQ?.toolCallId
-    if (!activeThread?.id || !answerText || isBusy) return
+    const targetWs = workspacePath
+    const targetThreadId = activeThread?.id || null
+    if (!targetThreadId || !targetWs || !answerText || isBusy) return
+    const opSeq = ++threadOpSeq
 
     activeError = null
     inFlightSteps = []
     streamingThinking = ''
     streamingText = ''
+    pendingPermission = null
+    isCancelingTurn = false
+    optimisticPermissionResults = []
     isThinking = true
     if (currentQ) {
       optimisticUserMsg = null
@@ -1004,8 +1038,8 @@
 
     try {
       const res = await window.api?.ai?.answerQuestion({
-        workspacePath,
-        threadId: activeThread.id,
+        workspacePath: targetWs,
+        threadId: targetThreadId,
         toolCallId: targetToolCallId,
         answerText,
         answerKey,
@@ -1013,13 +1047,20 @@
         thinkingLevel: effectiveThinkingForRequest,
         externalAgentId: selectedExternalAgentId || null
       })
+      if (opSeq !== threadOpSeq || workspacePath !== targetWs || activeThread?.id !== targetThreadId) {
+        return
+      }
       applyAiResponse(res, 'Tidak dapat memproses jawaban ke layanan AI.')
     } catch (err) {
+      if (opSeq !== threadOpSeq || workspacePath !== targetWs) return
       optimisticUserMsg = null
       optimisticProbingResult = null
+      optimisticPermissionResults = []
       inFlightSteps = []
       streamingThinking = ''
       streamingText = ''
+      pendingPermission = null
+      isCancelingTurn = false
       activeError = {
         code: 'IPC_ERROR',
         provider: selectedModel,
@@ -1033,8 +1074,10 @@
         }
       }
     } finally {
-      isThinking = false
-      await scrollToBottom()
+      if (opSeq === threadOpSeq && workspacePath === targetWs) {
+        isThinking = false
+        await scrollToBottom()
+      }
     }
   }
 
@@ -1171,7 +1214,7 @@
         })
       }
     } catch {
-      // Abaikan jika sesi sudah berakhir
+      isCancelingTurn = false
     }
   }
 
@@ -1185,7 +1228,7 @@
       methodId,
       status: 'starting',
       authUrl: null,
-      message: `Memulai login Google (${methodId})...`
+      message: 'Memulai proses autentikasi agen...'
     }
     try {
       const res = await window.api?.acp?.authenticate({
@@ -1219,7 +1262,7 @@
           ...(activeError || {}),
           code: res?.code || 'ACP_AUTH_REQUIRED',
           agentId: targetAgentId,
-          message: res?.message || `Gagal melakukan autentikasi ${methodId}.`,
+          message: res?.message || 'Gagal melakukan autentikasi agen.',
           needsSettings: true,
           retryPayload: savedRetryPayload
         }
@@ -1229,7 +1272,7 @@
         ...(activeError || {}),
         code: 'ACP_AUTH_REQUIRED',
         agentId: targetAgentId,
-        message: err?.message || `Gagal melakukan autentikasi ${methodId}.`,
+        message: err?.message || 'Gagal melakukan autentikasi agen.',
         needsSettings: true,
         retryPayload: savedRetryPayload
       }
@@ -1299,6 +1342,8 @@
 
     const unsubAuthProgress = window.api?.acp?.onAuthProgress?.((payload) => {
       if (!payload) return
+      const expectedAgentId = acpAuthProgress?.agentId || activeError?.agentId || activeAcpAgentId
+      if (payload.agentId && expectedAgentId && payload.agentId !== expectedAgentId) return
       if (payload.status === 'authenticated' || payload.status === 'cancelled' || payload.status === 'error') {
         acpAuthProgress = null
       } else {

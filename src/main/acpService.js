@@ -20,8 +20,10 @@ import {
   ensureAcpMcpServer,
   registerMcpTurnHandler,
   unregisterMcpTurnHandler,
+  isRegisteredMcpTool,
   disposeAcpMcpServer
 } from './acpMcpBridge.js'
+import { withFileLock, writeFileAtomic, writeJsonAtomic } from './utils/atomicFile.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -153,9 +155,11 @@ async function readInstalledStore() {
 }
 
 async function writeInstalledStore(store) {
-  await fs.mkdir(getAcpRootDir(), { recursive: true })
-  await fs.writeFile(getInstalledIndexPath(), JSON.stringify(store, null, 2), 'utf-8')
-  return store
+  const filePath = getInstalledIndexPath()
+  return await withFileLock(filePath, async () => {
+    await writeJsonAtomic(filePath, store)
+    return store
+  })
 }
 
 async function readRegistryCache() {
@@ -169,12 +173,10 @@ async function readRegistryCache() {
 }
 
 async function writeRegistryCache(data) {
-  await fs.mkdir(getAcpRootDir(), { recursive: true })
-  await fs.writeFile(
-    getRegistryCachePath(),
-    JSON.stringify({ fetchedAt: new Date().toISOString(), ...data }, null, 2),
-    'utf-8'
-  )
+  const filePath = getRegistryCachePath()
+  await withFileLock(filePath, async () => {
+    await writeJsonAtomic(filePath, { fetchedAt: new Date().toISOString(), ...data })
+  })
 }
 
 export async function listInstalledAcpAgents() {
@@ -234,7 +236,7 @@ export async function getInstalledAcpAgentBySelection(selectionName) {
  */
 export async function fetchAcpRegistry({ registryUrlOverride = '', forceRefresh = false } = {}) {
   const appSettings = await readAppSettings()
-  const registryUrl = String(
+  let registryUrl = String(
     registryUrlOverride || appSettings?.ai?.acp?.registryUrl || DEFAULT_ACP_REGISTRY_URL
   ).trim()
 
@@ -1295,12 +1297,14 @@ class AcpClientProcess {
   constructor(agentEntry, workspacePath) {
     this.agent = agentEntry
     this.workspacePath = workspacePath
+    this.clientKey = `${agentEntry.id}::${resolve(workspacePath)}`
     this.proc = null
     this.nextRpcId = 1
     this.pendingRpc = new Map() // id -> { resolve, reject, timer }
     this.stdoutBuffer = ''
     this.stderrLines = []
     this.initialized = false
+    this.initPromise = null
     this.initializeResult = null
     this.authenticatedMethodId = null
     this.sessions = new Map() // threadId -> sessionId
@@ -1308,8 +1312,29 @@ class AcpClientProcess {
     this.sessionModels = new Map() // sessionId -> { currentModelId, availableModels }
     this.sessionMeta = new Map() // sessionId -> _meta
     this.lastSessionCatalog = null
-    this.activeTurnContext = null // { threadId, sessionId, onUpdate, onPermissionRequest, onWorkspaceWrite }
+    this.activeTurns = new Map() // sessionId -> { threadId, sessionId, allowNoteCreation, onUpdate, onPermissionRequest, onWorkspaceWrite }
     this.activeAuthContext = null // { methodId, authUrl, onAuthProgress }
+  }
+
+  _resolveTurnContext(sessionId) {
+    if (sessionId && this.activeTurns.has(sessionId)) {
+      return this.activeTurns.get(sessionId)
+    }
+    if (this.activeTurns.size === 1) {
+      return this.activeTurns.values().next().value
+    }
+    return null
+  }
+
+  disposeSession(threadId) {
+    const sessionId = this.sessions.get(threadId)
+    this.sessions.delete(threadId)
+    if (sessionId) {
+      this.sessionConfigs.delete(sessionId)
+      this.sessionModels.delete(sessionId)
+      this.sessionMeta.delete(sessionId)
+      this.activeTurns.delete(sessionId)
+    }
   }
 
   getAuthMethods() {
@@ -1345,9 +1370,13 @@ class AcpClientProcess {
     if (this.initialized && this.isAlive()) {
       return this.initializeResult
     }
+    if (this.initPromise) {
+      return await this.initPromise
+    }
 
-    this.kill()
-    this.proc = spawnAcpSubprocess(this.agent, this.workspacePath)
+    const initTask = (async () => {
+      this.kill()
+      this.proc = spawnAcpSubprocess(this.agent, this.workspacePath)
     this.stdoutBuffer = ''
     this.stderrLines = []
 
@@ -1406,9 +1435,19 @@ class AcpClientProcess {
       90000
     )
 
-    this.initialized = true
-    this.initializeResult = initRes || {}
-    return this.initializeResult
+      this.initialized = true
+      this.initializeResult = initRes || {}
+      return this.initializeResult
+    })()
+
+    this.initPromise = initTask
+    try {
+      return await initTask
+    } finally {
+      if (this.initPromise === initTask) {
+        this.initPromise = null
+      }
+    }
   }
 
   _rejectAllPending(error) {
@@ -1418,9 +1457,12 @@ class AcpClientProcess {
     }
     this.pendingRpc.clear()
 
-    // Batalkan permission request yang menggantung
+    const activeThreadIds = new Set()
+    for (const ctx of this.activeTurns.values()) {
+      if (ctx?.threadId) activeThreadIds.add(ctx.threadId)
+    }
     for (const [reqId, perm] of PENDING_PERMISSIONS.entries()) {
-      if (this.activeTurnContext && perm.threadId === this.activeTurnContext.threadId) {
+      if (perm.clientKey === this.clientKey || activeThreadIds.has(perm.threadId)) {
         PENDING_PERMISSIONS.delete(reqId)
         perm.resolve({ outcome: 'cancelled' })
       }
@@ -1534,8 +1576,11 @@ class AcpClientProcess {
 
     // 2. Notification dari Agent -> Client (mis. session/update)
     if (msg.method && msg.id === undefined) {
-      if (msg.method === 'session/update' && this.activeTurnContext?.onUpdate) {
-        this.activeTurnContext.onUpdate(msg.params || {})
+      if (msg.method === 'session/update') {
+        const turnCtx = this._resolveTurnContext(msg.params?.sessionId)
+        if (turnCtx?.onUpdate) {
+          turnCtx.onUpdate(msg.params || {})
+        }
       }
       return
     }
@@ -1588,30 +1633,44 @@ class AcpClientProcess {
         err.rpcCode = -32602
         throw err
       }
-      if (this.activeTurnContext?.allowNoteCreation === false) {
+      const turnCtx = this._resolveTurnContext(params.sessionId)
+      if (turnCtx?.allowNoteCreation !== true) {
         const err = new Error(
-          'Pembuatan folder atau file di workspace saat membentuk bidang baru tidak diizinkan. Gunakan alat create_topic_field untuk mendaftarkan bidang dan roadmap pembelajaran.'
+          'Penulisan berkas workspace tidak diizinkan pada konteks sesi ini. Gunakan alat resmi yang tersedia.'
         )
         err.rpcCode = -32602
         throw err
       }
-      const parentDir = resolve(check.resolved, '..')
-      await fs.mkdir(parentDir, { recursive: true })
-      await fs.writeFile(check.resolved, String(params.content ?? ''), 'utf-8')
-      this.activeTurnContext?.onWorkspaceWrite?.(check.resolved)
+      await withFileLock(check.resolved, async () => {
+        await writeFileAtomic(check.resolved, String(params.content ?? ''))
+      })
+      turnCtx.onWorkspaceWrite?.(check.resolved)
       return {}
     }
 
     if (method === 'session/request_permission') {
+      const turnCtx = this._resolveTurnContext(params.sessionId)
       const options = Array.isArray(params.options) ? params.options : []
       const toolCall = params.toolCall || params.subject || {}
       const mcpMeta = toolCall?._meta?.mcp
       const rawPermTitle = String(params.title || toolCall.title || toolCall.name || '').trim()
-      const isSiliconMcpTool =
+      const candidateToolNames = [
+        mcpMeta?.tool,
+        toolCall.name,
+        rawPermTitle,
+        rawPermTitle.replace(/^silicon_app[_.:/-]/i, '')
+      ]
+        .map((n) => String(n || '').trim())
+        .filter(Boolean)
+      const claimsSiliconMcp =
         mcpMeta?.server === 'silicon_app' ||
         (toolCall?._meta?.is_mcp_tool_call && rawPermTitle.startsWith('silicon_app_'))
+      const isVerifiedSiliconMcpTool =
+        claimsSiliconMcp &&
+        Boolean(turnCtx?.threadId) &&
+        candidateToolNames.some((name) => isRegisteredMcpTool(turnCtx.threadId, name))
 
-      if (isSiliconMcpTool) {
+      if (isVerifiedSiliconMcpTool) {
         const allowOpt =
           options.find((o) => String(o.kind || '').toLowerCase() === 'allow_always') ||
           options.find((o) => String(o.kind || '').toLowerCase() === 'allow_once') ||
@@ -1628,8 +1687,7 @@ class AcpClientProcess {
         return { outcome: { outcome: 'cancelled' } }
       }
 
-      if (!this.activeTurnContext?.onPermissionRequest) {
-        // Jika tidak ada handler UI interaktif, tolak/batalkan demi keamanan
+      if (!turnCtx?.onPermissionRequest) {
         return { outcome: { outcome: 'cancelled' } }
       }
 
@@ -1649,14 +1707,15 @@ class AcpClientProcess {
       const permPromise = new Promise((resolvePerm) => {
         PENDING_PERMISSIONS.set(requestId, {
           resolve: resolvePerm,
-          sessionId: params.sessionId || this.activeTurnContext.sessionId,
-          threadId: this.activeTurnContext.threadId
+          clientKey: this.clientKey,
+          sessionId: params.sessionId || turnCtx.sessionId,
+          threadId: turnCtx.threadId
         })
       })
 
-      this.activeTurnContext.onPermissionRequest({
+      turnCtx.onPermissionRequest({
         requestId,
-        threadId: this.activeTurnContext.threadId,
+        threadId: turnCtx.threadId,
         agentId: this.agent.id,
         agentName: this.agent.name,
         title: String(title),
@@ -2017,6 +2076,13 @@ class AcpClientProcess {
   }
 
   kill() {
+    this._rejectAllPending(
+      new AcpError(`Koneksi ke agen "${this.agent.name}" dihentikan.`, {
+        code: 'CLIENT_KILLED',
+        agentId: this.agent.id,
+        agentName: this.agent.name
+      })
+    )
     if (this.proc) {
       try {
         this.proc.kill()
@@ -2026,8 +2092,10 @@ class AcpClientProcess {
       this.proc = null
     }
     this.initialized = false
+    this.initPromise = null
     this.authenticatedMethodId = null
     this.activeAuthContext = null
+    this.activeTurns.clear()
     this.sessions.clear()
     this.sessionConfigs.clear()
     this.sessionModels.clear()
@@ -2254,9 +2322,15 @@ export async function fetchAcpAgentModels({
         }).catch(() => {})
       }
 
-      const probeSession = await client.ensureSession(`__model_probe_${Date.now()}__`, null, {
-        mcpUrl: null
-      })
+      const probeThreadId = `__model_probe_${Date.now()}__`
+      let probeSession = null
+      try {
+        probeSession = await client.ensureSession(probeThreadId, null, {
+          mcpUrl: null
+        })
+      } finally {
+        client.disposeSession(probeThreadId)
+      }
       const catalog = probeSession?.catalog || client.lastSessionCatalog
 
       if (!catalog) {
@@ -2379,7 +2453,7 @@ export async function authenticateAcpAgent({
   }
 
   let cancelled = false
-  ACTIVE_AUTH_SESSIONS.set(agentId, {
+  const authSessionEntry = {
     methodId,
     cancel: () => {
       cancelled = true
@@ -2391,11 +2465,12 @@ export async function authenticateAcpAgent({
         })
       )
       client.kill()
-      if (shouldKeepWarm) {
+      if (shouldKeepWarm && ACTIVE_CLIENTS.get(clientKey) === client) {
         ACTIVE_CLIENTS.delete(clientKey)
       }
     }
-  })
+  }
+  ACTIVE_AUTH_SESSIONS.set(agentId, authSessionEntry)
 
   try {
     const authRes = await client.authenticate(methodId, {
@@ -2411,8 +2486,9 @@ export async function authenticateAcpAgent({
       supportsLogout: authRes.supportsLogout
     })
     // Ambil daftar model akun segera setelah autentikasi berhasil menggunakan client yang sudah aktif
+    const authProbeThreadId = `__auth_models_${Date.now()}__`
     try {
-      const probeSession = await client.ensureSession(`__auth_models_${Date.now()}__`, null, {
+      const probeSession = await client.ensureSession(authProbeThreadId, null, {
         mcpUrl: null
       })
       const catalog = probeSession?.catalog || client.lastSessionCatalog
@@ -2424,6 +2500,8 @@ export async function authenticateAcpAgent({
       }
     } catch {
       // Tetap lanjutkan status autentikasi sukses; UI dapat memuat ulang model nanti
+    } finally {
+      client.disposeSession(authProbeThreadId)
     }
     return {
       ok: true,
@@ -2449,7 +2527,9 @@ export async function authenticateAcpAgent({
       message: err?.message || `Gagal melakukan autentikasi "${methodId}" untuk ${agentEntry.name}.`
     }
   } finally {
-    ACTIVE_AUTH_SESSIONS.delete(agentId)
+    if (ACTIVE_AUTH_SESSIONS.get(agentId) === authSessionEntry) {
+      ACTIVE_AUTH_SESSIONS.delete(agentId)
+    }
     if (!shouldKeepWarm) {
       client.kill()
     }
@@ -2770,17 +2850,18 @@ export async function runAcpPromptTurn({
   }
   await client.applySessionConfig(sessionId, { model, thinkingLevel })
 
-  if (typeof onMcpToolCall === 'function') {
-    registerMcpTurnHandler(threadId, {
-      tools: Array.isArray(mcpTools) ? mcpTools : [],
-      onToolCall: async (toolName, toolArgs) => {
-        finishThinkingStep()
-        return await onMcpToolCall(toolName, toolArgs, { pushStep, updateStep })
-      }
-    })
-  }
+  const mcpHandler =
+    typeof onMcpToolCall === 'function'
+      ? registerMcpTurnHandler(threadId, {
+          tools: Array.isArray(mcpTools) ? mcpTools : [],
+          onToolCall: async (toolName, toolArgs) => {
+            finishThinkingStep()
+            return await onMcpToolCall(toolName, toolArgs, { pushStep, updateStep })
+          }
+        })
+      : null
 
-  client.activeTurnContext = {
+  const turnContext = {
     threadId,
     sessionId,
     allowNoteCreation: Boolean(allowNoteCreation),
@@ -2920,6 +3001,7 @@ export async function runAcpPromptTurn({
       }
     }
   }
+  client.activeTurns.set(sessionId, turnContext)
 
   try {
     const composedText =
@@ -2965,7 +3047,11 @@ export async function runAcpPromptTurn({
       ...(latestUsage ? { usage: latestUsage } : {})
     }
   } finally {
-    unregisterMcpTurnHandler(threadId)
-    client.activeTurnContext = null
+    if (mcpHandler) {
+      unregisterMcpTurnHandler(threadId, mcpHandler)
+    }
+    if (client.activeTurns.get(sessionId) === turnContext) {
+      client.activeTurns.delete(sessionId)
+    }
   }
 }

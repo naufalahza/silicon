@@ -174,6 +174,18 @@ export function buildMentionCandidates({
   return items
 }
 
+export function getMentionDedupeKey(cand) {
+  const type = String(cand?.type || 'file').toLowerCase()
+  if (type === 'roadmap-node') {
+    const nodeRef =
+      cand?.path ||
+      cand?.nodeId ||
+      `${cand?.fieldName || ''}:${cand?.nodeTitle || cand?.label || ''}`
+    return `${type}:${String(nodeRef).toLowerCase()}`
+  }
+  return `${type}:${String(cand?.path || cand?.fieldName || cand?.label || '').toLowerCase()}`
+}
+
 export function buildMentionPool(allMentionCandidates = [], draftMentionPool = [], extraCandidates = []) {
   const pool = []
   const seenKeys = new Set()
@@ -185,9 +197,7 @@ export function buildMentionPool(allMentionCandidates = [], draftMentionPool = [
   ]) {
     const label = String(cand?.label || '').trim()
     if (!label) continue
-    const key = String(
-      cand?.key || `${cand?.type || 'file'}:${cand?.path || cand?.fieldName || label}`
-    ).toLowerCase()
+    const key = String(cand?.key || getMentionDedupeKey(cand)).toLowerCase()
     const labelLower = label.toLowerCase()
     if (!seenKeys.has(key) || !seenLabels.has(labelLower)) {
       seenKeys.add(key)
@@ -241,7 +251,7 @@ export function extractInlineMentions(
   const out = []
   for (const m of matches) {
     const cand = m.mention
-    const dedupeKey = `${cand.type}:${(cand.path || cand.fieldName || cand.label || '').toLowerCase()}`
+    const dedupeKey = getMentionDedupeKey(cand)
     if (seen.has(dedupeKey)) continue
     seen.add(dedupeKey)
     out.push(cand)
@@ -277,15 +287,10 @@ export function tokenizeMessageWithMentions(
     }))
   ].sort((a, b) => a.start - b.start || (a.kind === 'mention' ? -1 : 1))
 
-  const matchedKeys = new Set(
-    mentionMatches.map(
-      (m) =>
-        `${m.mention.type}:${(m.mention.path || m.mention.fieldName || m.mention.label || '').toLowerCase()}`
-    )
-  )
+  const matchedKeys = new Set(mentionMatches.map((m) => getMentionDedupeKey(m.mention)))
   const missingExplicit = (Array.isArray(explicitMentions) ? explicitMentions : []).filter((m) => {
     if (!m?.label) return false
-    const k = `${m.type || 'file'}:${(m.path || m.fieldName || m.label || '').toLowerCase()}`
+    const k = getMentionDedupeKey(m)
     return !matchedKeys.has(k)
   })
 

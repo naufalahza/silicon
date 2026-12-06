@@ -1,7 +1,7 @@
 import { join, resolve, relative, basename, extname, dirname } from 'path'
 import fs from 'fs/promises'
 import { existsSync } from 'fs'
-import { spawn } from 'child_process'
+import { spawn, execFile } from 'child_process'
 import { evaluateSafeMathScript } from './utils/mathEvaluator.js'
 import { resolveSafeWorkspacePath, resolveSafeSubpath } from './utils/pathGuard.js'
 import {
@@ -12,8 +12,10 @@ import {
   collectPracticeQuestionFiles,
   collectPracticeCodingFiles,
   derivePracticeFallbackTitle,
+  withPracticeFileLock,
   writeTextAtomic,
   writeJsonAtomic,
+  writeJsonAtomicUnlocked,
   sanitizeCodingFolderSlug,
   resolveUniqueQuestionJsonPath,
   resolveUniqueCodingDir,
@@ -763,8 +765,6 @@ function buildQuestionTreeFromAiPayload(rawPayload = {}, { fallbackField = 'Soft
 
 export async function listPracticeItems(workspacePath) {
   if (!workspacePath) return []
-
-  await migrateLegacyPracticeDirectory(workspacePath)
 
   const categories = [
     { dir: getPracticeQuestionsDir(workspacePath), category: 'questions' },
@@ -1708,7 +1708,7 @@ export async function createPracticeFromStructuredData({
 }
 
 // =============================================================================
-// 5. AI EVALUATION: CEK JAWABAN LATIHAN SOAL (EVALUATION AGENT + NUMERIC VM)
+// 5. AI EVALUATION: CEK JAWABAN LATIHAN SOAL (EVALUATION AGENT + SAFE MATH EVALUATOR)
 // =============================================================================
 
 export async function evaluateQuestionAnswer({
@@ -1873,8 +1873,8 @@ Kembalikan HANYA JSON valid dengan format berikut:
     })
   }
 
-  // Perbarui pohon soal secara immutable hanya untuk target yang dikirim
-  const updatedQuestion = updateQuestionTreeAnswers(doc.question, (targetId, ans) => {
+  const applyEvaluationToQuestion = (baseQuestion) =>
+    updateQuestionTreeAnswers(baseQuestion, (targetId, ans) => {
     if (!submissionMap.has(targetId)) return ans
 
     const sub = submissionMap.get(targetId) || {}
@@ -1954,16 +1954,19 @@ Kembalikan HANYA JSON valid dengan format berikut:
     }
   })
 
-  const updatedJson = serializeQuestionPracticeJson({
-    meta: {
-      ...doc.meta,
-      last_submitted_at: new Date().toISOString()
-    },
-    question: updatedQuestion
+  await withPracticeFileLock(doc.path, async () => {
+    const latestDoc = (await readPracticeItem(workspacePath, doc.path)) || doc
+    const updatedQuestion = applyEvaluationToQuestion(latestDoc.question || doc.question)
+    const updatedJson = serializeQuestionPracticeJson({
+      meta: {
+        ...(latestDoc.meta || doc.meta),
+        last_submitted_at: new Date().toISOString()
+      },
+      question: updatedQuestion
+    })
+    await writeJsonAtomicUnlocked(doc.path, updatedJson)
+    practiceSummaryCache.delete(doc.path)
   })
-
-  await writeJsonAtomic(doc.path, updatedJson)
-  practiceSummaryCache.delete(doc.path)
   const updatedItem = await readPracticeItem(workspacePath, doc.path)
   const list = await listPracticeItems(workspacePath)
 
@@ -1971,37 +1974,40 @@ Kembalikan HANYA JSON valid dengan format berikut:
 }
 
 export async function resetQuestionAnswer({ workspacePath, filePath, targetId = null }) {
-  const doc = await readPracticeItem(workspacePath, filePath)
-  if (!doc || doc.category === 'coding' || !doc.question) {
+  const initialDoc = await readPracticeItem(workspacePath, filePath)
+  if (!initialDoc || initialDoc.category === 'coding' || !initialDoc.question) {
     throw new Error('Dokumen latihan soal tidak ditemukan.')
   }
 
   const cleanTarget = targetId && targetId !== 'all' ? String(targetId).trim() : null
 
-  const updatedQuestion = updateQuestionTreeAnswers(doc.question, (tid, ans) => {
-    const shouldReset =
-      !cleanTarget ||
-      tid === cleanTarget ||
-      tid.startsWith(`${cleanTarget}.`)
-    if (!shouldReset) return ans
+  await withPracticeFileLock(initialDoc.path, async () => {
+    const doc = (await readPracticeItem(workspacePath, initialDoc.path)) || initialDoc
+    const updatedQuestion = updateQuestionTreeAnswers(doc.question, (tid, ans) => {
+      const shouldReset =
+        !cleanTarget ||
+        tid === cleanTarget ||
+        tid.startsWith(`${cleanTarget}.`)
+      if (!shouldReset) return ans
 
-    if (ans.type === 'multiple_choice') {
-      return { ...ans, status: 'unanswered', selected: null, explanation: '' }
-    }
-    if (ans.type === 'numeric') {
-      return { ...ans, status: 'unanswered', value: null, explanation: '' }
-    }
-    return { ...ans, status: 'unanswered', value: '', explanation: '' }
+      if (ans.type === 'multiple_choice') {
+        return { ...ans, status: 'unanswered', selected: null, explanation: '' }
+      }
+      if (ans.type === 'numeric') {
+        return { ...ans, status: 'unanswered', value: null, explanation: '' }
+      }
+      return { ...ans, status: 'unanswered', value: '', explanation: '' }
+    })
+
+    const updatedJson = serializeQuestionPracticeJson({
+      meta: doc.meta,
+      question: updatedQuestion
+    })
+
+    await writeJsonAtomicUnlocked(doc.path, updatedJson)
+    practiceSummaryCache.delete(doc.path)
   })
-
-  const updatedJson = serializeQuestionPracticeJson({
-    meta: doc.meta,
-    question: updatedQuestion
-  })
-
-  await writeJsonAtomic(doc.path, updatedJson)
-  practiceSummaryCache.delete(doc.path)
-  const updatedItem = await readPracticeItem(workspacePath, doc.path)
+  const updatedItem = await readPracticeItem(workspacePath, initialDoc.path)
   const list = await listPracticeItems(workspacePath)
   return { item: updatedItem, list }
 }
@@ -2255,41 +2261,107 @@ Kembalikan HANYA JSON valid dengan struktur tepat:
 
   const isCorrect = Boolean(parsed.isCorrect)
   const explanation = String(parsed.explanation || '').trim()
-  const updatedBugId = {
-    ...bugId,
-    status: isCorrect ? 'correct' : 'incorrect',
-    selected: isMc ? cleanSelected : null,
-    studentAnswer: isMc ? bugId.options?.[cleanSelected] || cleanSelected : cleanAnswer,
-    explanation,
-    unlocked: isCorrect,
-    evaluatedAt: new Date().toISOString()
-  }
+  let nextUnlocked = Boolean(bugId.unlocked) || isCorrect
 
-  const nextStatus = doc.meta.status === 'solved' ? 'solved' : 'attempted'
-  const updatedJson = serializeCodingPracticeJson({
-    meta: {
-      ...doc.meta,
-      status: nextStatus
-    },
-    descriptionMarkdown: doc.descriptionMarkdown,
-    spec: {
-      ...doc.spec,
-      bugIdentification: updatedBugId
+  await withPracticeFileLock(doc.path, async () => {
+    const latestDoc = (await readPracticeItem(workspacePath, doc.path)) || doc
+    const latestBugId = latestDoc.spec?.bugIdentification || bugId
+    nextUnlocked = Boolean(latestBugId.unlocked) || isCorrect
+    const updatedBugId = {
+      ...latestBugId,
+      status: isCorrect ? 'correct' : 'incorrect',
+      selected: isMc ? cleanSelected : null,
+      studentAnswer: isMc ? latestBugId.options?.[cleanSelected] || cleanSelected : cleanAnswer,
+      explanation,
+      unlocked: nextUnlocked,
+      evaluatedAt: new Date().toISOString()
     }
-  })
 
-  await writeJsonAtomic(doc.path, updatedJson)
-  practiceSummaryCache.delete(doc.path)
+    const nextStatus = latestDoc.meta.status === 'solved' ? 'solved' : 'attempted'
+    const updatedJson = serializeCodingPracticeJson({
+      meta: {
+        ...latestDoc.meta,
+        status: nextStatus
+      },
+      descriptionMarkdown: latestDoc.descriptionMarkdown,
+      spec: {
+        ...latestDoc.spec,
+        bugIdentification: updatedBugId
+      }
+    })
+
+    await writeJsonAtomicUnlocked(doc.path, updatedJson)
+    practiceSummaryCache.delete(doc.path)
+  })
   const updatedItem = await readPracticeItem(workspacePath, doc.path)
   const list = await listPracticeItems(workspacePath)
 
   return {
     ok: true,
     isCorrect,
-    unlocked: isCorrect,
+    unlocked: nextUnlocked,
     explanation,
     item: updatedItem,
     list
+  }
+}
+
+const SANDBOX_ENV_ALLOWLIST = [
+  'PATH',
+  'Path',
+  'SYSTEMROOT',
+  'SystemRoot',
+  'COMSPEC',
+  'ComSpec',
+  'PATHEXT',
+  'TEMP',
+  'TMP',
+  'HOME',
+  'USERPROFILE',
+  'HOMEDRIVE',
+  'HOMEPATH',
+  'LANG',
+  'LC_ALL',
+  'JAVA_HOME',
+  'GOROOT',
+  'GOPATH',
+  'CARGO_HOME',
+  'RUSTUP_HOME',
+  'DOTNET_ROOT'
+]
+
+function buildSanitizedSandboxEnv() {
+  const safeEnv = {
+    PYTHONUTF8: '1',
+    NODE_ENV: 'production'
+  }
+  for (const key of SANDBOX_ENV_ALLOWLIST) {
+    if (process.env[key] !== undefined) {
+      safeEnv[key] = process.env[key]
+    }
+  }
+  return safeEnv
+}
+
+function killProcessTree(child) {
+  if (!child || !child.pid) return
+  if (process.platform === 'win32') {
+    try {
+      execFile('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true }, () => {})
+    } catch {
+      // Abaikan
+    }
+  } else {
+    try {
+      process.kill(-child.pid, 'SIGKILL')
+    } catch {
+      // Fallback ke child.kill
+    }
+  }
+  try {
+    child.kill('SIGKILL')
+  } catch {
+    // Abaikan
   }
 }
 
@@ -2305,6 +2377,8 @@ function spawnSandboxedCommand(cmd, args, { cwd, stdinText = '', timeoutMs = RUN
     try {
       child = spawn(cmd, args, {
         cwd,
+        env: buildSanitizedSandboxEnv(),
+        detached: process.platform !== 'win32',
         windowsHide: true,
         shell: false
       })
@@ -2322,11 +2396,7 @@ function spawnSandboxedCommand(cmd, args, { cwd, stdinText = '', timeoutMs = RUN
 
     const timer = setTimeout(() => {
       timedOut = true
-      try {
-        child.kill('SIGKILL')
-      } catch {
-        // Abaikan
-      }
+      killProcessTree(child)
     }, timeoutMs)
 
     const finish = (payload) => {
@@ -2641,8 +2711,7 @@ export async function runCodingTests({
   }
 
   const allCases = Array.isArray(doc.spec?.testCases) ? doc.spec.testCases : []
-  const casesToRun = includeHidden ? allCases : allCases.filter((tc) => !tc.isHidden)
-  const effectiveCases = casesToRun.length > 0 ? casesToRun : allCases
+  const effectiveCases = includeHidden ? allCases : allCases.filter((tc) => !tc.isHidden)
 
   const results = []
   let passedCount = 0
@@ -2657,17 +2726,22 @@ export async function runCodingTests({
     const actualNorm = normalizeOutputForCompare(execRes.stdout)
     const expectedNorm = normalizeOutputForCompare(tc.expectedOutput)
     const passed = !execRes.timedOut && execRes.exitCode === 0 && actualNorm === expectedNorm
+    const isHiddenCase = Boolean(tc.isHidden)
 
     if (passed) passedCount += 1
 
     results.push({
       id: tc.id,
-      description: tc.description,
-      isHidden: Boolean(tc.isHidden),
-      input: tc.input,
-      expectedOutput: tc.expectedOutput,
-      actualOutput: execRes.stdout,
-      stderr: execRes.stderr,
+      description: isHiddenCase ? 'Kasus Uji Tersembunyi' : tc.description,
+      isHidden: isHiddenCase,
+      input: isHiddenCase ? null : tc.input,
+      expectedOutput: isHiddenCase ? null : tc.expectedOutput,
+      actualOutput: isHiddenCase ? null : execRes.stdout,
+      stderr: isHiddenCase
+        ? execRes.stderr
+          ? 'Terjadi galat runtime pada kasus uji tersembunyi.'
+          : ''
+        : execRes.stderr,
       exitCode: execRes.exitCode,
       timedOut: execRes.timedOut,
       durationMs: execRes.durationMs,
@@ -2834,26 +2908,27 @@ Kembalikan HANYA JSON valid dengan struktur berikut:
         : 0
 
   const nextStatus = isSolved ? 'solved' : 'attempted'
-  const updatedSpec = {
-    ...doc.spec,
-    lastRun: runResult,
-    lastReview: review || doc.spec?.lastReview || null
-  }
-
-  const updatedJson = serializeCodingPracticeJson({
-    meta: {
-      ...doc.meta,
-      solution_file: solutionRel,
-      status: nextStatus,
-      score,
-      last_submitted_at: new Date().toISOString()
-    },
-    descriptionMarkdown: doc.descriptionMarkdown,
-    spec: updatedSpec
+  await withPracticeFileLock(doc.path, async () => {
+    const latestDoc = (await readPracticeItem(workspacePath, doc.path)) || doc
+    const updatedSpec = {
+      ...latestDoc.spec,
+      lastRun: runResult,
+      lastReview: review || latestDoc.spec?.lastReview || null
+    }
+    const updatedJson = serializeCodingPracticeJson({
+      meta: {
+        ...latestDoc.meta,
+        solution_file: solutionRel,
+        status: nextStatus,
+        score,
+        last_submitted_at: new Date().toISOString()
+      },
+      descriptionMarkdown: latestDoc.descriptionMarkdown,
+      spec: updatedSpec
+    })
+    await writeJsonAtomicUnlocked(doc.path, updatedJson)
+    practiceSummaryCache.delete(doc.path)
   })
-
-  await writeJsonAtomic(doc.path, updatedJson)
-  practiceSummaryCache.delete(doc.path)
   const updatedItem = await readPracticeItem(workspacePath, doc.path)
   const list = await listPracticeItems(workspacePath)
 

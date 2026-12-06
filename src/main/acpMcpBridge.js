@@ -2,6 +2,7 @@ import http from 'http'
 import crypto from 'crypto'
 
 const MAX_BODY_BYTES = 2 * 1024 * 1024
+const MAX_SSE_CLIENTS = 32
 
 let sharedServer = null
 let sharedPort = 0
@@ -143,29 +144,50 @@ async function handleMcpHttpRequest(req, res) {
   if (req.method === 'GET') {
     const accept = String(req.headers?.accept || '').toLowerCase()
     if (accept.includes('text/event-stream')) {
+      if (SSE_CLIENTS.size >= MAX_SSE_CLIENTS) {
+        writeJsonResponse(res, 503, { error: 'Too many active event streams' })
+        return
+      }
       res.writeHead(200, {
         'Content-Type': 'text/event-stream',
         'Cache-Control': 'no-cache',
         Connection: 'keep-alive',
         ...sessionHeader
       })
-      res.write(': connected\n\n')
+      try {
+        res.write(': connected\n\n')
+      } catch {
+        return
+      }
       SSE_CLIENTS.add(res)
+
+      let cleaned = false
+      const cleanupSse = () => {
+        if (cleaned) return
+        cleaned = true
+        clearInterval(keepAlive)
+        SSE_KEEP_ALIVE_TIMERS.delete(keepAlive)
+        SSE_CLIENTS.delete(res)
+      }
+
       const keepAlive = setInterval(() => {
-        if (!res.writableEnded) {
+        if (res.writableEnded || res.destroyed) {
+          cleanupSse()
+          return
+        }
+        try {
           res.write(': ping\n\n')
+        } catch {
+          cleanupSse()
         }
       }, 25000)
       keepAlive.unref?.()
       SSE_KEEP_ALIVE_TIMERS.add(keepAlive)
 
-      const cleanupSse = () => {
-        clearInterval(keepAlive)
-        SSE_KEEP_ALIVE_TIMERS.delete(keepAlive)
-        SSE_CLIENTS.delete(res)
-      }
       req.once('close', cleanupSse)
+      req.once('error', cleanupSse)
       res.once('close', cleanupSse)
+      res.once('error', cleanupSse)
       return
     }
     res.writeHead(405)
@@ -394,12 +416,16 @@ export async function ensureAcpMcpServer() {
       })
     })
 
-    server.once('error', (err) => {
+    const onBootError = (err) => {
       startPromise = null
       rejectStart(err)
-    })
+    }
+    server.once('error', onBootError)
 
     server.listen(0, '127.0.0.1', () => {
+      server.off('error', onBootError)
+      // Cegah uncaughtException jika error socket muncul setelah listen sukses
+      server.on('error', () => {})
       const addr = server.address()
       sharedServer = server
       sharedPort = typeof addr === 'object' && addr ? addr.port : 0
@@ -415,15 +441,29 @@ export async function ensureAcpMcpServer() {
 export function registerMcpTurnHandler(threadId, handler) {
   const key = String(threadId || 'default')
   TURN_HANDLERS.set(key, handler)
+  return handler
 }
 
-export function unregisterMcpTurnHandler(threadId) {
+export function unregisterMcpTurnHandler(threadId, expectedHandler = null) {
   const key = String(threadId || 'default')
+  if (expectedHandler && TURN_HANDLERS.get(key) !== expectedHandler) {
+    return
+  }
   TURN_HANDLERS.delete(key)
+}
+
+export function isRegisteredMcpTool(threadId, toolName) {
+  const key = String(threadId || 'default')
+  const handler = TURN_HANDLERS.get(key)
+  if (!handler || !Array.isArray(handler.tools)) return false
+  const cleanName = String(toolName || '').trim()
+  if (!cleanName) return false
+  return handler.tools.some((t) => t?.name === cleanName)
 }
 
 export function disposeAcpMcpServer() {
   TURN_HANDLERS.clear()
+  startPromise = null
   for (const timer of SSE_KEEP_ALIVE_TIMERS) {
     clearInterval(timer)
   }

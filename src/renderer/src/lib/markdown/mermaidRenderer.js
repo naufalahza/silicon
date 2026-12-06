@@ -5,6 +5,8 @@ const svgCache = new Map()
 
 let peleModulePromise = null
 let renderIdCounter = 0
+let activeZoomCleanup = null
+let activeZoomSourceBlock = null
 
 export function isMermaidLanguage(lang = '') {
   const clean = String(lang || '').trim().toLowerCase()
@@ -23,7 +25,10 @@ function setCachedSvg(cacheKey, svg) {
 
 async function loadPele() {
   if (!peleModulePromise) {
-    peleModulePromise = import('pele/lazy')
+    peleModulePromise = import('pele/lazy').catch((err) => {
+      peleModulePromise = null
+      throw err
+    })
   }
   return peleModulePromise
 }
@@ -293,6 +298,9 @@ function openMermaidZoomModal(blockEl) {
   const svgEl = blockEl.querySelector('.wysiwyg-mermaid-preview svg')
   if (!svgEl) return
 
+  if (activeZoomCleanup) {
+    activeZoomCleanup()
+  }
   const existing = document.querySelector('.mermaid-zoom-overlay')
   if (existing) existing.remove()
 
@@ -347,6 +355,10 @@ function openMermaidZoomModal(blockEl) {
   const closeModal = () => {
     window.removeEventListener('keydown', onKeyDown)
     overlay.remove()
+    if (activeZoomCleanup === closeModal) {
+      activeZoomCleanup = null
+      activeZoomSourceBlock = null
+    }
   }
 
   const onKeyDown = (e) => {
@@ -433,6 +445,8 @@ function openMermaidZoomModal(blockEl) {
   overlay.appendChild(stage)
   document.body.appendChild(overlay)
   window.addEventListener('keydown', onKeyDown)
+  activeZoomCleanup = closeModal
+  activeZoomSourceBlock = blockEl
 }
 
 /**
@@ -557,6 +571,9 @@ export function mermaidAction(node, initialParams = {}) {
       if (rafId) window.cancelAnimationFrame(rafId)
       observer.disconnect()
       node.removeEventListener('click', handleClick)
+      if (activeZoomCleanup && activeZoomSourceBlock && node.contains(activeZoomSourceBlock)) {
+        activeZoomCleanup()
+      }
     }
   }
 }

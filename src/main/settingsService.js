@@ -4,6 +4,8 @@ import { join } from 'path'
 import fs from 'fs/promises'
 import { existsSync } from 'fs'
 import fontList from 'font-list'
+import { withFileLock, writeFileAtomic, writeJsonAtomic } from './utils/atomicFile.js'
+import { resolveSafeSubpath } from './utils/pathGuard.js'
 
 const VALID_ROADMAP_HOVER_EDGE_MODES = new Set(['both', 'initial', 'terminal'])
 const BUILT_IN_SKILL_IDS = new Set(['pseudocode', 'interactive-design', 'create-field', 'create-soal'])
@@ -344,9 +346,9 @@ export async function readAppSettings(forceRefresh = false) {
 
 export async function writeAppSettings(nextSettings) {
   const merged = mergeAppSettings(nextSettings)
-  cachedAppSettings = merged
   const filePath = getAppSettingsPath()
-  await fs.writeFile(filePath, JSON.stringify(merged, null, 2), 'utf-8')
+  await writeJsonAtomic(filePath, merged)
+  cachedAppSettings = merged
   return merged
 }
 
@@ -422,7 +424,6 @@ export async function getProviderCredentialStatuses(forceRefresh = false) {
   const result = {}
   for (const id of providers) {
     const plain = decryptStoredEntry(store[id]).trim()
-    cachedDecryptedApiKeys.set(id, plain)
     result[id] = {
       configured: Boolean(plain.length > 0),
       masked: plain ? maskSecret(plain) : ''
@@ -438,34 +439,38 @@ export async function saveProviderCredential(providerId, apiKey) {
     throw new Error('Provider tidak dikenali.')
   }
 
-  const store = await readRawCredentialsStore()
+  const credPath = getCredentialsPath()
   const cleanKey = typeof apiKey === 'string' ? apiKey.trim() : ''
 
-  if (!cleanKey) {
-    delete store[providerId]
-  } else if (safeStorage.isEncryptionAvailable()) {
-    const encryptedBuf = safeStorage.encryptString(cleanKey)
-    store[providerId] = {
-      encrypted: true,
-      value: encryptedBuf.toString('base64'),
-      updatedAt: new Date().toISOString()
-    }
-  } else {
-    store[providerId] = {
-      encrypted: false,
-      value: Buffer.from(cleanKey, 'utf-8').toString('base64'),
-      updatedAt: new Date().toISOString()
-    }
-  }
+  await withFileLock(credPath, async () => {
+    const store = await readRawCredentialsStore()
 
-  cachedCredentialStatuses = null
-  cachedDecryptedApiKeys.delete(providerId)
-  await fs.writeFile(getCredentialsPath(), JSON.stringify(store, null, 2), 'utf-8')
+    if (!cleanKey) {
+      delete store[providerId]
+    } else if (safeStorage.isEncryptionAvailable()) {
+      const encryptedBuf = safeStorage.encryptString(cleanKey)
+      store[providerId] = {
+        encrypted: true,
+        value: encryptedBuf.toString('base64'),
+        updatedAt: new Date().toISOString()
+      }
+    } else {
+      throw new Error(
+        'Enkripsi kredensial sistem operasi tidak tersedia. API key tidak disimpan dalam teks biasa demi keamanan.'
+      )
+    }
+
+    await writeJsonAtomic(credPath, store, { mode: 0o600, lock: false })
+    cachedCredentialStatuses = null
+    cachedDecryptedApiKeys.delete(providerId)
+  })
+
   return await getProviderCredentialStatuses(true)
 }
 
 let cachedSystemFontsResult = null
 let pendingSystemFontsPromise = null
+let systemFontsGen = 0
 
 export async function getSystemFontList(forceRefresh = false) {
   if (!forceRefresh && cachedSystemFontsResult) {
@@ -475,6 +480,7 @@ export async function getSystemFontList(forceRefresh = false) {
     return await pendingSystemFontsPromise
   }
 
+  const reqGen = ++systemFontsGen
   const fetchTask = (async () => {
     try {
       const rawFonts = await fontList.getFonts({ disableQuoting: true })
@@ -494,7 +500,9 @@ export async function getSystemFontList(forceRefresh = false) {
           mono: 'Consolas'
         }
       }
-      cachedSystemFontsResult = result
+      if (reqGen === systemFontsGen) {
+        cachedSystemFontsResult = result
+      }
       return result
     } catch {
       return {
@@ -505,7 +513,9 @@ export async function getSystemFontList(forceRefresh = false) {
         }
       }
     } finally {
-      pendingSystemFontsPromise = null
+      if (pendingSystemFontsPromise === fetchTask) {
+        pendingSystemFontsPromise = null
+      }
     }
   })()
 
@@ -523,8 +533,16 @@ function sanitizeSkillSlug(raw) {
 
 function unquoteSkillScalar(val) {
   const s = String(val ?? '').trim()
-  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
-    return s.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, '\\')
+  if (s.length >= 2 && s.startsWith('"') && s.endsWith('"')) {
+    return s.slice(1, -1).replace(/\\([\\nrt"])/g, (_m, ch) => {
+      if (ch === 'n') return '\n'
+      if (ch === 'r') return '\r'
+      if (ch === 't') return '\t'
+      return ch
+    })
+  }
+  if (s.length >= 2 && s.startsWith("'") && s.endsWith("'")) {
+    return s.slice(1, -1).replace(/''/g, "'")
   }
   return s
 }
@@ -641,6 +659,21 @@ function normalizeWorkspaceKey(workspacePath) {
   return String(workspacePath || '').trim().toLowerCase()
 }
 
+function setBoundedCache(map, key, value, maxSize = 16) {
+  if (map.has(key)) map.delete(key)
+  map.set(key, value)
+  if (map.size > maxSize) {
+    const oldestKey = map.keys().next().value
+    map.delete(oldestKey)
+  }
+}
+
+async function resolveSafeSkillDir(workspacePath, slug) {
+  const skillsRoot = join(workspacePath, '.silicon', 'ai', 'skills')
+  await fs.mkdir(skillsRoot, { recursive: true })
+  return await resolveSafeSubpath(skillsRoot, slug, { allowRoot: false, blockHiddenApp: true })
+}
+
 export function invalidateWorkspaceSettingsCache(workspacePath = null) {
   if (!workspacePath) {
     cachedWorkspaceSettingsMap.clear()
@@ -715,7 +748,11 @@ export async function readWorkspaceSkillFile(workspacePath, skillId) {
   if (!slug) {
     throw new Error('Identitas skill tidak valid.')
   }
-  const skillFile = join(workspacePath, '.silicon', 'ai', 'skills', slug, 'SKILL.md')
+  const skillsRoot = join(workspacePath, '.silicon', 'ai', 'skills')
+  const skillFile = await resolveSafeSubpath(skillsRoot, join(slug, 'SKILL.md'), {
+    allowRoot: false,
+    blockHiddenApp: true
+  })
   if (!existsSync(skillFile)) {
     throw new Error('Skill tidak ditemukan di workspace ini.')
   }
@@ -752,8 +789,9 @@ export async function createWorkspaceSkillFile(workspacePath) {
       '# Pedoman Skill\n\nJelaskan tujuan, gaya penjelasan, atau langkah kerja asisten AI saat skill ini diaktifkan.'
   }
 
+  const safeSkillDir = await resolveSafeSkillDir(workspacePath, slug)
   const content = serializeSkillMarkdown(starterSkill)
-  await fs.writeFile(join(skillDir, 'SKILL.md'), content, 'utf-8')
+  await writeFileAtomic(join(safeSkillDir, 'SKILL.md'), content, { encoding: 'utf-8' })
   const skills = await listWorkspaceSkills(workspacePath, true)
   const createdSkill = skills.find((s) => s.id === slug) || parseSkillMarkdown(slug, content)
 
@@ -806,7 +844,7 @@ export async function saveWorkspaceSkillMarkdown(
     }
   }
 
-  const targetDir = join(skillsRoot, finalSlug)
+  const targetDir = await resolveSafeSkillDir(workspacePath, finalSlug)
   await fs.mkdir(targetDir, { recursive: true })
 
   const content = serializeSkillMarkdown({
@@ -819,7 +857,7 @@ export async function saveWorkspaceSkillMarkdown(
     instructions
   })
 
-  await fs.writeFile(join(targetDir, 'SKILL.md'), content, 'utf-8')
+  await writeFileAtomic(join(targetDir, 'SKILL.md'), content, { encoding: 'utf-8' })
   const skills = await listWorkspaceSkills(workspacePath, true)
   const savedSkill = skills.find((s) => s.id === finalSlug) || parseSkillMarkdown(finalSlug, content)
 
@@ -840,7 +878,7 @@ export async function saveWorkspaceSkill(workspacePath, skillInput) {
     throw new Error('Nama skill wajib diisi menggunakan huruf, angka, atau tanda hubung.')
   }
 
-  const skillDir = join(workspacePath, '.silicon', 'ai', 'skills', slug)
+  const skillDir = await resolveSafeSkillDir(workspacePath, slug)
   await fs.mkdir(skillDir, { recursive: true })
 
   const content = serializeSkillMarkdown({
@@ -855,7 +893,7 @@ export async function saveWorkspaceSkill(workspacePath, skillInput) {
       `# ${slug}\n\n## Tujuan & Pedoman Eksekusi\nIkuti standar pedagogis pembelajaran Software Engineering.`
   })
 
-  await fs.writeFile(join(skillDir, 'SKILL.md'), content, 'utf-8')
+  await writeFileAtomic(join(skillDir, 'SKILL.md'), content, { encoding: 'utf-8' })
   return await listWorkspaceSkills(workspacePath, true)
 }
 
@@ -864,14 +902,20 @@ export async function toggleWorkspaceSkill(workspacePath, skillId, enabled) {
     throw new Error('Parameter skill tidak valid.')
   }
   const slug = sanitizeSkillSlug(skillId)
-  const skillFile = join(workspacePath, '.silicon', 'ai', 'skills', slug, 'SKILL.md')
+  const skillsRoot = join(workspacePath, '.silicon', 'ai', 'skills')
+  const skillFile = await resolveSafeSubpath(skillsRoot, join(slug, 'SKILL.md'), {
+    allowRoot: false,
+    blockHiddenApp: true
+  })
   if (!existsSync(skillFile)) {
     throw new Error('Skill tidak ditemukan di workspace ini.')
   }
-  const raw = await fs.readFile(skillFile, 'utf-8')
-  const parsed = parseSkillMarkdown(slug, raw)
-  parsed.enabled = Boolean(enabled)
-  await fs.writeFile(skillFile, serializeSkillMarkdown(parsed), 'utf-8')
+  await withFileLock(skillFile, async () => {
+    const raw = await fs.readFile(skillFile, 'utf-8')
+    const parsed = parseSkillMarkdown(slug, raw)
+    parsed.enabled = Boolean(enabled)
+    await writeFileAtomic(skillFile, serializeSkillMarkdown(parsed), { encoding: 'utf-8' })
+  })
   return await listWorkspaceSkills(workspacePath, true)
 }
 
@@ -883,7 +927,11 @@ export async function deleteWorkspaceSkill(workspacePath, skillId) {
   if (BUILT_IN_SKILL_IDS.has(slug)) {
     throw new Error('Skill bawaan tidak dapat dihapus.')
   }
-  const skillDir = join(workspacePath, '.silicon', 'ai', 'skills', slug)
+  const skillsRoot = join(workspacePath, '.silicon', 'ai', 'skills')
+  const skillDir = await resolveSafeSubpath(skillsRoot, slug, {
+    allowRoot: false,
+    blockHiddenApp: true
+  })
   if (existsSync(skillDir)) {
     await fs.rm(skillDir, { recursive: true, force: true })
   }
@@ -926,35 +974,38 @@ export async function saveWorkspaceAiDefaults(workspacePath, { model, thinkingLe
     throw new Error('Path workspace wajib disertakan.')
   }
   const wsDir = join(workspacePath, '.silicon')
-  await fs.mkdir(wsDir, { recursive: true })
   const wsSettingsPath = join(wsDir, 'settings.json')
-  let existing = (await readWorkspaceSettingsCached(workspacePath)) || {}
-  if (!existing || typeof existing !== 'object') {
-    existing = {}
-  }
 
-  const prevDefaults = existing.aiDefaults || {}
-  const cleanModel = String(model || '').trim()
-  const nextModel = migrateLegacyModelName(
-    cleanModel && !cleanModel.toLowerCase().startsWith('acp:')
-      ? cleanModel
-      : prevDefaults.model || DEFAULT_CLOUD_MODEL,
-    DEFAULT_CLOUD_MODEL
-  )
-  const cleanThinking = String(thinkingLevel || '').trim()
-  const nextThinking = cleanThinking || prevDefaults.thinkingLevel || 'Medium'
-
-  const updated = {
-    ...existing,
-    aiDefaults: {
-      model: nextModel,
-      thinkingLevel: nextThinking
+  return await withFileLock(wsSettingsPath, async () => {
+    await fs.mkdir(wsDir, { recursive: true })
+    let existing = (await readWorkspaceSettingsCached(workspacePath, true)) || {}
+    if (!existing || typeof existing !== 'object') {
+      existing = {}
     }
-  }
 
-  cachedWorkspaceSettingsMap.set(normalizeWorkspaceKey(workspacePath), updated)
-  await fs.writeFile(wsSettingsPath, JSON.stringify(updated, null, 2), 'utf-8')
-  return updated.aiDefaults
+    const prevDefaults = existing.aiDefaults || {}
+    const cleanModel = String(model || '').trim()
+    const nextModel = migrateLegacyModelName(
+      cleanModel && !cleanModel.toLowerCase().startsWith('acp:')
+        ? cleanModel
+        : prevDefaults.model || DEFAULT_CLOUD_MODEL,
+      DEFAULT_CLOUD_MODEL
+    )
+    const cleanThinking = String(thinkingLevel || '').trim()
+    const nextThinking = cleanThinking || prevDefaults.thinkingLevel || 'Medium'
+
+    const updated = {
+      ...existing,
+      aiDefaults: {
+        model: nextModel,
+        thinkingLevel: nextThinking
+      }
+    }
+
+    await writeJsonAtomic(wsSettingsPath, updated, { lock: false })
+    setBoundedCache(cachedWorkspaceSettingsMap, normalizeWorkspaceKey(workspacePath), updated)
+    return updated.aiDefaults
+  })
 }
 
 export async function saveAllSettings({ workspacePath = null, appSettings, workspaceMeta = null }) {
@@ -963,35 +1014,38 @@ export async function saveAllSettings({ workspacePath = null, appSettings, works
 
   if (workspacePath) {
     const wsDir = join(workspacePath, '.silicon')
-    await fs.mkdir(wsDir, { recursive: true })
     const wsSettingsPath = join(wsDir, 'settings.json')
-    let existing = (await readWorkspaceSettingsCached(workspacePath)) || {}
-    if (!existing || typeof existing !== 'object') {
-      existing = {}
-    }
-
-    savedWorkspace = {
-      ...existing,
-      ...(workspaceMeta?.workspaceName !== undefined
-        ? { workspaceName: workspaceMeta.workspaceName.trim() || existing.workspaceName }
-        : {}),
-      ...(workspaceMeta?.description !== undefined
-        ? { description: workspaceMeta.description }
-        : {}),
-      appearance: {
-        theme: savedApp.appearance.theme,
-        fontSans: savedApp.appearance.fontSans,
-        fontMono: savedApp.appearance.fontMono,
-        fontSize: savedApp.appearance.fontSize,
-        compactInlineMathHover: savedApp.appearance.compactInlineMathHover !== false,
-        roadmapHoverEdgeMode: sanitizeRoadmapHoverEdgeMode(savedApp.appearance.roadmapHoverEdgeMode),
-        mentionColor: sanitizeOptionalHexColor(savedApp.appearance.mentionColor),
-        skillColor: sanitizeOptionalHexColor(savedApp.appearance.skillColor)
+    savedWorkspace = await withFileLock(wsSettingsPath, async () => {
+      await fs.mkdir(wsDir, { recursive: true })
+      let existing = (await readWorkspaceSettingsCached(workspacePath, true)) || {}
+      if (!existing || typeof existing !== 'object') {
+        existing = {}
       }
-    }
 
-    cachedWorkspaceSettingsMap.set(normalizeWorkspaceKey(workspacePath), savedWorkspace)
-    await fs.writeFile(wsSettingsPath, JSON.stringify(savedWorkspace, null, 2), 'utf-8')
+      const nextWs = {
+        ...existing,
+        ...(workspaceMeta?.workspaceName !== undefined
+          ? { workspaceName: workspaceMeta.workspaceName.trim() || existing.workspaceName }
+          : {}),
+        ...(workspaceMeta?.description !== undefined
+          ? { description: workspaceMeta.description }
+          : {}),
+        appearance: {
+          theme: savedApp.appearance.theme,
+          fontSans: savedApp.appearance.fontSans,
+          fontMono: savedApp.appearance.fontMono,
+          fontSize: savedApp.appearance.fontSize,
+          compactInlineMathHover: savedApp.appearance.compactInlineMathHover !== false,
+          roadmapHoverEdgeMode: sanitizeRoadmapHoverEdgeMode(savedApp.appearance.roadmapHoverEdgeMode),
+          mentionColor: sanitizeOptionalHexColor(savedApp.appearance.mentionColor),
+          skillColor: sanitizeOptionalHexColor(savedApp.appearance.skillColor)
+        }
+      }
+
+      await writeJsonAtomic(wsSettingsPath, nextWs, { lock: false })
+      setBoundedCache(cachedWorkspaceSettingsMap, normalizeWorkspaceKey(workspacePath), nextWs)
+      return nextWs
+    })
   }
 
   return {

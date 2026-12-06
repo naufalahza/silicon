@@ -22,10 +22,11 @@ test('pathGuard: identifies .silicon hidden segments including case and Windows 
   assert.equal(isHiddenAppPath('notes/silicon/readme.md'), false)
   assert.throws(() => assertSafeEntryName('.silicon'))
   assert.throws(() => assertSafeEntryName('../evil'))
+  assert.throws(() => assertSafeEntryName('note.md:ads'))
   assert.equal(assertSafeEntryName('Catatan Baru.md'), 'Catatan Baru.md')
 })
 
-test('pathGuard: allows legitimate workspace paths and blocks traversal, cross-drive, sibling prefix, .silicon, and symlinks', async () => {
+test('pathGuard: allows legitimate workspace paths and blocks traversal, cross-drive, NTFS ADS, sibling prefix, .silicon, and symlinks', async () => {
   const tmpBase = await fs.mkdtemp(path.join(os.tmpdir(), 'notebook-pathguard-'))
   const wsDir = path.join(tmpBase, 'workspace')
   const siblingDir = path.join(tmpBase, 'workspace-evil')
@@ -64,7 +65,11 @@ test('pathGuard: allows legitimate workspace paths and blocks traversal, cross-d
     await assert.rejects(() => resolveSafeWorkspacePath(wsDir, '../workspace-evil/leak.txt'))
     await assert.rejects(() => resolveSafeWorkspacePath(wsDir, path.join(siblingDir, 'leak.txt')))
 
-    // 5. Tolak Windows cross-drive bypass
+    // 5. Tolak Windows cross-drive bypass, drive-relative path, dan NTFS Alternate Data Streams (:)
+    await assert.rejects(() => resolveSafeWorkspacePath(wsDir, 'a folder/tree.md:hidden'))
+    await assert.rejects(() => resolveSafeWorkspacePath(wsDir, 'C:relative.md'))
+    assert.throws(() => resolveSafeSubpathSync(wsDir, 'a folder/tree.md:hidden'))
+    assert.throws(() => resolveSafeSubpathSync(wsDir, 'C:relative.md'))
     if (process.platform === 'win32') {
       const otherDrive = wsDir[0].toUpperCase() === 'C' ? 'D:\\Windows\\win.ini' : 'C:\\Windows\\win.ini'
       await assert.rejects(() => resolveSafeWorkspacePath(wsDir, otherDrive))
@@ -106,6 +111,21 @@ test('pathGuard: allows legitimate workspace paths and blocks traversal, cross-d
       )
     } catch {
       // Lewati bila OS membatasi pembuatan symlink tanpa elevasi
+    }
+
+    // 9. Tolak dangling symlink write-escape (target belum ada di luar workspace)
+    const danglingLinkPath = path.join(wsDir, 'a folder', 'dangling-note.md')
+    const outsideNewTarget = path.join(siblingDir, 'pwned-new.md')
+    try {
+      await fs.symlink(outsideNewTarget, danglingLinkPath, 'file')
+      await assert.rejects(() =>
+        resolveSafeWorkspacePath(wsDir, path.join('a folder', 'dangling-note.md'))
+      )
+      assert.throws(() =>
+        resolveSafeSubpathSync(wsDir, path.join('a folder', 'dangling-note.md'))
+      )
+    } catch {
+      // Lewati bila OS membatasi pembuatan file symlink tanpa Developer Mode/elevasi
     }
   } finally {
     await fs.rm(tmpBase, { recursive: true, force: true })

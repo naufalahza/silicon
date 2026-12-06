@@ -1,5 +1,5 @@
 <script>
-  import { onMount, tick } from 'svelte'
+  import { onMount, tick, untrack } from 'svelte'
   import {
     Check,
     Loader2,
@@ -100,10 +100,14 @@
   })
 
   $effect(() => {
-    onSkillsChanged(allSlashCommands)
+    const cmds = allSlashCommands
+    untrack(() => onSkillsChanged(cmds))
   })
 
+  let skillsSeq = 0
+
   async function refreshWorkspaceSkills(targetWorkspacePath = workspacePath) {
+    const reqSeq = ++skillsSeq
     if (!targetWorkspacePath) {
       workspaceSkills = []
       hasLoadedWorkspaceSkills = false
@@ -111,6 +115,7 @@
     }
     try {
       const details = await window.api?.settings?.loadAiDetails?.(targetWorkspacePath)
+      if (reqSeq !== skillsSeq || targetWorkspacePath !== workspacePath) return
       if (Array.isArray(details?.skills)) {
         workspaceSkills = details.skills
         hasLoadedWorkspaceSkills = true
@@ -774,11 +779,9 @@
     activeSlashIndex = 0
     slashDismissedAt = -1
     recordUndoSnapshot(nextText, nextCursor, 'replace', true)
-    tick().then(() => {
-      renderDomFromText(nextText, nextCursor)
-      inputEl?.focus?.()
-      setCursorOffsetInDom(inputEl, nextCursor)
-    })
+    renderDomFromText(nextText, nextCursor)
+    inputEl?.focus?.()
+    setCursorOffsetInDom(inputEl, nextCursor)
   }
 
   function applyMentionSuggestion(item) {
@@ -796,14 +799,13 @@
     activeMentionIndex = 0
     mentionDismissedAt = -1
     recordUndoSnapshot(nextText, nextCursor, 'replace', true)
-    tick().then(() => {
-      renderDomFromText(nextText, nextCursor)
-      inputEl?.focus?.()
-      setCursorOffsetInDom(inputEl, nextCursor)
-    })
+    renderDomFromText(nextText, nextCursor)
+    inputEl?.focus?.()
+    setCursorOffsetInDom(inputEl, nextCursor)
   }
 
   function handleKeydown(e) {
+    if (isBusy || e.isComposing) return
     if ((e.ctrlKey || e.metaKey) && !e.altKey) {
       const k = e.key.toLowerCase()
       if (k === 'z' && !e.shiftKey) {
@@ -818,20 +820,20 @@
       }
     }
     if (mentionSuggestions.length > 0 && mentionQueryState) {
+      const safeIdx = Math.min(Math.max(0, activeMentionIndex), mentionSuggestions.length - 1)
       if (e.key === 'ArrowDown') {
         e.preventDefault()
-        activeMentionIndex = (activeMentionIndex + 1) % mentionSuggestions.length
+        activeMentionIndex = (safeIdx + 1) % mentionSuggestions.length
         return
       }
       if (e.key === 'ArrowUp') {
         e.preventDefault()
-        activeMentionIndex =
-          (activeMentionIndex - 1 + mentionSuggestions.length) % mentionSuggestions.length
+        activeMentionIndex = (safeIdx - 1 + mentionSuggestions.length) % mentionSuggestions.length
         return
       }
       if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
         e.preventDefault()
-        const picked = mentionSuggestions[activeMentionIndex] || mentionSuggestions[0]
+        const picked = mentionSuggestions[safeIdx] || mentionSuggestions[0]
         if (picked) applyMentionSuggestion(picked)
         return
       }
@@ -843,19 +845,20 @@
     }
 
     if (slashSuggestions.length > 0 && slashQueryState) {
+      const safeIdx = Math.min(Math.max(0, activeSlashIndex), slashSuggestions.length - 1)
       if (e.key === 'ArrowDown') {
         e.preventDefault()
-        activeSlashIndex = (activeSlashIndex + 1) % slashSuggestions.length
+        activeSlashIndex = (safeIdx + 1) % slashSuggestions.length
         return
       }
       if (e.key === 'ArrowUp') {
         e.preventDefault()
-        activeSlashIndex = (activeSlashIndex - 1 + slashSuggestions.length) % slashSuggestions.length
+        activeSlashIndex = (safeIdx - 1 + slashSuggestions.length) % slashSuggestions.length
         return
       }
       if (e.key === 'Tab') {
         e.preventDefault()
-        const picked = slashSuggestions[activeSlashIndex] || slashSuggestions[0]
+        const picked = slashSuggestions[safeIdx] || slashSuggestions[0]
         if (picked) applySlashCommand(picked.cmd)
         return
       }
@@ -864,7 +867,7 @@
         const exactMatch = slashSuggestions.find((c) => c.cmd.toLowerCase() === typedCmd)
         if (!exactMatch) {
           e.preventDefault()
-          const picked = slashSuggestions[activeSlashIndex] || slashSuggestions[0]
+          const picked = slashSuggestions[safeIdx] || slashSuggestions[0]
           if (picked) applySlashCommand(picked.cmd)
           return
         }

@@ -2,6 +2,7 @@ import { join } from 'path'
 import fs from 'fs/promises'
 import { existsSync } from 'fs'
 import { invalidateWorkspaceSettingsCache } from './settingsService.js'
+import { withFileLock, writeJsonAtomic } from './utils/atomicFile.js'
 
 /**
  * Menghapus sebuah Bidang (Field) beserta data roadmap dan tautan thread AI-nya.
@@ -15,45 +16,51 @@ export async function deleteFieldResources(workspacePath, fieldName) {
 
   const lowerTarget = cleanField.toLowerCase()
 
-  // 1. Hapus dari .silicon/settings.json (settings.fields)
+  // 1. Hapus dari .silicon/settings.json (settings.fields) secara atomik
   const settingsPath = join(workspacePath, '.silicon', 'settings.json')
   if (existsSync(settingsPath)) {
     try {
-      const raw = await fs.readFile(settingsPath, 'utf-8')
-      const settings = JSON.parse(raw)
-      if (settings && Array.isArray(settings.fields)) {
-        const filtered = settings.fields.filter(
-          (f) => String(f || '').trim().toLowerCase() !== lowerTarget
-        )
-        if (filtered.length !== settings.fields.length) {
-          settings.fields = filtered
-          await fs.writeFile(settingsPath, JSON.stringify(settings, null, 2), 'utf-8')
-          invalidateWorkspaceSettingsCache(workspacePath)
+      await withFileLock(settingsPath, async () => {
+        if (!existsSync(settingsPath)) return
+        const raw = await fs.readFile(settingsPath, 'utf-8')
+        const settings = JSON.parse(raw)
+        if (settings && Array.isArray(settings.fields)) {
+          const filtered = settings.fields.filter(
+            (f) => String(f || '').trim().toLowerCase() !== lowerTarget
+          )
+          if (filtered.length !== settings.fields.length) {
+            settings.fields = filtered
+            await writeJsonAtomic(settingsPath, settings, { lock: false })
+            invalidateWorkspaceSettingsCache(workspacePath)
+          }
         }
-      }
+      })
     } catch {
       // Abaikan jika settings.json korup
     }
   }
 
-  // 2. Hapus dari .silicon/roadmaps.json
+  // 2. Hapus dari .silicon/roadmaps.json secara atomik
   const roadmapsPath = join(workspacePath, '.silicon', 'roadmaps.json')
   if (existsSync(roadmapsPath)) {
     try {
-      const raw = await fs.readFile(roadmapsPath, 'utf-8')
-      const roadmapsMap = JSON.parse(raw)
-      if (roadmapsMap && typeof roadmapsMap === 'object') {
-        let modified = false
-        for (const key of Object.keys(roadmapsMap)) {
-          if (key.trim().toLowerCase() === lowerTarget) {
-            delete roadmapsMap[key]
-            modified = true
+      await withFileLock(roadmapsPath, async () => {
+        if (!existsSync(roadmapsPath)) return
+        const raw = await fs.readFile(roadmapsPath, 'utf-8')
+        const roadmapsMap = JSON.parse(raw)
+        if (roadmapsMap && typeof roadmapsMap === 'object') {
+          let modified = false
+          for (const key of Object.keys(roadmapsMap)) {
+            if (key.trim().toLowerCase() === lowerTarget) {
+              delete roadmapsMap[key]
+              modified = true
+            }
+          }
+          if (modified) {
+            await writeJsonAtomic(roadmapsPath, roadmapsMap, { lock: false })
           }
         }
-        if (modified) {
-          await fs.writeFile(roadmapsPath, JSON.stringify(roadmapsMap, null, 2), 'utf-8')
-        }
-      }
+      })
     } catch {
       // Abaikan jika roadmaps.json korup
     }
@@ -64,12 +71,14 @@ export async function deleteFieldResources(workspacePath, fieldName) {
   const threadsIndexPath = join(threadsDir, 'index.json')
   if (existsSync(threadsIndexPath)) {
     try {
-      const raw = await fs.readFile(threadsIndexPath, 'utf-8')
-      const indexData = JSON.parse(raw)
-      if (indexData && typeof indexData === 'object') {
-        let indexModified = false
-        const unlinkedThreadIds = new Set()
+      const unlinkedThreadIds = new Set()
+      await withFileLock(threadsIndexPath, async () => {
+        if (!existsSync(threadsIndexPath)) return
+        const raw = await fs.readFile(threadsIndexPath, 'utf-8')
+        const indexData = JSON.parse(raw)
+        if (!indexData || typeof indexData !== 'object') return
 
+        let indexModified = false
         if (indexData.topicToThread && typeof indexData.topicToThread === 'object') {
           for (const [k, threadId] of Object.entries(indexData.topicToThread)) {
             if (k.trim().toLowerCase() === lowerTarget) {
@@ -92,23 +101,26 @@ export async function deleteFieldResources(workspacePath, fieldName) {
         }
 
         if (indexModified) {
-          await fs.writeFile(threadsIndexPath, JSON.stringify(indexData, null, 2), 'utf-8')
+          await writeJsonAtomic(threadsIndexPath, indexData, { lock: false })
         }
+      })
 
-        for (const threadId of unlinkedThreadIds) {
-          const safeId = String(threadId || '').replace(/[^a-zA-Z0-9_-]/g, '')
-          const threadFile = join(threadsDir, `${safeId}.json`)
-          if (existsSync(threadFile)) {
-            try {
+      for (const threadId of unlinkedThreadIds) {
+        const safeId = String(threadId || '').replace(/[^a-zA-Z0-9_-]/g, '')
+        const threadFile = join(threadsDir, `${safeId}.json`)
+        if (existsSync(threadFile)) {
+          try {
+            await withFileLock(threadFile, async () => {
+              if (!existsSync(threadFile)) return
               const threadObj = JSON.parse(await fs.readFile(threadFile, 'utf-8'))
               if (threadObj && typeof threadObj === 'object') {
                 threadObj.topicName = null
                 threadObj.mode = 'general'
-                await fs.writeFile(threadFile, JSON.stringify(threadObj, null, 2), 'utf-8')
+                await writeJsonAtomic(threadFile, threadObj, { lock: false })
               }
-            } catch {
-              // Abaikan jika file thread rusak
-            }
+            })
+          } catch {
+            // Abaikan jika file thread rusak
           }
         }
       }

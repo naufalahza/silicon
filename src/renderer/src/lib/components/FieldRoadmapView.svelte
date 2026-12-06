@@ -185,7 +185,9 @@
   let workspacePracticeItems = $state([])
   let pendingPersistTimer = null
   let pendingPersistPayload = null
-  let saveRequestSeq = 0
+  const saveRequestSeqByField = new Map()
+  let activePersistPromise = null
+  let practiceListSeq = 0
 
   // State accordion pada drawer kanan subtopik
   let isRelationsSectionOpen = $state(true)
@@ -228,12 +230,15 @@
   let lastSyncedField = null
 
   async function refreshWorkspacePracticeItems() {
-    if (!workspacePath) {
+    const targetWs = workspacePath
+    const reqSeq = ++practiceListSeq
+    if (!targetWs) {
       workspacePracticeItems = []
       return
     }
     try {
-      const items = await window.api?.practice?.list?.(workspacePath)
+      const items = await window.api?.practice?.list?.(targetWs)
+      if (reqSeq !== practiceListSeq || workspacePath !== targetWs) return
       if (Array.isArray(items)) {
         workspacePracticeItems = items
       }
@@ -703,18 +708,23 @@
     return 'roadmap-ref-tag-article'
   }
 
-  export function flushPendingPersist() {
+  export async function flushPendingPersist() {
     if (pendingPersistTimer) {
       clearTimeout(pendingPersistTimer)
       pendingPersistTimer = null
     }
+    let flushedPromise = null
     if (pendingPersistPayload) {
       const payload = pendingPersistPayload
       pendingPersistPayload = null
-      persistCurrentRoadmap(payload.roadmap, {
+      flushedPromise = persistCurrentRoadmap(payload.roadmap, {
         fieldNameOverride: payload.fieldName,
         metadataOnly: Boolean(payload.metadataOnly)
       })
+    }
+    const pending = [flushedPromise, activePersistPromise].filter(Boolean)
+    if (pending.length > 0) {
+      await Promise.allSettled(pending)
     }
   }
 
@@ -749,7 +759,12 @@
 
   function openFieldRoadmap(fieldName, { editorMode = false } = {}) {
     flushPendingPersist()
-    nextEditorModeOverride = Boolean(editorMode)
+    const targetField = fieldName || null
+    if (targetField !== (activeField || null)) {
+      nextEditorModeOverride = Boolean(editorMode)
+    } else {
+      nextEditorModeOverride = null
+    }
     isEditorMode = Boolean(editorMode)
     selectedNodeId = null
     selectedGroupId = null
@@ -822,37 +837,53 @@
     mutatedRoadmap,
     { autoLayout = false, fieldNameOverride = null, metadataOnly = false } = {}
   ) {
+    const targetWs = workspacePath
     const targetField = fieldNameOverride || activeField
-    if (!workspacePath || !targetField || !mutatedRoadmap) return
-    const reqId = ++saveRequestSeq
-    try {
-      const plainRoadmap = JSON.parse(JSON.stringify(mutatedRoadmap))
-      const payload = {
-        ...plainRoadmap,
-        preserveManualDescriptions: true,
-        ...(autoLayout ? { autoLayout: true } : {})
-      }
-      const saved = await window.api?.workspace?.saveRoadmap({
-        workspacePath,
-        fieldName: targetField,
-        roadmap: payload
-      })
-      if (saved && reqId === saveRequestSeq) {
-        if (metadataOnly && roadmaps?.[targetField]) {
-          const latest = roadmaps[targetField]
-          onRoadmapUpdated(targetField, {
-            ...latest,
-            graphColor: saved.graphColor || '',
-            description: saved.description ?? latest.description ?? ''
-          })
-        } else {
-          onRoadmapUpdated(targetField, saved)
+    if (!targetWs || !targetField || !mutatedRoadmap) return
+    const reqId = (saveRequestSeqByField.get(targetField) || 0) + 1
+    saveRequestSeqByField.set(targetField, reqId)
+
+    const task = (async () => {
+      try {
+        const plainRoadmap = JSON.parse(JSON.stringify(mutatedRoadmap))
+        const payload = {
+          ...plainRoadmap,
+          preserveManualDescriptions: true,
+          ...(autoLayout ? { autoLayout: true } : {})
         }
+        const saved = await window.api?.workspace?.saveRoadmap({
+          workspacePath: targetWs,
+          fieldName: targetField,
+          roadmap: payload
+        })
+        if (
+          saved &&
+          workspacePath === targetWs &&
+          reqId === saveRequestSeqByField.get(targetField)
+        ) {
+          if (metadataOnly && roadmaps?.[targetField]) {
+            const latest = roadmaps[targetField]
+            onRoadmapUpdated(targetField, {
+              ...latest,
+              graphColor: saved.graphColor || '',
+              description: saved.description ?? latest.description ?? ''
+            })
+          } else {
+            onRoadmapUpdated(targetField, saved)
+          }
+        }
+      } catch (err) {
+        onNotify('Gagal menyimpan perubahan roadmap', err?.message || 'Terjadi kesalahan.')
       }
-    } catch (err) {
-      onNotify('Gagal menyimpan perubahan roadmap', err?.message || 'Terjadi kesalahan.')
+    })()
+
+    activePersistPromise = task
+    try {
+      await task
     } finally {
-      // Selesai menyimpan perubahan roadmap
+      if (activePersistPromise === task) {
+        activePersistPromise = null
+      }
     }
   }
 

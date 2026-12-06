@@ -52,6 +52,7 @@
   let activeOutlineId = $state('')
   let contentScrollEl = $state(null)
   let lastLoadedPath = ''
+  let itemRequestSeq = 0
 
   const question = $derived(item?.question || null)
   const stats = $derived(
@@ -98,10 +99,13 @@
   $effect(() => {
     const nextPath = item?.path || ''
     if (nextPath !== lastLoadedPath) {
+      itemRequestSeq += 1
       lastLoadedPath = nextPath
       draftMap = {}
       evaluatingMap = {}
       errorMap = {}
+      isSubmittingAll = false
+      isResettingAll = false
       batchErrorInfo = null
       activeOutlineId = ''
       if (contentScrollEl) {
@@ -196,20 +200,32 @@
   }
 
   async function handleSubmitTarget(targetId, submission) {
-    if (!window.api?.practice?.evaluateQuestion || !item?.path) return
+    if (
+      !window.api?.practice?.evaluateQuestion ||
+      !item?.path ||
+      isSubmittingAll ||
+      isResettingAll ||
+      evaluatingMap[targetId]
+    ) {
+      return
+    }
+    const targetWs = workspacePath
+    const targetPath = item.path
+    const reqSeq = itemRequestSeq
     evaluatingMap = { ...evaluatingMap, [targetId]: true }
     errorMap = { ...errorMap, [targetId]: null }
     batchErrorInfo = null
 
     try {
       const res = await window.api.practice.evaluateQuestion({
-        workspacePath,
-        filePath: item.path,
+        workspacePath: targetWs,
+        filePath: targetPath,
         submissions: [submission],
         model: selectedModel,
         thinkingLevel: selectedThinking,
         externalAgentId: selectedExternalAgentId
       })
+      if (reqSeq !== itemRequestSeq || item?.path !== targetPath || workspacePath !== targetWs) return
 
       if (!res?.ok) {
         errorMap = {
@@ -226,6 +242,7 @@
         onItemUpdated(res.item, res.list || null)
       }
     } catch (err) {
+      if (reqSeq !== itemRequestSeq || item?.path !== targetPath) return
       errorMap = {
         ...errorMap,
         [targetId]: {
@@ -233,15 +250,20 @@
         }
       }
     } finally {
-      evaluatingMap = { ...evaluatingMap, [targetId]: false }
+      if (reqSeq === itemRequestSeq && item?.path === targetPath) {
+        evaluatingMap = { ...evaluatingMap, [targetId]: false }
+      }
     }
   }
 
   async function handleSubmitAllReady() {
-    if (!window.api?.practice?.evaluateQuestion || !item?.path) return
+    if (!window.api?.practice?.evaluateQuestion || !item?.path || anyEvaluating) return
     const subs = readySubmissions
     if (subs.length === 0) return
 
+    const targetWs = workspacePath
+    const targetPath = item.path
+    const reqSeq = itemRequestSeq
     const ids = subs.map((s) => s.targetId)
     isSubmittingAll = true
     batchErrorInfo = null
@@ -256,13 +278,14 @@
 
     try {
       const res = await window.api.practice.evaluateQuestion({
-        workspacePath,
-        filePath: item.path,
+        workspacePath: targetWs,
+        filePath: targetPath,
         submissions: subs,
         model: selectedModel,
         thinkingLevel: selectedThinking,
         externalAgentId: selectedExternalAgentId
       })
+      if (reqSeq !== itemRequestSeq || item?.path !== targetPath || workspacePath !== targetWs) return
 
       if (!res?.ok) {
         batchErrorInfo = res?.error || {
@@ -276,28 +299,43 @@
         onItemUpdated(res.item, res.list || null)
       }
     } catch (err) {
+      if (reqSeq !== itemRequestSeq || item?.path !== targetPath) return
       batchErrorInfo = {
         message: err?.message || 'Terjadi kesalahan saat mengevaluasi jawaban.'
       }
     } finally {
-      const doneEval = { ...evaluatingMap }
-      for (const id of ids) doneEval[id] = false
-      evaluatingMap = doneEval
-      isSubmittingAll = false
+      if (reqSeq === itemRequestSeq && item?.path === targetPath) {
+        const doneEval = { ...evaluatingMap }
+        for (const id of ids) doneEval[id] = false
+        evaluatingMap = doneEval
+        isSubmittingAll = false
+      }
     }
   }
 
   async function handleResetTarget(targetId) {
-    if (!window.api?.practice?.resetQuestion || !item?.path) return
+    if (
+      !window.api?.practice?.resetQuestion ||
+      !item?.path ||
+      isSubmittingAll ||
+      isResettingAll ||
+      evaluatingMap[targetId]
+    ) {
+      return
+    }
+    const targetWs = workspacePath
+    const targetPath = item.path
+    const reqSeq = itemRequestSeq
     evaluatingMap = { ...evaluatingMap, [targetId]: true }
     errorMap = { ...errorMap, [targetId]: null }
 
     try {
       const res = await window.api.practice.resetQuestion({
-        workspacePath,
-        filePath: item.path,
+        workspacePath: targetWs,
+        filePath: targetPath,
         targetId
       })
+      if (reqSeq !== itemRequestSeq || item?.path !== targetPath || workspacePath !== targetWs) return
       clearDraftsForTargets([targetId])
       if (res?.item) {
         onItemUpdated(res.item, res.list || null)
@@ -310,33 +348,43 @@
         })
       }
     } catch (err) {
+      if (reqSeq !== itemRequestSeq || item?.path !== targetPath) return
       onNotify({ type: 'error', message: err?.message || 'Gagal mereset jawaban.' })
     } finally {
-      evaluatingMap = { ...evaluatingMap, [targetId]: false }
+      if (reqSeq === itemRequestSeq && item?.path === targetPath) {
+        evaluatingMap = { ...evaluatingMap, [targetId]: false }
+      }
     }
   }
 
   async function handleResetAll() {
-    if (!window.api?.practice?.resetQuestion || !item?.path || isResettingAll) return
+    if (!window.api?.practice?.resetQuestion || !item?.path || anyEvaluating) return
+    const targetWs = workspacePath
+    const targetPath = item.path
+    const reqSeq = itemRequestSeq
     isResettingAll = true
     batchErrorInfo = null
     errorMap = {}
 
     try {
       const res = await window.api.practice.resetQuestion({
-        workspacePath,
-        filePath: item.path,
+        workspacePath: targetWs,
+        filePath: targetPath,
         targetId: 'all'
       })
+      if (reqSeq !== itemRequestSeq || item?.path !== targetPath || workspacePath !== targetWs) return
       draftMap = {}
       if (res?.item) {
         onItemUpdated(res.item, res.list || null)
         onNotify({ type: 'info', message: 'Seluruh jawaban pada soal ini telah direset.' })
       }
     } catch (err) {
+      if (reqSeq !== itemRequestSeq || item?.path !== targetPath) return
       onNotify({ type: 'error', message: err?.message || 'Gagal mereset soal.' })
     } finally {
-      isResettingAll = false
+      if (reqSeq === itemRequestSeq && item?.path === targetPath) {
+        isResettingAll = false
+      }
     }
   }
 

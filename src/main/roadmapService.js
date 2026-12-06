@@ -7,6 +7,7 @@ import {
   sanitizeSafeFolderName,
   isHiddenAppEntryName
 } from './utils/pathGuard.js'
+import { withFileLock, writeJsonAtomic } from './utils/atomicFile.js'
 
 const ROADMAP_SCHEMA_VERSION = 4
 const ROADMAP_NODE_W = 240
@@ -1078,10 +1079,15 @@ async function readSavedRoadmaps(workspacePath) {
   }
 }
 
+async function writeSavedRoadmapsUnlocked(workspacePath, roadmapsMap) {
+  await writeJsonAtomic(getRoadmapsFilePath(workspacePath), roadmapsMap)
+}
+
 async function writeSavedRoadmaps(workspacePath, roadmapsMap) {
-  const appDir = join(workspacePath, '.silicon')
-  await fs.mkdir(appDir, { recursive: true })
-  await fs.writeFile(getRoadmapsFilePath(workspacePath), JSON.stringify(roadmapsMap, null, 2), 'utf-8')
+  const filePath = getRoadmapsFilePath(workspacePath)
+  await withFileLock(filePath, async () => {
+    await writeJsonAtomic(filePath, roadmapsMap)
+  })
 }
 
 /**
@@ -2546,6 +2552,35 @@ export function syncWorkspacePracticeIntoRoadmap(roadmap, fieldName, practiceIte
 /**
  * Memuat seluruh data roadmap DAG untuk setiap Field di Workspace
  */
+export async function migrateWorkspaceRoadmapsIfNeeded(workspacePath, fields = [], allNodes = []) {
+  if (!workspacePath || !Array.isArray(fields) || fields.length === 0) return { migratedCount: 0 }
+  const filePath = getRoadmapsFilePath(workspacePath)
+  return await withFileLock(filePath, async () => {
+    const savedMap = await readSavedRoadmaps(workspacePath)
+    let migratedCount = 0
+    for (const f of fields) {
+      const fieldName = typeof f === 'string' ? f : f?.name
+      if (!fieldName) continue
+      const lowerFieldName = String(fieldName).trim().toLowerCase()
+      const fieldNodes = allNodes.filter(
+        (n) =>
+          String(n?.field || '').trim().toLowerCase() === lowerFieldName ||
+          (Array.isArray(n?.tags) &&
+            n.tags.some((t) => String(t || '').trim().toLowerCase() === lowerFieldName))
+      )
+      const { roadmap, migrated } = migrateLegacyRoadmapIfNeeded(savedMap[fieldName], fieldName, fieldNodes)
+      if (migrated) {
+        savedMap[fieldName] = roadmap
+        migratedCount += 1
+      }
+    }
+    if (migratedCount > 0) {
+      await writeSavedRoadmapsUnlocked(workspacePath, savedMap)
+    }
+    return { migratedCount }
+  })
+}
+
 export async function loadAllWorkspaceRoadmaps(
   workspacePath,
   fields = [],
@@ -2556,8 +2591,8 @@ export async function loadAllWorkspaceRoadmaps(
   const practiceItems = Array.isArray(practiceItemsOverride)
     ? practiceItemsOverride
     : await listPracticeItems(workspacePath)
+  const fileSources = await readFieldSourcesTree(workspacePath)
   const result = {}
-  let modified = false
 
   for (const f of fields) {
     const fieldName = typeof f === 'string' ? f : f?.name
@@ -2570,16 +2605,11 @@ export async function loadAllWorkspaceRoadmaps(
         (Array.isArray(n?.tags) &&
           n.tags.some((t) => String(t || '').trim().toLowerCase() === lowerFieldName))
     )
-    const { roadmap, migrated } = migrateLegacyRoadmapIfNeeded(savedMap[fieldName], fieldName, fieldNodes)
-
-    if (migrated) {
-      savedMap[fieldName] = roadmap
-      modified = true
-    }
+    const { roadmap: rawRoadmap } = migrateLegacyRoadmapIfNeeded(savedMap[fieldName], fieldName, fieldNodes)
+    const roadmap = structuredClone(rawRoadmap)
 
     syncWorkspaceNotesIntoRoadmap(roadmap, fieldNodes)
     syncWorkspacePracticeIntoRoadmap(roadmap, fieldName, practiceItems)
-    const fileSources = await readFieldSourcesTree(workspacePath, fieldName)
     const progress = computeRoadmapProgress(roadmap)
 
     result[fieldName] = {
@@ -2588,10 +2618,6 @@ export async function loadAllWorkspaceRoadmaps(
       fileSources,
       progress
     }
-  }
-
-  if (modified) {
-    await writeSavedRoadmaps(workspacePath, savedMap)
   }
 
   return result
@@ -2604,27 +2630,33 @@ export async function createEmptyFieldRoadmap(workspacePath, fieldName, descript
   if (!workspacePath || !fieldName) {
     throw new Error('Workspace dan nama bidang wajib diisi.')
   }
-  const savedMap = await readSavedRoadmaps(workspacePath)
-  const emptyRoadmap = {
-    schemaVersion: ROADMAP_SCHEMA_VERSION,
-    fieldName,
-    isManual: true,
-    description: String(description || '').trim(),
-    webSources: [],
-    groups: [],
-    nodes: [],
-    edges: []
-  }
-  savedMap[fieldName] = emptyRoadmap
-  await writeSavedRoadmaps(workspacePath, savedMap)
-  return emptyRoadmap
+  const filePath = getRoadmapsFilePath(workspacePath)
+  return await withFileLock(filePath, async () => {
+    const savedMap = await readSavedRoadmaps(workspacePath)
+    const emptyRoadmap = {
+      schemaVersion: ROADMAP_SCHEMA_VERSION,
+      fieldName,
+      isManual: true,
+      description: String(description || '').trim(),
+      webSources: [],
+      groups: [],
+      nodes: [],
+      edges: []
+    }
+    savedMap[fieldName] = emptyRoadmap
+    await writeSavedRoadmapsUnlocked(workspacePath, savedMap)
+    return emptyRoadmap
+  })
 }
 
 export async function saveWorkspaceFieldRoadmap(workspacePath, fieldName, updatedRoadmap) {
   if (!workspacePath || !fieldName || !updatedRoadmap) {
     throw new Error('Data roadmap bidang tidak lengkap.')
   }
-  const savedMap = await readSavedRoadmaps(workspacePath)
+  const practiceItems = await listPracticeItems(workspacePath)
+  const filePath = getRoadmapsFilePath(workspacePath)
+  const toSave = await withFileLock(filePath, async () => {
+    const savedMap = await readSavedRoadmaps(workspacePath)
   const prevSaved = savedMap[fieldName] || null
   let nextGroups = Array.isArray(updatedRoadmap.groups) ? updatedRoadmap.groups : []
   let nextNodes = Array.isArray(updatedRoadmap.nodes) ? updatedRoadmap.nodes : []
@@ -2676,10 +2708,11 @@ export async function saveWorkspaceFieldRoadmap(workspacePath, fieldName, update
   ensureNodeDescriptionsAndReferences(toSave, fieldName, {
     preserveEmptyDescription: preserveManualDescriptions
   })
-  const practiceItems = await listPracticeItems(workspacePath)
-  syncWorkspacePracticeIntoRoadmap(toSave, fieldName, practiceItems)
-  savedMap[fieldName] = toSave
-  await writeSavedRoadmaps(workspacePath, savedMap)
+    syncWorkspacePracticeIntoRoadmap(toSave, fieldName, practiceItems)
+    savedMap[fieldName] = toSave
+    await writeSavedRoadmapsUnlocked(workspacePath, savedMap)
+    return toSave
+  })
 
   const fileSources = await readFieldSourcesTree(workspacePath, fieldName)
   const progress = computeRoadmapProgress(toSave)
@@ -2877,8 +2910,12 @@ export async function saveFieldRoadmapFromPlan(workspacePath, fieldName, plan = 
   ensureNodeDescriptionsAndReferences(roadmapObj, fieldName)
   const practiceItems = await listPracticeItems(workspacePath)
   syncWorkspacePracticeIntoRoadmap(roadmapObj, fieldName, practiceItems)
-  savedMap[fieldName] = roadmapObj
-  await writeSavedRoadmaps(workspacePath, savedMap)
+  const filePath = getRoadmapsFilePath(workspacePath)
+  await withFileLock(filePath, async () => {
+    const latestMap = await readSavedRoadmaps(workspacePath)
+    latestMap[fieldName] = roadmapObj
+    await writeSavedRoadmapsUnlocked(workspacePath, latestMap)
+  })
   return roadmapObj
 }
 

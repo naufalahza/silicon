@@ -80,6 +80,9 @@
   let appliedInitialStateWorkspace = ''
   let isApplyingSessionState = false
   let lastReportedSessionJson = ''
+  let listRequestSeq = 0
+  let openRequestSeq = 0
+  let sessionApplySeq = 0
 
   function buildSessionStateSnapshot() {
     return {
@@ -105,6 +108,7 @@
 
   export async function applySessionState(state, targetWs = workspacePath) {
     if (!state || typeof state !== 'object') return
+    const applySeq = ++sessionApplySeq
     isApplyingSessionState = true
     try {
       if (state.activeCatalogPage === 'questions' || state.activeCatalogPage === 'coding') {
@@ -141,20 +145,24 @@
             workspacePath: targetWs,
             filePath: state.activeFilePath
           })
-          if (doc && workspacePath === targetWs) {
+          if (applySeq === sessionApplySeq && doc && workspacePath === targetWs) {
             activeItem = doc
           }
         } catch {
-          if (workspacePath === targetWs) activeItem = null
+          if (applySeq === sessionApplySeq && workspacePath === targetWs) activeItem = null
         }
       } else {
         activeItem = null
       }
     } finally {
-      isApplyingSessionState = false
-      const snap = buildSessionStateSnapshot()
-      lastReportedSessionJson = JSON.stringify(snap)
-      untrack(() => onStateChange(snap))
+      if (applySeq === sessionApplySeq) {
+        isApplyingSessionState = false
+        if (workspacePath === targetWs) {
+          const snap = buildSessionStateSnapshot()
+          lastReportedSessionJson = JSON.stringify(snap)
+          untrack(() => onStateChange(snap))
+        }
+      }
     }
   }
 
@@ -214,23 +222,28 @@
       return await inFlightListPromise
     }
     const targetWs = workspacePath
+    const reqSeq = ++listRequestSeq
     isLoadingList = items.length === 0
     inFlightListWorkspace = targetWs
     const req = (async () => {
       try {
         const list = await window.api.practice.list(targetWs)
-        if (workspacePath === targetWs) {
+        if (reqSeq === listRequestSeq && workspacePath === targetWs) {
           items = Array.isArray(list) ? list : []
           needsListSync = false
         }
       } catch (err) {
-        onNotify({ type: 'error', message: err?.message || 'Gagal memuat daftar latihan.' })
+        if (reqSeq === listRequestSeq && workspacePath === targetWs) {
+          onNotify({ type: 'error', message: err?.message || 'Gagal memuat daftar latihan.' })
+        }
       } finally {
         if (inFlightListPromise === req) {
           inFlightListPromise = null
           inFlightListWorkspace = ''
         }
-        isLoadingList = false
+        if (reqSeq === listRequestSeq) {
+          isLoadingList = false
+        }
       }
     })()
     inFlightListPromise = req
@@ -238,23 +251,29 @@
   }
 
   export async function openPracticeFile(filePath) {
-    if (!workspacePath || !filePath) return
+    const targetWs = workspacePath
+    if (!targetWs || !filePath) return
     if (onOpenPracticeItem) {
       await onOpenPracticeItem(filePath)
       return
     }
     if (!window.api?.practice?.read) return
+    const reqSeq = ++openRequestSeq
     isLoadingItem = true
     try {
-      const doc = await window.api.practice.read({ workspacePath, filePath })
+      const doc = await window.api.practice.read({ workspacePath: targetWs, filePath })
+      if (reqSeq !== openRequestSeq || workspacePath !== targetWs) return
       activeItem = doc
       if (items.length === 0) {
         refreshList()
       }
     } catch (err) {
+      if (reqSeq !== openRequestSeq || workspacePath !== targetWs) return
       onNotify({ type: 'error', message: err?.message || 'Gagal membuka berkas latihan.' })
     } finally {
-      isLoadingItem = false
+      if (reqSeq === openRequestSeq) {
+        isLoadingItem = false
+      }
     }
   }
 
@@ -496,14 +515,16 @@
 
   async function confirmDeleteItem() {
     if (!pendingDeleteItem || isDeleting || !window.api?.practice?.delete) return
+    const targetWs = workspacePath
     isDeleting = true
     const targetPath = pendingDeleteItem.path
     const targetTitle = pendingDeleteItem.title
     try {
       const res = await window.api.practice.delete({
-        workspacePath,
+        workspacePath: targetWs,
         filePath: targetPath
       })
+      if (workspacePath !== targetWs) return
       if (Array.isArray(res?.list)) {
         items = res.list
         needsListSync = false
@@ -515,7 +536,9 @@
       onNotify({ type: 'info', message: `Latihan "${targetTitle}" telah dihapus.` })
       pendingDeleteItem = null
     } catch (err) {
-      onNotify({ type: 'error', message: err?.message || 'Gagal menghapus latihan.' })
+      if (workspacePath === targetWs) {
+        onNotify({ type: 'error', message: err?.message || 'Gagal menghapus latihan.' })
+      }
     } finally {
       isDeleting = false
     }

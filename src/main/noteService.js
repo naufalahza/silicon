@@ -7,6 +7,16 @@ import {
   sanitizeSafeFolderName,
   isHiddenAppEntryName
 } from './utils/pathGuard.js'
+import { writeFileAtomic, withFileLock } from './utils/atomicFile.js'
+
+const ALLOWED_NOTE_EXTENSIONS = new Set(['.md', '.markdown'])
+
+function assertMarkdownNotePath(filePath) {
+  const ext = extname(String(filePath || '')).toLowerCase()
+  if (!ALLOWED_NOTE_EXTENSIONS.has(ext)) {
+    throw new Error('Operasi catatan hanya diizinkan pada berkas Markdown (.md).')
+  }
+}
 
 export function sanitizeNoteFileName(rawName) {
   return sanitizeSafeFolderName(rawName, 'Catatan Baru')
@@ -29,6 +39,22 @@ function escapeYamlScalar(value) {
     return `"${str.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
   }
   return str
+}
+
+function unquoteYamlScalarSinglePass(raw) {
+  const trimmed = String(raw || '').trim()
+  if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    return trimmed.slice(1, -1).replace(/\\([\\nrt"])/g, (_m, ch) => {
+      if (ch === 'n') return '\n'
+      if (ch === 'r') return '\r'
+      if (ch === 't') return '\t'
+      return ch
+    })
+  }
+  if (trimmed.length >= 2 && trimmed.startsWith("'") && trimmed.endsWith("'")) {
+    return trimmed.slice(1, -1).replace(/''/g, "'")
+  }
+  return trimmed
 }
 
 export function serializeInitialNoteMarkdown({
@@ -128,8 +154,8 @@ async function collectMarkdownFiles(dirPath, results = []) {
 function extractFrontmatterTitle(rawContent) {
   const fmMatch = String(rawContent || '').match(/^---\r?\n([\s\S]*?)\r?\n---/)
   if (!fmMatch) return null
-  const titleMatch = fmMatch[1].match(/^title:[ \t]*["']?([^\r\n]+?)["']?[ \t]*$/m)
-  return titleMatch ? titleMatch[1].trim() : null
+  const titleMatch = fmMatch[1].match(/^title:[ \t]*([^\r\n]+?)[ \t]*$/m)
+  return titleMatch ? unquoteYamlScalarSinglePass(titleMatch[1]) : null
 }
 
 export async function findExistingNoteByTitle(workspacePath, title, preferredField = null) {
@@ -143,7 +169,6 @@ export async function findExistingNoteByTitle(workspacePath, title, preferredFie
   if (preferredField) {
     const cleanFieldFolder = sanitizeNoteFileName(preferredField)
     directCandidates.push(join(workspacePath, cleanFieldFolder, `${sanitizedTitle}.md`))
-    directCandidates.push(join(workspacePath, 'notes', cleanFieldFolder, `${sanitizedTitle}.md`))
   }
 
   for (const directPath of directCandidates) {
@@ -167,7 +192,6 @@ export async function findExistingNoteByTitle(workspacePath, title, preferredFie
     }
   }
 
-  // Periksa frontmatter title sebagai fallback
   for (const filePath of allFiles) {
     try {
       const raw = await fs.readFile(filePath, 'utf-8')
@@ -209,11 +233,15 @@ export async function createNoteFile({
       const safeExisting = await resolveSafeWorkspacePath(workspacePath, existing, {
         allowRoot: false
       })
+      assertMarkdownNotePath(safeExisting)
       const content = await fs.readFile(safeExisting, 'utf-8')
+      const resolvedTitle =
+        extractFrontmatterTitle(content) || basename(safeExisting, extname(safeExisting))
       return {
         path: safeExisting,
         relativePath: relative(workspacePath, safeExisting).replace(/\\/g, '/'),
         fileName: basename(safeExisting),
+        title: resolvedTitle,
         content,
         existed: true
       }
@@ -245,7 +273,7 @@ export async function createNoteFile({
     body
   })
 
-  await fs.writeFile(targetFilePath, content, 'utf-8')
+  await writeFileAtomic(targetFilePath, content, { encoding: 'utf-8' })
 
   return {
     path: targetFilePath,
@@ -262,11 +290,12 @@ export async function readNoteFile({ workspacePath = null, filePath }) {
     throw new Error('Workspace aktif wajib tersedia untuk membaca file catatan.')
   }
   const safePath = await resolveSafeWorkspacePath(workspacePath, filePath, { allowRoot: false })
+  assertMarkdownNotePath(safePath)
   if (!existsSync(safePath)) {
     throw new Error('File catatan tidak ditemukan.')
   }
   const stat = await fs.lstat(safePath)
-  if (!stat.isFile()) {
+  if (stat.isSymbolicLink() || !stat.isFile()) {
     throw new Error('Target yang dipilih bukan berupa file catatan.')
   }
   const content = await fs.readFile(safePath, 'utf-8')
@@ -286,36 +315,49 @@ export async function saveNoteFile({
   renameFile = false
 }) {
   const safePath = await resolveSafeWorkspacePath(workspacePath, filePath, { allowRoot: false })
-  await fs.mkdir(dirname(safePath), { recursive: true })
-  await fs.writeFile(safePath, String(content ?? ''), 'utf-8')
+  assertMarkdownNotePath(safePath)
 
-  let finalPath = safePath
-  if (renameFile && newTitle && String(newTitle).trim()) {
-    const desiredName = `${sanitizeNoteFileName(String(newTitle).trim())}.md`
-    const currentName = basename(safePath)
-    if (desiredName.toLowerCase() !== currentName.toLowerCase()) {
-      const candidatePath = await resolveSafeWorkspacePath(
-        workspacePath,
-        join(dirname(safePath), desiredName),
-        { allowRoot: false }
-      )
-      if (!existsSync(candidatePath)) {
-        await fs.rename(safePath, candidatePath)
-        finalPath = candidatePath
+  try {
+    const existingStat = await fs.lstat(safePath)
+    if (existingStat.isSymbolicLink() || existingStat.isDirectory()) {
+      throw new Error('Target bukan file catatan yang valid untuk disimpan.')
+    }
+  } catch (err) {
+    if (!err || err.code !== 'ENOENT') throw err
+  }
+
+  return await withFileLock(safePath, async () => {
+    await writeFileAtomic(safePath, String(content ?? ''), { encoding: 'utf-8' })
+
+    let finalPath = safePath
+    if (renameFile && newTitle && String(newTitle).trim()) {
+      const desiredName = `${sanitizeNoteFileName(String(newTitle).trim())}.md`
+      const currentName = basename(safePath)
+      if (desiredName.toLowerCase() !== currentName.toLowerCase()) {
+        const candidatePath = await resolveSafeWorkspacePath(
+          workspacePath,
+          join(dirname(safePath), desiredName),
+          { allowRoot: false }
+        )
+        if (!existsSync(candidatePath)) {
+          await fs.rename(safePath, candidatePath)
+          finalPath = candidatePath
+        }
       }
     }
-  }
 
-  return {
-    path: finalPath,
-    relativePath: relative(workspacePath, finalPath).replace(/\\/g, '/'),
-    fileName: basename(finalPath),
-    content: String(content ?? '')
-  }
+    return {
+      path: finalPath,
+      relativePath: relative(workspacePath, finalPath).replace(/\\/g, '/'),
+      fileName: basename(finalPath),
+      content: String(content ?? '')
+    }
+  })
 }
 
 export async function deleteNoteFile({ workspacePath, filePath }) {
   const safePath = await resolveSafeWorkspacePath(workspacePath, filePath, { allowRoot: false })
+  assertMarkdownNotePath(safePath)
   if (!existsSync(safePath)) {
     throw new Error('File catatan tidak ditemukan.')
   }

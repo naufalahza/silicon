@@ -69,6 +69,7 @@ import {
   saveFieldRoadmapFromPlan,
   importFilesToFieldSources
 } from './roadmapService.js'
+import { withFileLock, writeJsonAtomic } from './utils/atomicFile.js'
 import {
   createNoteFile,
   readNoteFile,
@@ -77,7 +78,6 @@ import {
 } from './noteService.js'
 import { deleteFieldResources } from './fieldService.js'
 import {
-  assertWorkspaceEntry,
   moveWorkspaceEntry,
   renameWorkspaceEntry,
   deleteWorkspaceEntry,
@@ -103,10 +103,84 @@ import {
 
 let mainWindow = null
 let settingsWindow = null
-let isSettingsWindowReady = false
-let shouldShowSettingsWhenReady = false
-let isAppQuitting = false
+const settingsWinState = {
+  status: 'closed', // 'closed' | 'creating' | 'loading' | 'ready'
+  showWhenReady: false,
+  createPromise: null,
+  pendingContextPayload: null
+}
+let workspaceContextEpoch = 0
 let activeWorkspaceContext = { path: null, name: null }
+
+const authorizedWorkspacePaths = new Set()
+const authorizedParentDirs = new Set()
+
+const BLOCKED_DEFAULT_APP_EXTENSIONS = new Set([
+  '.exe', '.bat', '.cmd', '.ps1', '.psm1', '.vbs', '.vbe',
+  '.js', '.jse', '.mjs', '.cjs', '.wsf', '.wsh', '.hta',
+  '.lnk', '.msi', '.msp', '.scr', '.com', '.pif', '.reg',
+  '.inf', '.sh', '.bash', '.zsh', '.app', '.command', '.cpl', '.dll'
+])
+
+function normalizeFsKey(p) {
+  if (!p || typeof p !== 'string') return ''
+  return resolve(p).toLowerCase()
+}
+
+function authorizeWorkspacePath(wsPath) {
+  const key = normalizeFsKey(wsPath)
+  if (key) authorizedWorkspacePaths.add(key)
+}
+
+function authorizeParentDir(dirPath) {
+  const key = normalizeFsKey(dirPath)
+  if (key) authorizedParentDirs.add(key)
+}
+
+function isAuthorizedWorkspacePath(wsPath) {
+  const key = normalizeFsKey(wsPath)
+  if (!key) return false
+  if (authorizedWorkspacePaths.has(key)) return true
+  if (activeWorkspaceContext.path && normalizeFsKey(activeWorkspaceContext.path) === key) {
+    return true
+  }
+  return false
+}
+
+function assertAuthorizedWorkspacePath(rawPath, { allowNull = false } = {}) {
+  const candidate = rawPath || activeWorkspaceContext.path || null
+  if (!candidate) {
+    if (allowNull) return null
+    throw new Error('Workspace aktif belum dipilih.')
+  }
+  const abs = resolve(String(candidate))
+  if (!isAuthorizedWorkspacePath(abs)) {
+    throw new Error('Akses ke direktori workspace tidak diotorisasi.')
+  }
+  return abs
+}
+
+function isAuthorizedParentDir(dirPath) {
+  const key = normalizeFsKey(dirPath)
+  if (!key) return false
+  if (authorizedParentDirs.has(key)) return true
+  const defaults = [app.getPath('documents'), app.getPath('home')].filter(Boolean)
+  return defaults.some((base) => {
+    const baseKey = normalizeFsKey(base)
+    return key === baseKey || key.startsWith(`${baseKey}${process.platform === 'win32' ? '\\' : '/'}`)
+  })
+}
+
+async function prepareOpenedWorkspace(folderPath, options = {}) {
+  const initialized = await scaffoldWorkspaceStructure(folderPath, options)
+  await migrateLegacyPracticeDirectory(folderPath).catch(() => {})
+  authorizeWorkspacePath(initialized.path)
+  activeWorkspaceContext = {
+    path: initialized.path,
+    name: initialized.name
+  }
+  return initialized
+}
 
 const APP_DISPLAY_NAME = 'Silicon'
 const APP_USER_MODEL_ID = 'com.silicon.app'
@@ -376,8 +450,10 @@ async function writeWorkspaceSession(workspacePath, session) {
   if (!workspacePath) return { ok: false }
   const clean = sanitizeWorkspaceSession(session)
   if (!clean) return { ok: false }
-  await fs.mkdir(join(workspacePath, '.silicon'), { recursive: true })
-  await fs.writeFile(getWorkspaceSessionFilePath(workspacePath), JSON.stringify(clean, null, 2), 'utf-8')
+  const filePath = getWorkspaceSessionFilePath(workspacePath)
+  await withFileLock(filePath, async () => {
+    await writeJsonAtomic(filePath, clean)
+  })
   return { ok: true, session: clean }
 }
 
@@ -394,9 +470,13 @@ async function readRecentWorkspaces() {
     const raw = await fs.readFile(filePath, 'utf-8')
     const parsed = JSON.parse(raw)
     if (Array.isArray(parsed)) {
-      return parsed.filter(
+      const valid = parsed.filter(
         (item) => !item.isSample && item.path && !item.path.toLowerCase().includes('path\\to\\workspace')
       )
+      for (const item of valid) {
+        authorizeWorkspacePath(item.path)
+      }
+      return valid
     }
     return []
   } catch {
@@ -405,20 +485,23 @@ async function readRecentWorkspaces() {
 }
 
 async function saveRecentWorkspace(workspaceEntry) {
-  const list = await readRecentWorkspaces()
-  const filtered = list.filter(
-    (item) => item.path.toLowerCase() !== workspaceEntry.path.toLowerCase()
-  )
-  const updated = [
-    {
-      ...workspaceEntry,
-      lastOpened: new Date().toISOString()
-    },
-    ...filtered
-  ]
   const filePath = getRecentWorkspacesFilePath()
-  await fs.writeFile(filePath, JSON.stringify(updated, null, 2), 'utf-8')
-  return updated
+  return await withFileLock(filePath, async () => {
+    const list = await readRecentWorkspaces()
+    const filtered = list.filter(
+      (item) => item.path.toLowerCase() !== workspaceEntry.path.toLowerCase()
+    )
+    const updated = [
+      {
+        ...workspaceEntry,
+        lastOpened: new Date().toISOString()
+      },
+      ...filtered
+    ]
+    await writeJsonAtomic(filePath, updated)
+    authorizeWorkspacePath(workspaceEntry.path)
+    return updated
+  })
 }
 
 function sanitizeFileName(rawName) {
@@ -426,7 +509,7 @@ function sanitizeFileName(rawName) {
 }
 
 /**
- * Menginisialisasi struktur direktori standar Workspace sesuai notebook-app/syntax.md (FR-02-01)
+ * Menginisialisasi struktur direktori internal .silicon untuk Workspace
  */
 async function scaffoldWorkspaceStructure(workspacePath, options = {}) {
   const { name = basename(workspacePath), description = '' } = options
@@ -475,7 +558,9 @@ async function scaffoldWorkspaceStructure(workspacePath, options = {}) {
       },
       fields: []
     }
-    await fs.writeFile(settingsPath, JSON.stringify(settings, null, 2), 'utf-8')
+    await withFileLock(settingsPath, async () => {
+      await writeJsonAtomic(settingsPath, settings)
+    })
   }
 
   // .silicon/ai/skills/
@@ -871,17 +956,34 @@ function createWindow() {
   }
   let winStateSaveTimer = null
 
+  const captureWindowStatePayload = () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return null
+    const isMax = mainWindow.isMaximized()
+    if (!mainWindow.isMinimized()) {
+      lastNormalBounds =
+        typeof mainWindow.getNormalBounds === 'function'
+          ? mainWindow.getNormalBounds()
+          : !isMax
+            ? mainWindow.getBounds()
+            : lastNormalBounds
+    }
+    return {
+      ...lastNormalBounds,
+      isMaximized: isMax
+    }
+  }
+
+  const saveWindowStateAsync = () => {
+    const payload = captureWindowStatePayload()
+    if (!payload) return
+    const filePath = getWindowStateFilePath()
+    withFileLock(filePath, () => writeJsonAtomic(filePath, payload)).catch(() => {})
+  }
+
   const saveWindowStateSync = () => {
-    if (!mainWindow || mainWindow.isDestroyed()) return
+    const payload = captureWindowStatePayload()
+    if (!payload) return
     try {
-      const isMax = mainWindow.isMaximized()
-      if (!isMax && !mainWindow.isMinimized()) {
-        lastNormalBounds = mainWindow.getBounds()
-      }
-      const payload = {
-        ...lastNormalBounds,
-        isMaximized: isMax
-      }
       writeFileSync(getWindowStateFilePath(), JSON.stringify(payload, null, 2), 'utf8')
     } catch {
       // Abaikan kegagalan penulisan state jendela
@@ -892,7 +994,7 @@ function createWindow() {
     if (winStateSaveTimer) clearTimeout(winStateSaveTimer)
     winStateSaveTimer = setTimeout(() => {
       winStateSaveTimer = null
-      saveWindowStateSync()
+      saveWindowStateAsync()
     }, 250)
   }
 
@@ -953,8 +1055,10 @@ function createWindow() {
     if (settingsWindow && !settingsWindow.isDestroyed()) {
       settingsWindow.destroy()
       settingsWindow = null
-      isSettingsWindowReady = false
-      shouldShowSettingsWhenReady = false
+      settingsWinState.status = 'closed'
+      settingsWinState.showWhenReady = false
+      settingsWinState.createPromise = null
+      settingsWinState.pendingContextPayload = null
     }
   })
 
@@ -1026,17 +1130,31 @@ function attachNavigationGuards(win) {
   })
 }
 
+function sendOrQueueSettingsContext(payload) {
+  if (!settingsWindow || settingsWindow.isDestroyed()) return
+  if (settingsWinState.status === 'ready') {
+    settingsWindow.webContents.send('settings:context-changed', payload)
+  } else {
+    settingsWinState.pendingContextPayload = payload
+  }
+}
+
 async function ensureSettingsWindow(options = {}) {
-  const workspacePath =
+  const rawWsPath =
     options.workspacePath !== undefined ? options.workspacePath : activeWorkspaceContext.path
+  const workspacePath = rawWsPath ? assertAuthorizedWorkspacePath(rawWsPath, { allowNull: true }) : null
   const workspaceName =
     options.workspaceName !== undefined ? options.workspaceName : activeWorkspaceContext.name
   const tab = options.tab || 'general'
   const showImmediately = options.showImmediately !== false
 
+  if (settingsWinState.createPromise) {
+    await settingsWinState.createPromise
+  }
+
   if (settingsWindow && !settingsWindow.isDestroyed()) {
     if (showImmediately) {
-      shouldShowSettingsWhenReady = true
+      settingsWinState.showWhenReady = true
     }
     const initialData = await loadAllSettings(workspacePath || null, {
       includeAiDetails: false
@@ -1046,100 +1164,129 @@ async function ensureSettingsWindow(options = {}) {
     }
     const isLight = initialData?.appSettings?.appearance?.theme === 'atom-one-light'
     settingsWindow.setBackgroundColor(isLight ? '#FAFAFA' : '#282C34')
-    settingsWindow.webContents.send('settings:context-changed', {
+    sendOrQueueSettingsContext({
       workspacePath: workspacePath || null,
       workspaceName: workspaceName || null,
       tab,
       initialData
     })
-    if (showImmediately) {
-      if (isSettingsWindowReady) {
-        if (settingsWindow.isMinimized()) {
-          settingsWindow.restore()
-        }
-        if (!settingsWindow.isVisible()) {
-          settingsWindow.show()
-        }
-        settingsWindow.focus()
+    if (showImmediately && settingsWinState.status === 'ready') {
+      if (settingsWindow.isMinimized()) {
+        settingsWindow.restore()
       }
+      if (!settingsWindow.isVisible()) {
+        settingsWindow.show()
+      }
+      settingsWindow.focus()
     }
     return { opened: showImmediately, reused: true }
   }
 
-  let isLight = false
-  try {
-    const currentAppSettings = await readAppSettings()
-    isLight = currentAppSettings?.appearance?.theme === 'atom-one-light'
-  } catch {
-    isLight = false
-  }
+  const createTask = (async () => {
+    settingsWinState.status = 'creating'
+    settingsWinState.showWhenReady = showImmediately
+    settingsWinState.pendingContextPayload = null
 
-  isSettingsWindowReady = false
-  shouldShowSettingsWhenReady = showImmediately
-
-  settingsWindow = new BrowserWindow({
-    width: 920,
-    height: 650,
-    minWidth: 760,
-    minHeight: 520,
-    icon: getAppIconPath(),
-    frame: false,
-    show: false,
-    title: 'Setelan — Silicon',
-    backgroundColor: isLight ? '#FAFAFA' : '#282C34',
-    webPreferences: {
-      preload: join(__dirname, '../preload/index.js'),
-      sandbox: true,
-      contextIsolation: true,
-      nodeIntegration: false
+    let isLight = false
+    try {
+      const currentAppSettings = await readAppSettings()
+      isLight = currentAppSettings?.appearance?.theme === 'atom-one-light'
+    } catch {
+      isLight = false
     }
-  })
 
-  settingsWindow.on('ready-to-show', () => {
-    isSettingsWindowReady = true
-    if (shouldShowSettingsWhenReady && settingsWindow && !settingsWindow.isDestroyed()) {
-      settingsWindow.show()
-      settingsWindow.focus()
-    }
-  })
-
-  settingsWindow.on('close', () => {
-    shouldShowSettingsWhenReady = false
-  })
-
-  settingsWindow.on('maximize', () => {
-    settingsWindow?.webContents.send('window:maximized-changed', true)
-  })
-
-  settingsWindow.on('unmaximize', () => {
-    settingsWindow?.webContents.send('window:maximized-changed', false)
-  })
-
-  settingsWindow.on('closed', () => {
-    settingsWindow = null
-    isSettingsWindowReady = false
-    shouldShowSettingsWhenReady = false
-  })
-
-  attachNavigationGuards(settingsWindow)
-
-  const queryParams = {
-    window: 'settings',
-    tab,
-    workspace: workspacePath || '',
-    workspaceName: workspaceName || ''
-  }
-
-  if (process.env['ELECTRON_RENDERER_URL']) {
-    const url = new URL(process.env['ELECTRON_RENDERER_URL'])
-    for (const [k, v] of Object.entries(queryParams)) {
-      url.searchParams.set(k, v)
-    }
-    settingsWindow.loadURL(url.toString())
-  } else {
-    settingsWindow.loadFile(join(__dirname, '../renderer/index.html'), {
-      query: queryParams
+    settingsWindow = new BrowserWindow({
+      width: 920,
+      height: 650,
+      minWidth: 760,
+      minHeight: 520,
+      icon: getAppIconPath(),
+      frame: false,
+      show: false,
+      title: 'Setelan — Silicon',
+      backgroundColor: isLight ? '#FAFAFA' : '#282C34',
+      webPreferences: {
+        preload: join(__dirname, '../preload/index.js'),
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false
+      }
     })
+    settingsWinState.status = 'loading'
+
+    const flushReadySettings = () => {
+      if (!settingsWindow || settingsWindow.isDestroyed()) return
+      settingsWinState.status = 'ready'
+      if (settingsWinState.pendingContextPayload) {
+        const queued = settingsWinState.pendingContextPayload
+        settingsWinState.pendingContextPayload = null
+        settingsWindow.webContents.send('settings:context-changed', queued)
+      }
+      if (settingsWinState.showWhenReady) {
+        if (settingsWindow.isMinimized()) settingsWindow.restore()
+        settingsWindow.show()
+        settingsWindow.focus()
+      }
+    }
+
+    settingsWindow.on('ready-to-show', flushReadySettings)
+    settingsWindow.webContents.on('did-finish-load', () => {
+      if (settingsWinState.pendingContextPayload && settingsWindow && !settingsWindow.isDestroyed()) {
+        const queued = settingsWinState.pendingContextPayload
+        settingsWinState.pendingContextPayload = null
+        settingsWindow.webContents.send('settings:context-changed', queued)
+      }
+    })
+
+    settingsWindow.on('close', () => {
+      settingsWinState.showWhenReady = false
+    })
+
+    settingsWindow.on('maximize', () => {
+      settingsWindow?.webContents.send('window:maximized-changed', true)
+    })
+
+    settingsWindow.on('unmaximize', () => {
+      settingsWindow?.webContents.send('window:maximized-changed', false)
+    })
+
+    settingsWindow.on('closed', () => {
+      settingsWindow = null
+      settingsWinState.status = 'closed'
+      settingsWinState.showWhenReady = false
+      settingsWinState.createPromise = null
+      settingsWinState.pendingContextPayload = null
+    })
+
+    attachNavigationGuards(settingsWindow)
+
+    const queryParams = {
+      window: 'settings',
+      tab,
+      workspace: workspacePath || '',
+      workspaceName: workspaceName || ''
+    }
+
+    if (process.env['ELECTRON_RENDERER_URL']) {
+      const url = new URL(process.env['ELECTRON_RENDERER_URL'])
+      for (const [k, v] of Object.entries(queryParams)) {
+        url.searchParams.set(k, v)
+      }
+      settingsWindow.loadURL(url.toString())
+    } else {
+      settingsWindow.loadFile(join(__dirname, '../renderer/index.html'), {
+        query: queryParams
+      })
+    }
+  })()
+
+  settingsWinState.createPromise = createTask
+  try {
+    await createTask
+  } finally {
+    if (settingsWinState.createPromise === createTask) {
+      settingsWinState.createPromise = null
+    }
   }
 
   return { opened: showImmediately, reused: false }
@@ -1193,16 +1340,21 @@ app.whenReady().then(() => {
   })
 
   ipcMain.handle('app:set-active-workspace', async (_event, payload = null) => {
+    const nextPath = payload?.path ? assertAuthorizedWorkspacePath(payload.path) : null
+    const epoch = ++workspaceContextEpoch
     activeWorkspaceContext = {
-      path: payload?.path || null,
-      name: payload?.name || null
+      path: nextPath,
+      name: nextPath ? payload?.name || basename(nextPath) : null
     }
     if (settingsWindow && !settingsWindow.isDestroyed()) {
       const initialData = await loadAllSettings(activeWorkspaceContext.path, {
         includeAiDetails: false
       })
+      if (epoch !== workspaceContextEpoch) {
+        return activeWorkspaceContext
+      }
       if (settingsWindow && !settingsWindow.isDestroyed()) {
-        settingsWindow.webContents.send('settings:context-changed', {
+        sendOrQueueSettingsContext({
           workspacePath: activeWorkspaceContext.path,
           workspaceName: activeWorkspaceContext.name,
           initialData
@@ -1213,32 +1365,43 @@ app.whenReady().then(() => {
   })
 
   ipcMain.handle('settings:load', async (_event, workspacePath = null, options = {}) => {
-    return await loadAllSettings(workspacePath, options || {})
+    const wsPath = workspacePath ? assertAuthorizedWorkspacePath(workspacePath, { allowNull: true }) : null
+    return await loadAllSettings(wsPath, options || {})
   })
 
   ipcMain.handle('settings:load-ai-details', async (_event, workspacePath = null) => {
-    return await loadSettingsAiDetails(workspacePath)
+    const wsPath = workspacePath ? assertAuthorizedWorkspacePath(workspacePath, { allowNull: true }) : null
+    return await loadSettingsAiDetails(wsPath)
   })
 
   ipcMain.handle('settings:save', async (_event, payload) => {
-    const result = await saveAllSettings(payload || {})
-    if (payload?.workspacePath && result.workspaceSettings?.workspaceName) {
+    const cleanPayload = { ...(payload || {}) }
+    if (cleanPayload.workspacePath) {
+      cleanPayload.workspacePath = assertAuthorizedWorkspacePath(cleanPayload.workspacePath)
+    }
+    const result = await saveAllSettings(cleanPayload)
+    if (cleanPayload.workspacePath && result.workspaceSettings?.workspaceName) {
       activeWorkspaceContext = {
-        path: payload.workspacePath,
+        path: cleanPayload.workspacePath,
         name: result.workspaceSettings.workspaceName
       }
-      const recent = await readRecentWorkspaces()
-      const targetIdx = recent.findIndex(
-        (item) => item.path.toLowerCase() === payload.workspacePath.toLowerCase()
-      )
-      if (targetIdx !== -1) {
+      const recentFilePath = getRecentWorkspacesFilePath()
+      const updatedRecent = await withFileLock(recentFilePath, async () => {
+        const recent = await readRecentWorkspaces()
+        const targetIdx = recent.findIndex(
+          (item) => item.path.toLowerCase() === cleanPayload.workspacePath.toLowerCase()
+        )
+        if (targetIdx === -1) return null
         recent[targetIdx] = {
           ...recent[targetIdx],
           name: result.workspaceSettings.workspaceName,
           description: result.workspaceSettings.description ?? recent[targetIdx].description
         }
-        await fs.writeFile(getRecentWorkspacesFilePath(), JSON.stringify(recent, null, 2), 'utf-8')
-        result.recent = recent
+        await writeJsonAtomic(recentFilePath, recent)
+        return recent
+      })
+      if (updatedRecent) {
+        result.recent = updatedRecent
       }
     }
     const themeBg = result.appSettings?.appearance?.theme === 'atom-one-light' ? '#FAFAFA' : '#282C34'
@@ -1274,7 +1437,7 @@ app.whenReady().then(() => {
   }
 
   const focusMainWindowForTab = () => {
-    shouldShowSettingsWhenReady = false
+    settingsWinState.showWhenReady = false
     if (settingsWindow && !settingsWindow.isDestroyed()) {
       settingsWindow.hide()
     }
@@ -1289,34 +1452,39 @@ app.whenReady().then(() => {
 
   ipcMain.handle('settings:save-skill', async (_event, payload) => {
     const { workspacePath, skill } = payload || {}
-    const skills = await saveWorkspaceSkill(workspacePath, skill)
-    broadcastSkillsUpdated(workspacePath, skills)
+    const wsPath = assertAuthorizedWorkspacePath(workspacePath)
+    const skills = await saveWorkspaceSkill(wsPath, skill)
+    broadcastSkillsUpdated(wsPath, skills)
     return skills
   })
 
   ipcMain.handle('settings:toggle-skill', async (_event, payload) => {
     const { workspacePath, skillId, enabled } = payload || {}
-    const skills = await toggleWorkspaceSkill(workspacePath, skillId, enabled)
-    broadcastSkillsUpdated(workspacePath, skills)
+    const wsPath = assertAuthorizedWorkspacePath(workspacePath)
+    const skills = await toggleWorkspaceSkill(wsPath, skillId, enabled)
+    broadcastSkillsUpdated(wsPath, skills)
     return skills
   })
 
   ipcMain.handle('settings:delete-skill', async (_event, payload) => {
     const { workspacePath, skillId } = payload || {}
-    const skills = await deleteWorkspaceSkill(workspacePath, skillId)
-    broadcastSkillsUpdated(workspacePath, skills)
+    const wsPath = assertAuthorizedWorkspacePath(workspacePath)
+    const skills = await deleteWorkspaceSkill(wsPath, skillId)
+    broadcastSkillsUpdated(wsPath, skills)
     return skills
   })
 
   ipcMain.handle('settings:read-skill-file', async (_event, payload) => {
     const { workspacePath, skillId } = payload || {}
-    return await readWorkspaceSkillFile(workspacePath, skillId)
+    const wsPath = assertAuthorizedWorkspacePath(workspacePath)
+    return await readWorkspaceSkillFile(wsPath, skillId)
   })
 
   ipcMain.handle('settings:save-skill-file', async (_event, payload) => {
-    const res = await saveWorkspaceSkillMarkdown(payload?.workspacePath, payload || {})
-    if (payload?.workspacePath && Array.isArray(res?.skills)) {
-      broadcastSkillsUpdated(payload.workspacePath, res.skills)
+    const wsPath = assertAuthorizedWorkspacePath(payload?.workspacePath)
+    const res = await saveWorkspaceSkillMarkdown(wsPath, payload || {})
+    if (Array.isArray(res?.skills)) {
+      broadcastSkillsUpdated(wsPath, res.skills)
     }
     return res
   })
@@ -1324,9 +1492,10 @@ app.whenReady().then(() => {
   ipcMain.handle('settings:open-skill-tab', async (_event, payload) => {
     const { workspacePath, skillId } = payload || {}
     if (!workspacePath || !skillId) return { ok: false }
+    const wsPath = assertAuthorizedWorkspacePath(workspacePath)
     if (focusMainWindowForTab()) {
       mainWindow.webContents.send('settings:open-skill-tab', {
-        workspacePath,
+        workspacePath: wsPath,
         skillId,
         isNew: false
       })
@@ -1337,11 +1506,12 @@ app.whenReady().then(() => {
 
   ipcMain.handle('settings:create-skill-tab', async (_event, payload) => {
     const { workspacePath } = payload || {}
-    const created = await createWorkspaceSkillFile(workspacePath)
-    broadcastSkillsUpdated(workspacePath, created.skills)
+    const wsPath = assertAuthorizedWorkspacePath(workspacePath)
+    const created = await createWorkspaceSkillFile(wsPath)
+    broadcastSkillsUpdated(wsPath, created.skills)
     if (focusMainWindowForTab()) {
       mainWindow.webContents.send('settings:open-skill-tab', {
-        workspacePath,
+        workspacePath: wsPath,
         skillId: created.skill.id,
         isNew: true
       })
@@ -1350,13 +1520,15 @@ app.whenReady().then(() => {
     return { ok: false, skill: created.skill, skills: created.skills }
   })
 
-  // Workspace Management IPC (FR-02-01, FR-02-02, FR-02-03, FR-02-04)
+  // Workspace Management IPC
   ipcMain.handle('workspace:list-recent', async () => {
     return await readRecentWorkspaces()
   })
 
   ipcMain.handle('workspace:get-default-dir', () => {
-    return app.getPath('documents') || app.getPath('home') || ''
+    const dir = app.getPath('documents') || app.getPath('home') || ''
+    if (dir) authorizeParentDir(dir)
+    return dir
   })
 
   ipcMain.handle('workspace:pick-directory', async (_event, title = 'Pilih Lokasi Folder Workspace') => {
@@ -1368,6 +1540,7 @@ app.whenReady().then(() => {
     if (result.canceled || !result.filePaths.length) {
       return null
     }
+    authorizeParentDir(result.filePaths[0])
     return result.filePaths[0]
   })
 
@@ -1376,12 +1549,15 @@ app.whenReady().then(() => {
     if (!parentDir || !name || !name.trim()) {
       throw new Error('Nama workspace dan lokasi direktori wajib diisi.')
     }
+    if (!isAuthorizedParentDir(parentDir)) {
+      throw new Error('Direktori induk workspace belum dipilih melalui dialog yang sah.')
+    }
     const cleanName = assertSafeEntryName(name)
     const targetPath = await resolveSafeSubpath(parentDir, join(parentDir, cleanName), {
       allowRoot: false,
       blockHiddenApp: true
     })
-    const created = await scaffoldWorkspaceStructure(targetPath, {
+    const created = await prepareOpenedWorkspace(targetPath, {
       name: cleanName,
       description: description.trim()
     })
@@ -1403,7 +1579,7 @@ app.whenReady().then(() => {
     }
     const folderPath = result.filePaths[0]
     const workspaceName = basename(folderPath)
-    const initialized = await scaffoldWorkspaceStructure(folderPath, {
+    const initialized = await prepareOpenedWorkspace(folderPath, {
       name: workspaceName
     })
     const recent = await saveRecentWorkspace(initialized)
@@ -1417,8 +1593,19 @@ app.whenReady().then(() => {
     if (!folderPath) {
       throw new Error('Path workspace tidak valid.')
     }
-    const workspaceName = basename(folderPath)
-    const initialized = await scaffoldWorkspaceStructure(folderPath, {
+    await readRecentWorkspaces()
+    const authorizedPath = assertAuthorizedWorkspacePath(folderPath)
+    let dirStat
+    try {
+      dirStat = await fs.stat(authorizedPath)
+    } catch {
+      throw new Error('Folder workspace tidak ditemukan. Mungkin folder sudah dipindahkan atau dihapus.')
+    }
+    if (!dirStat.isDirectory()) {
+      throw new Error('Target workspace bukan direktori yang valid.')
+    }
+    const workspaceName = basename(authorizedPath)
+    const initialized = await prepareOpenedWorkspace(authorizedPath, {
       name: workspaceName
     })
     const recent = await saveRecentWorkspace(initialized)
@@ -1438,7 +1625,7 @@ app.whenReady().then(() => {
       } catch {
         continue
       }
-      const initialized = await scaffoldWorkspaceStructure(wsPath, {
+      const initialized = await prepareOpenedWorkspace(wsPath, {
         name: basename(wsPath)
       })
       const recent = await saveRecentWorkspace(initialized)
@@ -1452,16 +1639,18 @@ app.whenReady().then(() => {
 
   ipcMain.handle('workspace:save-session', async (_event, payload) => {
     const { workspacePath, session } = payload || {}
-    return await writeWorkspaceSession(workspacePath, session)
+    const wsPath = assertAuthorizedWorkspacePath(workspacePath)
+    return await writeWorkspaceSession(wsPath, session)
   })
 
   ipcMain.on('workspace:save-session-sync', (event, payload) => {
     try {
       const { workspacePath, session } = payload || {}
-      const clean = workspacePath ? sanitizeWorkspaceSession(session) : null
+      const wsPath = assertAuthorizedWorkspacePath(workspacePath)
+      const clean = wsPath ? sanitizeWorkspaceSession(session) : null
       if (clean) {
-        mkdirSync(join(workspacePath, '.silicon'), { recursive: true })
-        writeFileSync(getWorkspaceSessionFilePath(workspacePath), JSON.stringify(clean, null, 2), 'utf8')
+        mkdirSync(join(wsPath, '.silicon'), { recursive: true })
+        writeFileSync(getWorkspaceSessionFilePath(wsPath), JSON.stringify(clean, null, 2), 'utf8')
         event.returnValue = { ok: true }
         return
       }
@@ -1472,24 +1661,22 @@ app.whenReady().then(() => {
   })
 
   ipcMain.handle('workspace:remove-recent', async (_event, targetPath) => {
-    const list = await readRecentWorkspaces()
-    const updated = list.filter((item) => item.path.toLowerCase() !== targetPath.toLowerCase())
-    await fs.writeFile(getRecentWorkspacesFilePath(), JSON.stringify(updated, null, 2), 'utf-8')
-    return updated
+    const filePath = getRecentWorkspacesFilePath()
+    return await withFileLock(filePath, async () => {
+      const list = await readRecentWorkspaces()
+      const updated = list.filter((item) => item.path.toLowerCase() !== String(targetPath || '').toLowerCase())
+      await writeJsonAtomic(filePath, updated)
+      return updated
+    })
   })
 
-  // Memuat data lengkap Workspace untuk halaman Graph View (File Tree tanpa .silicon + Graph Nodes/Links + Roadmaps)
+  // Memuat data lengkap Workspace untuk halaman Graph View (read-only)
   ipcMain.handle('workspace:load-data', async (_event, workspacePath) => {
-    if (!workspacePath) {
-      throw new Error('Path workspace wajib disertakan.')
-    }
-    await scaffoldWorkspaceStructure(workspacePath, {
-      name: basename(workspacePath)
-    })
+    const wsPath = assertAuthorizedWorkspacePath(workspacePath)
     const [fileTree, graphData, session] = await Promise.all([
-      readWorkspaceFileTree(workspacePath),
-      buildWorkspaceGraphData(workspacePath),
-      readWorkspaceSession(workspacePath)
+      readWorkspaceFileTree(wsPath),
+      buildWorkspaceGraphData(wsPath),
+      readWorkspaceSession(wsPath)
     ])
     return {
       fileTree,
@@ -1548,7 +1735,9 @@ app.whenReady().then(() => {
         thinkingLevel
       }
     }
-    await fs.writeFile(settingsPath, JSON.stringify(settings, null, 2), 'utf-8')
+    await withFileLock(settingsPath, async () => {
+      await writeJsonAtomic(settingsPath, settings)
+    })
     invalidateWorkspaceSettingsCache(workspacePath)
 
     const [fileTree, graphData] = await Promise.all([
@@ -1640,15 +1829,17 @@ app.whenReady().then(() => {
     }
   }
 
-  // Membuat Field (Bidang Ilmu) baru beserta klaster node awalnya (FR-02-04)
+  // Membuat Field (Bidang Ilmu) baru beserta roadmap pembelajarannya
   ipcMain.handle('workspace:create-field', async (_event, payload) => {
-    return await createFieldWithNotesInWorkspace(payload || {})
+    const clean = { ...(payload || {}) }
+    clean.workspacePath = assertAuthorizedWorkspacePath(clean.workspacePath)
+    return await createFieldWithNotesInWorkspace(clean)
   })
 
   // Menghapus Field (Bidang Ilmu) beserta catatan, sumber, dan roadmap-nya
   ipcMain.handle('workspace:delete-field', async (_event, payload) => {
     const { workspacePath, fieldName } = payload || {}
-    const wsPath = workspacePath || activeWorkspaceContext.path
+    const wsPath = assertAuthorizedWorkspacePath(workspacePath)
     const deleted = await deleteFieldResources(wsPath, fieldName)
     const [fileTree, graphData] = await Promise.all([
       readWorkspaceFileTree(wsPath),
@@ -1663,18 +1854,22 @@ app.whenReady().then(() => {
 
   // Membuat Node Catatan Markdown baru di dalam Workspace
   ipcMain.handle('workspace:create-note', async (_event, payload) => {
-    return await createNoteInWorkspace(payload || {})
+    const clean = { ...(payload || {}) }
+    clean.workspacePath = assertAuthorizedWorkspacePath(clean.workspacePath)
+    return await createNoteInWorkspace(clean)
   })
 
   // Menyimpan pembaruan Roadmap untuk sebuah Bidang (progres, catatan subtopik, latihan soal/coding, sumber web)
   ipcMain.handle('workspace:save-roadmap', async (_event, payload) => {
     const { workspacePath, fieldName, roadmap } = payload || {}
-    return await saveWorkspaceFieldRoadmap(workspacePath, fieldName, roadmap)
+    const wsPath = assertAuthorizedWorkspacePath(workspacePath)
+    return await saveWorkspaceFieldRoadmap(wsPath, fieldName, roadmap)
   })
 
   // Mengimpor file referensi eksternal langsung ke dalam workspace (bebas di root atau folder target)
   ipcMain.handle('workspace:import-source-files', async (_event, payload) => {
-    const { workspacePath, fieldName, targetDirPath = null } = payload || {}
+    const { workspacePath: rawWs, fieldName, targetDirPath = null } = payload || {}
+    const workspacePath = rawWs ? assertAuthorizedWorkspacePath(rawWs) : null
     if (!mainWindow || !workspacePath || !fieldName) return null
     const picked = await dialog.showOpenDialog(mainWindow, {
       title: `Impor File untuk ${fieldName}`,
@@ -1698,7 +1893,8 @@ app.whenReady().then(() => {
 
   ipcMain.handle('workspace:save-ai-defaults', async (_event, payload) => {
     const { workspacePath, model, thinkingLevel } = payload || {}
-    return await saveWorkspaceAiDefaults(workspacePath, { model, thinkingLevel })
+    const wsPath = assertAuthorizedWorkspacePath(workspacePath)
+    return await saveWorkspaceAiDefaults(wsPath, { model, thinkingLevel })
   })
 
   // Membuka URL referensi web eksternal di browser default
@@ -1719,7 +1915,8 @@ app.whenReady().then(() => {
   ipcMain.handle('ai:create-thread', async (_event, payload) => {
     const { workspacePath, model, thinkingLevel, initialTitle, externalAgentId, mode } =
       payload || {}
-    return await createTopicCreationThread(workspacePath, {
+    const wsPath = assertAuthorizedWorkspacePath(workspacePath)
+    return await createTopicCreationThread(wsPath, {
       model,
       thinkingLevel,
       initialTitle,
@@ -1730,13 +1927,15 @@ app.whenReady().then(() => {
 
   ipcMain.handle('ai:set-thread-agent', async (_event, payload) => {
     const { workspacePath, threadId, externalAgentId } = payload || {}
-    return await setThreadAgent({ workspacePath, threadId, externalAgentId })
+    const wsPath = assertAuthorizedWorkspacePath(workspacePath)
+    return await setThreadAgent({ workspacePath: wsPath, threadId, externalAgentId })
   })
 
   ipcMain.handle('ai:get-topic-thread', async (_event, payload) => {
     const { workspacePath, topicName, model, thinkingLevel, fieldNodes, externalAgentId } =
       payload || {}
-    return await getOrCreateTopicThread(workspacePath, topicName, {
+    const wsPath = assertAuthorizedWorkspacePath(workspacePath)
+    return await getOrCreateTopicThread(wsPath, topicName, {
       model,
       thinkingLevel,
       fieldNodes,
@@ -1746,27 +1945,31 @@ app.whenReady().then(() => {
 
   ipcMain.handle('ai:get-thread', async (_event, payload) => {
     const { workspacePath, threadId } = payload || {}
-    return await readThread(workspacePath, threadId)
+    const wsPath = assertAuthorizedWorkspacePath(workspacePath)
+    return await readThread(wsPath, threadId)
   })
 
   ipcMain.handle('ai:list-threads', async (_event, payload) => {
-    const workspacePath = typeof payload === 'string' ? payload : payload?.workspacePath
-    return await listWorkspaceThreads(workspacePath)
+    const rawWs = typeof payload === 'string' ? payload : payload?.workspacePath
+    const wsPath = assertAuthorizedWorkspacePath(rawWs)
+    return await listWorkspaceThreads(wsPath)
   })
 
   ipcMain.handle('ai:delete-thread', async (_event, payload) => {
     const { workspacePath, threadId } = payload || {}
-    return await deleteWorkspaceThread(workspacePath, threadId)
+    const wsPath = assertAuthorizedWorkspacePath(workspacePath)
+    return await deleteWorkspaceThread(wsPath, threadId)
   })
 
   ipcMain.handle('ai:rename-thread', async (_event, payload) => {
     const { workspacePath, threadId, title } = payload || {}
-    return await renameWorkspaceThread(workspacePath, threadId, title)
+    const wsPath = assertAuthorizedWorkspacePath(workspacePath)
+    return await renameWorkspaceThread(wsPath, threadId, title)
   })
 
   ipcMain.handle('ai:send-message', async (event, payload) => {
     const {
-      workspacePath,
+      workspacePath: rawWs,
       threadId,
       topicName,
       messageText,
@@ -1775,6 +1978,7 @@ app.whenReady().then(() => {
       thinkingLevel,
       externalAgentId
     } = payload || {}
+    const workspacePath = assertAuthorizedWorkspacePath(rawWs)
     return await sendChatMessage({
       workspacePath,
       threadId,
@@ -1808,7 +2012,7 @@ app.whenReady().then(() => {
 
   ipcMain.handle('ai:answer-question', async (event, payload) => {
     const {
-      workspacePath,
+      workspacePath: rawWs,
       threadId,
       toolCallId,
       answerText,
@@ -1817,6 +2021,7 @@ app.whenReady().then(() => {
       thinkingLevel,
       externalAgentId
     } = payload || {}
+    const workspacePath = assertAuthorizedWorkspacePath(rawWs)
     return await answerPendingQuestion({
       workspacePath,
       threadId,
@@ -1849,12 +2054,13 @@ app.whenReady().then(() => {
   })
 
   ipcMain.handle('ai:cancel-turn', async (_event, payload) => {
-    const { workspacePath, threadId, agentId } = payload || {}
+    const { workspacePath: rawWs, threadId, agentId } = payload || {}
+    const workspacePath = assertAuthorizedWorkspacePath(rawWs, { allowNull: true })
     const results = []
     if (threadId) {
       results.push(cancelActiveChatTurn(workspacePath, threadId))
     }
-    if (agentId) {
+    if (agentId && workspacePath) {
       try {
         results.push(await cancelActiveAcpTurn(agentId, workspacePath, threadId))
       } catch {
@@ -1868,7 +2074,8 @@ app.whenReady().then(() => {
   })
 
   ipcMain.handle('ai:confirm-topic-plan', async (_event, payload) => {
-    const { workspacePath, threadId, fieldNameOverride, model, thinkingLevel } = payload || {}
+    const { workspacePath: rawWs, threadId, fieldNameOverride, model, thinkingLevel } = payload || {}
+    const workspacePath = assertAuthorizedWorkspacePath(rawWs)
     return await confirmAndLinkTopicFromThread({
       workspacePath,
       threadId,
@@ -1891,7 +2098,7 @@ app.whenReady().then(() => {
   }
 
   ipcMain.handle('acp:open-registry-tab', () => {
-    shouldShowSettingsWhenReady = false
+    settingsWinState.showWhenReady = false
     if (settingsWindow && !settingsWindow.isDestroyed()) {
       settingsWindow.hide()
     }
@@ -2000,7 +2207,8 @@ app.whenReady().then(() => {
 
   ipcMain.handle('acp:test-agent', async (_event, payload) => {
     const { agentId, workspacePath = null } = payload || {}
-    const res = await testAcpAgentConnection(agentId, workspacePath || activeWorkspaceContext.path)
+    const wsPath = assertAuthorizedWorkspacePath(workspacePath, { allowNull: true })
+    const res = await testAcpAgentConnection(agentId, wsPath)
     if (res?.installed) {
       broadcastAcpAgentsUpdated(res.installed)
     }
@@ -2009,9 +2217,10 @@ app.whenReady().then(() => {
 
   ipcMain.handle('acp:list-models', async (_event, payload) => {
     const { agentId, workspacePath = null, forceRefresh = false } = payload || {}
+    const wsPath = assertAuthorizedWorkspacePath(workspacePath, { allowNull: true })
     const res = await fetchAcpAgentModels({
       agentId,
-      workspacePath: workspacePath || activeWorkspaceContext.path,
+      workspacePath: wsPath,
       forceRefresh: Boolean(forceRefresh)
     })
     if (res?.installed) {
@@ -2036,10 +2245,11 @@ app.whenReady().then(() => {
       workspacePath = null,
       forceRelogin = false
     } = payload || {}
+    const wsPath = assertAuthorizedWorkspacePath(workspacePath, { allowNull: true })
     const res = await authenticateAcpAgent({
       agentId,
       methodId,
-      workspacePath: workspacePath || activeWorkspaceContext.path,
+      workspacePath: wsPath,
       forceRelogin,
       onAuthProgress: broadcastAcpAuthProgress
     })
@@ -2055,9 +2265,10 @@ app.whenReady().then(() => {
 
   ipcMain.handle('acp:logout', async (_event, payload) => {
     const { agentId, workspacePath = null } = payload || {}
+    const wsPath = assertAuthorizedWorkspacePath(workspacePath, { allowNull: true })
     const res = await logoutAcpAgent({
       agentId,
-      workspacePath: workspacePath || activeWorkspaceContext.path
+      workspacePath: wsPath
     })
     if (res?.installed) {
       broadcastAcpAgentsUpdated(res.installed)
@@ -2088,8 +2299,9 @@ app.whenReady().then(() => {
     const res = resolveAcpPermission(requestId, { outcome, optionId })
     if (workspacePath && threadId) {
       try {
+        const wsPath = assertAuthorizedWorkspacePath(workspacePath)
         await recordPermissionDecision({
-          workspacePath,
+          workspacePath: wsPath,
           threadId,
           title: permissionTitle || 'Konfirmasi Izin Agen',
           options: Array.isArray(permissionOptions) ? permissionOptions : [],
@@ -2106,13 +2318,16 @@ app.whenReady().then(() => {
 
   ipcMain.handle('acp:cancel-turn', async (_event, payload) => {
     const { agentId, workspacePath, threadId } = payload || {}
-    return await cancelActiveAcpTurn(agentId, workspacePath, threadId)
+    const wsPath = assertAuthorizedWorkspacePath(workspacePath)
+    return await cancelActiveAcpTurn(agentId, wsPath, threadId)
   })
 
   // Membuka atau membuat catatan berdasarkan judul/bidang (untuk tautan wikilink & roadmap)
   ipcMain.handle('workspace:open-or-create-note', async (_event, payload) => {
+    const clean = { ...(payload || {}) }
+    clean.workspacePath = assertAuthorizedWorkspacePath(clean.workspacePath)
     return await createNoteInWorkspace({
-      ...(payload || {}),
+      ...clean,
       openIfExists: true
     })
   })
@@ -2123,10 +2338,7 @@ app.whenReady().then(() => {
       typeof filePathOrPayload === 'string'
         ? { filePath: filePathOrPayload, workspacePath: activeWorkspaceContext.path }
         : filePathOrPayload || {}
-    const wsPath = payload.workspacePath || activeWorkspaceContext.path
-    if (!wsPath) {
-      throw new Error('Workspace aktif tidak tersedia.')
-    }
+    const wsPath = assertAuthorizedWorkspacePath(payload.workspacePath)
     return await readNoteFile({
       workspacePath: wsPath,
       filePath: payload.filePath
@@ -2136,7 +2348,7 @@ app.whenReady().then(() => {
   // Menyimpan pembaruan isi file catatan Markdown dan menyinkronkan pohon folder & graf
   ipcMain.handle('workspace:save-note', async (_event, payload) => {
     const { workspacePath, filePath, content, newTitle = null, renameFile = false } = payload || {}
-    const wsPath = workspacePath || activeWorkspaceContext.path
+    const wsPath = assertAuthorizedWorkspacePath(workspacePath)
     const saved = await saveNoteFile({
       workspacePath: wsPath,
       filePath,
@@ -2158,7 +2370,7 @@ app.whenReady().then(() => {
   // Menghapus file catatan Markdown dari workspace
   ipcMain.handle('workspace:delete-note', async (_event, payload) => {
     const { workspacePath, filePath } = payload || {}
-    const wsPath = workspacePath || activeWorkspaceContext.path
+    const wsPath = assertAuthorizedWorkspacePath(workspacePath)
     const deleted = await deleteNoteFile({
       workspacePath: wsPath,
       filePath
@@ -2177,7 +2389,7 @@ app.whenReady().then(() => {
   // Memindahkan file atau folder di dalam pohon file workspace (Drag & Drop)
   ipcMain.handle('workspace:move-entry', async (_event, payload) => {
     const { workspacePath, sourcePath, targetDirPath } = payload || {}
-    const wsPath = workspacePath || activeWorkspaceContext.path
+    const wsPath = assertAuthorizedWorkspacePath(workspacePath)
     const moved = await moveWorkspaceEntry({
       workspacePath: wsPath,
       sourcePath,
@@ -2197,7 +2409,7 @@ app.whenReady().then(() => {
   // Mengubah nama file atau folder di dalam pohon file workspace
   ipcMain.handle('workspace:rename-entry', async (_event, payload) => {
     const { workspacePath, targetPath, newName } = payload || {}
-    const wsPath = workspacePath || activeWorkspaceContext.path
+    const wsPath = assertAuthorizedWorkspacePath(workspacePath)
     const renamed = await renameWorkspaceEntry({
       workspacePath: wsPath,
       targetPath,
@@ -2217,7 +2429,7 @@ app.whenReady().then(() => {
   // Menghapus file atau folder di dalam pohon file workspace
   ipcMain.handle('workspace:delete-entry', async (_event, payload) => {
     const { workspacePath, targetPath } = payload || {}
-    const wsPath = workspacePath || activeWorkspaceContext.path
+    const wsPath = assertAuthorizedWorkspacePath(workspacePath)
     const deleted = await deleteWorkspaceEntry({
       workspacePath: wsPath,
       targetPath
@@ -2236,7 +2448,7 @@ app.whenReady().then(() => {
   // Menduplikasi file di dalam pohon file workspace
   ipcMain.handle('workspace:duplicate-file', async (_event, payload) => {
     const { workspacePath, filePath } = payload || {}
-    const wsPath = workspacePath || activeWorkspaceContext.path
+    const wsPath = assertAuthorizedWorkspacePath(workspacePath)
     const duplicated = await duplicateWorkspaceFile({
       workspacePath: wsPath,
       filePath
@@ -2255,7 +2467,7 @@ app.whenReady().then(() => {
   // Membuat folder baru di dalam pohon file workspace
   ipcMain.handle('workspace:create-folder', async (_event, payload) => {
     const { workspacePath, parentDirPath, folderName } = payload || {}
-    const wsPath = workspacePath || activeWorkspaceContext.path
+    const wsPath = assertAuthorizedWorkspacePath(workspacePath)
     const created = await createWorkspaceFolder({
       workspacePath: wsPath,
       parentDirPath,
@@ -2275,7 +2487,7 @@ app.whenReady().then(() => {
   // Membuka lokasi file/folder di File Explorer / Finder sistem
   ipcMain.handle('workspace:reveal-in-explorer', async (_event, payload) => {
     const { workspacePath, targetPath } = payload || {}
-    const wsPath = workspacePath || activeWorkspaceContext.path
+    const wsPath = assertAuthorizedWorkspacePath(workspacePath)
     const safePath = await resolveSafeWorkspacePath(wsPath, targetPath, { allowRoot: true })
     if (!existsSync(safePath)) {
       throw new Error('File atau folder tidak ditemukan.')
@@ -2284,13 +2496,21 @@ app.whenReady().then(() => {
     return { ok: true }
   })
 
-  // Membuka file menggunakan aplikasi default sistem operasi
+  // Membuka file menggunakan aplikasi default sistem operasi (tolak berkas executable/skrip)
   ipcMain.handle('workspace:open-in-default-app', async (_event, payload) => {
     const { workspacePath, filePath } = payload || {}
-    const wsPath = workspacePath || activeWorkspaceContext.path
+    const wsPath = assertAuthorizedWorkspacePath(workspacePath)
     const safePath = await resolveSafeWorkspacePath(wsPath, filePath, { allowRoot: false })
     if (!existsSync(safePath)) {
       throw new Error('File tidak ditemukan.')
+    }
+    const fileStat = await fs.stat(safePath)
+    if (!fileStat.isFile()) {
+      throw new Error('Hanya berkas biasa yang dapat dibuka dengan aplikasi sistem.')
+    }
+    const ext = extname(safePath).toLowerCase()
+    if (BLOCKED_DEFAULT_APP_EXTENSIONS.has(ext)) {
+      throw new Error(`Berkas bertipe "${ext}" tidak dapat dijalankan langsung demi keamanan sistem.`)
     }
     const errMsg = await shell.openPath(safePath)
     if (errMsg) {
@@ -2310,19 +2530,19 @@ app.whenReady().then(() => {
   })
 
   ipcMain.handle('practice:list', async (_event, workspacePath) => {
-    const wsPath = workspacePath || activeWorkspaceContext.path
+    const wsPath = assertAuthorizedWorkspacePath(workspacePath)
     return await listPracticeItems(wsPath)
   })
 
   ipcMain.handle('practice:read', async (_event, payload) => {
     const { workspacePath, filePath } = payload || {}
-    const wsPath = workspacePath || activeWorkspaceContext.path
+    const wsPath = assertAuthorizedWorkspacePath(workspacePath)
     return await readPracticeItem(wsPath, filePath)
   })
 
   ipcMain.handle('practice:delete', async (_event, payload) => {
     const { workspacePath, filePath } = payload || {}
-    const wsPath = workspacePath || activeWorkspaceContext.path
+    const wsPath = assertAuthorizedWorkspacePath(workspacePath)
     const deleted = await deletePracticeItem(wsPath, filePath)
     const [list, fileTree] = await Promise.all([
       listPracticeItems(wsPath),
@@ -2337,8 +2557,8 @@ app.whenReady().then(() => {
   })
 
   ipcMain.handle('practice:generate-questions', async (_event, payload) => {
-    const wsPath = payload?.workspacePath || activeWorkspaceContext.path
     try {
+      const wsPath = assertAuthorizedWorkspacePath(payload?.workspacePath)
       const res = await generateQuestionPractice({
         ...(payload || {}),
         workspacePath: wsPath
@@ -2351,8 +2571,8 @@ app.whenReady().then(() => {
   })
 
   ipcMain.handle('practice:generate-coding', async (_event, payload) => {
-    const wsPath = payload?.workspacePath || activeWorkspaceContext.path
     try {
+      const wsPath = assertAuthorizedWorkspacePath(payload?.workspacePath)
       const res = await generateCodingPractice({
         ...(payload || {}),
         workspacePath: wsPath
@@ -2365,8 +2585,8 @@ app.whenReady().then(() => {
   })
 
   ipcMain.handle('practice:evaluate-question', async (_event, payload) => {
-    const wsPath = payload?.workspacePath || activeWorkspaceContext.path
     try {
+      const wsPath = assertAuthorizedWorkspacePath(payload?.workspacePath)
       const res = await evaluateQuestionAnswer({
         ...(payload || {}),
         workspacePath: wsPath
@@ -2378,7 +2598,7 @@ app.whenReady().then(() => {
   })
 
   ipcMain.handle('practice:reset-question', async (_event, payload) => {
-    const wsPath = payload?.workspacePath || activeWorkspaceContext.path
+    const wsPath = assertAuthorizedWorkspacePath(payload?.workspacePath)
     const res = await resetQuestionAnswer({
       ...(payload || {}),
       workspacePath: wsPath
@@ -2387,7 +2607,7 @@ app.whenReady().then(() => {
   })
 
   ipcMain.handle('practice:save-coding-draft', async (_event, payload) => {
-    const wsPath = payload?.workspacePath || activeWorkspaceContext.path
+    const wsPath = assertAuthorizedWorkspacePath(payload?.workspacePath)
     return await saveCodingDraft({
       ...(payload || {}),
       workspacePath: wsPath
@@ -2395,8 +2615,8 @@ app.whenReady().then(() => {
   })
 
   ipcMain.handle('practice:switch-coding-language', async (_event, payload) => {
-    const wsPath = payload?.workspacePath || activeWorkspaceContext.path
     try {
+      const wsPath = assertAuthorizedWorkspacePath(payload?.workspacePath)
       const res = await switchCodingLanguage({
         ...(payload || {}),
         workspacePath: wsPath
@@ -2409,8 +2629,8 @@ app.whenReady().then(() => {
   })
 
   ipcMain.handle('practice:evaluate-bug-identification', async (_event, payload) => {
-    const wsPath = payload?.workspacePath || activeWorkspaceContext.path
     try {
+      const wsPath = assertAuthorizedWorkspacePath(payload?.workspacePath)
       const res = await evaluateDebuggingIdentification({
         ...(payload || {}),
         workspacePath: wsPath
@@ -2422,7 +2642,7 @@ app.whenReady().then(() => {
   })
 
   ipcMain.handle('practice:run-coding-tests', async (_event, payload) => {
-    const wsPath = payload?.workspacePath || activeWorkspaceContext.path
+    const wsPath = assertAuthorizedWorkspacePath(payload?.workspacePath)
     return await runCodingTests({
       ...(payload || {}),
       workspacePath: wsPath
@@ -2430,8 +2650,8 @@ app.whenReady().then(() => {
   })
 
   ipcMain.handle('practice:submit-coding', async (_event, payload) => {
-    const wsPath = payload?.workspacePath || activeWorkspaceContext.path
     try {
+      const wsPath = assertAuthorizedWorkspacePath(payload?.workspacePath)
       const res = await submitCodingSolution({
         ...(payload || {}),
         workspacePath: wsPath
@@ -2442,6 +2662,7 @@ app.whenReady().then(() => {
     }
   })
 
+  readRecentWorkspaces().catch(() => {})
   createWindow()
 
   app.on('activate', function () {
@@ -2450,7 +2671,6 @@ app.whenReady().then(() => {
 })
 
 app.on('before-quit', () => {
-  isAppQuitting = true
   disposeAllAcpClients()
 })
 
