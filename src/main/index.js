@@ -648,7 +648,7 @@ async function scaffoldWorkspaceStructure(workspacePath, options = {}) {
     },
     {
       file: 'EVALUATION_AGENT.md',
-      content: `# Evaluation Agent\nBertugas membuat soal latihan berformat ~~~question dari catatan, memeriksa jawaban secara akurat, menilai sesi Blurting, dan memperbarui performa pelajar.\n`
+      content: `# Evaluation Agent\nBertugas membuat soal latihan terstruktur (JSON) dari catatan, memeriksa jawaban secara akurat, menilai sesi Blurting, dan memperbarui performa pelajar.\n`
     }
   ]
 
@@ -672,7 +672,7 @@ async function scaffoldWorkspaceStructure(workspacePath, options = {}) {
 }
 
 /**
- * Membaca pohon direktori Workspace dengan menyembunyikan folder .silicon/ (FR-02-02 & Rule 01)
+ * Membaca pohon direktori Workspace dengan menyembunyikan direktori metadata internal aplikasi.
  */
 async function readWorkspaceFileTree(workspacePath, currentDir = workspacePath) {
   if (!existsSync(currentDir)) return []

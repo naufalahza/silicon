@@ -4760,7 +4760,7 @@
             <button
               type="button"
               onclick={startFreshThreadFromSidebar}
-              class="mt-1 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 transition-opacity"
+              class="mt-1 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-sans font-medium bg-[var(--accent-blue)] text-[var(--on-accent)] hover:opacity-90 transition-opacity"
             >
               <Plus class="w-3.5 h-3.5" />
               <span>Buat Thread Baru</span>
@@ -4923,7 +4923,7 @@
                   <button
                     type="button"
                     onclick={() => handleDeleteThreadFromSidebar(thread.id)}
-                    class="px-2 py-0.5 rounded text-[10px] font-sans font-medium bg-[var(--accent-red)] text-[#21252B] hover:opacity-90 transition-opacity"
+                    class="px-2 py-0.5 rounded text-[10px] font-sans font-medium bg-[var(--accent-red)] text-[var(--on-accent)] hover:opacity-90 transition-opacity"
                   >
                     Hapus
                   </button>
@@ -5375,7 +5375,7 @@
             <button
               type="submit"
               disabled={!newFolderModal.name.trim() || newFolderModal.isSubmitting}
-              class="px-3.5 py-1.5 rounded-lg text-xs font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 disabled:opacity-45 transition-opacity"
+              class="px-3.5 py-1.5 rounded-lg text-xs font-sans font-medium bg-[var(--accent-blue)] text-[var(--on-accent)] hover:opacity-90 disabled:opacity-45 transition-opacity"
             >
               {newFolderModal.isSubmitting ? 'Membuat...' : 'Buat Folder'}
             </button>

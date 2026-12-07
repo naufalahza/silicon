@@ -635,7 +635,7 @@
               <button
                 type="button"
                 onclick={openNewWorkspaceView}
-                class="px-4 py-2 text-xs font-sans font-medium rounded-lg bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 transition-opacity"
+                class="px-4 py-2 text-xs font-sans font-medium rounded-lg bg-[var(--accent-blue)] text-[var(--on-accent)] hover:opacity-90 transition-opacity"
               >
                 Workspace Baru
               </button>

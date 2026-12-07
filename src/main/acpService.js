@@ -1,4 +1,4 @@
-import { app, net } from 'electron'
+import { app, net, safeStorage } from 'electron'
 import { join, resolve, relative, basename, extname, sep } from 'path'
 import fs from 'fs/promises'
 import { existsSync, createWriteStream } from 'fs'
@@ -9,6 +9,7 @@ import { readAppSettings } from './settingsService.js'
 import { resolveSafeWorkspacePath, resolveSafeSubpath, resolveSafeSubpathSync } from './utils/pathGuard.js'
 import {
   assertSafeHttpsUrl,
+  fetchSafeHttpsWithRedirects,
   sanitizeRegistryEnv,
   assertValidCliPackageName,
   assertSafeCliArgs,
@@ -154,10 +155,62 @@ async function readInstalledStore() {
   }
 }
 
+function encryptCustomEnvMap(rawEnv = {}) {
+  const cleanEnv = sanitizeRegistryEnv(rawEnv)
+  const keys = Object.keys(cleanEnv)
+  if (keys.length === 0) {
+    return { cleanEnv: {}, customEnvEncrypted: null }
+  }
+  if (!safeStorage?.isEncryptionAvailable?.()) {
+    throw new Error(
+      'Enkripsi sistem OS tidak tersedia. Variabel lingkungan agen tidak dapat disimpan secara aman.'
+    )
+  }
+  const encryptedValues = {}
+  for (const k of keys) {
+    encryptedValues[k] = safeStorage.encryptString(cleanEnv[k]).toString('base64')
+  }
+  return {
+    cleanEnv,
+    customEnvEncrypted: {
+      encrypted: true,
+      values: encryptedValues
+    }
+  }
+}
+
+function decryptCustomEnvMap(entry) {
+  if (!entry || typeof entry !== 'object') return {}
+  const enc = entry.customEnvEncrypted
+  if (enc && enc.encrypted === true && enc.values && typeof enc.values === 'object') {
+    if (!safeStorage?.isEncryptionAvailable?.()) return {}
+    const decrypted = {}
+    for (const [k, b64] of Object.entries(enc.values)) {
+      try {
+        decrypted[k] = safeStorage.decryptString(Buffer.from(String(b64), 'base64'))
+      } catch {
+        // Lewati entri yang tidak dapat didekripsi
+      }
+    }
+    return sanitizeRegistryEnv(decrypted)
+  }
+  return sanitizeRegistryEnv(entry.customEnv)
+}
+
+function toPublicInstalledAgent(entry, cachedById = null) {
+  if (!entry || typeof entry !== 'object') return entry
+  const { customEnvEncrypted: _hidden, ...rest } = entry
+  return {
+    ...rest,
+    icon: resolveAcpAgentIconUrl(entry.id, entry.icon, cachedById),
+    customEnv: decryptCustomEnvMap(entry)
+  }
+}
+
 async function writeInstalledStore(store) {
   const filePath = getInstalledIndexPath()
   return await withFileLock(filePath, async () => {
-    await writeJsonAtomic(filePath, store)
+    await writeJsonAtomic(filePath, store, { mode: 0o600 })
     return store
   })
 }
@@ -190,10 +243,7 @@ export async function listInstalledAcpAgents() {
     }
   }
   return entries
-    .map((a) => ({
-      ...a,
-      icon: resolveAcpAgentIconUrl(a.id, a.icon, cachedById)
-    }))
+    .map((a) => toPublicInstalledAgent(a, cachedById))
     .sort((a, b) => (a.name || a.id).localeCompare(b.name || b.id, 'id'))
 }
 
@@ -269,8 +319,9 @@ export async function fetchAcpRegistry({ registryUrlOverride = '', forceRefresh 
     const timer = setTimeout(() => controller.abort(), 20000)
     try {
       const httpFetch = getHttpFetch()
-      const res = await httpFetch(registryUrl, {
+      const res = await fetchSafeHttpsWithRedirects(httpFetch, registryUrl, {
         signal: controller.signal,
+        label: 'URL ACP Registry',
         headers: {
           Accept: 'application/json',
           'User-Agent': 'Silicon/0.1.0'
@@ -278,9 +329,6 @@ export async function fetchAcpRegistry({ registryUrlOverride = '', forceRefresh 
       })
       if (!res.ok) {
         throw new Error(`Registry mengembalikan status HTTP ${res.status}.`)
-      }
-      if (res.url) {
-        assertSafeHttpsUrl(res.url, 'URL tujuan ACP Registry')
       }
       const parsed = await res.json()
       if (!Array.isArray(parsed?.agents)) {
@@ -503,11 +551,10 @@ async function downloadFileWithActivityTimeout(
       percent: 0
     })
 
-    const safeDownloadUrl = assertSafeHttpsUrl(url, 'URL unduhan paket agen')
     const httpFetch = getHttpFetch()
-    const res = await httpFetch(safeDownloadUrl, {
+    const res = await fetchSafeHttpsWithRedirects(httpFetch, url, {
       signal: controller.signal,
-      redirect: 'follow',
+      label: 'URL unduhan paket agen',
       headers: { 'User-Agent': 'Silicon/0.1.0' }
     })
 
@@ -516,9 +563,6 @@ async function downloadFileWithActivityTimeout(
 
     if (!res.ok) {
       throw new Error(`Gagal mengunduh paket agen (HTTP ${res.status}).`)
-    }
-    if (res.url) {
-      assertSafeHttpsUrl(res.url, 'URL redirect paket agen')
     }
 
     const contentLengthHeader = res.headers.get('content-length')
@@ -811,7 +855,11 @@ export async function installAcpAgent(agentManifest, { onProgress = () => {} } =
     distributionType: preferred.type,
     launchSpec,
     enabled: true,
-    customEnv: existing?.customEnv || {},
+    ...(existing?.customEnvEncrypted
+      ? { customEnvEncrypted: existing.customEnvEncrypted }
+      : existing?.customEnv && Object.keys(existing.customEnv).length > 0
+        ? { customEnv: sanitizeRegistryEnv(existing.customEnv) }
+        : {}),
     auth: existing?.auth || {
       authenticated: false,
       methodId: null,
@@ -825,8 +873,8 @@ export async function installAcpAgent(agentManifest, { onProgress = () => {} } =
   await writeInstalledStore(store)
   return {
     ok: true,
-    agent: store[agentManifest.id],
-    installed: Object.values(store)
+    agent: toPublicInstalledAgent(store[agentManifest.id]),
+    installed: Object.values(store).map((a) => toPublicInstalledAgent(a))
   }
 }
 
@@ -849,7 +897,7 @@ export async function uninstallAcpAgent(agentId) {
   await writeInstalledStore(store)
   return {
     ok: true,
-    installed: Object.values(store)
+    installed: Object.values(store).map((a) => toPublicInstalledAgent(a))
   }
 }
 
@@ -865,8 +913,8 @@ export async function setAcpAgentEnabled(agentId, enabled) {
   await writeInstalledStore(store)
   return {
     ok: true,
-    agent: store[agentId],
-    installed: Object.values(store)
+    agent: toPublicInstalledAgent(store[agentId]),
+    installed: Object.values(store).map((a) => toPublicInstalledAgent(a))
   }
 }
 
@@ -875,22 +923,21 @@ export async function saveAcpAgentEnv(agentId, customEnv = {}) {
   if (!store[agentId]) {
     throw new Error('Agen ACP belum terpasang.')
   }
-  const cleanEnv = {}
-  if (customEnv && typeof customEnv === 'object') {
-    for (const [k, v] of Object.entries(customEnv)) {
-      const key = String(k || '').trim()
-      if (key) cleanEnv[key] = String(v ?? '')
-    }
+  const { customEnvEncrypted } = encryptCustomEnvMap(customEnv)
+  delete store[agentId].customEnv
+  if (customEnvEncrypted) {
+    store[agentId].customEnvEncrypted = customEnvEncrypted
+  } else {
+    delete store[agentId].customEnvEncrypted
   }
-  store[agentId].customEnv = cleanEnv
   delete store[agentId].modelsCatalog
   await writeInstalledStore(store)
   // Restart proses aktif agar env baru segera berlaku
   await terminateClientsForAgent(agentId)
   return {
     ok: true,
-    agent: store[agentId],
-    installed: Object.values(store)
+    agent: toPublicInstalledAgent(store[agentId]),
+    installed: Object.values(store).map((a) => toPublicInstalledAgent(a))
   }
 }
 
@@ -952,7 +999,7 @@ function spawnAcpSubprocess(agentEntry, cwd) {
   const env = {
     ...process.env,
     ...sanitizeRegistryEnv(spec.env),
-    ...(agentEntry.customEnv || {})
+    ...sanitizeRegistryEnv(decryptCustomEnvMap(agentEntry))
   }
 
   const spawnOpts = {
@@ -2029,8 +2076,8 @@ class AcpClientProcess {
       authUrl: null,
       message:
         methodId === 'oauth-personal'
-          ? 'Membuka login akun Google (oauth-personal) di browser... Selesaikan proses masuk di browser Anda.'
-          : `Menjalankan autentikasi "${methodId}" pada ${this.agent.name}...`
+          ? 'Membuka login akun Google di browser... Selesaikan proses masuk di browser Anda.'
+          : `Menjalankan autentikasi pada ${this.agent.name}...`
     })
 
     try {
@@ -2042,7 +2089,7 @@ class AcpClientProcess {
         methodId,
         status: 'authenticated',
         authUrl: null,
-        message: `Berhasil masuk ke ${this.agent.name} menggunakan ${methodId}.`
+        message: `Berhasil masuk ke ${this.agent.name}.`
       })
       return {
         ok: true,

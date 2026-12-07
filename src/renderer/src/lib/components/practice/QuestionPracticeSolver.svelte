@@ -618,7 +618,7 @@
               type="button"
               onclick={handleSubmitAllReady}
               disabled={anyEvaluating}
-              class="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-[var(--accent-blue)] text-[#1E222A] hover:brightness-110 transition-all disabled:opacity-50"
+              class="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-[var(--accent-blue)] text-[var(--on-accent)] hover:brightness-110 transition-all disabled:opacity-50"
             >
               {#if isSubmittingAll}
                 <Loader2 class="w-3.5 h-3.5 animate-spin" />
@@ -804,7 +804,7 @@
                 type="button"
                 onclick={handleSubmitAllReady}
                 disabled={anyEvaluating || readySubmissions.length === 0}
-                class="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-[var(--accent-blue)] text-[#1E222A] hover:brightness-110 transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
+                class="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-[var(--accent-blue)] text-[var(--on-accent)] hover:brightness-110 transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
               >
                 {#if isSubmittingAll}
                   <Loader2 class="w-3.5 h-3.5 animate-spin" />
@@ -844,7 +844,7 @@
             <button
               type="button"
               onclick={onBack}
-              class="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-[var(--accent-green)] text-[#1E222A] hover:brightness-110 transition-colors shrink-0"
+              class="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-[var(--accent-green)] text-[var(--on-accent)] hover:brightness-110 transition-colors shrink-0"
             >
               Kembali ke Katalog
             </button>

@@ -1,16 +1,15 @@
-import MarkdownIt from 'markdown-it'
-import { isSafeMarkdownLink } from './safeLink.js'
 import {
   renderEnhancedKatexHtml,
   extractMarkdownMath,
   applyMathPlaceholders
 } from './mathUtils.js'
+import { createSafeMarkdownIt } from './markdownRenderer.js'
 import {
   CODE_LANGUAGES,
   buildHighlightedCodeBlockHtml,
   escapeHtml as escapeCodeHtml
 } from '../code/codeHighlight.js'
-import { isMermaidLanguage, buildMermaidBlockHtml } from './mermaidRenderer.js'
+import { buildMermaidBlockHtml } from './mermaidRenderer.js'
 
 const MAX_READ_HTML_CACHE_ENTRIES = 400
 const readHtmlCache = new Map()
@@ -58,8 +57,11 @@ function escapeHtml(str) {
 
 function unquoteYaml(val) {
   const s = String(val ?? '').trim()
-  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
-    return s.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, '\\')
+  if (s.length >= 2 && s.startsWith("'") && s.endsWith("'")) {
+    return s.slice(1, -1).replace(/''/g, "'")
+  }
+  if (s.length >= 2 && s.startsWith('"') && s.endsWith('"')) {
+    return s.slice(1, -1).replace(/\\([\\"])/g, '$1')
   }
   return s
 }
@@ -259,47 +261,13 @@ export function buildWikilinkHtml(target = '', alias = '', editable = true) {
 }
 
 function createMarkdownRenderer(editable = true) {
-  const md = new MarkdownIt({
-    html: false,
-    linkify: true,
+  return createSafeMarkdownIt({
     breaks: false,
-    typographer: false
+    typographer: false,
+    wrapTables: false,
+    editable,
+    renderCodeBlock: (lang, code) => buildCodeBlockHtml(lang, code, editable)
   })
-  md.validateLink = isSafeMarkdownLink
-
-  // Render fenced code blocks menjadi widget diagram Mermaid atau blok kode interaktif
-  md.renderer.rules.fence = (tokens, idx) => {
-    const token = tokens[idx]
-    const info = token.info ? token.info.trim().split(/\s+/)[0] : 'plaintext'
-    const code = token.content.replace(/\n$/, '')
-    if (isMermaidLanguage(info)) {
-      return buildMermaidBlockHtml(code, editable) + '\n'
-    }
-    return buildCodeBlockHtml(info || 'plaintext', code, editable) + '\n'
-  }
-
-  md.renderer.rules.code_block = (tokens, idx) => {
-    const code = tokens[idx].content.replace(/\n$/, '')
-    return buildCodeBlockHtml('plaintext', code, editable) + '\n'
-  }
-
-  const defaultLinkOpen =
-    md.renderer.rules.link_open ||
-    ((tokens, idx, options, _env, self) => self.renderToken(tokens, idx, options))
-
-  md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
-    const targetIdx = tokens[idx].attrIndex('target')
-    if (targetIdx < 0) tokens[idx].attrPush(['target', '_blank'])
-    else tokens[idx].attrs[targetIdx][1] = '_blank'
-
-    const relIdx = tokens[idx].attrIndex('rel')
-    if (relIdx < 0) tokens[idx].attrPush(['rel', 'noopener noreferrer'])
-    else tokens[idx].attrs[relIdx][1] = 'noopener noreferrer'
-
-    return defaultLinkOpen(tokens, idx, options, env, self)
-  }
-
-  return md
 }
 
 /**
@@ -320,8 +288,8 @@ function preprocessCustomSyntax(markdownBody, editable = true, options = {}) {
   })
 }
 
-function postprocessRenderedHtml(html, placeholders, editable = true) {
-  let out = applyMathPlaceholders(html, placeholders, 'WYSIWYG')
+function postprocessRenderedHtml(html, placeholders, tokenPrefix, editable = true) {
+  let out = applyMathPlaceholders(html, placeholders, tokenPrefix)
 
   // Konversi item task list (- [ ] / - [x]) menjadi checkbox interaktif
   const ceAttr = editable ? ' contenteditable="false"' : ''
@@ -347,9 +315,9 @@ export function markdownToEditorHtml(markdownBody = '', options = {}) {
   if (!trimmed) {
     return '<p><br></p>'
   }
-  const { text, placeholders } = preprocessCustomSyntax(markdownBody, true, options)
+  const { text, placeholders, tokenPrefix } = preprocessCustomSyntax(markdownBody, true, options)
   const rendered = editableMd.render(text)
-  const finalHtml = postprocessRenderedHtml(rendered, placeholders, true).trim()
+  const finalHtml = postprocessRenderedHtml(rendered, placeholders, tokenPrefix, true).trim()
   return finalHtml || '<p><br></p>'
 }
 
@@ -375,9 +343,9 @@ export function markdownToReadHtml(markdownBody = '', options = {}) {
     return cached
   }
 
-  const { text, placeholders } = preprocessCustomSyntax(src, false, options)
+  const { text, placeholders, tokenPrefix } = preprocessCustomSyntax(src, false, options)
   const rendered = readMd.render(text)
-  const result = postprocessRenderedHtml(rendered, placeholders, false)
+  const result = postprocessRenderedHtml(rendered, placeholders, tokenPrefix, false)
 
   if (canCache) {
     setReadHtmlCache(cacheKey, result)

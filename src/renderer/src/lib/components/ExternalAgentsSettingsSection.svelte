@@ -487,7 +487,7 @@
       <button
         type="button"
         onclick={openAcpRegistryInMainWindow}
-        class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 transition-opacity"
+        class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--accent-blue)] text-[var(--on-accent)] hover:opacity-90 transition-opacity"
       >
         <Store class="w-3.5 h-3.5" />
         <span>Jelajahi ACP Registry</span>
@@ -559,7 +559,7 @@
         <button
           type="button"
           onclick={openAcpRegistryInMainWindow}
-          class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 transition-opacity"
+          class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium bg-[var(--accent-blue)] text-[var(--on-accent)] hover:opacity-90 transition-opacity"
         >
           <Store class="w-3.5 h-3.5" />
           <span>Buka ACP Registry</span>
@@ -639,7 +639,7 @@
                       class="inline-flex items-center gap-1 text-[10px] font-sans px-1.5 py-0.5 rounded bg-[var(--accent-blue)]/15 text-[var(--accent-blue)] border border-[var(--accent-blue)]/30"
                     >
                       <ShieldCheck class="w-2.5 h-2.5" />
-                      <span>{authState?.methodId || 'oauth-personal'}</span>
+                      <span>{authState?.methodId === 'oauth-personal' || !authState?.methodId ? 'Akun Google' : 'Terautentikasi'}</span>
                     </span>
                   {:else if hasOAuthPersonal}
                     <span
@@ -657,7 +657,6 @@
                 {/if}
 
                 <div class="flex items-center gap-3 mt-1.5 flex-wrap text-[10px] text-[var(--text-muted)]">
-                  <span class="font-sans">ID: {agent.id}</span>
                   {#if agent.authors?.length > 0}
                     <span>Oleh {agent.authors.slice(0, 2).join(', ')}</span>
                   {/if}
@@ -719,7 +718,7 @@
                   disabled={settingActiveAgentId === agent.id}
                   onclick={() => handleToggleActiveInChat(agent)}
                   class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors disabled:opacity-50 {isActiveInChat
-                    ? 'bg-[var(--accent-purple)] text-[#21252B] hover:opacity-90'
+                    ? 'bg-[var(--accent-purple)] text-[var(--on-accent)] hover:opacity-90'
                     : 'border border-[var(--accent-purple)]/40 bg-[var(--accent-purple)]/10 text-[var(--accent-purple)] hover:bg-[var(--accent-purple)]/20'}"
                 >
                   <Plug class="w-3 h-3" />
@@ -734,14 +733,14 @@
                   onclick={() => handleAuthenticateAgent(agent, 'oauth-personal', isAuthenticated)}
                   class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors disabled:opacity-50 {isAuthenticated
                     ? 'border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
-                    : 'bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90'}"
+                    : 'bg-[var(--accent-blue)] text-[var(--on-accent)] hover:opacity-90'}"
                 >
                   {#if isAuthenticating}
                     <Loader2 class="w-3 h-3 animate-spin" />
                     <span>Menunggu Login...</span>
                   {:else}
                     <LogIn class="w-3 h-3" />
-                    <span>{isAuthenticated ? 'Ganti Akun (oauth-personal)' : 'Login Google (oauth-personal)'}</span>
+                    <span>{isAuthenticated ? 'Ganti Akun Google' : 'Login Google'}</span>
                   {/if}
                 </button>
 
@@ -853,7 +852,7 @@
                   type="button"
                   disabled={isSavingEnv}
                   onclick={() => handleSaveEnv(agent)}
-                  class="px-3 py-1 rounded-md text-[11px] font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 disabled:opacity-50 transition-opacity shrink-0"
+                  class="px-3 py-1 rounded-md text-[11px] font-medium bg-[var(--accent-blue)] text-[var(--on-accent)] hover:opacity-90 disabled:opacity-50 transition-opacity shrink-0"
                 >
                   {isSavingEnv ? 'Menyimpan...' : 'Simpan Env'}
                 </button>
@@ -870,7 +869,7 @@
                 <div class="flex items-start gap-2 min-w-0">
                   <Loader2 class="w-3.5 h-3.5 text-[var(--accent-blue)] animate-spin shrink-0 mt-0.5" />
                   <span class="leading-relaxed">
-                    {authProgress?.message || 'Menunggu proses autentikasi Google (oauth-personal) di browser...'}
+                    {authProgress?.message || 'Menunggu proses autentikasi Google di browser...'}
                   </span>
                 </div>
                 <button
@@ -886,7 +885,7 @@
                   <button
                     type="button"
                     onclick={() => window.api?.acp?.openAuthUrl(authProgress.authUrl)}
-                    class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 transition-opacity"
+                    class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium bg-[var(--accent-blue)] text-[var(--on-accent)] hover:opacity-90 transition-opacity"
                   >
                     <ExternalLink class="w-3 h-3" />
                     <span>Buka Tautan Login di Browser</span>

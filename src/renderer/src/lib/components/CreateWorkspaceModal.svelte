@@ -181,7 +181,7 @@
       <button
         type="submit"
         disabled={isSubmitting}
-        class="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-sans font-semibold bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 disabled:opacity-50 transition-opacity"
+        class="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-sans font-semibold bg-[var(--accent-blue)] text-[var(--on-accent)] hover:opacity-90 disabled:opacity-50 transition-opacity"
       >
         <Plus class="w-3.5 h-3.5 stroke-[2.2]" />
         <span>{isSubmitting ? 'Membuat Workspace...' : 'Buat dan Buka Workspace'}</span>

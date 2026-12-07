@@ -3787,7 +3787,7 @@
           <button
             type="submit"
             disabled={!linkPopover.url.trim()}
-            class="px-3 py-1 rounded-md text-xs font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] disabled:opacity-45"
+            class="px-3 py-1 rounded-md text-xs font-sans font-medium bg-[var(--accent-blue)] text-[var(--on-accent)] disabled:opacity-45"
           >
             Sisipkan
           </button>

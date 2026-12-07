@@ -304,17 +304,76 @@ function formatPythonCode(source) {
 }
 
 /**
- * Formatter ringan berbasis token untuk bahasa berstruktur kurung kurawal (C, C++, Java, Go, Rust)
+ * Memeriksa apakah karakter kutip tunggal pada posisi `pos` merupakan char literal Rust
+ * (mis. `'a'`, `'\n'`, `'\x7f'`, `'\u{1F600}'`) dan bukan lifetime (`'a`, `'static`, `'_`).
+ * Mengembalikan indeks akhir setelah kutip penutup, atau -1 bila bukan char literal.
  */
-function formatBraceLanguageCode(source, lang) {
-  const indentUnit = lang === 'go' ? '\t' : '    '
-  const raw = String(source ?? '').replace(/\r\n/g, '\n')
+function matchRustCharLiteralEnd(raw, pos) {
+  if (raw[pos] !== "'") return -1
+  let j = pos + 1
+  if (j >= raw.length || raw[j] === '\n') return -1
+  if (raw[j] === '\\') {
+    j++
+    if (j >= raw.length) return -1
+    if (raw[j] === 'x') {
+      j += 3
+    } else if (raw[j] === 'u' && raw[j + 1] === '{') {
+      const closeBrace = raw.indexOf('}', j + 2)
+      if (closeBrace === -1 || closeBrace - j > 10) return -1
+      j = closeBrace + 1
+    } else {
+      j++
+    }
+    return raw[j] === "'" ? j + 1 : -1
+  }
+  // Karakter tunggal (termasuk surrogate pair UTF-16) diikuti kutip penutup
+  const cp = raw.codePointAt(j)
+  const charLen = cp !== undefined && cp > 0xffff ? 2 : 1
+  if (raw[j + charLen] === "'") {
+    return j + charLen + 1
+  }
+  return -1
+}
 
-  // Tokenisasi menjadi segmen berbaris dengan kesadaran string & komentar
+/**
+ * Mencocokkan Rust raw string (`r"..."`, `r#"..."#`, `br#"..."#`, `cr#"..."#`) di posisi `pos`.
+ * Mengembalikan indeks akhir setelah penutup, atau -1 bila tidak cocok.
+ */
+function matchRustRawStringEnd(raw, pos) {
+  // Pastikan tidak berada di tengah identifier (mis. `str"..."` bukan raw string)
+  if (pos > 0 && /[a-zA-Z0-9_]/.test(raw[pos - 1])) return -1
+  const slice = raw.slice(pos)
+  const m = slice.match(/^(?:[bc])?r(#*)"/)
+  if (!m) return -1
+  const hashes = m[1]
+  const closeDelim = '"' + hashes
+  const closeIdx = raw.indexOf(closeDelim, pos + m[0].length)
+  return closeIdx === -1 ? raw.length : closeIdx + closeDelim.length
+}
+
+/**
+ * Mencocokkan C++ raw string literal (`R"(...)"`, `R"delim(...)delim"`, `u8R"(...)"`) di posisi `pos`.
+ */
+function matchCppRawStringEnd(raw, pos) {
+  if (pos > 0 && /[a-zA-Z0-9_]/.test(raw[pos - 1])) return -1
+  const slice = raw.slice(pos)
+  const m = slice.match(/^(?:u8|u|U|L)?R"([^()\\\s]{0,16})\(/)
+  if (!m) return -1
+  const closeDelim = `)${m[1]}"`
+  const closeIdx = raw.indexOf(closeDelim, pos + m[0].length)
+  return closeIdx === -1 ? raw.length : closeIdx + closeDelim.length
+}
+
+/**
+ * Tokenisasi satu lintasan (single-pass) untuk bahasa berstruktur kurung kurawal
+ * (C, C++, Java, Go, Rust) agar komentar blok, raw string, lifetime Rust, dan digit separator C++
+ * tidak pernah terkorupsi saat normalisasi indentasi & spasi.
+ */
+function tokenizeBraceLanguage(raw, lang) {
   const tokens = []
   let i = 0
   let cur = ''
-  const flushText = () => {
+  const flushCode = () => {
     if (cur) {
       tokens.push({ type: 'code', value: cur })
       cur = ''
@@ -326,7 +385,7 @@ function formatBraceLanguageCode(source, lang) {
 
     // Line comment //
     if (ch === '/' && raw[i + 1] === '/') {
-      flushText()
+      flushCode()
       const nl = raw.indexOf('\n', i)
       const end = nl === -1 ? raw.length : nl
       tokens.push({ type: 'line-comment', value: raw.slice(i, end) })
@@ -334,19 +393,35 @@ function formatBraceLanguageCode(source, lang) {
       continue
     }
 
-    // Block comment /* ... */
+    // Block comment /* ... */ (mendukung nested block comment pada Rust)
     if (ch === '/' && raw[i + 1] === '*') {
-      flushText()
-      const close = raw.indexOf('*/', i + 2)
-      const end = close === -1 ? raw.length : close + 2
-      tokens.push({ type: 'block-comment', value: raw.slice(i, end) })
-      i = end
+      flushCode()
+      const start = i
+      if (lang === 'rust') {
+        let depth = 1
+        i += 2
+        while (i < raw.length && depth > 0) {
+          if (raw[i] === '/' && raw[i + 1] === '*') {
+            depth++
+            i += 2
+          } else if (raw[i] === '*' && raw[i + 1] === '/') {
+            depth--
+            i += 2
+          } else {
+            i++
+          }
+        }
+      } else {
+        const close = raw.indexOf('*/', i + 2)
+        i = close === -1 ? raw.length : close + 2
+      }
+      tokens.push({ type: 'block-comment', value: raw.slice(start, i) })
       continue
     }
 
-    // Backtick raw string (Go)
+    // Go raw string literal `...`
     if (lang === 'go' && ch === '`') {
-      flushText()
+      flushCode()
       const close = raw.indexOf('`', i + 1)
       const end = close === -1 ? raw.length : close + 1
       tokens.push({ type: 'string', value: raw.slice(i, end) })
@@ -354,18 +429,86 @@ function formatBraceLanguageCode(source, lang) {
       continue
     }
 
-    // String / char literal "..." atau '...'
-    if (ch === '"' || ch === "'") {
-      flushText()
-      const delim = ch
+    // Rust raw string literal r#"..."# / br#"..."#
+    if (lang === 'rust' && (ch === 'r' || ch === 'b' || ch === 'c')) {
+      const rawEnd = matchRustRawStringEnd(raw, i)
+      if (rawEnd !== -1) {
+        flushCode()
+        tokens.push({ type: 'string', value: raw.slice(i, rawEnd) })
+        i = rawEnd
+        continue
+      }
+    }
+
+    // C++ raw string literal R"delim(...)delim"
+    if (lang === 'cpp' && (ch === 'R' || ch === 'u' || ch === 'U' || ch === 'L')) {
+      const rawEnd = matchCppRawStringEnd(raw, i)
+      if (rawEnd !== -1) {
+        flushCode()
+        tokens.push({ type: 'string', value: raw.slice(i, rawEnd) })
+        i = rawEnd
+        continue
+      }
+    }
+
+    // Double-quoted string literal "..."
+    if (ch === '"') {
+      flushCode()
       let j = i + 1
       while (j < raw.length) {
         if (raw[j] === '\\') {
           j += 2
           continue
         }
-        if (raw[j] === delim) {
+        if (raw[j] === '"') {
           j++
+          break
+        }
+        j++
+      }
+      tokens.push({ type: 'string', value: raw.slice(i, j) })
+      i = j
+      continue
+    }
+
+    // Single quote: bedakan lifetime Rust & C++14 digit separator dari char literal
+    if (ch === "'") {
+      if (lang === 'rust') {
+        const charEnd = matchRustCharLiteralEnd(raw, i)
+        if (charEnd !== -1) {
+          flushCode()
+          tokens.push({ type: 'string', value: raw.slice(i, charEnd) })
+          i = charEnd
+          continue
+        }
+        // Rust lifetime (mis. 'a, 'static, '_) -> tetap sebagai token kode
+        cur += ch
+        i++
+        continue
+      }
+
+      if (
+        (lang === 'cpp' || lang === 'c') &&
+        i > 0 &&
+        i + 1 < raw.length &&
+        /[0-9a-fA-F]/.test(raw[i - 1]) &&
+        /[0-9a-fA-F]/.test(raw[i + 1])
+      ) {
+        // C++14 digit separator (mis. 1'000'000 atau 0xFF'FF)
+        cur += ch
+        i++
+        continue
+      }
+
+      flushCode()
+      let j = i + 1
+      while (j < raw.length) {
+        if (raw[j] === '\\') {
+          j += 2
+          continue
+        }
+        if (raw[j] === "'" || raw[j] === '\n') {
+          if (raw[j] === "'") j++
           break
         }
         j++
@@ -378,29 +521,51 @@ function formatBraceLanguageCode(source, lang) {
     cur += ch
     i++
   }
-  flushText()
+  flushCode()
+  return tokens
+}
 
-  // Susun ulang per baris dengan menjaga struktur logis dan hanya merapikan indentasi brace, whitespace, dan baris kosong
-  const rebuilt = []
-  let lineBuf = ''
+/**
+ * Formatter ringan berbasis token untuk bahasa berstruktur kurung kurawal (C, C++, Java, Go, Rust)
+ */
+function formatBraceLanguageCode(source, lang) {
+  const indentUnit = lang === 'go' ? '\t' : '    '
+  const raw = String(source ?? '').replace(/\r\n/g, '\n')
+  const tokens = tokenizeBraceLanguage(raw, lang)
+
+  // Pecah stream token menjadi baris-baris bertoken tanpa menghilangkan klasifikasi token
+  const tokenLines = [[]]
   let parenDepth = 0
 
-  const pushRebuiltLine = (text) => {
-    rebuilt.push(text)
+  const currentLine = () => tokenLines[tokenLines.length - 1]
+  const pushTokenToLine = (type, value, extra = null) => {
+    if (!value) return
+    const line = currentLine()
+    const prev = line[line.length - 1]
+    if (prev && prev.type === type && type === 'code' && !extra && !prev.extra) {
+      prev.value += value
+    } else {
+      line.push(extra ? { type, value, ...extra } : { type, value })
+    }
+  }
+  const lineRawText = (line) => line.map((t) => t.value).join('')
+  const startNewLine = () => {
+    tokenLines.push([])
   }
 
   for (const tok of tokens) {
     if (tok.type === 'string' || tok.type === 'block-comment') {
       const parts = tok.value.split('\n')
-      lineBuf += parts[0]
+      pushTokenToLine(tok.type, parts[0], { isContinuation: false })
       for (let p = 1; p < parts.length; p++) {
-        pushRebuiltLine(lineBuf)
-        lineBuf = parts[p]
+        startNewLine()
+        pushTokenToLine(tok.type, parts[p], { isContinuation: true })
       }
       continue
     }
+
     if (tok.type === 'line-comment') {
-      lineBuf += tok.value
+      pushTokenToLine('line-comment', tok.value)
       continue
     }
 
@@ -408,51 +573,58 @@ function formatBraceLanguageCode(source, lang) {
     for (let k = 0; k < str.length; k++) {
       const c = str[k]
       if (c === '\n') {
-        pushRebuiltLine(lineBuf)
-        lineBuf = ''
+        startNewLine()
         continue
       }
       if (c === '(') parenDepth++
       else if (c === ')') parenDepth = Math.max(0, parenDepth - 1)
 
       if (c === '{') {
-        const trimmedBuf = lineBuf.trim()
-        if (trimmedBuf && !trimmedBuf.startsWith('#')) {
-          lineBuf = `${trimmedBuf} {`
-          // Jika masih ada pernyataan lain di baris yang sama setelah `{`, pecah ke baris baru
+        const curText = lineRawText(currentLine()).trim()
+        if (curText && !curText.startsWith('#')) {
+          // Jangan memecah brace inline (mis. `use std::{A, B};`, `{1, 2, 3}`, `struct S { int x; };`)
           const restLookahead = str.slice(k + 1)
           const nextNl = restLookahead.indexOf('\n')
           const sameLineRest = (nextNl === -1 ? restLookahead : restLookahead.slice(0, nextNl)).trim()
-          if (sameLineRest && !sameLineRest.startsWith('}') && parenDepth === 0) {
-            pushRebuiltLine(lineBuf)
-            lineBuf = ''
+          const closesOnSameLine = sameLineRest.includes('}')
+          if (sameLineRest && !closesOnSameLine && parenDepth === 0) {
+            pushTokenToLine('code', ' {')
+            startNewLine()
+            continue
           }
+        }
+      }
+
+      if (c === '}' && parenDepth === 0) {
+        const line = currentLine()
+        const curText = lineRawText(line).trim()
+        const hasOpenBraceInCode = line.some((t) => t.type === 'code' && t.value.includes('{'))
+        if (curText && !curText.startsWith('#') && !hasOpenBraceInCode) {
+          startNewLine()
+          pushTokenToLine('code', '}')
           continue
         }
       }
 
-      if (c === '}' && lineBuf.trim() && parenDepth === 0 && !lineBuf.trim().startsWith('#')) {
-        // Pecah `foo(); }` menjadi baris baru sebelum `}` bila bukan `{}` satu baris
-        if (!lineBuf.includes('{')) {
-          pushRebuiltLine(lineBuf)
-          lineBuf = '}'
-          continue
-        }
-      }
-
-      lineBuf += c
+      pushTokenToLine('code', c)
     }
   }
-  pushRebuiltLine(lineBuf)
 
-  // Hitung level indentasi kurung kurawal per baris
+  // Normalisasi indentasi & spasi hanya pada token `code`, menjaga string & komentar tetap utuh
   let braceLevel = 0
   const formattedLines = []
   let blankRun = 0
 
-  for (const rawLine of rebuilt) {
-    const trimmed = rawLine.trim()
-    if (!trimmed) {
+  for (const line of tokenLines) {
+    // Jika baris adalah lanjutan raw string multi-baris, pertahankan indentasi aslinya apa adanya
+    if (line.length > 0 && line[0].type === 'string' && line[0].isContinuation) {
+      blankRun = 0
+      formattedLines.push(lineRawText(line).replace(/[ \t]+$/, ''))
+      continue
+    }
+
+    const fullTrimmed = lineRawText(line).trim()
+    if (!fullTrimmed) {
       blankRun++
       if (blankRun <= 1 && formattedLines.length > 0) {
         formattedLines.push('')
@@ -461,80 +633,92 @@ function formatBraceLanguageCode(source, lang) {
     }
     blankRun = 0
 
-    // Preprocessor C/C++ selalu di kolom 0
-    if ((lang === 'c' || lang === 'cpp') && trimmed.startsWith('#')) {
-      formattedLines.push(trimmed.replace(/[ \t]+/g, ' '))
+    // Preprocessor C/C++ selalu di kolom 0 dengan konten string/komentar tetap utuh
+    if ((lang === 'c' || lang === 'cpp') && line[0]?.type === 'code' && line[0].value.trimStart().startsWith('#')) {
+      let preOut = ''
+      for (const seg of line) {
+        if (seg.type === 'code') {
+          preOut += seg.value.replace(/[ \t]+/g, ' ')
+        } else {
+          preOut += seg.value
+        }
+      }
+      formattedLines.push(preOut.trim())
       continue
     }
 
-    // Hitung kurung kurawal di luar string & komentar pada baris ini
-    let leadingClose = 0
-    let idx = 0
-    while (idx < trimmed.length && trimmed[idx] === '}') {
-      leadingClose++
-      idx++
+    // Lanjutan block comment (` * ...` atau ` */`) disejajarkan rapi di level indentasi saat ini
+    if (line.length === 1 && line[0].type === 'block-comment' && line[0].isContinuation) {
+      const commentTrimmed = line[0].value.trim()
+      const starAlign = commentTrimmed.startsWith('*') ? ' ' : ''
+      formattedLines.push(`${indentUnit.repeat(braceLevel)}${starAlign}${commentTrimmed}`)
+      continue
     }
-    const lineLevel = Math.max(0, braceLevel - leadingClose)
 
+    // Hitung kurung kurawal HANYA pada token `code`
+    let leadingClose = 0
+    let seenNonCloseCode = false
     let openCount = 0
     let closeCount = 0
-    let inStr = null
-    for (let j = 0; j < trimmed.length; j++) {
-      const ch = trimmed[j]
-      if (inStr) {
-        if (ch === '\\') {
-          j++
-          continue
+    for (const seg of line) {
+      if (seg.type !== 'code') {
+        if (seg.value.trim()) seenNonCloseCode = true
+        continue
+      }
+      for (let j = 0; j < seg.value.length; j++) {
+        const ch = seg.value[j]
+        if (ch === '{') {
+          openCount++
+          seenNonCloseCode = true
+        } else if (ch === '}') {
+          closeCount++
+          if (!seenNonCloseCode) leadingClose++
+        } else if (ch !== ' ' && ch !== '\t') {
+          seenNonCloseCode = true
         }
-        if (ch === inStr) inStr = null
-        continue
       }
-      if (ch === '/' && trimmed[j + 1] === '/') break
-      if (ch === '"' || ch === "'" || (lang === 'go' && ch === '`')) {
-        inStr = ch
-        continue
-      }
-      if (ch === '{') openCount++
-      else if (ch === '}') closeCount++
     }
 
-    // Normalisasi spasi setelah koma & sebelum `{` di luar string/komentar
+    const lineLevel = Math.max(0, braceLevel - leadingClose)
+
+    // Normalisasi spasi pada segmen `code` saja; biarkan string & komentar persis apa adanya
     let normalized = ''
-    let sQuote = null
-    for (let j = 0; j < trimmed.length; j++) {
-      const ch = trimmed[j]
-      if (sQuote) {
-        normalized += ch
-        if (ch === '\\' && j + 1 < trimmed.length) {
-          normalized += trimmed[j + 1]
-          j++
+    for (let sIdx = 0; sIdx < line.length; sIdx++) {
+      const seg = line[sIdx]
+      if (seg.type === 'line-comment') {
+        if (normalized && !normalized.endsWith(' ')) normalized += ' '
+        normalized += seg.value.trimEnd()
+        continue
+      }
+      if (seg.type === 'block-comment' || seg.type === 'string') {
+        normalized += seg.value
+        continue
+      }
+
+      const str = seg.value
+      for (let j = 0; j < str.length; j++) {
+        const ch = str[j]
+        if (ch === ' ' || ch === '\t') {
+          if (normalized && !normalized.endsWith(' ')) normalized += ' '
           continue
         }
-        if (ch === sQuote) sQuote = null
-        continue
-      }
-      if (ch === '/' && trimmed[j + 1] === '/') {
-        if (normalized && !normalized.endsWith(' ')) normalized += ' '
-        normalized += trimmed.slice(j)
-        break
-      }
-      if (ch === '"' || ch === "'" || (lang === 'go' && ch === '`')) {
-        sQuote = ch
+        if (ch === ',') {
+          normalized = normalized.replace(/ +$/, '') + ','
+          const nextInSeg = str[j + 1]
+          const hasNextToken = sIdx + 1 < line.length
+          if (
+            (nextInSeg && nextInSeg !== ' ' && nextInSeg !== '\t' && nextInSeg !== '\n') ||
+            (!nextInSeg && hasNextToken)
+          ) {
+            normalized += ' '
+          }
+          continue
+        }
         normalized += ch
-        continue
       }
-      if (ch === ',' && trimmed[j + 1] && trimmed[j + 1] !== ' ' && trimmed[j + 1] !== '\n') {
-        normalized += ', '
-        continue
-      }
-      if (ch === ' ' || ch === '\t') {
-        if (!normalized.endsWith(' ')) normalized += ' '
-        continue
-      }
-      normalized += ch
     }
 
-    formattedLines.push(`${indentUnit.repeat(lineLevel)}${normalized.trimEnd()}`)
+    formattedLines.push(`${indentUnit.repeat(lineLevel)}${normalized.trim()}`)
     braceLevel = Math.max(0, braceLevel + openCount - closeCount)
   }
 
@@ -659,63 +843,5 @@ export async function formatCodeSnippet(code = '', language = 'plaintext') {
     formatted: cleaned,
     changed: cleaned !== raw.replace(/\n+$/, ''),
     engine: 'whitespace'
-  }
-}
-
-/**
- * Memformat semua fenced code block (```lang / ~~~lang) di dalam dokumen Markdown
- * sambil menjaga blok ~~~question dan konten catatan lainnya tetap utuh.
- */
-export async function formatMarkdownCodeBlocks(markdown = '') {
-  const src = String(markdown ?? '').replace(/\r\n/g, '\n')
-  const fenceRegex = /(^|\n)(```|~~~)([^\n]*)\n([\s\S]*?)\n\2(?=\n|$)/g
-  const matches = []
-  let m
-  while ((m = fenceRegex.exec(src)) !== null) {
-    matches.push({
-      start: m.index,
-      end: fenceRegex.lastIndex,
-      leading: m[1],
-      fence: m[2],
-      info: m[3],
-      body: m[4]
-    })
-  }
-
-  if (matches.length === 0) {
-    return { ok: true, formatted: src, formattedBlockCount: 0, errors: [] }
-  }
-
-  let out = ''
-  let cursor = 0
-  let formattedBlockCount = 0
-  const errors = []
-
-  for (const item of matches) {
-    out += src.slice(cursor, item.start)
-    cursor = item.end
-
-    const langToken = String(item.info || '').trim().split(/\s+/)[0] || 'plaintext'
-    if (langToken.toLowerCase() === 'question') {
-      out += src.slice(item.start, item.end)
-      continue
-    }
-
-    const res = await formatCodeSnippet(item.body, langToken)
-    if (res.ok) {
-      if (res.changed) formattedBlockCount += 1
-      out += `${item.leading}${item.fence}${item.info}\n${res.formatted}\n${item.fence}`
-    } else {
-      errors.push(`${langToken}: ${res.error}`)
-      out += src.slice(item.start, item.end)
-    }
-  }
-  out += src.slice(cursor)
-
-  return {
-    ok: errors.length === 0 || formattedBlockCount > 0,
-    formatted: out,
-    formattedBlockCount,
-    errors
   }
 }

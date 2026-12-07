@@ -24,15 +24,9 @@
     Layers,
     Magnet
   } from 'lucide-svelte'
-  import MarkdownIt from 'markdown-it'
-  import {
-    renderEnhancedKatexHtml,
-    extractMarkdownMath,
-    applyMathPlaceholders
-  } from '../markdown/mathUtils.js'
   import { getCompactInlineMathHover } from '$lib/stores/mathPreferences.svelte.js'
-  import { buildHighlightedCodeBlockHtml } from '$lib/code/codeHighlight.js'
-  import { isMermaidLanguage, buildMermaidBlockHtml, mermaidAction } from '$lib/markdown/mermaidRenderer.js'
+  import { renderMarkdownWithMath } from '../markdown/markdownRenderer.js'
+  import { mermaidAction } from '$lib/markdown/mermaidRenderer.js'
   import RoadmapFlowNode from './RoadmapFlowNode.svelte'
   import RoadmapGroupNode from './RoadmapGroupNode.svelte'
   import RoadmapEditorInspector from './RoadmapEditorInspector.svelte'
@@ -57,92 +51,12 @@
     applyGroupResizeToRoadmap
   } from '../roadmapGroupResize.js'
 
-  import { isSafeMarkdownLink } from '../markdown/safeLink.js'
-
-  const descMd = new MarkdownIt({
-    html: false,
-    linkify: true,
-    breaks: true
-  })
-  descMd.validateLink = isSafeMarkdownLink
-
-  descMd.renderer.rules.fence = (tokens, idx) => {
-    const token = tokens[idx]
-    const info = token.info ? token.info.trim().split(/\s+/)[0] : 'plaintext'
-    const code = token.content.replace(/\n$/, '')
-    if (isMermaidLanguage(info)) {
-      return buildMermaidBlockHtml(code, false) + '\n'
-    }
-    return buildHighlightedCodeBlockHtml(info || 'plaintext', code, false) + '\n'
-  }
-
-  descMd.renderer.rules.code_block = (tokens, idx) => {
-    const code = tokens[idx].content.replace(/\n$/, '')
-    return buildHighlightedCodeBlockHtml('plaintext', code, false) + '\n'
-  }
-
-  const defaultDescLinkOpen =
-    descMd.renderer.rules.link_open ||
-    ((tokens, idx, options, _env, self) => self.renderToken(tokens, idx, options))
-
-  descMd.renderer.rules.link_open = (tokens, idx, options, env, self) => {
-    const targetIdx = tokens[idx].attrIndex('target')
-    if (targetIdx < 0) tokens[idx].attrPush(['target', '_blank'])
-    else tokens[idx].attrs[targetIdx][1] = '_blank'
-
-    const relIdx = tokens[idx].attrIndex('rel')
-    if (relIdx < 0) tokens[idx].attrPush(['rel', 'noopener noreferrer'])
-    else tokens[idx].attrs[relIdx][1] = 'noopener noreferrer'
-
-    return defaultDescLinkOpen(tokens, idx, options, env, self)
-  }
-
-  function escapeDescAttr(str) {
-    return String(str ?? '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;')
-  }
-
-  function renderDescMathSafe(latex, displayMode = false) {
-    const clean = String(latex || '').trim()
-    if (!clean) return null
-    const compact = !displayMode && getCompactInlineMathHover()
-    const res = renderEnhancedKatexHtml(clean, {
-      displayMode,
-      compactInlineFractions: compact
-    })
-    return res.html ? res : null
-  }
-
-  function buildDescMathTag(res, asBlock = false) {
-    if (!res) return ''
-    const escaped = escapeDescAttr(res.originalLatex)
-    if (asBlock) {
-      return `<div class="ai-math-block" data-math-latex="${escaped}">${res.html}</div>`
-    }
-    const compactCls = res.wasCompacted ? ' is-compacted-math' : ''
-    return `<span class="ai-math-inline${compactCls}" data-math-latex="${escaped}">${res.html}</span>`
-  }
-
   function renderNodeDescriptionMarkdown(rawText) {
-    if (!rawText) return ''
-    const { text, placeholders } = extractMarkdownMath(rawText, {
+    return renderMarkdownWithMath(rawText, {
       inline: false,
-      tokenPrefix: 'DESC_MATH',
-      renderBlock: (latex) => {
-        const rendered = renderDescMathSafe(latex, true)
-        return rendered ? buildDescMathTag(rendered, true) : ''
-      },
-      renderInline: (latex) => {
-        const rendered = renderDescMathSafe(latex, false)
-        return rendered ? buildDescMathTag(rendered, false) : ''
-      }
+      wrapTables: false,
+      compactInlineFractions: getCompactInlineMathHover()
     })
-    const rendered = descMd.render(text)
-    return applyMathPlaceholders(rendered, placeholders, 'DESC_MATH')
   }
 
   const nodeTypes = {
@@ -2164,7 +2078,7 @@
                 ? 'Keluar dari Mode Editor Roadmap'
                 : 'Aktifkan Mode Editor untuk menambah, menggeser, dan menghubungkan node'}
               class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-sans transition-colors cursor-pointer {isEditorMode
-                ? 'border-[var(--accent-blue)] bg-[var(--accent-blue)] text-[#21252B] font-medium'
+                ? 'border-[var(--accent-blue)] bg-[var(--accent-blue)] text-[var(--on-accent)] font-medium'
                 : 'roadmap-hover-blue-border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:text-[var(--accent-blue)]'}"
             >
               {#if isEditorMode}
@@ -2279,7 +2193,7 @@
                 type="button"
                 onclick={() => handleAddNode()}
                 title="Tambah node topik baru"
-                class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 transition-opacity cursor-pointer"
+                class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-sans font-medium bg-[var(--accent-blue)] text-[var(--on-accent)] hover:opacity-90 transition-opacity cursor-pointer"
               >
                 <Plus class="w-3.5 h-3.5" />
                 <span>Tambah Node</span>
@@ -2404,7 +2318,7 @@
                     <button
                       type="button"
                       onclick={() => handleAddNode()}
-                      class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 transition-opacity cursor-pointer"
+                      class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-sans font-medium bg-[var(--accent-blue)] text-[var(--on-accent)] hover:opacity-90 transition-opacity cursor-pointer"
                     >
                       <Plus class="w-3.5 h-3.5" />
                       <span>Tambah Node Pertama</span>
@@ -2421,7 +2335,7 @@
                     <button
                       type="button"
                       onclick={() => toggleEditorMode(true)}
-                      class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 transition-opacity cursor-pointer"
+                      class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-sans font-medium bg-[var(--accent-blue)] text-[var(--on-accent)] hover:opacity-90 transition-opacity cursor-pointer"
                     >
                       <Pencil class="w-3.5 h-3.5" />
                       <span>Aktifkan Mode Editor</span>
@@ -2754,7 +2668,7 @@
                         <button
                           type="submit"
                           disabled={!newRefTitle.trim()}
-                          class="px-2.5 py-1 rounded text-[11px] font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] disabled:opacity-50"
+                          class="px-2.5 py-1 rounded text-[11px] font-sans font-medium bg-[var(--accent-blue)] text-[var(--on-accent)] disabled:opacity-50"
                         >
                           Simpan
                         </button>
@@ -2887,7 +2801,7 @@
                       <button
                         type="submit"
                         disabled={!newNoteTitle.trim() || isSavingNote}
-                        class="px-2.5 py-1 rounded text-[11px] font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] disabled:opacity-50"
+                        class="px-2.5 py-1 rounded text-[11px] font-sans font-medium bg-[var(--accent-blue)] text-[var(--on-accent)] disabled:opacity-50"
                       >
                         {isSavingNote ? 'Menyimpan...' : 'Tambah'}
                       </button>
@@ -3240,7 +3154,7 @@
             <button
               type="submit"
               disabled={!emptyFieldNameInput.trim() || isCreatingEmptyField}
-              class="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 disabled:opacity-50 transition-opacity"
+              class="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-sans font-medium bg-[var(--accent-blue)] text-[var(--on-accent)] hover:opacity-90 disabled:opacity-50 transition-opacity"
             >
               <Plus class="w-3.5 h-3.5" />
               <span>{isCreatingEmptyField ? 'Membuat...' : 'Buat & Buka Editor'}</span>
@@ -3304,7 +3218,7 @@
             type="button"
             disabled={isDeletingField}
             onclick={confirmDeleteField}
-            class="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-sans font-medium bg-[var(--accent-red)] text-[#21252B] hover:opacity-90 disabled:opacity-60 transition-opacity"
+            class="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-sans font-medium bg-[var(--accent-red)] text-[var(--on-accent)] hover:opacity-90 disabled:opacity-60 transition-opacity"
           >
             <Trash2 class="w-3.5 h-3.5" />
             <span>{isDeletingField ? 'Menghapus...' : 'Hapus Bidang'}</span>

@@ -1,14 +1,8 @@
 <script>
   import { onMount, tick } from 'svelte'
-  import MarkdownIt from 'markdown-it'
-  import {
-    renderEnhancedKatexHtml,
-    extractMarkdownMath,
-    applyMathPlaceholders
-  } from '../markdown/mathUtils.js'
   import { getCompactInlineMathHover } from '$lib/stores/mathPreferences.svelte.js'
-  import { buildHighlightedCodeBlockHtml } from '$lib/code/codeHighlight.js'
-  import { isMermaidLanguage, buildMermaidBlockHtml, mermaidAction } from '$lib/markdown/mermaidRenderer.js'
+  import { renderMarkdownWithMath } from '$lib/markdown/markdownRenderer.js'
+  import { mermaidAction } from '$lib/markdown/mermaidRenderer.js'
   import {
     Sparkles,
     Brain,
@@ -45,115 +39,55 @@
     tokenizeMessageWithMentions
   } from '$lib/chat/chatComposerUtils.js'
 
-  import { isSafeMarkdownLink } from '$lib/markdown/safeLink.js'
-
-  const md = new MarkdownIt({
-    html: false,
-    linkify: true,
-    breaks: true
-  })
-  md.validateLink = isSafeMarkdownLink
-
-  md.renderer.rules.fence = (tokens, idx) => {
-    const token = tokens[idx]
-    const info = token.info ? token.info.trim().split(/\s+/)[0] : 'plaintext'
-    const code = token.content.replace(/\n$/, '')
-    if (isMermaidLanguage(info)) {
-      return buildMermaidBlockHtml(code, false) + '\n'
-    }
-    return buildHighlightedCodeBlockHtml(info || 'plaintext', code, false) + '\n'
+  const FRIENDLY_TOOL_LABELS = {
+    ask_user_question: 'Pertanyaan',
+    web_search: 'Pencarian Web',
+    read_workspace_files: 'Baca Workspace',
+    propose_topic_plan: 'Rencana Bidang',
+    create_topic_field: 'Buat Bidang',
+    write_topic_note: 'Tulis Catatan',
+    create_practice_soal: 'Buat Latihan',
+    create_coding_practice: 'Latihan Coding',
+    create_practice_coding: 'Latihan Coding',
+    read_text_file: 'Baca Berkas',
+    write_text_file: 'Tulis Berkas',
+    read_file: 'Baca Berkas',
+    write_file: 'Tulis Berkas',
+    search_web: 'Pencarian Web',
+    run_terminal: 'Terminal'
   }
 
-  md.renderer.rules.code_block = (tokens, idx) => {
-    const code = tokens[idx].content.replace(/\n$/, '')
-    return buildHighlightedCodeBlockHtml('plaintext', code, false) + '\n'
-  }
-
-  // Pastikan tautan eksternal terbuka dengan target _blank agar ditangani shell.openExternal
-  const defaultLinkOpen =
-    md.renderer.rules.link_open ||
-    ((tokens, idx, options, _env, self) => self.renderToken(tokens, idx, options))
-
-  md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
-    const targetIdx = tokens[idx].attrIndex('target')
-    if (targetIdx < 0) tokens[idx].attrPush(['target', '_blank'])
-    else tokens[idx].attrs[targetIdx][1] = '_blank'
-
-    const relIdx = tokens[idx].attrIndex('rel')
-    if (relIdx < 0) tokens[idx].attrPush(['rel', 'noopener noreferrer'])
-    else tokens[idx].attrs[relIdx][1] = 'noopener noreferrer'
-
-    return defaultLinkOpen(tokens, idx, options, env, self)
-  }
-
-  const defaultTableOpen =
-    md.renderer.rules.table_open ||
-    ((tokens, idx, options, _env, self) => self.renderToken(tokens, idx, options))
-  const defaultTableClose =
-    md.renderer.rules.table_close ||
-    ((tokens, idx, options, _env, self) => self.renderToken(tokens, idx, options))
-
-  md.renderer.rules.table_open = (tokens, idx, options, env, self) =>
-    `<div class="ai-table-wrap">${defaultTableOpen(tokens, idx, options, env, self)}`
-
-  md.renderer.rules.table_close = (tokens, idx, options, env, self) =>
-    `${defaultTableClose(tokens, idx, options, env, self)}</div>`
-
-  function escapeHtmlAttr(str) {
-    return String(str ?? '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;')
-  }
-
-  function renderMathSafe(latex, displayMode = false) {
-    const clean = String(latex || '').trim()
-    if (!clean) return null
-    const compact = !displayMode && getCompactInlineMathHover()
-    const res = renderEnhancedKatexHtml(clean, {
-      displayMode,
-      compactInlineFractions: compact
-    })
-    if (!res.html) return null
-    return res
-  }
-
-  function buildChatMathTag(res, asBlock = false) {
-    if (!res) return ''
-    const escaped = escapeHtmlAttr(res.originalLatex)
-    if (asBlock) {
-      return `<div class="ai-math-block" data-math-latex="${escaped}">${res.html}</div>`
-    }
-    const compactCls = res.wasCompacted ? ' is-compacted-math' : ''
-    return `<span class="ai-math-inline${compactCls}" data-math-latex="${escaped}">${res.html}</span>`
-  }
-
-  function renderMarkdownWithKatex(rawText, { inline = false } = {}) {
-    if (!rawText) return ''
-    const { text, placeholders } = extractMarkdownMath(rawText, {
-      inline,
-      tokenPrefix: 'CHAT_MATH',
-      renderBlock: (latex) => {
-        const rendered = renderMathSafe(latex, !inline)
-        return rendered ? buildChatMathTag(rendered, !inline) : ''
-      },
-      renderInline: (latex) => {
-        const rendered = renderMathSafe(latex, false)
-        return rendered ? buildChatMathTag(rendered, false) : ''
-      }
-    })
-    const rendered = inline ? md.renderInline(text) : md.render(text)
-    return applyMathPlaceholders(rendered, placeholders, 'CHAT_MATH')
+  function formatFriendlyToolName(rawName) {
+    const cleaned = String(rawName || '')
+      .trim()
+      .replace(/^mcp__[^_]+__/i, '')
+      .replace(/^[a-z0-9_-]+[:/]/i, '')
+      .toLowerCase()
+    if (!cleaned) return 'Alat AI'
+    if (FRIENDLY_TOOL_LABELS[cleaned]) return FRIENDLY_TOOL_LABELS[cleaned]
+    const words = cleaned
+      .replace(/[_./:-]+/g, ' ')
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean)
+    if (words.length === 0) return 'Alat AI'
+    return words.map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ')
   }
 
   function renderMarkdown(text) {
-    return renderMarkdownWithKatex(text, { inline: false })
+    return renderMarkdownWithMath(text, {
+      inline: false,
+      wrapTables: true,
+      compactInlineFractions: getCompactInlineMathHover()
+    })
   }
 
   function renderInlineMarkdown(text) {
-    return renderMarkdownWithKatex(text, { inline: true })
+    return renderMarkdownWithMath(text, {
+      inline: true,
+      wrapTables: true,
+      compactInlineFractions: getCompactInlineMathHover()
+    })
   }
 
   let {
@@ -1387,7 +1321,7 @@
           type="button"
           onclick={() => handleConfirmTopicPlan(activeThread.proposedPlan.fieldName)}
           disabled={isBusy}
-          class="inline-flex items-center gap-1 px-2 py-0.5 mr-1 rounded text-[11px] font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 disabled:opacity-50 transition-opacity"
+          class="inline-flex items-center gap-1 px-2 py-0.5 mr-1 rounded text-[11px] font-sans font-medium bg-[var(--accent-blue)] text-[var(--on-accent)] hover:opacity-90 disabled:opacity-50 transition-opacity"
         >
           <span>{isConfirmingPlan ? 'Membuat...' : 'Buat Bidang'}</span>
           <ArrowUpRight class="w-3 h-3" />
@@ -1497,11 +1431,11 @@
                       {#if res.kind === 'probing'}
                         <span
                           class="w-6 h-6 rounded text-xs font-sans font-semibold flex items-center justify-center shrink-0 {isCorrectOpt
-                            ? 'bg-[var(--accent-green)] text-[#21252B]'
+                            ? 'bg-[var(--accent-green)] text-[var(--on-accent)]'
                             : isWrongSelected
-                              ? 'bg-[var(--accent-red)] text-[#21252B]'
+                              ? 'bg-[var(--accent-red)] text-[var(--on-accent)]'
                               : isNeutralSelected
-                                ? 'bg-[var(--accent-blue)] text-[#21252B]'
+                                ? 'bg-[var(--accent-blue)] text-[var(--on-accent)]'
                                 : 'bg-[var(--bg-primary)] text-[var(--text-muted)]'}"
                         >
                           {opt.key}
@@ -1712,7 +1646,7 @@
                                 </div>
                                 {#if step.toolName}
                                   <span class="text-[10px] px-1.5 py-0.5 rounded bg-[var(--bg-secondary)] text-[var(--accent-cyan)] shrink-0">
-                                    {step.toolName}
+                                    {formatFriendlyToolName(step.toolName)}
                                   </span>
                                 {/if}
                               </div>
@@ -2022,7 +1956,7 @@
                             </div>
                             {#if step.toolName}
                               <span class="text-[10px] px-1.5 py-0.5 rounded bg-[var(--bg-secondary)] text-[var(--accent-cyan)] shrink-0">
-                                {step.toolName}
+                                {formatFriendlyToolName(step.toolName)}
                               </span>
                             {/if}
                           </div>
@@ -2068,7 +2002,7 @@
                 <button
                   type="button"
                   onclick={() => window.api?.acp?.openAuthUrl(acpAuthProgress.authUrl)}
-                  class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 transition-opacity"
+                  class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-sans font-medium bg-[var(--accent-blue)] text-[var(--on-accent)] hover:opacity-90 transition-opacity"
                 >
                   <ExternalLink class="w-3.5 h-3.5" />
                   <span>Buka Tautan Login Google di Browser</span>
@@ -2155,7 +2089,7 @@
                 <button
                   type="button"
                   onclick={() => window.api?.acp?.openAuthUrl(acpAuthProgress.authUrl)}
-                  class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 transition-opacity"
+                  class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium bg-[var(--accent-blue)] text-[var(--on-accent)] hover:opacity-90 transition-opacity"
                 >
                   <ExternalLink class="w-3 h-3" />
                   <span>Buka Tautan Login di Browser</span>
@@ -2171,7 +2105,7 @@
               type="button"
               disabled={isAuthenticatingAcp}
               onclick={() => handleAuthenticateAcpFromChat(activeError.agentId, 'oauth-personal')}
-              class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 disabled:opacity-50 transition-opacity"
+              class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-sans font-medium bg-[var(--accent-blue)] text-[var(--on-accent)] hover:opacity-90 disabled:opacity-50 transition-opacity"
             >
               {#if isAuthenticatingAcp}
                 <Loader2 class="w-3.5 h-3.5 animate-spin" />
@@ -2189,7 +2123,7 @@
               onclick={() => onOpenAiSettings(activeError?.agentId ? 'external-agents' : 'llm-providers')}
               class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-sans font-medium {canUseOAuthPersonal(activeError)
                 ? ' bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
-                : 'bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90'} disabled:opacity-50 transition-colors"
+                : 'bg-[var(--accent-blue)] text-[var(--on-accent)] hover:opacity-90'} disabled:opacity-50 transition-colors"
             >
               <Settings class="w-3.5 h-3.5" />
               <span>Setelan AI</span>
@@ -2251,7 +2185,7 @@
               disabled={isRespondingPermission}
               onclick={() => handleRespondPermission('selected', opt.optionId)}
               class="px-3 py-1.5 rounded-lg text-xs font-sans font-medium transition-colors disabled:opacity-50 {isAllow
-                ? 'bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90'
+                ? 'bg-[var(--accent-blue)] text-[var(--on-accent)] hover:opacity-90'
                 : ' bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
             >
               {opt.name}
@@ -2300,7 +2234,7 @@
               >
                 {#if pendingQuestion.kind === 'probing'}
                   <span
-                    class="w-6 h-6 rounded text-xs font-sans font-semibold flex items-center justify-center bg-[var(--bg-secondary)] text-[var(--text-secondary)] group-hover:bg-[var(--accent-blue)] group-hover:text-[#21252B] transition-colors shrink-0"
+                    class="w-6 h-6 rounded text-xs font-sans font-semibold flex items-center justify-center bg-[var(--bg-secondary)] text-[var(--text-secondary)] group-hover:bg-[var(--accent-blue)] group-hover:text-[var(--on-accent)] transition-colors shrink-0"
                   >
                     {opt.key}
                   </span>
@@ -2350,7 +2284,7 @@
                 <button
                   type="submit"
                   disabled={isBusy}
-                  class="inline-flex items-center gap-1 px-2.5 h-6 rounded text-[11px] font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 disabled:opacity-50 transition-opacity shrink-0"
+                  class="inline-flex items-center gap-1 px-2.5 h-6 rounded text-[11px] font-sans font-medium bg-[var(--accent-blue)] text-[var(--on-accent)] hover:opacity-90 disabled:opacity-50 transition-opacity shrink-0"
                 >
                   <span>Kirim</span>
                   <CornerDownLeft class="w-3 h-3" />

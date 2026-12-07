@@ -1,28 +1,17 @@
 /**
- * Parser & Serializer untuk file Latihan (Latihan Soal dan Latihan Coding)
+ * Normalizer domain & parser kompatibilitas legacy Markdown untuk Latihan Soal dan Latihan Coding.
+ * Penyimpanan aktif menggunakan JSON terstruktur (`src/main/utils/practiceJson.js`).
  *
- * Latihan Soal (1 file = 1 soal tunggal):
- * - Mendukung gaya soal `to_the_point` (langsung) maupun `long_form` (teks panjang)
- * - Mendukung beberapa lapis `sub_questions` secara rekursif (a -> i -> 1 -> ...)
- * - Mendukung 4 tipe jawaban: `multiple_choice` (5 opsi A-E), `numeric`, `short_text`, `markdown_text`
- * - Tetap kompatibel membaca berkas latihan format lama (multi-blok / `answers: [...]`)
+ * Latihan Soal (1 berkas = 1 soal tunggal):
+ * - Gaya soal `to_the_point` maupun `long_form` dengan `sub_questions` rekursif (a -> i -> 1 -> ...)
+ * - 4 tipe jawaban: `multiple_choice` (5 opsi A-E), `numeric`, `short_text`, `markdown_text`
  *
  * Latihan Coding:
- * - Mendukung mode `implementation` (Implementasi Solusi) & `debugging` (Identifikasi & Perbaikan Bug)
- * - Mendukung restriksi bahasa (`restricted`) maupun bahasa bebas (`free`)
- * - Mendukung blok spesifikasi coding `~~~coding-spec` beserta gerbang identifikasi bug (`bugIdentification`)
+ * - Mode `implementation` & `debugging` (dengan gerbang `bugIdentification`)
+ * - Mode bahasa `restricted` maupun `free`
  */
 
-import {
-  unquoteYaml,
-  parseYamlScalar,
-  escapeYamlScalar,
-  indentBlock,
-  stripInlineYamlComment,
-  readYamlBlockScalar,
-  splitYamlKeyValue,
-  parseSimpleYaml
-} from './utils/yamlLite.js'
+import { unquoteYaml, parseSimpleYaml } from './utils/yamlLite.js'
 
 export { parseSimpleYaml }
 
@@ -276,7 +265,7 @@ export function normalizeQuestionTree(rawQuestion = {}, fallbackField = '', fall
       ? rawQuestion.subQuestions
       : []
 
-  // Kompatibilitas dengan format lama `answers: [...]` di dalam satu blok ~~~question
+  // Kompatibilitas dengan format lama `answers: [...]`
   if (!directAnswer && Array.isArray(rawQuestion?.answers) && rawQuestion.answers.length > 0) {
     if (rawQuestion.answers.length === 1 && rawSubs.length === 0) {
       directAnswer = normalizeAnswer(rawQuestion.answers[0])
@@ -570,7 +559,7 @@ export function normalizeBugIdentification(rawBugId, codingMode = 'implementatio
 }
 
 // =============================================================================
-// FRONTMATTER PARSER & SERIALIZER
+// FRONTMATTER PARSER (KOMPATIBILITAS LEGACY MARKDOWN)
 // =============================================================================
 
 export function parsePracticeFrontmatter(rawMarkdown = '', fallbackTitle = 'Latihan') {
@@ -682,185 +671,12 @@ export function parsePracticeFrontmatter(rawMarkdown = '', fallbackTitle = 'Lati
   return { meta, body }
 }
 
-export function serializePracticeFrontmatter(meta = {}) {
-  const lines = ['---']
-  lines.push(`title: ${escapeYamlScalar(meta.title || 'Latihan')}`)
-  lines.push(`type: ${escapeYamlScalar(meta.type || 'questions')}`)
-  if (meta.style && meta.type !== 'coding') {
-    lines.push(`style: ${escapeYamlScalar(meta.style)}`)
-  }
-  if (meta.type === 'coding') {
-    if (meta.coding_mode) lines.push(`coding_mode: ${escapeYamlScalar(meta.coding_mode)}`)
-    if (meta.language_mode) lines.push(`language_mode: ${escapeYamlScalar(meta.language_mode)}`)
-    if (Array.isArray(meta.allowed_languages) && meta.allowed_languages.length > 0) {
-      lines.push('allowed_languages:')
-      for (const lang of meta.allowed_languages) {
-        lines.push(`  - ${escapeYamlScalar(lang)}`)
-      }
-    }
-  }
-  if (meta.field) lines.push(`field: ${escapeYamlScalar(meta.field)}`)
-  if (meta.subtopic) lines.push(`subtopic: ${escapeYamlScalar(meta.subtopic)}`)
-  if (meta.language) lines.push(`language: ${escapeYamlScalar(meta.language)}`)
-  const diff = Number(meta.difficulty)
-  lines.push(`difficulty: ${Number.isFinite(diff) ? Math.min(10, Math.max(1, Math.round(diff))) : 2}`)
-  lines.push(`status: ${escapeYamlScalar(meta.status || 'unanswered')}`)
-  if (meta.score !== null && meta.score !== undefined && Number.isFinite(Number(meta.score))) {
-    lines.push(`score: ${Number(meta.score)}`)
-  }
-  if (meta.goal) lines.push(`goal: ${escapeYamlScalar(meta.goal)}`)
-  if (meta.solution_file) lines.push(`solution_file: ${escapeYamlScalar(meta.solution_file)}`)
-
-  const notes = Array.isArray(meta.source_notes)
-    ? [...new Set(meta.source_notes.map((n) => String(n || '').trim()).filter(Boolean))]
-    : []
-  if (notes.length > 0) {
-    lines.push('source_notes:')
-    for (const note of notes) {
-      lines.push(`  - ${escapeYamlScalar(note)}`)
-    }
-  } else {
-    lines.push('source_notes: []')
-  }
-
-  if (meta.created_at) lines.push(`created_at: ${escapeYamlScalar(meta.created_at)}`)
-  if (meta.last_submitted_at) {
-    lines.push(`last_submitted_at: ${escapeYamlScalar(meta.last_submitted_at)}`)
-  }
-  lines.push('---')
-  return lines.join('\n')
-}
-
 // =============================================================================
-// QUESTION YAML BLOCK PARSER & SERIALIZER (REKURSIF)
+// LEGACY MARKDOWN QUESTION PARSER (UNTUK MIGRASI BERKAS LAMA)
 // =============================================================================
 
-export function parseQuestionYamlBlock(yamlContent = '', fallbackField = '', fallbackDifficulty = 2) {
-  const rawObj = parseSimpleYaml(yamlContent)
-  return normalizeQuestionTree(rawObj, fallbackField, fallbackDifficulty)
-}
-
-function serializeAnswerYamlLines(ans, baseIndent = 2) {
-  const pad = ' '.repeat(baseIndent)
-  const norm = normalizeAnswer(ans)
-  if (!norm) return []
-
-  const lines = []
-  lines.push(`${pad}type: ${norm.type}`)
-  lines.push(`${pad}status: ${norm.status}`)
-
-  if (norm.type === 'multiple_choice') {
-    lines.push(`${pad}selected: ${norm.selected ? escapeYamlScalar(norm.selected) : 'null'}`)
-    lines.push(`${pad}options:`)
-    const opts = norm.options && typeof norm.options === 'object' ? norm.options : {}
-    for (const [optKey, optVal] of Object.entries(opts)) {
-      const cleanVal = String(optVal ?? '')
-      if (cleanVal.includes('\n')) {
-        lines.push(`${pad}  ${optKey}: |`)
-        lines.push(indentBlock(cleanVal, baseIndent + 4))
-      } else {
-        lines.push(`${pad}  ${optKey}: ${escapeYamlScalar(cleanVal)}`)
-      }
-    }
-  } else if (norm.type === 'numeric') {
-    if (norm.hint) lines.push(`${pad}hint: ${escapeYamlScalar(norm.hint)}`)
-    if (norm.value !== null && norm.value !== undefined && String(norm.value).trim() !== '') {
-      const num = Number(norm.value)
-      const isPlainNum =
-        Number.isFinite(num) && /^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(String(norm.value).trim())
-      lines.push(`${pad}value: ${isPlainNum ? num : escapeYamlScalar(String(norm.value).trim())}`)
-    } else {
-      lines.push(`${pad}value: null`)
-    }
-  } else if (norm.type === 'short_text') {
-    if (norm.hint) lines.push(`${pad}hint: ${escapeYamlScalar(norm.hint)}`)
-    lines.push(`${pad}value: ${norm.value ? escapeYamlScalar(norm.value) : '""'}`)
-  } else {
-    // markdown_text
-    if (norm.hint) lines.push(`${pad}hint: ${escapeYamlScalar(norm.hint)}`)
-    if (norm.value && norm.value.trim()) {
-      lines.push(`${pad}value: |`)
-      lines.push(indentBlock(norm.value, baseIndent + 2))
-    } else {
-      lines.push(`${pad}value: ""`)
-    }
-  }
-
-  if (norm.explanation) {
-    lines.push(`${pad}explanation: |`)
-    lines.push(indentBlock(norm.explanation, baseIndent + 2))
-  } else {
-    lines.push(`${pad}explanation: ""`)
-  }
-
-  return lines
-}
-
-function serializeSubQuestionsYamlLines(subQuestions, baseIndent = 2) {
-  const lines = []
-  const pad = ' '.repeat(baseIndent)
-  const propPad = ' '.repeat(baseIndent + 2)
-
-  for (const sub of Array.isArray(subQuestions) ? subQuestions : []) {
-    lines.push(`${pad}- id: ${escapeYamlScalar(sub.id || '')}`)
-    lines.push(`${propPad}label: ${escapeYamlScalar(sub.label || '')}`)
-    if (sub.prompt && String(sub.prompt).trim()) {
-      lines.push(`${propPad}prompt: |`)
-      lines.push(indentBlock(sub.prompt, baseIndent + 4))
-    } else {
-      lines.push(`${propPad}prompt: ""`)
-    }
-
-    if (sub.answer) {
-      lines.push(`${propPad}answer:`)
-      lines.push(...serializeAnswerYamlLines(sub.answer, baseIndent + 4))
-    }
-
-    if (Array.isArray(sub.sub_questions) && sub.sub_questions.length > 0) {
-      lines.push(`${propPad}sub_questions:`)
-      lines.push(...serializeSubQuestionsYamlLines(sub.sub_questions, baseIndent + 4))
-    }
-  }
-
-  return lines
-}
-
 /**
- * Menserialisasi pohon soal tunggal menjadi satu blok `~~~question`
- */
-export function serializeQuestionYamlBlock(question = {}) {
-  const norm = normalizeQuestionTree(question, question.field, question.difficulty)
-  const lines = ['~~~question']
-  lines.push(`difficulty: ${norm.difficulty}`)
-  if (norm.field) {
-    lines.push(`field: ${escapeYamlScalar(norm.field)}`)
-  }
-  lines.push(`style: ${escapeYamlScalar(norm.style)}`)
-  if (norm.prompt) {
-    lines.push('prompt: |')
-    lines.push(indentBlock(norm.prompt, 2))
-  } else {
-    lines.push('prompt: ""')
-  }
-
-  if (norm.answer) {
-    lines.push('answer:')
-    lines.push(...serializeAnswerYamlLines(norm.answer, 2))
-  }
-
-  if (Array.isArray(norm.sub_questions) && norm.sub_questions.length > 0) {
-    lines.push('sub_questions:')
-    lines.push(...serializeSubQuestionsYamlLines(norm.sub_questions, 2))
-  }
-
-  lines.push('~~~')
-  return lines.join('\n')
-}
-
-/**
- * Mem-parsing dokumen Latihan Soal lengkap (`practice/questions/*.md`).
- * Mendukung 1 blok `~~~question` (format baru soal tunggal/bertingkat)
- * sekaligus kompatibel dengan file lama berformat multi-blok paket soal.
+ * Mem-parsing dokumen Latihan Soal format Markdown lama untuk migrasi ke JSON.
  */
 export function parseQuestionPracticeDocument(rawMarkdown = '', fallbackTitle = 'Latihan Soal') {
   const { meta, body } = parsePracticeFrontmatter(rawMarkdown, fallbackTitle)
@@ -923,7 +739,7 @@ export function parseQuestionPracticeDocument(rawMarkdown = '', fallbackTitle = 
       meta.difficulty
     )
   } else {
-    // Dokumen kosong tanpa blok ~~~question
+    // Dokumen Markdown lama tanpa blok soal terstruktur
     question = normalizeQuestionTree(
       {
         difficulty: meta.difficulty,
@@ -975,39 +791,8 @@ export function parseQuestionPracticeSummary(rawMarkdown = '', fallbackTitle = '
   }
 }
 
-/**
- * Menserialisasi dokumen Latihan Soal lengkap (frontmatter + 1 blok ~~~question)
- */
-export function serializeQuestionPracticeDocument({ meta = {}, question = {} }) {
-  const normQ = normalizeQuestionTree(question, meta.field, meta.difficulty)
-  const stats = computeQuestionStats(normQ)
-
-  const computedStatus =
-    stats.totalParts > 0 && stats.correctParts === stats.totalParts
-      ? 'solved'
-      : stats.answeredParts > 0
-        ? 'attempted'
-        : 'unanswered'
-
-  const score =
-    stats.totalParts > 0 && stats.answeredParts > 0
-      ? Math.round((stats.correctParts / stats.totalParts) * 100)
-      : null
-
-  const fm = serializePracticeFrontmatter({
-    ...meta,
-    type: 'questions',
-    style: normQ.style,
-    status: computedStatus,
-    score
-  })
-
-  const block = serializeQuestionYamlBlock(normQ)
-  return `${fm}\n\n${block}\n`
-}
-
 // =============================================================================
-// CODING PRACTICE PARSER & SERIALIZER (REWORKED: IMPLEMENTATION & DEBUGGING)
+// LEGACY MARKDOWN CODING PARSER (UNTUK MIGRASI BERKAS LAMA)
 // =============================================================================
 
 function normalizeStarterCodeByLanguage(rawMap, activeLang, fallbackStarterCode = '') {
@@ -1128,70 +913,4 @@ export function parseCodingPracticeDocument(rawMarkdown = '', fallbackTitle = 'L
     descriptionMarkdown,
     spec
   }
-}
-
-/**
- * Menserialisasi dokumen Latihan Coding (`practice/coding/*.md`)
- */
-export function serializeCodingPracticeDocument({ meta = {}, descriptionMarkdown = '', spec = {} }) {
-  const codingMode = normalizeCodingMode(spec.codingMode || meta.coding_mode || 'implementation')
-  const rawAllowed = Array.isArray(spec.allowedLanguages)
-    ? spec.allowedLanguages
-    : Array.isArray(meta.allowed_languages)
-      ? meta.allowed_languages
-      : []
-  const languageMode = normalizeCodingLanguageMode(
-    spec.languageMode || meta.language_mode,
-    codingMode,
-    rawAllowed
-  )
-  const activeLanguage = normalizeCodingLanguageLabel(
-    spec.language || meta.language || 'Python',
-    'Python'
-  )
-  const allowedLanguages =
-    languageMode === 'free' ? [] : normalizeAllowedLanguages(rawAllowed, activeLanguage)
-  const resolvedLanguage =
-    languageMode === 'restricted' && allowedLanguages.length > 0 && !allowedLanguages.includes(activeLanguage)
-      ? allowedLanguages[0]
-      : activeLanguage
-
-  const starterCode = String(spec.starterCode || '')
-  const starterCodeByLanguage = normalizeStarterCodeByLanguage(
-    spec.starterCodeByLanguage,
-    resolvedLanguage,
-    starterCode
-  )
-  const bugIdentification = normalizeBugIdentification(spec.bugIdentification, codingMode)
-
-  const fm = serializePracticeFrontmatter({
-    ...meta,
-    type: 'coding',
-    coding_mode: codingMode,
-    language_mode: languageMode,
-    allowed_languages: allowedLanguages,
-    language: resolvedLanguage
-  })
-
-  const cleanSpec = {
-    codingMode,
-    languageMode,
-    allowedLanguages,
-    language: resolvedLanguage,
-    starterCode: starterCode || starterCodeByLanguage[resolvedLanguage] || '',
-    starterCodeByLanguage,
-    bugIdentification,
-    testCases: Array.isArray(spec.testCases) ? spec.testCases : [],
-    hints: Array.isArray(spec.hints) ? spec.hints : [],
-    lastRun: spec.lastRun || null,
-    lastReview: spec.lastReview || null
-  }
-
-  const parts = [fm]
-  if (descriptionMarkdown && String(descriptionMarkdown).trim()) {
-    parts.push(String(descriptionMarkdown).trim())
-  }
-  parts.push(`~~~coding-spec\n${JSON.stringify(cleanSpec, null, 2)}\n~~~`)
-
-  return `${parts.join('\n\n')}\n`
 }

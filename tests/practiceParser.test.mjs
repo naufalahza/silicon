@@ -2,9 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   parseQuestionPracticeDocument,
-  serializeQuestionPracticeDocument,
-  parseCodingPracticeDocument,
-  serializeCodingPracticeDocument
+  parseCodingPracticeDocument
 } from '../src/main/practiceParser.js'
 import {
   PRACTICE_JSON_SCHEMA_VERSION,
@@ -17,47 +15,47 @@ import {
   parseCodingPracticeAuto
 } from '../src/main/utils/practiceJson.js'
 
-test('practiceParser: standalone multiple_choice round-trip preserves 5 options and LaTeX', () => {
+test('practiceParser: legacy Markdown multiple_choice parser preserves 5 options and LaTeX', () => {
   const latexPrompt =
     'Hitung $\\nabla f(\\theta)$ untuk $f(\\theta) = \\frac{\\alpha}{\\beta}\\rho + \\text{bias}$ dengan $\\theta \\neq 0$ dan $\\to \\infty$.'
   const latexExplanation =
     'Gunakan turunan parsial $\\theta$, $\\nabla$, $\\rho$, $\\beta$, $\\forall x \\in \\mathbb{R}$, serta baris ganda `\\\\` dan kutip "teks".'
 
-  const doc = {
-    meta: {
-      id: 'q-latex-mc',
-      title: 'Gradien $\\nabla \\theta$ & $\\rho$-norm',
-      field: 'Kalkulus Multivariabel',
-      difficulty: 3,
-      question_style: 'to_the_point',
-      answer_type: 'multiple_choice',
-      status: 'correct',
-      created_at: '2026-01-01T00:00:00.000Z',
-      updated_at: '2026-01-01T00:00:00.000Z'
-    },
-    question: {
-      prompt: latexPrompt,
-      answer: {
-        type: 'multiple_choice',
-        options: {
-          A: '$\\theta \\cdot \\nabla \\rho$',
-          B: '$\\frac{\\theta}{\\beta} + \\text{const}$',
-          C: '$\\rho \\to 0$',
-          D: '$\\nabla^2 \\theta$',
-          E: '$\\forall \\theta \\neq \\rho$'
-        },
-        selected: 'A',
-        status: 'correct',
-        explanation: latexExplanation
-      },
-      sub_questions: []
-    }
-  }
+  const legacyMarkdown = [
+    '---',
+    'title: "Gradien $\\\\nabla \\\\theta$ & $\\\\rho$-norm"',
+    'type: questions',
+    'style: to_the_point',
+    'field: Kalkulus Multivariabel',
+    'difficulty: 3',
+    'status: solved',
+    '---',
+    '',
+    '~~~question',
+    'difficulty: 3',
+    'field: Kalkulus Multivariabel',
+    'style: to_the_point',
+    'prompt: |',
+    `  ${latexPrompt}`,
+    'answer:',
+    '  type: multiple_choice',
+    '  status: correct',
+    '  selected: A',
+    '  options:',
+    '    A: "$\\\\theta \\\\cdot \\\\nabla \\\\rho$"',
+    '    B: "$\\\\frac{\\\\theta}{\\\\beta} + \\\\text{const}$"',
+    '    C: "$\\\\rho \\\\to 0$"',
+    '    D: "$\\\\nabla^2 \\\\theta$"',
+    '    E: "$\\\\forall \\\\theta \\\\neq \\\\rho$"',
+    '  explanation: |',
+    `    ${latexExplanation}`,
+    '~~~',
+    ''
+  ].join('\n')
 
-  const serialized = serializeQuestionPracticeDocument(doc)
-  const parsed = parseQuestionPracticeDocument(serialized)
+  const parsed = parseQuestionPracticeDocument(legacyMarkdown)
 
-  assert.equal(parsed.meta.title, doc.meta.title)
+  assert.equal(parsed.meta.title, 'Gradien $\\nabla \\theta$ & $\\rho$-norm')
   assert.equal(parsed.question.prompt, latexPrompt)
   assert.equal(parsed.question.answer.type, 'multiple_choice')
   assert.equal(parsed.question.answer.selected, 'A')
@@ -70,68 +68,63 @@ test('practiceParser: standalone multiple_choice round-trip preserves 5 options 
   assert.equal(parsed.question.answer.options.E, '$\\forall \\theta \\neq \\rho$')
 })
 
-test('practiceParser: recursive sub_questions supports numeric, short_text, and markdown_text answers', () => {
-  const doc = {
-    meta: {
-      id: 'q-nested-1',
-      title: 'Analisis Kompleksitas Rekursif',
-      field: 'Algoritma & Struktur Data',
-      difficulty: 4,
-      question_style: 'long_form',
-      status: 'in_progress'
-    },
-    question: {
-      prompt: 'Diberikan relasi rekurensi $T(n) = 2T(n/2) + n$.',
-      sub_questions: [
-        {
-          id: 'a',
-          label: 'a',
-          prompt: 'Berapa nilai $\\log_2 8$?',
-          answer: {
-            type: 'numeric',
-            value: '3',
-            status: 'correct',
-            explanation: 'Karena $2^3 = 8$.'
-          },
-          sub_questions: []
-        },
-        {
-          id: 'b',
-          label: 'b',
-          prompt: 'Tuliskan kompleksitas asimtotik.',
-          sub_questions: [
-            {
-              id: 'b.i',
-              label: 'i',
-              prompt: 'Notasi Big-Theta:',
-              answer: {
-                type: 'short_text',
-                value: '$\\Theta(n \\log n)$',
-                status: 'correct',
-                explanation: 'Kasus 2 Master Theorem.'
-              },
-              sub_questions: []
-            },
-            {
-              id: 'b.ii',
-              label: 'ii',
-              prompt: 'Jelaskan alasannya secara singkat.',
-              answer: {
-                type: 'markdown_text',
-                value: 'Pohon rekursi memiliki kedalaman $\\log_2 n$ dengan biaya $n$ per level.',
-                status: 'unanswered',
-                explanation: ''
-              },
-              sub_questions: []
-            }
-          ]
-        }
-      ]
-    }
-  }
+test('practiceParser: legacy Markdown recursive sub_questions supports numeric, short_text, and markdown_text answers', () => {
+  const legacyMarkdown = [
+    '---',
+    'title: Analisis Kompleksitas Rekursif',
+    'type: questions',
+    'style: long_form',
+    'field: "Algoritma & Struktur Data"',
+    'difficulty: 4',
+    '---',
+    '',
+    '~~~question',
+    'difficulty: 4',
+    'field: "Algoritma & Struktur Data"',
+    'style: long_form',
+    'prompt: |',
+    '  Diberikan relasi rekurensi $T(n) = 2T(n/2) + n$.',
+    'sub_questions:',
+    '  - id: a',
+    '    label: a',
+    '    prompt: |',
+    '      Berapa nilai $\\log_2 8$?',
+    '    answer:',
+    '      type: numeric',
+    '      status: correct',
+    '      value: 3',
+    '      explanation: |',
+    '        Karena $2^3 = 8$.',
+    '  - id: b',
+    '    label: b',
+    '    prompt: |',
+    '      Tuliskan kompleksitas asimtotik.',
+    '    sub_questions:',
+    '      - id: b.i',
+    '        label: i',
+    '        prompt: |',
+    '          Notasi Big-Theta:',
+    '        answer:',
+    '          type: short_text',
+    '          status: correct',
+    '          value: "$\\\\Theta(n \\\\log n)$"',
+    '          explanation: |',
+    '            Kasus 2 Master Theorem.',
+    '      - id: b.ii',
+    '        label: ii',
+    '        prompt: |',
+    '          Jelaskan alasannya secara singkat.',
+    '        answer:',
+    '          type: markdown_text',
+    '          status: unanswered',
+    '          value: |',
+    '            Pohon rekursi memiliki kedalaman $\\log_2 n$ dengan biaya $n$ per level.',
+    '          explanation: ""',
+    '~~~',
+    ''
+  ].join('\n')
 
-  const serialized = serializeQuestionPracticeDocument(doc)
-  const parsed = parseQuestionPracticeDocument(serialized)
+  const parsed = parseQuestionPracticeDocument(legacyMarkdown)
 
   assert.equal(parsed.question.sub_questions.length, 2)
   assert.equal(parsed.question.sub_questions[0].answer.type, 'numeric')
@@ -142,49 +135,54 @@ test('practiceParser: recursive sub_questions supports numeric, short_text, and 
   assert.equal(parsed.question.sub_questions[1].sub_questions[1].answer.type, 'markdown_text')
 })
 
-test('practiceParser: coding practice debugging spec round-trip preserves bugIdentification & testCases', () => {
-  const codingDoc = {
-    meta: {
-      id: 'c-debug-1',
-      title: 'Perbaiki Off-by-One Binary Search',
-      field: 'Algoritma',
-      difficulty: 3,
-      coding_mode: 'debugging',
-      language: 'Python',
-      language_mode: 'restricted',
-      solution_file: '_solutions/binary-search/solution.py'
-    },
-    descriptionMarkdown: 'Temukan bug pada implementasi binary search berikut.',
-    spec: {
-      codingMode: 'debugging',
-      language: 'Python',
-      languageMode: 'restricted',
-      allowedLanguages: ['Python'],
-      timeLimitMs: 2000,
-      starterCode: 'def search(arr, x):\n    lo, hi = 0, len(arr)\n    return -1\n',
-      bugIdentification: {
-        prompt: 'Di baris mana bug terjadi?',
-        type: 'multiple_choice',
-        options: {
-          A: 'hi diinisialisasi ke len(arr) tanpa batas eksklusif konsisten',
-          B: 'lo dimulai dari 0',
-          C: 'return -1 tidak valid',
-          D: 'arr tidak boleh berupa list',
-          E: 'x harus string'
-        },
-        selected: 'A',
-        status: 'correct',
-        explanation: 'Batas atas tidak konsisten dengan kondisi loop.'
+test('practiceParser: legacy Markdown coding debugging spec preserves bugIdentification & testCases', () => {
+  const legacySpec = {
+    codingMode: 'debugging',
+    language: 'Python',
+    languageMode: 'restricted',
+    allowedLanguages: ['Python'],
+    starterCode: 'def search(arr, x):\n    lo, hi = 0, len(arr)\n    return -1\n',
+    bugIdentification: {
+      prompt: 'Di baris mana bug terjadi?',
+      type: 'multiple_choice',
+      options: {
+        A: 'hi diinisialisasi ke len(arr) tanpa batas eksklusif konsisten',
+        B: 'lo dimulai dari 0',
+        C: 'return -1 tidak valid',
+        D: 'arr tidak boleh berupa list',
+        E: 'x harus string'
       },
-      testCases: [
-        { name: 'Kasus Dasar', input: '1 3 5\n3', expectedOutput: '1', isHidden: false },
-        { name: 'Kasus Tersembunyi', input: '2 4 6\n6', expectedOutput: '2', isHidden: true }
-      ]
-    }
+      selected: 'A',
+      status: 'correct',
+      explanation: 'Batas atas tidak konsisten dengan kondisi loop.'
+    },
+    testCases: [
+      { id: 'tc_1', description: 'Kasus Dasar', input: '1 3 5\n3', expectedOutput: '1', isHidden: false },
+      { id: 'tc_2', description: 'Kasus Tersembunyi', input: '2 4 6\n6', expectedOutput: '2', isHidden: true }
+    ]
   }
 
-  const serialized = serializeCodingPracticeDocument(codingDoc)
-  const parsed = parseCodingPracticeDocument(serialized)
+  const legacyMarkdown = [
+    '---',
+    'title: Perbaiki Off-by-One Binary Search',
+    'type: coding',
+    'coding_mode: debugging',
+    'language_mode: restricted',
+    'language: Python',
+    'field: Algoritma',
+    'difficulty: 3',
+    'solution_file: _solutions/binary-search/solution.py',
+    '---',
+    '',
+    'Temukan bug pada implementasi binary search berikut.',
+    '',
+    '~~~coding-spec',
+    JSON.stringify(legacySpec, null, 2),
+    '~~~',
+    ''
+  ].join('\n')
+
+  const parsed = parseCodingPracticeDocument(legacyMarkdown)
 
   assert.equal(parsed.meta.coding_mode, 'debugging')
   assert.equal(parsed.spec.codingMode, 'debugging')

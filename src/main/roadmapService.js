@@ -2284,7 +2284,7 @@ export function computeRoadmapProgress(roadmap) {
 }
 
 /**
- * Menyinkronkan catatan nyata di workspace (notes/<Field>/) ke dalam node roadmap
+ * Menyinkronkan berkas catatan Markdown di workspace ke dalam node roadmap yang relevan
  */
 function syncWorkspaceNotesIntoRoadmap(roadmap, fieldNodes = []) {
   if (!roadmap || !Array.isArray(roadmap.nodes) || roadmap.nodes.length === 0 || !Array.isArray(fieldNodes)) {

@@ -1341,7 +1341,7 @@
                         onOpenAiSettings('external-agents')
                       }
                     }}
-                    class="w-full px-2.5 py-1.5 rounded-lg text-[11px] font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 transition-opacity"
+                    class="w-full px-2.5 py-1.5 rounded-lg text-[11px] font-sans font-medium bg-[var(--accent-blue)] text-[var(--on-accent)] hover:opacity-90 transition-opacity"
                   >
                     {onAuthenticateAcp &&
                     (activeExternalAgent.id === 'antigravity-acp' || activeExternalAgent.id === 'gemini')

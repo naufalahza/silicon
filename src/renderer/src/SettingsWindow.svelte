@@ -2374,7 +2374,7 @@
                         type="button"
                         onclick={() => (settings.editor.tabSize = size)}
                         class="px-3 py-1 rounded-md text-xs font-sans transition-colors {Number(settings.editor.tabSize) === size
-                          ? 'bg-[var(--accent-blue)] text-[#21252B] font-semibold'
+                          ? 'bg-[var(--accent-blue)] text-[var(--on-accent)] font-semibold'
                           : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
                       >
                         {size} spasi
@@ -2491,7 +2491,7 @@
                     aria-label="Filter berdasarkan pintasan"
                     aria-pressed={isFilterByHotkeyActive}
                     class="p-1 rounded-md transition-colors shrink-0 {isFilterByHotkeyActive
-                      ? 'bg-[var(--accent-blue)] text-[#21252B]'
+                      ? 'bg-[var(--accent-blue)] text-[var(--on-accent)]'
                       : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
                   >
                     <Keyboard class="w-4 h-4" />
@@ -2511,7 +2511,7 @@
                         type="button"
                         onclick={() => (hotkeyFilterMode = filterTab.id)}
                         class="px-3 py-1 rounded-full text-[11px] font-medium transition-colors {hotkeyFilterMode === filterTab.id
-                          ? 'bg-[var(--accent-blue)] text-[#21252B]'
+                          ? 'bg-[var(--accent-blue)] text-[var(--on-accent)]'
                           : 'border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
                       >
                         {filterTab.label}
@@ -2611,7 +2611,7 @@
                           title={isCapturing ? 'Batalkan perekaman pintasan' : 'Atur pintasan baru'}
                           aria-label="Atur pintasan {action.label}"
                           class="w-6 h-6 rounded-full border flex items-center justify-center transition-colors {isCapturing
-                            ? 'border-[var(--accent-blue)] bg-[var(--accent-blue)] text-[#21252B]'
+                            ? 'border-[var(--accent-blue)] bg-[var(--accent-blue)] text-[var(--on-accent)]'
                             : 'border-[var(--border-color)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--accent-blue)] hover:bg-[var(--bg-hover)]'}"
                         >
                           <Plus class="w-3.5 h-3.5" />

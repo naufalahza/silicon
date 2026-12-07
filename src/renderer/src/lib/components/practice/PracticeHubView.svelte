@@ -802,7 +802,7 @@
                 <span>Filter</span>
                 {#if activeFilterCount > 0}
                   <span
-                    class="text-[10px] font-sans font-semibold px-1.5 py-0.2 rounded-full bg-[var(--accent-blue)] text-[#1E222A]"
+                    class="text-[10px] font-sans font-semibold px-1.5 py-0.2 rounded-full bg-[var(--accent-blue)] text-[var(--on-accent)]"
                   >
                     {activeFilterCount}
                   </span>
@@ -1302,7 +1302,7 @@
             type="button"
             onclick={confirmDeleteItem}
             disabled={isDeleting}
-            class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-[var(--accent-red)] text-[#1E222A] hover:brightness-110 disabled:opacity-50"
+            class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-[var(--accent-red)] text-[var(--on-accent)] hover:brightness-110 disabled:opacity-50"
           >
             {#if isDeleting}
               <Loader2 class="w-3.5 h-3.5 animate-spin" />

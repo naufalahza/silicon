@@ -873,7 +873,7 @@
           class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all disabled:opacity-45
             {isBugGateActive
               ? 'bg-[var(--bg-surface)] border border-[var(--border-color)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-              : 'bg-[var(--accent-blue)] text-[#1E222A] hover:brightness-110'}"
+              : 'bg-[var(--accent-blue)] text-[var(--on-accent)] hover:brightness-110'}"
         >
           {#if isSubmitting}
             <Loader2 class="w-3.5 h-3.5 animate-spin" />
@@ -1076,11 +1076,11 @@
                       <span
                         class="w-5 h-5 rounded-md flex items-center justify-center font-sans text-[11px] font-semibold shrink-0 border
                           {isSelected && isBugCorrect
-                            ? 'bg-[var(--accent-green)] text-[#1E222A] border-[var(--accent-green)]'
+                            ? 'bg-[var(--accent-green)] text-[var(--on-accent)] border-[var(--accent-green)]'
                             : isSelected && isSubmittedIncorrectOption
-                              ? 'bg-[var(--accent-red)] text-[#1E222A] border-[var(--accent-red)]'
+                              ? 'bg-[var(--accent-red)] text-[var(--on-accent)] border-[var(--accent-red)]'
                               : isSelected
-                                ? 'bg-[var(--accent-blue)] text-[#1E222A] border-[var(--accent-blue)]'
+                                ? 'bg-[var(--accent-blue)] text-[var(--on-accent)] border-[var(--accent-blue)]'
                                 : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-color)]'}"
                       >
                         {optKey}
@@ -1207,7 +1207,7 @@
                     type="button"
                     onclick={handleEvaluateBugIdentification}
                     disabled={isEvaluatingBug}
-                    class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-[var(--accent-yellow)] text-[#1E222A] hover:brightness-110 transition-all disabled:opacity-45"
+                    class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-[var(--accent-yellow)] text-[var(--on-accent)] hover:brightness-110 transition-all disabled:opacity-45"
                   >
                     {#if isEvaluatingBug}
                       <Loader2 class="w-3.5 h-3.5 animate-spin" />
@@ -1827,7 +1827,7 @@
                       type="button"
                       onclick={handleRunCustomInput}
                       disabled={isRunning || isSubmitting}
-                      class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium bg-[var(--accent-blue)] text-[#1E222A] hover:brightness-110 disabled:opacity-45"
+                      class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium bg-[var(--accent-blue)] text-[var(--on-accent)] hover:brightness-110 disabled:opacity-45"
                     >
                       <Play class="w-3 h-3" />
                       <span>Jalankan</span>

@@ -185,11 +185,11 @@
             <span
               class="shrink-0 mt-0.5 inline-flex items-center justify-center w-6 h-6 rounded-md font-sans text-xs font-semibold border transition-colors
                 {isCorrectSel
-                  ? 'bg-[var(--accent-green)] text-[#1E222A] border-[var(--accent-green)]'
+                  ? 'bg-[var(--accent-green)] text-[var(--on-accent)] border-[var(--accent-green)]'
                   : isIncorrectSel
-                    ? 'bg-[var(--accent-red)] text-[#1E222A] border-[var(--accent-red)]'
+                    ? 'bg-[var(--accent-red)] text-[var(--on-accent)] border-[var(--accent-red)]'
                     : isSelected
-                      ? 'bg-[var(--accent-blue)] text-[#1E222A] border-[var(--accent-blue)]'
+                      ? 'bg-[var(--accent-blue)] text-[var(--on-accent)] border-[var(--accent-blue)]'
                       : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-color)] group-hover:text-[var(--text-primary)]'}"
             >
               {optKey}
@@ -550,7 +550,7 @@
           type="button"
           onclick={handleSubmit}
           disabled={!canSubmit}
-          class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-[var(--accent-blue)] text-[#1E222A] hover:brightness-110 transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
+          class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-[var(--accent-blue)] text-[var(--on-accent)] hover:brightness-110 transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
         >
           {#if isEvaluating}
             <Loader2 class="w-3.5 h-3.5 animate-spin" />

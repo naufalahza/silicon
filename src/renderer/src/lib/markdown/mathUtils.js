@@ -6,7 +6,34 @@ const katexRenderCache = new Map()
 const MAX_CODESPAN_CACHE_ENTRIES = 300
 const codeSpanMathCache = new Map()
 
-const tokenRegexCache = new Map()
+let mathNonceCounter = 0
+
+function generateMathNonce() {
+  mathNonceCounter = (mathNonceCounter + 1) % 0xffffff
+  if (typeof globalThis !== 'undefined' && globalThis.crypto?.getRandomValues) {
+    const buf = new Uint32Array(2)
+    globalThis.crypto.getRandomValues(buf)
+    return `${buf[0].toString(36)}${buf[1].toString(36)}${mathNonceCounter.toString(36)}`
+  }
+  const r1 = Math.floor(Math.random() * 0xffffffff).toString(36)
+  const r2 = Math.floor(Math.random() * 0xffffffff).toString(36)
+  return `${r1}${r2}${mathNonceCounter.toString(36)}`
+}
+
+function escapeRegExp(str) {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function buildTokenRegexSet(tokenPrefix) {
+  const safePrefix = escapeRegExp(tokenPrefix)
+  return {
+    icodeRe: new RegExp(`@@${safePrefix}_ICODE_(\\d+)@@`, 'g'),
+    fenceRe: new RegExp(`\\n@@${safePrefix}_FENCE_(\\d+)@@\\n`, 'g'),
+    blkInPRe: new RegExp(`<p>\\s*@@${safePrefix}_BLK_(\\d+)@@\\s*</p>`, 'g'),
+    blkRe: new RegExp(`@@${safePrefix}_BLK_(\\d+)@@`, 'g'),
+    inlRe: new RegExp(`@@${safePrefix}_INL_(\\d+)@@`, 'g')
+  }
+}
 
 function setBoundedCache(cache, maxSize, key, value) {
   if (cache.has(key)) {
@@ -18,20 +45,6 @@ function setBoundedCache(cache, maxSize, key, value) {
     }
   }
   cache.set(key, value)
-}
-
-function getTokenRegexSet(tokenPrefix = 'MATH_TOK') {
-  const cached = tokenRegexCache.get(tokenPrefix)
-  if (cached) return cached
-  const set = {
-    icodeRe: new RegExp(`@@${tokenPrefix}_ICODE_(\\d+)@@`, 'g'),
-    fenceRe: new RegExp(`\\n@@${tokenPrefix}_FENCE_(\\d+)@@\\n`, 'g'),
-    blkInPRe: new RegExp(`<p>\\s*@@${tokenPrefix}_BLK_(\\d+)@@\\s*</p>`, 'g'),
-    blkRe: new RegExp(`@@${tokenPrefix}_BLK_(\\d+)@@`, 'g'),
-    inlRe: new RegExp(`@@${tokenPrefix}_INL_(\\d+)@@`, 'g')
-  }
-  tokenRegexCache.set(tokenPrefix, set)
-  return set
 }
 
 function findMatchingBrace(str, openIdx) {
@@ -304,8 +317,8 @@ export function renderEnhancedKatexHtml(
 
 /**
  * Mengekstrak sintaks LaTeX (block & inline) secara aman dari teks Markdown
- * sambil melindungi fenced code block dan inline code span.
- * Urutan ekstraksi: fenced code -> inline code -> single-line display -> multi-line display -> inline math.
+ * menggunakan placeholder nonce acak per-pemanggilan agar tidak bisa dipalsukan
+ * atau menembus atribut HTML (`href`, `alt`) maupun blok kode.
  */
 export function extractMarkdownMath(
   rawText = '',
@@ -319,13 +332,14 @@ export function extractMarkdownMath(
 ) {
   let text = String(rawText || '').replace(/\r\n/g, '\n')
   const placeholders = []
+  const resolvedPrefix = `${String(tokenPrefix || 'MATH_TOK').replace(/[^A-Za-z0-9_]/g, '')}_${generateMathNonce()}`
 
   const makeToken = (html, isBlock = false) => {
     const idx = placeholders.length
     placeholders.push(html)
     return isBlock && !inline
-      ? `\n\n@@${tokenPrefix}_BLK_${idx}@@\n\n`
-      : `@@${tokenPrefix}_INL_${idx}@@`
+      ? `\n\n@@${resolvedPrefix}_BLK_${idx}@@\n\n`
+      : `@@${resolvedPrefix}_INL_${idx}@@`
   }
 
   // 1. Lindungi fenced code blocks agar $...$ di dalam blok kode tidak diproses
@@ -336,7 +350,7 @@ export function extractMarkdownMath(
       (match) => {
         const idx = codeSegments.length
         codeSegments.push(match)
-        return `\n@@${tokenPrefix}_FENCE_${idx}@@\n`
+        return `\n@@${resolvedPrefix}_FENCE_${idx}@@\n`
       }
     )
   }
@@ -356,11 +370,10 @@ export function extractMarkdownMath(
     }
     const idx = inlineCodeSegments.length
     inlineCodeSegments.push(match)
-    return `@@${tokenPrefix}_ICODE_${idx}@@`
+    return `@@${resolvedPrefix}_ICODE_${idx}@@`
   })
 
-  // 3. Ekstrak single-line display math ($$...$$ dan \[...\]) LEBIH DAHULU sebelum multi-line
-  //    agar $$ penutup pada satu persamaan tidak pernah dipasangkan dengan $$ pembuka persamaan berikutnya.
+  // 3. Ekstrak single-line display math ($$...$$ dan \[...\]) sebelum multi-line
   if (!inline) {
     text = text.replace(
       /^[ \t]*(?<!\\)\$\$((?:(?!\$\$)[^\n])+?)(?<!\\)\$\$[ \t]*$/gm,
@@ -427,7 +440,7 @@ export function extractMarkdownMath(
   }
 
   // 7. Kembalikan inline code & fenced code
-  const { icodeRe, fenceRe } = getTokenRegexSet(tokenPrefix)
+  const { icodeRe, fenceRe } = buildTokenRegexSet(resolvedPrefix)
   if (inlineCodeSegments.length > 0) {
     text = text.replace(icodeRe, (_m, i) => inlineCodeSegments[Number(i)])
   }
@@ -435,15 +448,53 @@ export function extractMarkdownMath(
     text = text.replace(fenceRe, (_m, i) => codeSegments[Number(i)])
   }
 
-  return { text, placeholders }
+  return { text, placeholders, tokenPrefix: resolvedPrefix }
 }
 
+/**
+ * Mengganti placeholder KaTeX dengan HTML ter-render hanya pada text node normal
+ * (tidak pernah menyentuh isi atribut tag HTML seperti `href`/`alt` maupun blok `<code>`/`<pre>`).
+ */
 export function applyMathPlaceholders(renderedHtml = '', placeholders = [], tokenPrefix = 'MATH_TOK') {
   let out = String(renderedHtml || '')
-  if (!placeholders || placeholders.length === 0) return out
-  const { blkInPRe, blkRe, inlRe } = getTokenRegexSet(tokenPrefix)
+  if (!placeholders || placeholders.length === 0 || !tokenPrefix) return out
+
+  const { blkInPRe, blkRe, inlRe } = buildTokenRegexSet(tokenPrefix)
+
+  // Unwrap paragraf tunggal yang hanya membungkus blok rumus (tidak berada di dalam atribut HTML)
   out = out.replace(blkInPRe, (_m, i) => placeholders[Number(i)] ?? '')
-  out = out.replace(blkRe, (_m, i) => placeholders[Number(i)] ?? '')
-  out = out.replace(inlRe, (_m, i) => placeholders[Number(i)] ?? '')
-  return out
+
+  const parts = out.split(/(<[^>]+>)/g)
+  let codeDepth = 0
+  let preDepth = 0
+
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i]
+    if (!part) continue
+    if (part.startsWith('<') && part.endsWith('>')) {
+      const tagMatch = part.match(/^<\s*(\/?)\s*([a-zA-Z0-9-]+)/)
+      if (tagMatch) {
+        const isClosing = tagMatch[1] === '/'
+        const tagName = tagMatch[2].toLowerCase()
+        const isSelfClosing = /\/\s*>$/.test(part)
+        if (!isSelfClosing) {
+          if (tagName === 'code') {
+            codeDepth = isClosing ? Math.max(0, codeDepth - 1) : codeDepth + 1
+          } else if (tagName === 'pre') {
+            preDepth = isClosing ? Math.max(0, preDepth - 1) : preDepth + 1
+          }
+        }
+      }
+      continue
+    }
+
+    if (codeDepth > 0 || preDepth > 0) continue
+    if (!part.includes('@@')) continue
+
+    parts[i] = part
+      .replace(blkRe, (_m, idx) => placeholders[Number(idx)] ?? '')
+      .replace(inlRe, (_m, idx) => placeholders[Number(idx)] ?? '')
+  }
+
+  return parts.join('')
 }

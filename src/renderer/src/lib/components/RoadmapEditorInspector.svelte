@@ -722,7 +722,7 @@
                 style="background-color: {preset.hex};"
               >
                 {#if isSelected}
-                  <Check class="w-3 h-3 text-[#21252B] stroke-[2.6]" />
+                  <Check class="w-3 h-3 text-[var(--on-accent)] stroke-[2.6]" />
                 {/if}
               </button>
             {/each}
@@ -793,7 +793,7 @@
           <button
             type="button"
             onclick={() => onAddNode()}
-            class="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 transition-opacity"
+            class="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-sans font-medium bg-[var(--accent-blue)] text-[var(--on-accent)] hover:opacity-90 transition-opacity"
           >
             <Plus class="w-3.5 h-3.5" />
             <span>Tambah Node</span>
@@ -922,7 +922,7 @@
             <button
               type="button"
               onclick={() => onAddNode()}
-              class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90"
+              class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-sans font-medium bg-[var(--accent-blue)] text-[var(--on-accent)] hover:opacity-90"
             >
               <Plus class="w-3.5 h-3.5" />
               <span>Tambah Node Pertama</span>
@@ -945,8 +945,8 @@
               <div class="text-[10px] font-sans uppercase tracking-wider text-[var(--accent-blue)]">
                 Inspektor Node
               </div>
-              <div class="text-[10px] font-sans text-[var(--text-muted)] truncate mt-0.5 select-text">
-                ID: {selectedNode.id}
+              <div class="text-[10px] font-sans text-[var(--text-muted)] truncate mt-0.5">
+                {selectedNode.title || 'Topik Roadmap'}
               </div>
             </div>
 
@@ -966,7 +966,7 @@
                     pendingDeleteNodeId = null
                     onDeleteNode(idToDelete)
                   }}
-                  class="px-2 py-1 rounded text-[10px] font-sans font-medium bg-[var(--accent-red)] text-[#21252B] hover:opacity-90"
+                  class="px-2 py-1 rounded text-[10px] font-sans font-medium bg-[var(--accent-red)] text-[var(--on-accent)] hover:opacity-90"
                 >
                   Hapus
                 </button>
@@ -1259,7 +1259,7 @@
                   type="button"
                   disabled={!selectedPrereqToAdd}
                   onclick={handleAddPrereqSubmit}
-                  class="px-2 py-1 rounded-md text-[11px] font-sans bg-[var(--accent-blue)] text-[#21252B] disabled:opacity-40 hover:opacity-90 shrink-0"
+                  class="px-2 py-1 rounded-md text-[11px] font-sans bg-[var(--accent-blue)] text-[var(--on-accent)] disabled:opacity-40 hover:opacity-90 shrink-0"
                 >
                   Tambah
                 </button>
@@ -1328,7 +1328,7 @@
                   type="button"
                   disabled={!selectedNextToAdd}
                   onclick={handleAddNextSubmit}
-                  class="px-2 py-1 rounded-md text-[11px] font-sans bg-[var(--accent-cyan)] text-[#21252B] disabled:opacity-40 hover:opacity-90 shrink-0"
+                  class="px-2 py-1 rounded-md text-[11px] font-sans bg-[var(--accent-cyan)] text-[var(--on-accent)] disabled:opacity-40 hover:opacity-90 shrink-0"
                 >
                   Tambah
                 </button>
@@ -1416,7 +1416,7 @@
                     <button
                       type="submit"
                       disabled={!newRefTitle.trim() && !newRefUrl.trim()}
-                      class="px-2 py-0.5 rounded text-[10px] font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] disabled:opacity-40"
+                      class="px-2 py-0.5 rounded text-[10px] font-sans font-medium bg-[var(--accent-blue)] text-[var(--on-accent)] disabled:opacity-40"
                     >
                       Simpan
                     </button>
@@ -1517,7 +1517,7 @@
                   <button
                     type="submit"
                     disabled={!selectedNoteToLink && !customNoteTitleInput.trim()}
-                    class="px-2 py-0.5 rounded text-[10px] font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] disabled:opacity-40"
+                    class="px-2 py-0.5 rounded text-[10px] font-sans font-medium bg-[var(--accent-blue)] text-[var(--on-accent)] disabled:opacity-40"
                   >
                     Tambah
                   </button>
@@ -1607,7 +1607,7 @@
                     <button
                       type="submit"
                       disabled={!selectedQuestionToLink}
-                      class="px-2 py-0.5 rounded text-[10px] font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] disabled:opacity-40"
+                      class="px-2 py-0.5 rounded text-[10px] font-sans font-medium bg-[var(--accent-blue)] text-[var(--on-accent)] disabled:opacity-40"
                     >
                       Tambah
                     </button>
@@ -1739,7 +1739,7 @@
                     <button
                       type="submit"
                       disabled={!selectedCodingToLink}
-                      class="px-2 py-0.5 rounded text-[10px] font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] disabled:opacity-40"
+                      class="px-2 py-0.5 rounded text-[10px] font-sans font-medium bg-[var(--accent-blue)] text-[var(--on-accent)] disabled:opacity-40"
                     >
                       Tambah
                     </button>
@@ -1838,7 +1838,7 @@
             <button
               type="button"
               onclick={() => onAddNode()}
-              class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 shrink-0"
+              class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-sans font-medium bg-[var(--accent-blue)] text-[var(--on-accent)] hover:opacity-90 shrink-0"
             >
               <Plus class="w-3.5 h-3.5" />
               <span>Tambah</span>
@@ -1897,8 +1897,8 @@
               <div class="text-[10px] font-sans uppercase tracking-wider text-[var(--accent-blue)]">
                 Inspektor Kelompok
               </div>
-              <div class="text-[10px] font-sans text-[var(--text-muted)] truncate mt-0.5 select-text">
-                ID: {selectedGroup.id}
+              <div class="text-[10px] font-sans text-[var(--text-muted)] truncate mt-0.5">
+                {selectedGroup.title || 'Kelompok Modul'}
               </div>
             </div>
 
@@ -1918,7 +1918,7 @@
                     pendingDeleteGroupId = null
                     onDeleteGroup(gId)
                   }}
-                  class="px-2 py-1 rounded text-[10px] font-sans font-medium bg-[var(--accent-red)] text-[#21252B] hover:opacity-90"
+                  class="px-2 py-1 rounded text-[10px] font-sans font-medium bg-[var(--accent-red)] text-[var(--on-accent)] hover:opacity-90"
                 >
                   Hapus
                 </button>
@@ -2193,7 +2193,7 @@
             <button
               type="button"
               onclick={() => onAddGroup()}
-              class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] hover:opacity-90 shrink-0"
+              class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-sans font-medium bg-[var(--accent-blue)] text-[var(--on-accent)] hover:opacity-90 shrink-0"
             >
               <Plus class="w-3.5 h-3.5" />
               <span>Tambah</span>
@@ -2240,8 +2240,8 @@
             <div class="text-[10px] font-sans uppercase tracking-wider text-[var(--accent-cyan)]">
               Inspektor Relasi Topik
             </div>
-            <div class="text-[10px] font-sans text-[var(--text-muted)] truncate mt-0.5 select-text">
-              ID: {selectedEdge.id}
+            <div class="text-[10px] font-sans text-[var(--text-muted)] truncate mt-0.5">
+              Koneksi Prasyarat
             </div>
           </div>
 
@@ -2347,7 +2347,7 @@
               <button
                 type="submit"
                 disabled={!canCreateQuickEdge}
-                class="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-md text-[11px] font-sans font-medium bg-[var(--accent-blue)] text-[#21252B] disabled:opacity-40 hover:opacity-90"
+                class="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-md text-[11px] font-sans font-medium bg-[var(--accent-blue)] text-[var(--on-accent)] disabled:opacity-40 hover:opacity-90"
               >
                 <Plus class="w-3.5 h-3.5" />
                 <span>Tambah Relasi</span>
