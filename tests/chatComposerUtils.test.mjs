@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {
   getMentionDedupeKey,
   buildMentionCandidates,
+  rankAndFilterMentionSuggestions,
   extractInlineMentions,
   tokenizeMessageWithMentions
 } from '../src/renderer/src/lib/chat/chatComposerUtils.js'
@@ -57,4 +58,91 @@ test('chatComposerUtils: extractInlineMentions and tokenizeMessageWithMentions k
   assert.equal(mentionSegments.length, 2)
   assert.equal(mentionSegments[0].value, '@Binary Search')
   assert.equal(mentionSegments[1].value, '@Merge Sort')
+})
+
+test('chatComposerUtils: buildMentionCandidates exposes folders (nested, tanpa .silicon) dan disambiguasi file duplikat', () => {
+  const fileTree = [
+    {
+      type: 'directory',
+      name: 'Kuliah',
+      relativePath: 'Kuliah',
+      children: [
+        { type: 'directory', name: 'Notes', relativePath: 'Kuliah/Notes', children: [] },
+        { type: 'file', name: 'jadwal.pdf', relativePath: 'Kuliah/jadwal.pdf' },
+        { type: 'file', name: 'index.html', relativePath: 'Kuliah/index.html' }
+      ]
+    },
+    {
+      type: 'directory',
+      name: 'Notes',
+      relativePath: 'Notes',
+      children: [{ type: 'file', name: 'index.html', relativePath: 'Notes/index.html' }]
+    },
+    { type: 'directory', name: '.silicon', relativePath: '.silicon', children: [] }
+  ]
+  const candidates = buildMentionCandidates({ fields: [{ name: 'Algoritma' }], fileTree })
+  const folders = candidates.filter((c) => c.type === 'folder')
+  const files = candidates.filter((c) => c.type === 'file')
+
+  assert.deepEqual(
+    folders.map((f) => f.path),
+    ['Kuliah', 'Notes', 'Kuliah/Notes']
+  )
+  assert.equal(folders[0].label, 'Kuliah')
+  assert.equal(folders[1].label, 'Notes')
+  // Nama bentrok -> label memakai path relatif agar tidak ambigu
+  assert.equal(folders[2].label, 'Kuliah/Notes')
+  assert.equal(files.find((f) => f.path === 'Kuliah/jadwal.pdf')?.label, 'jadwal.pdf')
+  assert.equal(files.find((f) => f.path === 'Kuliah/index.html')?.label, 'Kuliah/index.html')
+  assert.equal(files.find((f) => f.path === 'Notes/index.html')?.label, 'Notes/index.html')
+  assert.ok(candidates.findIndex((c) => c.type === 'folder') > candidates.findIndex((c) => c.type === 'field'))
+
+  const extracted = extractInlineMentions('Rangkum isi @Kuliah/Notes dan @Notes/index.html ya', {
+    allMentionCandidates: candidates
+  })
+  assert.deepEqual(
+    extracted.map((m) => m.path),
+    ['Kuliah/Notes', 'Notes/index.html']
+  )
+})
+
+test('chatComposerUtils: rankAndFilterMentionSuggestions ranks exact match first and balances empty query', () => {
+  const manyFolders = Array.from({ length: 20 }, (_, i) => ({
+    type: 'directory',
+    name: `sub-${i}`,
+    relativePath: `sources/sub-${i}`,
+    children: []
+  }))
+  const fileTree = [
+    {
+      type: 'directory',
+      name: 'sources',
+      relativePath: 'sources',
+      children: [
+        ...manyFolders,
+        { type: 'file', name: 'silabus.pdf', relativePath: 'sources/silabus.pdf' }
+      ]
+    }
+  ]
+  const allNotes = [
+    { title: 'Struktur Data', relativePath: 'Struktur Data.md', field: 'Algoritma' }
+  ]
+  const candidates = buildMentionCandidates({
+    fields: [{ name: 'Algoritma' }],
+    allNotes,
+    fileTree
+  })
+
+  // Empty query must still include field, folder, note, and file despite >20 folders
+  const emptyResults = rankAndFilterMentionSuggestions(candidates, '')
+  const emptyTypes = new Set(emptyResults.map((r) => r.type))
+  assert.ok(emptyTypes.has('field'))
+  assert.ok(emptyTypes.has('folder'))
+  assert.ok(emptyTypes.has('note'))
+  assert.ok(emptyTypes.has('file'))
+
+  // Exact query 'sources' must place folder 'sources' at #1 before nested 'sources/sub-*'
+  const queryResults = rankAndFilterMentionSuggestions(candidates, 'sources')
+  assert.equal(queryResults[0]?.type, 'folder')
+  assert.equal(queryResults[0]?.path, 'sources')
 })

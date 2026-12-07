@@ -78,6 +78,61 @@ export function findInlineSkillMatches(text = '', availableSkills = []) {
   return matches
 }
 
+function getRelPathDepth(rel) {
+  const clean = String(rel || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+  if (!clean) return 999
+  return clean.split('/').length
+}
+
+/**
+ * Folder diurutkan dari kedalaman paling dangkal agar folder teratas muncul lebih dulu.
+ * Bila nama folder bentrok dengan folder lain, label memakai path relatif agar unik.
+ */
+function collectFolderCandidates(fileTree) {
+  const folders = []
+  const walk = (nodes) => {
+    if (!Array.isArray(nodes)) return
+    for (const node of nodes) {
+      if (!node || node.type !== 'directory') continue
+      const rel = String(node.relativePath || node.name || '')
+        .replace(/\\/g, '/')
+        .replace(/^\/+|\/+$/g, '')
+        .trim()
+      const relLower = rel.toLowerCase()
+      if (!rel || relLower === '.silicon' || relLower.startsWith('.silicon/')) continue
+      folders.push({ node, rel })
+      walk(node.children)
+    }
+  }
+  walk(fileTree)
+
+  const nameCounts = new Map()
+  for (const { node, rel } of folders) {
+    const nameKey = String(node.name || rel.split('/').pop() || '').trim().toLowerCase()
+    nameCounts.set(nameKey, (nameCounts.get(nameKey) || 0) + 1)
+  }
+
+  const out = []
+  for (const { node, rel } of folders) {
+    const name = String(node.name || rel.split('/').pop() || '').trim()
+    if (!name) continue
+    const childCount = Array.isArray(node.children) ? node.children.length : 0
+    out.push({
+      key: `folder:${rel.toLowerCase()}`,
+      type: 'folder',
+      typeLabel: 'Folder',
+      label: (nameCounts.get(name.toLowerCase()) || 0) > 1 ? rel : name,
+      path: rel,
+      depth: getRelPathDepth(rel),
+      subtitle: `${rel} · ${childCount} item`,
+      searchText: `${name} ${rel}`.toLowerCase()
+    })
+  }
+
+  out.sort((a, b) => a.depth - b.depth || a.path.localeCompare(b.path, 'id'))
+  return out
+}
+
 export function buildMentionCandidates({
   fields = [],
   allNotes = [],
@@ -103,29 +158,45 @@ export function buildMentionCandidates({
       typeLabel: 'Bidang',
       label: name,
       fieldName: name,
+      depth: 0,
       subtitle: `Bidang Belajar${f?.nodeCount ? ` · ${f.nodeCount} catatan` : ''}`,
       searchText: name.toLowerCase()
     })
   }
 
+  for (const folder of collectFolderCandidates(fileTree)) addItem(folder)
+
+  const noteEntries = []
+  const noteTitleCounts = new Map()
   for (const n of Array.isArray(allNotes) ? allNotes : []) {
     const rel = String(n?.relativePath || '').replace(/\\/g, '/').trim()
     const relLower = rel.toLowerCase()
     const title = String(n?.title || n?.fileName || '').trim()
     if (!title || !rel || relLower === '.silicon' || relLower.startsWith('.silicon/')) continue
+    if (seenFilePaths.has(relLower)) continue
     seenFilePaths.add(relLower)
+    const titleKey = title.toLowerCase()
+    noteTitleCounts.set(titleKey, (noteTitleCounts.get(titleKey) || 0) + 1)
+    noteEntries.push({ n, rel, relLower, title })
+  }
+
+  for (const { n, rel, relLower, title } of noteEntries) {
+    const label = (noteTitleCounts.get(title.toLowerCase()) || 0) > 1 ? rel : title
     addItem({
       key: `note:${relLower}`,
       type: 'note',
       typeLabel: 'Catatan',
-      label: title,
+      label,
       path: rel,
       fieldName: String(n?.field || '').trim(),
+      depth: getRelPathDepth(rel),
       subtitle: rel,
       searchText: `${title} ${rel} ${n?.field || ''}`.toLowerCase()
     })
   }
 
+  const rawFiles = []
+  const fileNameCounts = new Map()
   const walkTree = (nodes) => {
     if (!Array.isArray(nodes)) return
     for (const node of nodes) {
@@ -136,15 +207,10 @@ export function buildMentionCandidates({
       if (node.type === 'file') {
         if (!seenFilePaths.has(relLower) && rel) {
           seenFilePaths.add(relLower)
-          addItem({
-            key: `file:${relLower}`,
-            type: 'file',
-            typeLabel: 'File',
-            label: String(node.name || rel).trim(),
-            path: rel,
-            subtitle: rel,
-            searchText: `${node.name || ''} ${rel}`.toLowerCase()
-          })
+          const name = String(node.name || rel.split('/').pop() || rel).trim()
+          const nameKey = name.toLowerCase()
+          fileNameCounts.set(nameKey, (fileNameCounts.get(nameKey) || 0) + 1)
+          rawFiles.push({ name, rel, relLower })
         }
       } else if (Array.isArray(node.children)) {
         walkTree(node.children)
@@ -152,6 +218,21 @@ export function buildMentionCandidates({
     }
   }
   walkTree(fileTree)
+
+  rawFiles.sort((a, b) => getRelPathDepth(a.rel) - getRelPathDepth(b.rel) || a.rel.localeCompare(b.rel, 'id'))
+  for (const { name, rel, relLower } of rawFiles) {
+    const label = (fileNameCounts.get(name.toLowerCase()) || 0) > 1 ? rel : name
+    addItem({
+      key: `file:${relLower}`,
+      type: 'file',
+      typeLabel: 'File',
+      label,
+      path: rel,
+      depth: getRelPathDepth(rel),
+      subtitle: rel,
+      searchText: `${name} ${rel}`.toLowerCase()
+    })
+  }
 
   for (const [rmFieldName, rm] of Object.entries(roadmaps || {})) {
     const nodes = Array.isArray(rm?.nodes) ? rm.nodes : []
@@ -165,6 +246,7 @@ export function buildMentionCandidates({
         label: nodeTitle,
         fieldName: rmFieldName,
         nodeTitle,
+        depth: 1,
         subtitle: `Roadmap · ${rmFieldName}${rNode?.group ? ` / ${rNode.group}` : ''}`,
         searchText: `${nodeTitle} ${rmFieldName} ${rNode?.group || ''}`.toLowerCase()
       })
@@ -172,6 +254,80 @@ export function buildMentionCandidates({
   }
 
   return items
+}
+
+const MENTION_TYPE_PRIORITY = {
+  field: 0,
+  folder: 1,
+  note: 2,
+  file: 3,
+  'roadmap-node': 4
+}
+
+export function rankAndFilterMentionSuggestions(
+  allMentionCandidates = [],
+  query = '',
+  excludedKeys = new Set(),
+  { emptyLimit = 18, searchLimit = 18 } = {}
+) {
+  const excluded = excludedKeys instanceof Set ? excludedKeys : new Set(excludedKeys || [])
+  const pool = (Array.isArray(allMentionCandidates) ? allMentionCandidates : []).filter(
+    (item) => item && !excluded.has(item.key)
+  )
+  const q = String(query || '').trim().toLowerCase()
+
+  if (!q) {
+    // Saat belum mengetik filter, tampilkan campuran seimbang antar kategori agar file/catatan/bidang tetap terlihat walau folder sangat banyak
+    const groups = ['field', 'folder', 'note', 'file', 'roadmap-node'].map((t) =>
+      pool.filter((item) => item.type === t)
+    )
+    const picked = []
+    const seen = new Set()
+    const quotas = [4, 5, 5, 4, 4]
+    groups.forEach((list, idx) => {
+      for (const item of list.slice(0, quotas[idx])) {
+        if (picked.length >= emptyLimit || seen.has(item.key)) continue
+        seen.add(item.key)
+        picked.push(item)
+      }
+    })
+    if (picked.length < emptyLimit) {
+      for (const item of pool) {
+        if (picked.length >= emptyLimit) break
+        if (seen.has(item.key)) continue
+        seen.add(item.key)
+        picked.push(item)
+      }
+    }
+    return picked
+  }
+
+  const scoreMatch = (item) => {
+    const labelLower = String(item.label || '').toLowerCase()
+    const pathLower = String(item.path || item.fieldName || '').toLowerCase()
+    if (labelLower === q) return 0
+    if (labelLower.startsWith(q)) return 1
+    if (labelLower.includes(q)) return 2
+    if (pathLower.startsWith(q)) return 3
+    if (pathLower.includes(q)) return 4
+    return 5
+  }
+
+  return pool
+    .filter((item) => String(item.searchText || '').includes(q))
+    .sort((a, b) => {
+      const sa = scoreMatch(a)
+      const sb = scoreMatch(b)
+      if (sa !== sb) return sa - sb
+      const ta = MENTION_TYPE_PRIORITY[a.type] ?? 9
+      const tb = MENTION_TYPE_PRIORITY[b.type] ?? 9
+      if (ta !== tb) return ta - tb
+      const da = Number.isFinite(a.depth) ? a.depth : 99
+      const db = Number.isFinite(b.depth) ? b.depth : 99
+      if (da !== db) return da - db
+      return String(a.label || '').localeCompare(String(b.label || ''), 'id')
+    })
+    .slice(0, searchLimit)
 }
 
 export function getMentionDedupeKey(cand) {

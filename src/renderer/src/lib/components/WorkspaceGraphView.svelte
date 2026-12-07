@@ -480,6 +480,7 @@
   let isLoadingThreads = $state(false)
   let threadSearchQuery = $state('')
   let activeAiThreadId = $state(null)
+  let isDraftingNewThread = $state(false)
   let confirmDeleteThreadId = $state(null)
   let threadMenuOpenId = $state(null)
   let renamingThreadId = $state(null)
@@ -1581,7 +1582,9 @@
       closeConflictingPanelsOnSide(chatButtonPosition, 'chat')
       isChatPanelOpen = true
       await tick()
-      await ensureLastOpenedChatThreadLoaded()
+      if (!isDraftingNewThread) {
+        await ensureLastOpenedChatThreadLoaded()
+      }
       await aiChatRef?.dispatchPrompt?.(promptText)
     }
   }
@@ -2754,13 +2757,22 @@
     }
   }
 
+  function closeAiChatPanel() {
+    isChatPanelOpen = false
+    isAiChatExpanded = false
+    if (isDraftingNewThread && !aiChatRef?.getActiveThreadId?.()) {
+      isDraftingNewThread = false
+      aiChatRef?.cancelDraftThread?.()
+    }
+  }
+
   function closeConflictingPanelsOnSide(side, keepPanel) {
     if (side === 'left') {
       if (keepPanel !== 'file-tree') isFileTreeOpen = false
-      if (keepPanel !== 'chat' && chatButtonPosition === 'left') isChatPanelOpen = false
+      if (keepPanel !== 'chat' && chatButtonPosition === 'left') closeAiChatPanel()
       if (keepPanel !== 'threads' && threadButtonPosition === 'left') isThreadsPanelOpen = false
     } else if (side === 'right') {
-      if (keepPanel !== 'chat' && chatButtonPosition === 'right') isChatPanelOpen = false
+      if (keepPanel !== 'chat' && chatButtonPosition === 'right') closeAiChatPanel()
       if (keepPanel !== 'threads' && threadButtonPosition === 'right') isThreadsPanelOpen = false
     }
   }
@@ -2796,15 +2808,17 @@
   // Menekan tombol "Chat AI" membuka/menutup panel Chat AI pada chat terakhir yang dibuka
   async function handleAiChatRailClick() {
     if (isChatPanelOpen) {
-      isChatPanelOpen = false
-      isAiChatExpanded = false
+      closeAiChatPanel()
       return
     }
+    isDraftingNewThread = false
     isAiChatExpanded = false
     closeConflictingPanelsOnSide(chatButtonPosition, 'chat')
     isChatPanelOpen = true
     await tick()
-    await ensureLastOpenedChatThreadLoaded()
+    if (!isDraftingNewThread) {
+      await ensureLastOpenedChatThreadLoaded()
+    }
   }
 
   // Menekan tombol "Semua Thread" membuka/menutup panel daftar thread pada sisi sesuai setelan
@@ -2829,6 +2843,7 @@
     threadMenuOpenId = null
     renamingThreadId = null
     renamingThreadTitle = ''
+    isDraftingNewThread = false
     isAiChatExpanded = false
     closeConflictingPanelsOnSide(chatButtonPosition, 'chat')
     isChatPanelOpen = true
@@ -2841,11 +2856,12 @@
     threadMenuOpenId = null
     renamingThreadId = null
     renamingThreadTitle = ''
+    isDraftingNewThread = true
     isAiChatExpanded = false
     closeConflictingPanelsOnSide(chatButtonPosition, 'chat')
     isChatPanelOpen = true
     await tick()
-    aiChatRef?.startFreshIdleThread?.()
+    await aiChatRef?.startFreshIdleThread?.()
   }
 
   async function startRenameThread(thread) {
@@ -3286,6 +3302,7 @@
     appliedDefaultsForWorkspace = wsPath
 
     isAiChatExpanded = false
+    isDraftingNewThread = false
     isFileTreeOpen = false
     isChatPanelOpen = false
     isThreadsPanelOpen = false
@@ -3324,6 +3341,7 @@
       pendingCameraRestore = null
       lastSavedSessionJson = ''
       activeAiThreadId = null
+      isDraftingNewThread = false
       selectedFieldFilter = ''
       isFieldFilterDropdownOpen = false
       fieldFilterSearchQuery = ''
@@ -4626,7 +4644,7 @@
   <AiFieldCreationChat
     bind:this={aiChatRef}
     workspacePath={workspace?.path || ''}
-    initialThreadId={activeAiThreadId}
+    initialThreadId={isDraftingNewThread ? null : activeAiThreadId}
     {fields}
     allNotes={rawNodes}
     {roadmaps}
@@ -4650,10 +4668,7 @@
     onSelectExternalThinking={(agentId, lvl) => selectExternalAgentThinking(agentId, lvl)}
     onRefreshModels={refreshAvailableModels}
     onToggleExpand={() => (isAiChatExpanded = !isAiChatExpanded)}
-    onClose={() => {
-      isChatPanelOpen = false
-      isAiChatExpanded = false
-    }}
+    onClose={closeAiChatPanel}
     onOpenAiSettings={(tab = 'ai') => onOpenSettings(tab)}
     onOpenAcpRegistry={() => openAcpRegistryTab()}
     onWorkspaceDataUpdated={handleAiWorkspaceDataUpdated}
@@ -4664,7 +4679,17 @@
       practiceHubRef?.refreshList?.()
     }}
     onThreadsUpdated={loadWorkspaceThreads}
-    onActiveThreadChanged={(id) => (activeAiThreadId = id)}
+    onDraftThreadStarted={() => (isDraftingNewThread = true)}
+    onThreadCleared={() => {
+      isDraftingNewThread = false
+      activeAiThreadId = null
+    }}
+    onActiveThreadChanged={(id) => {
+      if (id) {
+        isDraftingNewThread = false
+        activeAiThreadId = id
+      }
+    }}
   />
 {/snippet}
 
@@ -4769,7 +4794,7 @@
         </div>
       {:else}
         {#each filteredThreads as thread (thread.id)}
-          {@const isCurrent = thread.id === activeAiThreadId}
+          {@const isCurrent = !isDraftingNewThread && thread.id === activeAiThreadId}
           <div
             class="group relative rounded-xl transition-colors {isCurrent
               ? 'bg-[color-mix(in_srgb,var(--accent-blue)_14%,transparent)] hover:bg-[color-mix(in_srgb,var(--accent-blue)_22%,transparent)]'

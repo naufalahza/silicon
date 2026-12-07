@@ -28,6 +28,7 @@
     Minimize2,
     ClipboardCheck,
     FileText,
+    Folder,
     MapPin
   } from 'lucide-svelte'
   import AcpAgentIcon from './AcpAgentIcon.svelte'
@@ -122,7 +123,9 @@
     initialThreadId = null,
     onAiDefaultsChanged = () => {},
     onThreadsUpdated = () => {},
-    onActiveThreadChanged = () => {}
+    onActiveThreadChanged = () => {},
+    onDraftThreadStarted = () => {},
+    onThreadCleared = () => {}
   } = $props()
 
   let chatScrollContainer = $state(null)
@@ -456,6 +459,7 @@
 
     if (res?.thread) {
       activeThread = res.thread
+      onActiveThreadChanged(res.thread.id)
       onThreadsUpdated()
     }
 
@@ -516,10 +520,6 @@
     scrollToBottom()
   }
 
-  $effect(() => {
-    onActiveThreadChanged(activeThread?.id || null)
-  })
-
   export function getActiveThreadId() {
     return activeThread?.id || null
   }
@@ -537,7 +537,28 @@
 
   export function clearActiveThread() {
     if (isBusy) return
+    ++threadOpSeq
+    isLoadingThread = false
     activeThread = null
+    activeError = null
+    inFlightSteps = []
+    streamingThinking = ''
+    streamingText = ''
+    pendingPermission = null
+    isCancelingTurn = false
+    optimisticUserMsg = null
+    optimisticProbingResult = null
+    optimisticPermissionResults = []
+    customAnswerInput = ''
+    composerRef?.resetDraft?.()
+    isLinkedFromCreation = false
+    onThreadCleared()
+  }
+
+  export function cancelDraftThread() {
+    if (activeThread || isThinking || isConfirmingPlan || isAuthenticatingAcp) return
+    ++threadOpSeq
+    isLoadingThread = false
     activeError = null
     inFlightSteps = []
     streamingThinking = ''
@@ -553,7 +574,10 @@
   }
 
   export async function startFreshIdleThread() {
-    if (isBusy) return
+    if (isThinking || isConfirmingPlan || isAuthenticatingAcp) return
+    ++threadOpSeq
+    isLoadingThread = false
+    activeThread = null
     activeError = null
     inFlightSteps = []
     streamingThinking = ''
@@ -566,63 +590,9 @@
     customAnswerInput = ''
     composerRef?.resetDraft?.()
     isLinkedFromCreation = false
-
-    const isCurrentEmpty =
-      activeThread &&
-      (!Array.isArray(activeThread.uiMessages) || activeThread.uiMessages.length === 0) &&
-      !activeThread.topicName &&
-      !activeThread.proposedPlan
-    if (isCurrentEmpty) {
-      if ((activeThread.acpAgentId || null) !== (selectedExternalAgentId || null)) {
-        try {
-          const updated = await window.api?.ai?.setThreadAgent?.({
-            workspacePath,
-            threadId: activeThread.id,
-            externalAgentId: selectedExternalAgentId || null
-          })
-          if (updated?.id) {
-            activeThread = updated
-            onThreadsUpdated()
-          }
-        } catch {
-          // Abaikan kegagalan pembaruan agen thread
-        }
-      }
-      await tick()
-      composerRef?.focusInput?.()
-      return
-    }
-
-    if (!workspacePath) {
-      activeThread = null
-      return
-    }
-
-    isLoadingThread = true
-    try {
-      const created = await window.api?.ai?.createThread?.({
-        workspacePath,
-        model: effectiveModelForRequest,
-        thinkingLevel: effectiveThinkingForRequest,
-        externalAgentId: selectedExternalAgentId || null
-      })
-      if (created?.id) {
-        activeThread = created
-        onActiveThreadChanged(created.id)
-        onThreadsUpdated()
-      }
-    } catch (err) {
-      activeError = {
-        code: 'THREAD_CREATE_ERROR',
-        provider: '',
-        message: err?.message || 'Gagal membuat thread baru.',
-        needsSettings: false
-      }
-    } finally {
-      isLoadingThread = false
-      await tick()
-      composerRef?.focusInput?.()
-    }
+    onDraftThreadStarted()
+    await tick()
+    composerRef?.focusInput?.()
   }
 
   export function handleFieldDeleted(fieldName) {
@@ -721,6 +691,9 @@
         mode: 'general'
       })
       activeThread = created
+      if (created?.id) {
+        onActiveThreadChanged(created.id)
+      }
       onThreadsUpdated()
     } catch (err) {
       activeError = {
@@ -798,6 +771,7 @@
       if (res?.thread) {
         activeThread = res.thread
         isLinkedFromCreation = Boolean(res.isLinkedFromCreation)
+        onActiveThreadChanged(res.thread.id)
         onThreadsUpdated()
       }
     } catch (err) {
@@ -844,6 +818,7 @@
       if (loaded?.id) {
         activeThread = loaded
         isLinkedFromCreation = Boolean(loaded.topicName)
+        onActiveThreadChanged(loaded.id)
       }
     } catch (err) {
       if (opSeq !== threadOpSeq || workspacePath !== targetWs) return
@@ -1576,7 +1551,7 @@
           {#each segments as seg, segIdx (segIdx)}{#if seg.kind === 'mention'}<span
                 class="inline-chat-token inline-chat-token-mention text-[12px] font-sans"
                 title={seg.mention.path || seg.mention.fieldName || seg.mention.label}
-              >{#if seg.mention.type === 'field'}<Layers class="w-3 h-3 shrink-0" />{:else if seg.mention.type === 'roadmap-node'}<MapPin class="w-3 h-3 shrink-0" />{:else}<FileText class="w-3 h-3 shrink-0" />{/if}<span>{seg.value}</span></span>{:else if seg.kind === 'skill'}<span
+              >{#if seg.mention.type === 'field'}<Layers class="w-3 h-3 shrink-0" />{:else if seg.mention.type === 'folder'}<Folder class="w-3 h-3 shrink-0" />{:else if seg.mention.type === 'roadmap-node'}<MapPin class="w-3 h-3 shrink-0" />{:else}<FileText class="w-3 h-3 shrink-0" />{/if}<span>{seg.value}</span></span>{:else if seg.kind === 'skill'}<span
                 class="inline-chat-token inline-chat-token-skill text-[12px]"
                 title={seg.skill?.description || seg.skill?.name || seg.value}
               ><Sparkles class="w-3 h-3 shrink-0" /><span>{seg.value}</span></span>{:else}{seg.value}{/if}{/each}

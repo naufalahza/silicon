@@ -9,6 +9,7 @@
     Store,
     RefreshCw,
     FileText,
+    Folder,
     MapPin,
     AtSign,
     Square,
@@ -18,6 +19,7 @@
   import {
     CORE_FALLBACK_SKILLS,
     buildMentionCandidates,
+    rankAndFilterMentionSuggestions,
     findInlineSlashQuery,
     extractInlineMentions,
     tokenizeMessageWithMentions
@@ -148,13 +150,15 @@
     const text = String(inputText || '')
     const pos = Math.min(text.length, Math.max(0, Number(inputCursorPos) ?? text.length))
     const before = text.slice(0, pos)
-    const match = before.match(/(?:^|\s)@([^\r\n@]{0,64})$/)
+    const match = before.match(/(?:^|[\s([{'"`])@([^\r\n@]{0,64})$/)
     if (!match) return null
     const atIndex = before.lastIndexOf('@')
     if (atIndex < 0 || atIndex === mentionDismissedAt) return null
     const afterAt = before.slice(atIndex + 1)
-    const sortedDraftPool = [...draftMentionPool].sort((a, b) => b.label.length - a.label.length)
-    for (const picked of sortedDraftPool) {
+    const completedPool = [...draftMentionPool, ...allMentionCandidates].sort(
+      (a, b) => b.label.length - a.label.length
+    )
+    for (const picked of completedPool) {
       if (
         afterAt.slice(0, picked.label.length).toLowerCase() === picked.label.toLowerCase() &&
         afterAt.length > picked.label.length &&
@@ -172,21 +176,14 @@
 
   let mentionSuggestions = $derived.by(() => {
     if (!mentionQueryState) return []
-    const q = mentionQueryState.query
+    const textOutsideActiveQuery = `${inputText.slice(0, mentionQueryState.start)} ${inputText.slice(mentionQueryState.end)}`
     const usedKeys = new Set(
-      extractInlineMentions(inputText, { allMentionCandidates, draftMentionPool }).map((m) => m.key)
+      extractInlineMentions(textOutsideActiveQuery, {
+        allMentionCandidates,
+        draftMentionPool
+      }).map((m) => m.key)
     )
-    const pool = allMentionCandidates.filter((item) => !usedKeys.has(item.key))
-    if (!q) return pool.slice(0, 16)
-    return pool
-      .filter((item) => item.searchText.includes(q))
-      .sort((a, b) => {
-        const aStarts = a.label.toLowerCase().startsWith(q) ? 0 : 1
-        const bStarts = b.label.toLowerCase().startsWith(q) ? 0 : 1
-        if (aStarts !== bStarts) return aStarts - bStarts
-        return a.label.localeCompare(b.label, 'id')
-      })
-      .slice(0, 18)
+    return rankAndFilterMentionSuggestions(allMentionCandidates, mentionQueryState.query, usedKeys)
   })
 
   let slashQueryState = $derived.by(() => {
@@ -301,7 +298,7 @@
       for (let i = 0; i < children.length; i += 1) {
         const node = children[i]
         if (node.nodeType === Node.TEXT_NODE) {
-          out += String(node.textContent || '').replace(/\u200B/g, '')
+          out += String(node.textContent || '').replace(/\u200B/g, '').replace(/\u00A0/g, ' ')
         } else if (node.nodeType === Node.ELEMENT_NODE) {
           if (node.dataset?.inlineToken) {
             out += node.dataset.raw || node.textContent || ''
@@ -494,6 +491,10 @@
       addPath('m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z')
       addPath('m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65')
       addPath('m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65')
+    } else if (mentionType === 'folder') {
+      addPath(
+        'M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z'
+      )
     } else if (mentionType === 'roadmap-node') {
       addPath('M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z')
       addCircle(12, 10, 3)
@@ -665,8 +666,12 @@
       return
     }
     inputCursorPos = getCursorOffsetFromDom(inputEl)
-    const before = String(inputText || '').slice(0, inputCursorPos)
-    if (mentionDismissedAt >= 0 && !before.includes('@')) {
+    const text = String(inputText || '')
+    const before = text.slice(0, inputCursorPos)
+    if (
+      mentionDismissedAt >= 0 &&
+      (text[mentionDismissedAt] !== '@' || !before.includes('@'))
+    ) {
       mentionDismissedAt = -1
     }
     if (slashDismissedAt >= 0 && !before.includes('/')) {
@@ -674,7 +679,7 @@
     }
   }
 
-  function handleInput() {
+  function handleInput(e) {
     if (!inputEl) return
     const prevText = String(inputText || '')
     const serialized = serializeEditorDom(inputEl)
@@ -695,7 +700,13 @@
     recordUndoSnapshot(serialized, cursorPos, editKind, false)
 
     const before = serialized.slice(0, cursorPos)
-    if (mentionDismissedAt >= 0 && !before.includes('@')) {
+    if (e?.data === '@') {
+      mentionDismissedAt = -1
+      activeMentionIndex = 0
+    } else if (
+      mentionDismissedAt >= 0 &&
+      (serialized[mentionDismissedAt] !== '@' || !before.includes('@'))
+    ) {
       mentionDismissedAt = -1
     }
     if (slashDismissedAt >= 0 && !before.includes('/')) {
@@ -977,7 +988,7 @@
         >
           <span class="inline-flex items-center gap-1.5">
             <AtSign class="w-3 h-3 text-[var(--inline-mention-color)]" />
-            <span>Referensi Catatan, File &amp; Bidang</span>
+            <span>Referensi Bidang, Folder, Catatan &amp; File</span>
           </span>
           <span class="font-sans font-normal normal-case">{mentionSuggestions.length} hasil</span>
         </div>
@@ -987,6 +998,7 @@
             type="button"
             role="option"
             aria-selected={isActiveMention}
+            onmousedown={(e) => e.preventDefault()}
             onclick={() => applyMentionSuggestion(item)}
             onmouseenter={() => (activeMentionIndex = idx)}
             class="w-full px-3 py-2 text-left flex items-center justify-between gap-2.5 transition-colors {isActiveMention
@@ -996,6 +1008,8 @@
             <div class="flex items-center gap-2 min-w-0">
               {#if item.type === 'field'}
                 <Layers class="w-3.5 h-3.5 text-[var(--accent-purple)] shrink-0" />
+              {:else if item.type === 'folder'}
+                <Folder class="w-3.5 h-3.5 text-[var(--accent-yellow)] shrink-0" />
               {:else if item.type === 'roadmap-node'}
                 <MapPin class="w-3.5 h-3.5 text-[var(--accent-cyan)] shrink-0" />
               {:else}
@@ -1016,6 +1030,15 @@
           </button>
         {/each}
       </div>
+    {:else if mentionQueryState && mentionQueryState.query.length <= 32}
+      <div
+        role="status"
+        class="absolute left-0 right-0 bottom-full mb-2 rounded-xl bg-[var(--bg-surface)] px-3 py-2.5 shadow-2xl z-40 text-xs font-sans text-[var(--text-secondary)] cursor-default"
+      >
+        {allMentionCandidates.length === 0
+          ? 'Belum ada bidang, folder, catatan, atau file yang bisa direferensikan.'
+          : 'Tidak ada bidang, folder, catatan, atau file yang cocok.'}
+      </div>
     {:else if slashSuggestions.length > 0}
       <div
         role="listbox"
@@ -1035,6 +1058,7 @@
             type="button"
             role="option"
             aria-selected={isActiveSlash}
+            onmousedown={(e) => e.preventDefault()}
             onclick={() => applySlashCommand(item.cmd)}
             onmouseenter={() => (activeSlashIndex = idx)}
             class="w-full px-3 py-2 text-left flex items-center gap-2 transition-colors {isActiveSlash

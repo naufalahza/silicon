@@ -2132,6 +2132,28 @@ export function updateThreadContextUsage(thread, { systemPrompt = '', lastUsage 
   return thread.contextUsage
 }
 
+const MAX_FOLDER_MENTION_ENTRIES = 40
+
+async function describeFolderMention(targetAbs, cleanPath) {
+  const entries = await fs.readdir(targetAbs, { withFileTypes: true })
+  const visible = entries
+    .filter(
+      (entry) =>
+        !entry.isSymbolicLink() && !isHiddenAppEntryName(entry.name) && !entry.name.startsWith('.DS_Store')
+    )
+    .sort((a, b) => {
+      if (a.isDirectory() !== b.isDirectory()) return a.isDirectory() ? -1 : 1
+      return a.name.localeCompare(b.name, 'id')
+    })
+  const lines = visible
+    .slice(0, MAX_FOLDER_MENTION_ENTRIES)
+    .map((entry) => `- ${entry.name}${entry.isDirectory() ? '/' : ''}`)
+  const omitted = visible.length - lines.length
+  const omittedNote = omitted > 0 ? `\n...(${omitted} item lainnya tidak ditampilkan)` : ''
+  const body = lines.length > 0 ? lines.join('\n') : '(folder kosong)'
+  return `### Folder Referensi: ${cleanPath}\nIsi folder (${visible.length} item):\n${body}${omittedNote}`
+}
+
 const BINARY_MENTION_EXTENSIONS = new Set([
   '.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.ico', '.bmp',
   '.pdf', '.doc', '.docx', '.ppt', '.pptx', '.xls', '.xlsx',
@@ -2173,7 +2195,6 @@ export async function resolveChatMentionsContext(workspacePath, mentions = [], o
     const type = String(raw.type || '').trim().toLowerCase()
     const cleanPath = String(raw.path || raw.relativePath || '')
       .replace(/^[/\\]+/, '')
-      .replace(/\.\./g, '')
       .split('\\')
       .join('/')
       .trim()
@@ -2208,7 +2229,7 @@ export async function resolveChatMentionsContext(workspacePath, mentions = [], o
         const perFileLimit = Math.min(3600, remainingBudget)
         const snippet = rawFile.slice(0, perFileLimit)
         const truncNote = rawFile.length > perFileLimit ? '\n...(dipotong agar ringkas)' : ''
-        const fullSection = `### ${type === 'note' ? 'Catatan' : 'File'} Referensi: ${cleanPath}\n\`\`\`markdown\n${snippet}${truncNote}\n\`\`\``
+        const fullSection = `### ${type === 'note' ? 'Catatan' : 'File'} Referensi: ${cleanPath}\n\`\`\`\`markdown\n${snippet}${truncNote}\n\`\`\`\``
         if (fullSection.length > 180 && priorMentionTextBlob.includes(fullSection)) {
           sections.push(`### ${type === 'note' ? 'Catatan' : 'File'} Referensi (konten identik dengan konteks giliran sebelumnya): ${cleanPath}`)
         } else {
@@ -2218,12 +2239,39 @@ export async function resolveChatMentionsContext(workspacePath, mentions = [], o
       } catch {
         // skip unreadable file
       }
+    } else if (type === 'folder') {
+      if (!cleanPath) continue
+      let targetAbs
+      try {
+        targetAbs = await resolveSafeWorkspacePath(workspacePath, cleanPath, { allowRoot: false })
+      } catch {
+        continue
+      }
+      try {
+        const stat = await fs.lstat(targetAbs)
+        if (!stat.isDirectory() || stat.isSymbolicLink()) continue
+        cleanMentions.push({ type: 'folder', label, path: cleanPath })
+        if (remainingBudget <= 200) continue
+        const block = await describeFolderMention(targetAbs, cleanPath)
+        if (block.length > 180 && priorMentionTextBlob.includes(block)) {
+          sections.push(`### Folder Referensi (identik dengan konteks giliran sebelumnya): ${cleanPath}`)
+        } else {
+          remainingBudget -= Math.min(remainingBudget, block.length)
+          sections.push(block)
+        }
+      } catch {
+        // folder dihapus/tidak terbaca: lewati tanpa membuat konteks palsu
+      }
     } else if (type === 'field') {
       const targetField = fieldName || label
       cleanMentions.push({ type: 'field', label: targetField, fieldName: targetField })
       if (remainingBudget <= 200) continue
       const roadmaps = await getRoadmaps()
-      const rm = roadmaps[targetField]
+      const rmEntry = Object.entries(roadmaps).find(
+        ([k]) => String(k || '').trim().toLowerCase() === targetField.toLowerCase()
+      )
+      const resolvedFieldName = rmEntry ? rmEntry[0] : targetField
+      const rm = rmEntry ? rmEntry[1] : null
       if (rm && Array.isArray(rm.nodes)) {
         const groupCounts = new Map()
         for (const n of rm.nodes) {
@@ -2231,8 +2279,11 @@ export async function resolveChatMentionsContext(workspacePath, mentions = [], o
           groupCounts.set(g, (groupCounts.get(g) || 0) + 1)
         }
         const groupsText = [...groupCounts.entries()].map(([g, c]) => `${g} (${c} node)`).join(', ')
-        const sampleNodes = rm.nodes.slice(0, 24).map((n) => `- ${n.title} [${n.mastery || 'BELUM DIUJI'}]`).join('\n')
-        const block = `### Bidang Referensi: ${targetField}\nTotal node roadmap: ${rm.nodes.length}\nKelompok: ${groupsText || '-'}\nRingkasan node:\n${sampleNodes}`
+        const sampleNodes = rm.nodes
+          .slice(0, 24)
+          .map((n) => `- ${n.title} [${n.mastery || 'BELUM DIUJI'}]${n.notePath ? ` (catatan: ${n.notePath})` : ''}`)
+          .join('\n')
+        const block = `### Bidang Referensi: ${resolvedFieldName}\nTotal node roadmap: ${rm.nodes.length}\nKelompok: ${groupsText || '-'}\nRingkasan node:\n${sampleNodes}`
         if (block.length > 180 && priorMentionTextBlob.includes(block)) {
           sections.push(`### Bidang Referensi (identik dengan konteks sebelumnya): ${targetField}`)
         } else {
