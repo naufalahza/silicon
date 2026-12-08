@@ -52,6 +52,7 @@
   import AcpAgentIcon from './AcpAgentIcon.svelte'
   import { resolveFieldColor } from '../fieldColors.js'
   import { computeFieldClusters, prepareForceGraphData } from '../graph/graphLayout.js'
+  import { invalidateEmbedAssetCache } from '../markdown/embedRenderer.js'
 
   // Lazy-load komponen berat (editor catatan, @xyflow/svelte, monaco-editor/practice, ACP registry) agar startup chunk tetap ringan
   const LAZY_VIEW_LOADERS = {
@@ -604,8 +605,11 @@
   let selectedThinking = $state('Medium')
   let isCreatingNote = $state(false)
 
-  // File Tree Selection, Drag & Drop, Rename, & Context Menu State
+  // File Tree Selection, Expanded Folders, Drag & Drop, Rename, & Context Menu State
   let selectedTreePath = $state(null)
+  let expandedTreeFolders = $state([])
+  let noteViewModes = $state({})
+  let lastNoteViewMode = $state(null)
   let renamingTreePath = $state(null)
   let draggedTreeItem = $state(null)
   let dropTargetDirPath = $state(null)
@@ -918,12 +922,15 @@
         isFileTreeOpen,
         fileTreeWidth,
         selectedTreePath,
+        expandedTreeFolders: [...expandedTreeFolders],
         isChatPanelOpen,
         isThreadsPanelOpen,
         isAiChatExpanded,
         leftAiSidebarWidth,
         rightAiSidebarWidth
       },
+      noteViewModes: { ...noteViewModes },
+      lastNoteViewMode: lastNoteViewMode ? { ...lastNoteViewMode } : null,
       activeAiThreadId,
       selectedFieldFilter,
       camera: {
@@ -1002,6 +1009,11 @@
       rightAiSidebarWidth = Math.min(620, Math.max(280, Number(p.rightAiSidebarWidth)))
     }
     selectedTreePath = p.selectedTreePath || null
+    expandedTreeFolders = Array.isArray(p.expandedTreeFolders)
+      ? Array.from(new Set(p.expandedTreeFolders.map((d) => normalizeTreeFolderKey(d)).filter(Boolean)))
+      : []
+    noteViewModes = restoreNoteViewModesMap(session.noteViewModes)
+    lastNoteViewMode = sanitizeClientNoteMode(session.lastNoteViewMode)
     isFileTreeOpen = Boolean(p.isFileTreeOpen)
     isChatPanelOpen = Boolean(p.isChatPanelOpen)
     isThreadsPanelOpen = Boolean(p.isThreadsPanelOpen)
@@ -1224,6 +1236,7 @@
   async function loadWorkspaceGraph() {
     const targetWs = workspace?.path
     if (!targetWs) return
+    invalidateEmbedAssetCache(targetWs)
     isLoading = true
     hydratedWorkspacePath = null
     pendingNewNote = null
@@ -1273,6 +1286,7 @@
   async function refreshWorkspaceRoadmapsAndTree() {
     const targetWs = workspace?.path
     if (!targetWs) return
+    invalidateEmbedAssetCache(targetWs)
     const reqSeq = ++refreshTreeSeq
     try {
       const [tree, data] = await Promise.all([
@@ -1367,8 +1381,9 @@
 
   function openNoteTabFromPayload(noteObj, { preview = false } = {}) {
     if (!noteObj?.path) return
+    const targetNorm = normalizeSlashes(noteObj.path).toLowerCase()
     const existingIdx = workspaceTabs.findIndex(
-      (t) => t.kind === 'note' && t.path === noteObj.path
+      (t) => t.kind === 'note' && normalizeSlashes(t.path).toLowerCase() === targetNorm
     )
     const fallbackTitle = (noteObj.fileName || 'Catatan').replace(/\.md$/i, '')
     if (existingIdx !== -1) {
@@ -1430,10 +1445,13 @@
 
   async function openNoteByFilePath(filePath, { preview = false } = {}) {
     if (!filePath || !workspace?.path) return
-    latestRequestedNotePath = filePath
-    const existingIdx = workspaceTabs.findIndex((t) => t.kind === 'note' && t.path === filePath)
+    const targetNorm = normalizeSlashes(filePath).toLowerCase()
+    latestRequestedNotePath = targetNorm
+    const existingIdx = workspaceTabs.findIndex(
+      (t) => t.kind === 'note' && normalizeSlashes(t.path).toLowerCase() === targetNorm
+    )
     if (existingIdx !== -1) {
-      pendingNoteOpenPreview.delete(filePath)
+      pendingNoteOpenPreview.delete(targetNorm)
       const existing = workspaceTabs[existingIdx]
       if (!preview && existing.isPreview) {
         pinNoteTab(existing.path)
@@ -1443,7 +1461,7 @@
         fieldRoadmapRef?.flushPendingPersist?.()
         await flushActiveCodingPracticeSave()
       }
-      if (latestRequestedNotePath === filePath) {
+      if (latestRequestedNotePath === targetNorm) {
         activeNotePath = existing.path
         activeMainPane = 'note'
         isAiChatExpanded = false
@@ -1451,12 +1469,12 @@
       return
     }
 
-    const prevWanted = pendingNoteOpenPreview.get(filePath)
-    pendingNoteOpenPreview.set(filePath, prevWanted === false ? false : Boolean(preview))
-    if (inFlightNoteReads.has(filePath)) {
+    const prevWanted = pendingNoteOpenPreview.get(targetNorm)
+    pendingNoteOpenPreview.set(targetNorm, prevWanted === false ? false : Boolean(preview))
+    if (inFlightNoteReads.has(targetNorm)) {
       return
     }
-    inFlightNoteReads.add(filePath)
+    inFlightNoteReads.add(targetNorm)
 
     try {
       await noteEditorRef?.flushSave?.()
@@ -1466,15 +1484,15 @@
         workspacePath: workspace.path,
         filePath
       })
-      const finalPreview = pendingNoteOpenPreview.get(filePath) ?? Boolean(preview)
-      if (readRes?.path && latestRequestedNotePath === filePath) {
+      const finalPreview = pendingNoteOpenPreview.get(targetNorm) ?? Boolean(preview)
+      if (readRes?.path && latestRequestedNotePath === targetNorm) {
         openNoteTabFromPayload(readRes, { preview: finalPreview })
       }
     } catch (err) {
       onNotify('Gagal membuka catatan', err?.message || 'File catatan tidak dapat dibaca.')
     } finally {
-      inFlightNoteReads.delete(filePath)
-      pendingNoteOpenPreview.delete(filePath)
+      inFlightNoteReads.delete(targetNorm)
+      pendingNoteOpenPreview.delete(targetNorm)
     }
   }
 
@@ -1493,6 +1511,9 @@
       if (res) {
         syncWorkspaceDataSnapshot(res)
         if (res.note) {
+          if (res.created && res.note.path) {
+            setRememberedNoteMode(res.note.path, { mainMode: 'editor', viewMode: 'visual' }, { updateLast: false })
+          }
           openNoteTabFromPayload({ ...res.note, title })
         }
       }
@@ -1521,6 +1542,9 @@
         pendingNewNote = null
         syncWorkspaceDataSnapshot(res)
         if (res.note) {
+          if (res.note.path) {
+            setRememberedNoteMode(res.note.path, { mainMode: 'editor', viewMode: 'visual' }, { updateLast: false })
+          }
           selectedTreePath = res.note.relativePath || null
           openNoteTabFromPayload({ ...res.note, title: res.note.title || cleanTitle })
         }
@@ -1600,6 +1624,114 @@
 
   function normalizeSlashes(p) {
     return String(p || '').replace(/\\/g, '/')
+  }
+
+  function normalizeTreeFolderKey(rawPath) {
+    return normalizeSlashes(rawPath).replace(/^\/+|\/+$/g, '').trim()
+  }
+
+  function toggleTreeFolder(relativePath, nextExpanded = null) {
+    const norm = normalizeTreeFolderKey(relativePath)
+    if (!norm) return
+    const currentlyOpen = expandedTreeFolders.includes(norm)
+    const shouldOpen = typeof nextExpanded === 'boolean' ? nextExpanded : !currentlyOpen
+    if (shouldOpen === currentlyOpen) return
+    if (shouldOpen) {
+      expandedTreeFolders = [...expandedTreeFolders, norm]
+    } else {
+      expandedTreeFolders = expandedTreeFolders.filter((p) => p !== norm)
+    }
+  }
+
+  function sanitizeClientNoteMode(raw) {
+    if (!raw || typeof raw !== 'object') return null
+    const mainMode = raw.mainMode === 'read' ? 'read' : raw.mainMode === 'editor' ? 'editor' : null
+    const viewMode = ['visual', 'markdown', 'raw'].includes(raw.viewMode) ? raw.viewMode : null
+    if (!mainMode && !viewMode) return null
+    return {
+      mainMode: mainMode || 'editor',
+      viewMode: viewMode || 'visual'
+    }
+  }
+
+  function restoreNoteViewModesMap(rawMap) {
+    const next = {}
+    if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) return next
+    for (const [k, v] of Object.entries(rawMap)) {
+      if (!k || k === '__proto__' || k === 'constructor' || k === 'prototype') continue
+      const normKey = normalizeSlashes(k).trim()
+      const clean = sanitizeClientNoteMode(v)
+      if (normKey && clean) next[normKey] = clean
+    }
+    return next
+  }
+
+  function findNoteModeEntry(filePath) {
+    const key = normalizeSlashes(filePath).trim()
+    if (!key) return null
+    if (Object.prototype.hasOwnProperty.call(noteViewModes, key)) {
+      return { key, mode: noteViewModes[key] }
+    }
+    const lower = key.toLowerCase()
+    for (const [k, v] of Object.entries(noteViewModes)) {
+      if (k.toLowerCase() === lower) {
+        return { key: k, mode: v }
+      }
+    }
+    return null
+  }
+
+  function getRememberedNoteMode(filePath, { fallbackToLast = true } = {}) {
+    const found = findNoteModeEntry(filePath)
+    if (found?.mode) return found.mode
+    if (fallbackToLast && lastNoteViewMode) return lastNoteViewMode
+    return { mainMode: 'editor', viewMode: 'visual' }
+  }
+
+  function setRememberedNoteMode(filePath, mode, { updateLast = true } = {}) {
+    const key = normalizeSlashes(filePath).trim()
+    const clean = sanitizeClientNoteMode(mode)
+    if (!key || !clean) return
+    const nextMap = { ...noteViewModes }
+    const lower = key.toLowerCase()
+    for (const existingKey of Object.keys(nextMap)) {
+      if (existingKey !== key && existingKey.toLowerCase() === lower) {
+        delete nextMap[existingKey]
+      }
+    }
+    nextMap[key] = clean
+    noteViewModes = nextMap
+    if (updateLast) {
+      lastNoteViewMode = clean
+    }
+  }
+
+  function removeRememberedNoteModesForPath(targetPath, { isDirectory = false } = {}) {
+    const norm = normalizeSlashes(targetPath).trim()
+    if (!norm) return
+    const normLower = norm.toLowerCase()
+    const nextMap = {}
+    let changed = false
+    for (const [k, v] of Object.entries(noteViewModes)) {
+      const kLower = k.toLowerCase()
+      const match = isDirectory
+        ? kLower === normLower || kLower.startsWith(`${normLower}/`) 
+        : kLower === normLower
+      if (match) {
+        changed = true
+      } else {
+        nextMap[k] = v
+      }
+    }
+    if (changed) noteViewModes = nextMap
+  }
+
+  function handleNoteModeChange(filePath, mode) {
+    setRememberedNoteMode(filePath, mode, { updateLast: true })
+  }
+
+  function handleSkillModeChange(filePath, mode) {
+    setRememberedNoteMode(filePath, mode, { updateLast: false })
   }
 
   function getParentDirPath(filePath) {
@@ -1720,7 +1852,43 @@
     activeNotePath = updatedActivePath
     activePracticePath = updatedActivePracticePath
 
+    const newNorm = normalizeSlashes(newPath)
+    if (isDirectory && oldRelNorm && newRelNorm) {
+      const nextExpanded = []
+      const seen = new Set()
+      for (const dir of expandedTreeFolders) {
+        let mapped = dir
+        if (dir === oldRelNorm) {
+          mapped = newRelNorm
+        } else if (dir.startsWith(`${oldRelNorm}/`)) {
+          mapped = `${newRelNorm}${dir.slice(oldRelNorm.length)}`
+        }
+        if (mapped && !seen.has(mapped)) {
+          seen.add(mapped)
+          nextExpanded.push(mapped)
+        }
+      }
+      expandedTreeFolders = nextExpanded
+    }
 
+    if (oldNorm && newNorm) {
+      const oldNormLower = oldNorm.toLowerCase()
+      const nextModes = {}
+      let modesChanged = false
+      for (const [k, v] of Object.entries(noteViewModes)) {
+        const kLower = k.toLowerCase()
+        if (!isDirectory && kLower === oldNormLower) {
+          nextModes[newNorm] = v
+          modesChanged = true
+        } else if (isDirectory && kLower.startsWith(`${oldNormLower}/`)) {
+          nextModes[`${newNorm}${k.slice(oldNorm.length)}`] = v
+          modesChanged = true
+        } else {
+          nextModes[k] = v
+        }
+      }
+      if (modesChanged) noteViewModes = nextModes
+    }
   }
 
   function resolveDropTargetDirectory(targetItem) {
@@ -1778,6 +1946,7 @@
         targetDirPath: targetDir
       })
       if (res?.moved) {
+        invalidateEmbedAssetCache(workspace.path)
         syncMovedOrRenamedPaths({
           oldPath: res.oldPath,
           newPath: res.newPath,
@@ -2288,6 +2457,18 @@
 
   function handleNoteSaved({ previousPath, note, workspaceData }) {
     if (note) {
+      if (
+        previousPath &&
+        note.path &&
+        normalizeSlashes(previousPath).toLowerCase() !== normalizeSlashes(note.path).toLowerCase()
+      ) {
+        invalidateEmbedAssetCache(workspace?.path)
+        const existingMode = findNoteModeEntry(previousPath)
+        if (existingMode?.mode) {
+          removeRememberedNoteModesForPath(previousPath)
+          setRememberedNoteMode(note.path, existingMode.mode, { updateLast: false })
+        }
+      }
       workspaceTabs = workspaceTabs.map((t) =>
         t.kind === 'note' && (t.path === previousPath || t.path === note.path)
           ? {
@@ -2334,6 +2515,8 @@
   }
 
   function handleNoteDeleted({ deletedPath, workspaceData }) {
+    invalidateEmbedAssetCache(workspace?.path)
+    removeRememberedNoteModesForPath(deletedPath)
     const idx = workspaceTabs.findIndex((t) => t.kind === 'note' && t.path === deletedPath)
     const nextTabs = workspaceTabs.filter((t) => !(t.kind === 'note' && t.path === deletedPath))
     workspaceTabs = nextTabs
@@ -2402,6 +2585,7 @@
         newName: clean
       })
       if (res?.renamed) {
+        invalidateEmbedAssetCache(workspace.path)
         syncMovedOrRenamedPaths({
           oldPath: res.oldPath,
           newPath: res.newPath,
@@ -2523,6 +2707,13 @@
         ) {
           selectedTreePath = null
         }
+        if (isDir && delRelNorm) {
+          expandedTreeFolders = expandedTreeFolders.filter(
+            (dir) => dir !== delRelNorm && !dir.startsWith(`${delRelNorm}/`)
+          )
+        }
+        removeRememberedNoteModesForPath(delNorm, { isDirectory: isDir })
+        invalidateEmbedAssetCache(workspace.path)
 
         syncWorkspaceDataSnapshot(res)
         pendingDeleteTreeItem = null
@@ -2572,6 +2763,8 @@
         syncWorkspaceDataSnapshot(res)
         if (res.relativePath) {
           selectedTreePath = res.relativePath
+          const parentFolder = normalizeTreeFolderKey(res.relativePath.split('/').slice(0, -1).join('/'))
+          if (parentFolder) toggleTreeFolder(parentFolder, true)
         }
         newFolderModal = {
           open: false,
@@ -3340,6 +3533,10 @@
       lastPracticeSessionState = null
       pendingCameraRestore = null
       lastSavedSessionJson = ''
+      invalidateEmbedAssetCache()
+      expandedTreeFolders = []
+      noteViewModes = {}
+      lastNoteViewMode = null
       activeAiThreadId = null
       isDraftingNewThread = false
       selectedFieldFilter = ''
@@ -3385,6 +3582,9 @@
     void isFileTreeOpen
     void fileTreeWidth
     void selectedTreePath
+    void expandedTreeFolders
+    void noteViewModes
+    void lastNoteViewMode
     void isChatPanelOpen
     void isThreadsPanelOpen
     void isAiChatExpanded
@@ -3699,6 +3899,7 @@
             <FileTreeItem
               {item}
               siblingItems={fileTree}
+              expandedFolders={expandedTreeFolders}
               activeOpenPath={activeMainPane === 'note'
                 ? activeNoteTab?.relativePath || null
                 : activeMainPane === 'practice-item'
@@ -3710,6 +3911,7 @@
               isCreatingNewNote={isCreatingNote}
               draggedItem={draggedTreeItem}
               {dropTargetDirPath}
+              onToggleFolder={toggleTreeFolder}
               onSelectItem={handleFileTreeSelect}
               onOpenFile={handleFileTreeOpen}
               onContextMenu={openTreeContextMenu}
@@ -4040,8 +4242,11 @@
             fileSaveMode={appSettings?.general?.fileSaveMode || 'onChange'}
             saveNoteHotkey={resolvedHotkeys['save-note']}
             onSaved={handleNoteSaved}
+            initialMode={getRememberedNoteMode(activeNoteTab.path)}
+            onModeChange={handleNoteModeChange}
             onDirtyChange={handleNoteDirtyChange}
             onDraftChange={handleNoteDraftChange}
+            onOpenNoteFile={(targetPath) => openNoteByFilePath(targetPath)}
             onOpenWikilink={(targetTitle, fieldHint) =>
               openOrCreateNoteByTitle({ title: targetTitle, field: fieldHint })}
             onDeleted={handleNoteDeleted}
@@ -4065,6 +4270,8 @@
             allNotes={rawNodes}
             fileSaveMode={appSettings?.general?.fileSaveMode || 'onChange'}
             saveNoteHotkey={resolvedHotkeys['save-note']}
+            initialMode={getRememberedNoteMode(activeSkillTab.path, { fallbackToLast: false })}
+            onModeChange={handleSkillModeChange}
             onSaved={handleSkillSaved}
             onDirtyChange={handleSkillDirtyChange}
             onDraftChange={handleSkillDraftChange}
@@ -4100,6 +4307,7 @@
             onDeleteField={handleDeleteField}
             onCreateNoteInWorkspace={handleCreateTopicNote}
             onOpenNoteInEditor={openOrCreateNoteByTitle}
+            onOpenNoteFile={(targetPath) => openNoteByFilePath(targetPath)}
             onRoadmapUpdated={handleRoadmapUpdated}
             onFileTreeUpdated={(nextTree) => {
               fileTree = nextTree
@@ -4193,6 +4401,7 @@
                 editorSettings={appSettings?.editor || null}
                 onBack={() => openPracticeTab()}
                 onItemUpdated={handlePracticeItemUpdated}
+                onOpenNoteFile={(targetPath) => openNoteByFilePath(targetPath)}
                 {onOpenSettings}
                 onNotify={handlePracticeNotify}
               />
@@ -4216,6 +4425,7 @@
                 navigatorPosition={practiceNavigatorPosition}
                 onBack={() => openPracticeTab()}
                 onItemUpdated={handlePracticeItemUpdated}
+                onOpenNoteFile={(targetPath) => openNoteByFilePath(targetPath)}
                 {onOpenSettings}
                 onNotify={handlePracticeNotify}
               />
@@ -4673,7 +4883,9 @@
     onOpenAcpRegistry={() => openAcpRegistryTab()}
     onWorkspaceDataUpdated={handleAiWorkspaceDataUpdated}
     onOpenRoadmap={(topicName) => openFieldRoadmapPage(topicName)}
+    onOpenNoteFile={(targetPath) => openNoteByFilePath(targetPath)}
     onOpenPracticeFile={(filePath) => openPracticeFileFromTree(filePath)}
+    {onNotify}
     onPracticeCreated={() => {
       refreshWorkspaceRoadmapsAndTree()
       practiceHubRef?.refreshList?.()

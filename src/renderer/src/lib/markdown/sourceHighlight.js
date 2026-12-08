@@ -1,4 +1,4 @@
-import { escapeHtml, highlightCodeHtml } from '$lib/code/codeHighlight.js'
+import { escapeHtml, highlightCodeHtml } from '../code/codeHighlight.js'
 
 const SENTINEL_BR = '<br data-trailing-sentinel="true">'
 
@@ -178,6 +178,16 @@ function highlightInlineMarkdown(text) {
       }
     }
 
+    // 4b. Referensi catatan kaki [^id]
+    if (rest.startsWith('[^')) {
+      const fnMatch = rest.match(/^\[\^([^\s\]\[\n]+)\](?!:)/)
+      if (fnMatch) {
+        out += `<span class="md-src-syntax">[^</span><span class="md-src-footnote-ref">${escapeHtml(fnMatch[1])}</span><span class="md-src-syntax">]</span>`
+        i += fnMatch[0].length
+        continue
+      }
+    }
+
     // 5. Image or Link ![alt](url) or [text](url)
     const linkMatch = rest.match(/^(!?)\[([^\]\n]*)\]\(([^)\n]*)\)/)
     if (linkMatch) {
@@ -339,6 +349,18 @@ function highlightSingleMarkdownLine(line) {
     return `<span class="md-src-hr">${escapeHtml(line)}</span>`
   }
 
+  // Definisi catatan kaki ([^id]: ...)
+  const fnDefMatch = line.match(/^([ \t]{0,3}\[\^)([^\s\]\[\n]+)(\]:)([ \t]*)(.*)$/)
+  if (fnDefMatch) {
+    return (
+      `<span class="md-src-syntax">${escapeHtml(fnDefMatch[1])}</span>` +
+      `<span class="md-src-footnote-ref">${escapeHtml(fnDefMatch[2])}</span>` +
+      `<span class="md-src-syntax">${escapeHtml(fnDefMatch[3])}</span>` +
+      escapeHtml(fnDefMatch[4]) +
+      highlightInlineMarkdown(fnDefMatch[5])
+    )
+  }
+
   // Blockquote (> ...)
   const quoteMatch = line.match(/^([ \t]*(?:>[ \t]?)+)(.*)$/)
   if (quoteMatch) {
@@ -375,7 +397,7 @@ function highlightSingleMarkdownLine(line) {
 
   // Tabel Markdown (| a | b |)
   if (/^[ \t]*\|/.test(line)) {
-    if (/^[ \t]*\|[ \t:|\-]+\|[ \t]*$/.test(line)) {
+    if (/^[ \t]*\|[ \t:| \-]+\|[ \t]*$/.test(line)) {
       return `<span class="md-src-pipe">${escapeHtml(line)}</span>`
     }
     return line

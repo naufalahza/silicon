@@ -1,5 +1,5 @@
 <script>
-  import { onDestroy, tick } from 'svelte'
+  import { onDestroy, tick, untrack } from 'svelte'
   import {
     Bold,
     Italic,
@@ -60,6 +60,10 @@
   } from '$lib/markdown/noteSerializer.js'
   import { renderEnhancedKatexHtml } from '$lib/markdown/mathUtils.js'
   import { isMermaidLanguage, mermaidAction } from '$lib/markdown/mermaidRenderer.js'
+  import { embedAction } from '$lib/markdown/embedRenderer.js'
+  import { scrollToFootnoteTarget } from '$lib/markdown/footnotePlugin.js'
+  import { openWorkspaceRelativeTarget } from '$lib/markdown/workspaceLinkPlugin.js'
+  import { isSafeMarkdownLink, isSafeWorkspaceRelativeTarget } from '$lib/markdown/safeLink.js'
   import { getCompactInlineMathHover } from '$lib/stores/mathPreferences.svelte.js'
   import { matchesHotkeyEvent } from '$lib/hotkeys.js'
   import { highlightCodeHtml } from '$lib/code/codeHighlight.js'
@@ -82,7 +86,10 @@
     onSaved = () => {},
     onDirtyChange = () => {},
     onDraftChange = () => {},
+    initialMode = null,
+    onModeChange = () => {},
     onOpenWikilink = () => {},
+    onOpenNoteFile = null,
     onDeleted = () => {},
     onNotify = () => {}
   } = $props()
@@ -663,6 +670,10 @@
     clearTimeout(focusOutTimer)
     focusOutTimer = null
     loadedNotePath = targetNote.path
+    mainMode = initialMode?.mainMode === 'read' ? 'read' : 'editor'
+    viewMode = ['visual', 'markdown', 'raw'].includes(initialMode?.viewMode)
+      ? initialMode.viewMode
+      : 'visual'
     if (isSkillDoc) {
       const sData = targetNote.skillData || {}
       const sId = sData.id || targetNote.skillId || ''
@@ -743,8 +754,11 @@
   }
 
   $effect(() => {
-    if (note?.path && note.path !== loadedNotePath) {
-      loadNoteIntoEditor(note)
+    const target = note
+    if (target?.path && target.path !== loadedNotePath) {
+      untrack(() => {
+        loadNoteIntoEditor(target)
+      })
     }
   })
 
@@ -1033,6 +1047,7 @@
     const prevEditorMode = editorMode
     const prevViewMode = viewMode
     mainMode = nextMain
+    onModeChange(note?.path, { mainMode, viewMode })
     await finalizeModeTransition(prevEditorMode, prevViewMode)
   }
 
@@ -1043,6 +1058,7 @@
     const prevViewMode = viewMode
     viewMode = nextView
     mainMode = 'editor'
+    onModeChange(note?.path, { mainMode, viewMode })
     await finalizeModeTransition(prevEditorMode, prevViewMode)
   }
 
@@ -1719,20 +1735,44 @@
 
   function applyLinkPopover(e) {
     e?.preventDefault()
-    let cleanUrl = linkPopover.url.trim()
-    if (!cleanUrl) return
-    if (!/^https?:\/\//i.test(cleanUrl) && !cleanUrl.startsWith('mailto:')) {
+    const rawInput = linkPopover.url.trim()
+    if (!rawInput) return
+    const looksLikeWorkspaceFile =
+      /^(?:\.\.?\/|\/)/.test(rawInput) ||
+      (/\.(?:md|markdown|pdf|png|jpe?g|gif|webp|avif|svg|txt|csv|json|py|js|ts|html?)(?:[?#].*)?$/i.test(
+        rawInput
+      ) &&
+        !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(rawInput))
+
+    const isWorkspaceLink = looksLikeWorkspaceFile && isSafeWorkspaceRelativeTarget(rawInput)
+    let cleanUrl = rawInput
+    if (!isWorkspaceLink && !cleanUrl.startsWith('#') && !/^https?:\/\//i.test(cleanUrl)) {
       cleanUrl = `https://${cleanUrl}`
     }
+    if (!isWorkspaceLink && !isSafeMarkdownLink(cleanUrl)) {
+      onNotify('Tautan tidak valid', 'Gunakan URL https/http, anchor #, atau path berkas relatif di workspace.')
+      return
+    }
+
     const label = linkPopover.text.trim() || cleanUrl
     restoreSavedSelection()
     const sel = window.getSelection()
     if (sel && sel.rangeCount > 0) {
       const range = sel.getRangeAt(0)
       const a = document.createElement('a')
-      a.href = cleanUrl
-      a.target = '_blank'
-      a.rel = 'noopener noreferrer'
+      if (isWorkspaceLink) {
+        a.className = 'wysiwyg-workspace-link'
+        a.setAttribute('data-workspace-href', cleanUrl)
+        a.title = cleanUrl
+        a.setAttribute('role', 'link')
+        a.tabIndex = 0
+      } else {
+        a.href = cleanUrl
+        if (!cleanUrl.startsWith('#')) {
+          a.target = '_blank'
+          a.rel = 'noopener noreferrer'
+        }
+      }
       a.textContent = label
       range.deleteContents()
       range.insertNode(a)
@@ -2645,6 +2685,21 @@
       return
     }
 
+    const delEmbedBtn = target.closest('[data-action="delete-embed"]')
+    if (delEmbedBtn && editorMode === 'visual') {
+      e.preventDefault()
+      e.stopPropagation()
+      const embedBlock = delEmbedBtn.closest('.wysiwyg-embed-block')
+      if (embedBlock) {
+        embedBlock.remove()
+        if (editorEl && !editorEl.innerHTML.trim()) {
+          editorEl.innerHTML = '<p><br></p>'
+        }
+        syncMarkdownFromDom()
+      }
+      return
+    }
+
     const delCodeBtn = target.closest('[data-action="delete-code"]')
     if (delCodeBtn) {
       const codeBlock = delCodeBtn.closest('.wysiwyg-code-block')
@@ -2680,12 +2735,45 @@
       return
     }
 
-    // 6. Klik tautan eksternal
+    // 6. Klik tautan internal (catatan kaki, berkas workspace) atau eksternal
+    const wsLink = target.closest('.wysiwyg-workspace-link')
+    if (wsLink) {
+      const wsHref = wsLink.getAttribute('data-workspace-href') || ''
+      if (e.ctrlKey || e.metaKey || editorMode === 'read') {
+        e.preventDefault()
+        e.stopPropagation()
+        if (wsHref) {
+          void openWorkspaceRelativeTarget({
+            workspacePath,
+            notePath: note?.path || '',
+            targetHref: wsHref,
+            onOpenNoteFile,
+            onNotify
+          })
+        }
+      }
+      return
+    }
+
     const anchor = target.closest('a[href]')
-    if (anchor && (e.ctrlKey || e.metaKey || editorMode === 'read')) {
-      e.preventDefault()
-      const href = anchor.getAttribute('href')
-      if (href) window.api?.workspace?.openExternalUrl?.(href)
+    if (anchor) {
+      const href = anchor.getAttribute('href') || ''
+      const isFootnoteAnchor =
+        anchor.hasAttribute('data-footnote-target') ||
+        anchor.classList.contains('wysiwyg-footnote-link') ||
+        anchor.classList.contains('wysiwyg-footnote-backref')
+      if (href.startsWith('#') || isFootnoteAnchor) {
+        if (editorMode === 'read' || e.ctrlKey || e.metaKey || isFootnoteAnchor) {
+          e.preventDefault()
+          e.stopPropagation()
+          scrollToFootnoteTarget(anchor, editorScrollEl)
+        }
+        return
+      }
+      if (e.ctrlKey || e.metaKey || editorMode === 'read') {
+        e.preventDefault()
+        if (href) window.api?.workspace?.openExternalUrl?.(href)
+      }
     }
   }
 
@@ -2762,10 +2850,35 @@
       return
     }
 
+    const wsLink = target.closest('.wysiwyg-workspace-link')
+    if (wsLink) {
+      e.preventDefault()
+      e.stopPropagation()
+      const wsHref = wsLink.getAttribute('data-workspace-href') || ''
+      if (wsHref) {
+        void openWorkspaceRelativeTarget({
+          workspacePath,
+          notePath: note?.path || '',
+          targetHref: wsHref,
+          onOpenNoteFile,
+          onNotify
+        })
+      }
+      return
+    }
+
     const anchor = target.closest('a[href]')
     if (anchor) {
+      const href = anchor.getAttribute('href') || ''
+      const isFootnoteAnchor =
+        anchor.hasAttribute('data-footnote-target') ||
+        anchor.classList.contains('wysiwyg-footnote-link') ||
+        anchor.classList.contains('wysiwyg-footnote-backref')
       e.preventDefault()
-      const href = anchor.getAttribute('href')
+      if (href.startsWith('#') || isFootnoteAnchor) {
+        scrollToFootnoteTarget(anchor, editorScrollEl)
+        return
+      }
       if (href) window.api?.workspace?.openExternalUrl?.(href)
     }
   }
@@ -3433,6 +3546,7 @@
         <div
           bind:this={editorEl}
           use:mermaidAction
+          use:embedAction={{ workspacePath, notePath: note?.path || '', onOpenNoteFile }}
           contenteditable="true"
           role="textbox"
           tabindex="0"
@@ -3482,7 +3596,7 @@
       {:else}
         <!-- svelte-ignore a11y_click_events_have_key_events -->
         <!-- svelte-ignore a11y_no_static_element_interactions -->
-        <div use:mermaidAction onclick={handleReadModeClick} oncopy={handleReadModeCopy} class="note-wysiwyg-prose is-read-mode flex-1 min-h-[280px] pb-12">
+        <div use:mermaidAction use:embedAction={{ workspacePath, notePath: note?.path || '', onOpenNoteFile }} onclick={handleReadModeClick} oncopy={handleReadModeCopy} class="note-wysiwyg-prose is-read-mode flex-1 min-h-[280px] pb-12">
           {#if readHtml}
             {@html readHtml}
           {:else}

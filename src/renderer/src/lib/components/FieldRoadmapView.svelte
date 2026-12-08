@@ -27,6 +27,9 @@
   import { getCompactInlineMathHover } from '$lib/stores/mathPreferences.svelte.js'
   import { renderMarkdownWithMath } from '../markdown/markdownRenderer.js'
   import { mermaidAction } from '$lib/markdown/mermaidRenderer.js'
+  import { embedAction } from '$lib/markdown/embedRenderer.js'
+  import { footnoteAction } from '$lib/markdown/footnotePlugin.js'
+  import { workspaceLinkAction } from '$lib/markdown/workspaceLinkPlugin.js'
   import RoadmapFlowNode from './RoadmapFlowNode.svelte'
   import RoadmapGroupNode from './RoadmapGroupNode.svelte'
   import RoadmapEditorInspector from './RoadmapEditorInspector.svelte'
@@ -76,6 +79,7 @@
     onDeleteField = async () => {},
     onCreateNoteInWorkspace = async () => {},
     onOpenNoteInEditor = async () => {},
+    onOpenNoteFile = null,
     roadmapHoverEdgeMode = 'both',
     onRoadmapUpdated = () => {},
     onFileTreeUpdated = () => {},
@@ -2443,6 +2447,9 @@
               {#if renderedNodeDescription}
                 <div
                   use:mermaidAction
+                  use:embedAction={{ workspacePath, onOpenNoteFile }}
+                  use:footnoteAction
+                  use:workspaceLinkAction={{ workspacePath, onOpenNoteFile, onNotify }}
                   class="roadmap-node-desc mt-2 text-xs font-sans text-[var(--text-secondary)] leading-relaxed break-words"
                 >
                   {@html renderedNodeDescription}

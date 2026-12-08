@@ -1,0 +1,205 @@
+import { isHiddenAppPath } from './pathGuard.js'
+
+const VALID_MAIN_MODES = new Set(['editor', 'read'])
+const VALID_VIEW_MODES = new Set(['visual', 'markdown', 'raw'])
+
+function sanitizeNoteModeEntry(raw) {
+  if (!raw || typeof raw !== 'object') return null
+  const mainMode = VALID_MAIN_MODES.has(raw.mainMode) ? raw.mainMode : null
+  const viewMode = VALID_VIEW_MODES.has(raw.viewMode) ? raw.viewMode : null
+  if (!mainMode && !viewMode) return null
+  return {
+    mainMode: mainMode || 'editor',
+    viewMode: viewMode || 'visual'
+  }
+}
+
+export function sanitizeWorkspaceSession(raw) {
+  if (!raw || typeof raw !== 'object') return null
+  const clampNum = (val, min, max, fallback) => {
+    const n = Number(val)
+    if (!Number.isFinite(n)) return fallback
+    return Math.min(max, Math.max(min, Math.round(n)))
+  }
+  const allowedPanes = new Set([
+    'graph',
+    'field-menu',
+    'roadmap',
+    'note',
+    'practice',
+    'practice-item',
+    'skill',
+    'acp-registry'
+  ])
+  const activeMainPane = allowedPanes.has(raw.activeMainPane) ? raw.activeMainPane : 'graph'
+
+  const rawTabs = Array.isArray(raw.tabs) ? raw.tabs.slice(0, 40) : []
+  const tabs = []
+  const seenTabIds = new Set()
+  for (const t of rawTabs) {
+    if (!t || typeof t !== 'object') continue
+    if (t.kind === 'note' && t.path) {
+      const id = 'note:' + t.path
+      if (seenTabIds.has(id)) continue
+      seenTabIds.add(id)
+      tabs.push({
+        kind: 'note',
+        path: String(t.path),
+        relativePath: String(t.relativePath || ''),
+        fileName: String(t.fileName || ''),
+        title: String(t.title || ''),
+        isPreview: Boolean(t.isPreview)
+      })
+    } else if (t.kind === 'roadmap' && t.fieldName) {
+      const id = 'roadmap:' + String(t.fieldName).toLowerCase()
+      if (seenTabIds.has(id)) continue
+      seenTabIds.add(id)
+      tabs.push({
+        kind: 'roadmap',
+        fieldName: String(t.fieldName)
+      })
+    } else if (t.kind === 'skill' && t.skillId) {
+      const id = 'skill:' + t.skillId
+      if (seenTabIds.has(id)) continue
+      seenTabIds.add(id)
+      tabs.push({
+        kind: 'skill',
+        skillId: String(t.skillId),
+        title: String(t.title || t.skillId)
+      })
+    } else if (t.kind === 'practice') {
+      if (seenTabIds.has('practice')) continue
+      seenTabIds.add('practice')
+      tabs.push({
+        kind: 'practice',
+        title: String(t.title || 'Latihan')
+      })
+    } else if (t.kind === 'practice-item' && t.path) {
+      const id = 'practice-item:' + t.path
+      if (seenTabIds.has(id)) continue
+      seenTabIds.add(id)
+      tabs.push({
+        kind: 'practice-item',
+        path: String(t.path),
+        relativePath: String(t.relativePath || ''),
+        title: String(t.title || ''),
+        category: String(t.category || 'questions'),
+        language: String(t.language || ''),
+        codingMode: String(t.codingMode || '')
+      })
+    } else if (t.kind === 'acp-registry') {
+      if (seenTabIds.has('acp-registry')) continue
+      seenTabIds.add('acp-registry')
+      tabs.push({ kind: 'acp-registry' })
+    }
+  }
+
+  const p = raw.panels && typeof raw.panels === 'object' ? raw.panels : {}
+  const expandedTreeFolders = []
+  const seenExpanded = new Set()
+  if (Array.isArray(p.expandedTreeFolders)) {
+    for (const entry of p.expandedTreeFolders.slice(0, 500)) {
+      if (typeof entry !== 'string') continue
+      const norm = entry.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').trim()
+      if (!norm || norm === '.' || norm === '..' || isHiddenAppPath(norm) || seenExpanded.has(norm)) {
+        continue
+      }
+      seenExpanded.add(norm)
+      expandedTreeFolders.push(norm)
+    }
+  }
+
+  const panels = {
+    isFileTreeOpen: Boolean(p.isFileTreeOpen),
+    fileTreeWidth: clampNum(p.fileTreeWidth, 180, 420, 230),
+    selectedTreePath: p.selectedTreePath ? String(p.selectedTreePath) : null,
+    expandedTreeFolders,
+    isChatPanelOpen: Boolean(p.isChatPanelOpen),
+    isThreadsPanelOpen: Boolean(p.isThreadsPanelOpen),
+    isAiChatExpanded: Boolean(p.isAiChatExpanded),
+    leftAiSidebarWidth: clampNum(p.leftAiSidebarWidth, 280, 620, 460),
+    rightAiSidebarWidth: clampNum(p.rightAiSidebarWidth, 280, 620, 480)
+  }
+
+  const noteViewModes = {}
+  if (raw.noteViewModes && typeof raw.noteViewModes === 'object' && !Array.isArray(raw.noteViewModes)) {
+    const entries = Object.entries(raw.noteViewModes).slice(0, 500)
+    for (const [rawKey, rawVal] of entries) {
+      if (!rawKey || rawKey === '__proto__' || rawKey === 'constructor' || rawKey === 'prototype') {
+        continue
+      }
+      const normKey = String(rawKey).replace(/\\/g, '/').trim()
+      if (!normKey) continue
+      const cleanMode = sanitizeNoteModeEntry(rawVal)
+      if (cleanMode) {
+        noteViewModes[normKey] = cleanMode
+      }
+    }
+  }
+
+  const lastNoteViewMode = sanitizeNoteModeEntry(raw.lastNoteViewMode)
+
+  let camera = null
+  if (raw.camera && typeof raw.camera === 'object') {
+    const sc = Number(raw.camera.scale)
+    const px = Number(raw.camera.panX)
+    const py = Number(raw.camera.panY)
+    const ox = Number(raw.camera.offsetX)
+    const oy = Number(raw.camera.offsetY)
+    if (Number.isFinite(sc) && Number.isFinite(px) && Number.isFinite(py)) {
+      camera = {
+        scale: Math.min(2.4, Math.max(0.35, sc)),
+        panX: px,
+        panY: py,
+        ...(Number.isFinite(ox) && Number.isFinite(oy) ? { offsetX: ox, offsetY: oy } : {})
+      }
+    }
+  }
+
+  let practice = null
+  if (raw.practice && typeof raw.practice === 'object') {
+    const pr = raw.practice
+    practice = {
+      activeFilePath: pr.activeFilePath ? String(pr.activeFilePath) : null,
+      activeCategory: ['all', 'questions', 'coding'].includes(pr.activeCategory)
+        ? pr.activeCategory
+        : 'all',
+      searchQuery: typeof pr.searchQuery === 'string' ? pr.searchQuery : '',
+      sortBy: ['default', 'difficulty', 'status', 'title', 'lastSubmitted'].includes(pr.sortBy)
+        ? pr.sortBy
+        : 'default',
+      sortDir: pr.sortDir === 'asc' ? 'asc' : 'desc',
+      showFieldTags: pr.showFieldTags !== false,
+      filterMatchMode: pr.filterMatchMode === 'any' ? 'any' : 'all',
+      filterRules: Array.isArray(pr.filterRules)
+        ? pr.filterRules
+            .filter((r) => r && typeof r === 'object' && r.field)
+            .slice(0, 20)
+            .map((r) => ({
+              id: String(r.id || 'rule-' + Math.random().toString(36).slice(2, 7)),
+              field: String(r.field),
+              operator: r.operator === 'is_not' ? 'is_not' : 'is',
+              value: String(r.value ?? '')
+            }))
+        : []
+    }
+  }
+
+  return {
+    version: 1,
+    updatedAt: new Date().toISOString(),
+    activeMainPane,
+    activeNotePath: raw.activeNotePath ? String(raw.activeNotePath) : null,
+    activePracticePath: raw.activePracticePath ? String(raw.activePracticePath) : null,
+    activeRoadmapField: raw.activeRoadmapField ? String(raw.activeRoadmapField) : null,
+    activeSkillId: raw.activeSkillId ? String(raw.activeSkillId) : null,
+    tabs,
+    panels,
+    noteViewModes,
+    lastNoteViewMode,
+    activeAiThreadId: raw.activeAiThreadId ? String(raw.activeAiThreadId) : null,
+    selectedFieldFilter: typeof raw.selectedFieldFilter === 'string' ? raw.selectedFieldFilter : '',
+    camera,
+    practice
+  }
+}

@@ -43,6 +43,9 @@
   import ProgrammingLanguageIcon from '../ProgrammingLanguageIcon.svelte'
   import { formatCodeSnippet } from '$lib/code/codeFormatter.js'
   import { mermaidAction } from '$lib/markdown/mermaidRenderer.js'
+  import { embedAction } from '$lib/markdown/embedRenderer.js'
+  import { footnoteAction } from '$lib/markdown/footnotePlugin.js'
+  import { workspaceLinkAction } from '$lib/markdown/workspaceLinkPlugin.js'
 
   let {
     item,
@@ -55,6 +58,7 @@
     editorSettings = null,
     onBack = () => {},
     onItemUpdated = () => {},
+    onOpenNoteFile = null,
     onOpenSettings = () => {},
     onNotify = () => {}
   } = $props()
@@ -978,7 +982,7 @@
       </div>
 
       <!-- Konten Panel Kiri -->
-      <div use:mermaidAction class="flex-1 overflow-y-auto p-5 space-y-5">
+      <div use:mermaidAction use:embedAction={{ workspacePath: workspacePath || '', notePath: item?.path || '', onOpenNoteFile }} use:footnoteAction use:workspaceLinkAction={{ workspacePath: workspacePath || '', notePath: item?.path || '', onOpenNoteFile, onNotify }} class="flex-1 overflow-y-auto p-5 space-y-5">
         {#if leftTab === 'description'}
           <div class="note-wysiwyg-prose text-[13.5px] leading-relaxed text-[var(--text-primary)]">
             {@html renderPracticeMarkdown(item?.descriptionMarkdown || '')}

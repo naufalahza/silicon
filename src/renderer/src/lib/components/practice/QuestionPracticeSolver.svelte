@@ -15,6 +15,9 @@
   import AnswerInputSection from './AnswerInputSection.svelte'
   import SubQuestionTreeNode from './SubQuestionTreeNode.svelte'
   import { mermaidAction } from '$lib/markdown/mermaidRenderer.js'
+  import { embedAction } from '$lib/markdown/embedRenderer.js'
+  import { footnoteAction } from '$lib/markdown/footnotePlugin.js'
+  import { workspaceLinkAction } from '$lib/markdown/workspaceLinkPlugin.js'
   import ProgrammingLanguageIcon from '../ProgrammingLanguageIcon.svelte'
   import {
     getDifficultyMeta,
@@ -39,6 +42,7 @@
     navigatorPosition = 'left',
     onBack = () => {},
     onItemUpdated = () => {},
+    onOpenNoteFile = null,
     onOpenSettings = () => {},
     onNotify = () => {}
   } = $props()
@@ -652,6 +656,9 @@
     <div
       bind:this={contentScrollEl}
       use:mermaidAction
+      use:embedAction={{ workspacePath: workspacePath || '', notePath: item?.path || '', onOpenNoteFile }}
+      use:footnoteAction
+      use:workspaceLinkAction={{ workspacePath: workspacePath || '', notePath: item?.path || '', onOpenNoteFile, onNotify }}
       class="flex-1 min-w-0 h-full overflow-y-auto px-6 py-6"
     >
       <div class="max-w-4xl mx-auto pb-12 space-y-5">

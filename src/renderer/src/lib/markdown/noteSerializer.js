@@ -354,6 +354,45 @@ export function markdownToReadHtml(markdownBody = '', options = {}) {
   return result
 }
 
+function serializeEmbedElement(el) {
+  const src = (el.getAttribute('data-embed-src') || '').trim()
+  if (!src) return ''
+  const alt = (el.getAttribute('data-embed-alt') || '').replace(/[\r\n]+/g, ' ').trim()
+  const title = (el.getAttribute('data-embed-title') || '').replace(/[\r\n]+/g, ' ').trim()
+  const formattedSrc =
+    /[\s()]/.test(src) && !(src.startsWith('<') && src.endsWith('>')) ? `<${src}>` : src
+  const escapedTitle = title ? ` "${title.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"` : ''
+  return `![${alt}](${formattedSrc}${escapedTitle})`
+}
+
+function serializeFootnotesSection(sectionEl) {
+  const items = Array.from(
+    sectionEl.querySelectorAll('ol.wysiwyg-footnotes-list > li.wysiwyg-footnote-item')
+  )
+  if (items.length === 0) return ''
+  const defs = []
+  for (const li of items) {
+    const label = (
+      li.getAttribute('data-footnote-label') ||
+      li.getAttribute('data-footnote-index') ||
+      ''
+    ).trim()
+    if (!label) continue
+    const bodyMd = serializeContainerChildren(li).trim()
+    if (!bodyMd) {
+      defs.push(`[^${label}]:`)
+      continue
+    }
+    const lines = bodyMd.split('\n')
+    const formattedLines = [
+      `[^${label}]: ${lines[0]}`,
+      ...lines.slice(1).map((line) => (line.trim() ? `    ${line}` : ''))
+    ]
+    defs.push(formattedLines.join('\n').trimEnd())
+  }
+  return defs.join('\n\n')
+}
+
 /**
  * Mengonversi elemen inline DOM di dalam editor WYSIWYG menjadi sintaks Markdown
  */
@@ -381,14 +420,29 @@ function serializeInlineNodes(node) {
     return alias && alias !== target ? `[[${target}|${alias}]]` : `[[${target}]]`
   }
 
+  if (el.classList.contains('wysiwyg-footnote-ref')) {
+    const label = (el.getAttribute('data-footnote-label') || '').trim()
+    return label ? `[^${label}]` : ''
+  }
+
+  if (el.classList.contains('wysiwyg-footnote-backref')) {
+    return ''
+  }
+
+  if (el.classList.contains('wysiwyg-embed-inline')) {
+    return serializeEmbedElement(el)
+  }
+
   if (tag === 'br') {
     return '\n'
   }
 
   if (tag === 'img') {
-    const alt = el.getAttribute('alt') || ''
-    const src = el.getAttribute('src') || ''
-    return src ? `![${alt}](${src})` : ''
+    const embedSrc = el.getAttribute('data-embed-src')
+    const alt = el.getAttribute('data-embed-alt') || el.getAttribute('alt') || ''
+    const src = embedSrc || el.getAttribute('src') || ''
+    if (!src || (!embedSrc && src.startsWith('data:'))) return ''
+    return `![${alt}](${src})`
   }
 
   const childrenText = Array.from(el.childNodes).map(serializeInlineNodes).join('')
@@ -424,9 +478,15 @@ function serializeInlineNodes(node) {
   }
 
   if (tag === 'a') {
-    const href = el.getAttribute('href') || ''
+    const wsHref = (el.getAttribute('data-workspace-href') || '').trim()
+    const href = wsHref || (el.getAttribute('href') || '').trim()
     const text = childrenText.trim() || href
-    return href ? `[${text}](${href})` : text
+    if (!href) return text
+    const formattedHref =
+      /[\s()]/.test(href) && !(href.startsWith('<') && href.endsWith('>')) ? `<${href}>` : href
+    const linkTitle = (el.getAttribute('data-link-title') || '').replace(/[\r\n]+/g, ' ').trim()
+    const escapedTitle = linkTitle ? ` "${linkTitle.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"` : ''
+    return `[${text}](${formattedHref}${escapedTitle})`
   }
 
   if (tag === 'input' || el.classList.contains('wysiwyg-task-check')) {
@@ -539,6 +599,14 @@ function serializeBlockNode(node) {
     return `${fence}mermaid\n${rawCode}\n${fence}`
   }
 
+  if (el.classList.contains('wysiwyg-embed-block')) {
+    return serializeEmbedElement(el)
+  }
+
+  if (el.classList.contains('wysiwyg-footnotes')) {
+    return serializeFootnotesSection(el)
+  }
+
   if (el.classList.contains('wysiwyg-code-block')) {
     const select = el.querySelector('.wysiwyg-code-lang-select')
     const lang = select ? select.value : el.getAttribute('data-lang') || 'plaintext'
@@ -585,9 +653,11 @@ function serializeBlockNode(node) {
     const hasBlockChild = Array.from(el.children).some((child) => {
       const ct = child.tagName.toLowerCase()
       return (
-        ['p', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'blockquote', 'pre', 'table', 'hr'].includes(ct) &&
+        ['p', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'blockquote', 'pre', 'table', 'hr', 'figure', 'section'].includes(ct) &&
         !child.classList.contains('wysiwyg-math-inline') &&
-        !child.classList.contains('wysiwyg-wikilink')
+        !child.classList.contains('wysiwyg-wikilink') &&
+        !child.classList.contains('wysiwyg-embed-inline') &&
+        !child.classList.contains('wysiwyg-footnote-ref')
       )
     })
     if (hasBlockChild) {
@@ -622,9 +692,11 @@ function serializeContainerChildren(containerEl) {
     if (child.nodeType === Node.ELEMENT_NODE) {
       const tag = child.tagName.toLowerCase()
       const isInlineEl =
-        ['span', 'strong', 'b', 'em', 'i', 'code', 'del', 's', 'a', 'img'].includes(tag) ||
+        ['span', 'strong', 'b', 'em', 'i', 'code', 'del', 's', 'a', 'img', 'sup'].includes(tag) ||
         child.classList.contains('wysiwyg-math-inline') ||
-        child.classList.contains('wysiwyg-wikilink')
+        child.classList.contains('wysiwyg-wikilink') ||
+        child.classList.contains('wysiwyg-embed-inline') ||
+        child.classList.contains('wysiwyg-footnote-ref')
 
       if (isInlineEl) {
         inlineBuffer += serializeInlineNodes(child)

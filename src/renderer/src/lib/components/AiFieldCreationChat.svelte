@@ -3,6 +3,9 @@
   import { getCompactInlineMathHover } from '$lib/stores/mathPreferences.svelte.js'
   import { renderMarkdownWithMath } from '$lib/markdown/markdownRenderer.js'
   import { mermaidAction } from '$lib/markdown/mermaidRenderer.js'
+  import { embedAction } from '$lib/markdown/embedRenderer.js'
+  import { footnoteAction } from '$lib/markdown/footnotePlugin.js'
+  import { workspaceLinkAction } from '$lib/markdown/workspaceLinkPlugin.js'
   import {
     Sparkles,
     Brain,
@@ -118,7 +121,9 @@
     onOpenAcpRegistry = () => {},
     onWorkspaceDataUpdated = () => {},
     onOpenRoadmap = () => {},
+    onOpenNoteFile = null,
     onOpenPracticeFile = () => {},
+    onNotify = () => {},
     onPracticeCreated = () => {},
     initialThreadId = null,
     onAiDefaultsChanged = () => {},
@@ -1654,6 +1659,9 @@
               {#if msg.text}
                 <div
                   use:mermaidAction
+                  use:embedAction={{ workspacePath, onOpenNoteFile }}
+                  use:footnoteAction
+                  use:workspaceLinkAction={{ workspacePath, onOpenNoteFile, onNotify }}
                   class="ai-markdown w-full bg-transparent px-0.5 py-1 text-sm font-sans text-[var(--text-primary)] leading-relaxed break-words"
                 >
                   {@html renderMarkdown(msg.text)}
@@ -1988,6 +1996,9 @@
             {#if streamingText}
               <div
                 use:mermaidAction={{ streaming: true }}
+                use:embedAction={{ workspacePath, onOpenNoteFile }}
+                use:footnoteAction
+                use:workspaceLinkAction={{ workspacePath, onOpenNoteFile, onNotify }}
                 class="ai-markdown w-full bg-transparent px-0.5 py-1 text-sm font-sans text-[var(--text-primary)] leading-relaxed break-words"
               >
                 {@html renderMarkdown(streamingText)}

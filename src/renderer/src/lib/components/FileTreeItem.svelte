@@ -1,5 +1,5 @@
 <script>
-  import { tick, onDestroy } from 'svelte'
+  import { tick, onDestroy, untrack } from 'svelte'
   import {
     ChevronRight,
     ChevronDown,
@@ -16,6 +16,7 @@
     item,
     depth = 0,
     siblingItems = [],
+    expandedFolders = [],
     activeOpenPath = null,
     selectedPath = null,
     renamingPath = null,
@@ -23,6 +24,7 @@
     isCreatingNewNote = false,
     draggedItem = null,
     dropTargetDirPath = null,
+    onToggleFolder = () => {},
     onSelectItem = () => {},
     onOpenFile = () => {},
     onContextMenu = () => {},
@@ -41,8 +43,19 @@
   const WINDOWS_RESERVED_NAME_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i
   const INVALID_NAME_CHARS_RE = /[<>:"/\\|?*\x00-\x1f]/
 
-  let userToggled = $state(null)
-  let isExpanded = $derived(userToggled !== null ? userToggled : false)
+  function normalizeFolderKey(rawPath = '') {
+    return String(rawPath || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+  }
+
+  let folderKey = $derived(normalizeFolderKey(item?.relativePath || ''))
+  let isExpanded = $derived(
+    Boolean(
+      item?.type === 'directory' &&
+        folderKey &&
+        Array.isArray(expandedFolders) &&
+        expandedFolders.includes(folderKey)
+    )
+  )
 
   let renameValue = $state('')
   let renameInputEl = $state(null)
@@ -109,13 +122,18 @@
   })
 
   $effect(() => {
+    const targetDir = normalizeFolderKey(pendingNewNote?.targetDirRelativePath || '')
     if (
       item.type === 'directory' &&
-      pendingNewNote?.targetDirRelativePath &&
-      (pendingNewNote.targetDirRelativePath === item.relativePath ||
-        pendingNewNote.targetDirRelativePath.startsWith(`${item.relativePath}/`))
+      folderKey &&
+      targetDir &&
+      (targetDir === folderKey || targetDir.startsWith(`${folderKey}/`))
     ) {
-      userToggled = true
+      untrack(() => {
+        if (!isExpanded) {
+          onToggleFolder(item.relativePath, true)
+        }
+      })
     }
   })
 
@@ -188,7 +206,7 @@
     e.stopPropagation()
     onSelectItem(item)
     if (item.type === 'directory') {
-      userToggled = !isExpanded
+      onToggleFolder(item.relativePath, !isExpanded)
     } else if (item.type === 'file') {
       onOpenFile(item, { preview: true })
     }
@@ -219,7 +237,7 @@
       e.preventDefault()
       e.stopPropagation()
       if (item.type === 'directory') {
-        userToggled = !isExpanded
+        onToggleFolder(item.relativePath, !isExpanded)
       } else {
         onOpenFile(item, { preview: false })
       }
@@ -228,7 +246,7 @@
       e.stopPropagation()
       onSelectItem(item)
       if (item.type === 'directory') {
-        userToggled = !isExpanded
+        onToggleFolder(item.relativePath, !isExpanded)
       }
     }
   }
@@ -264,7 +282,7 @@
 
     if (item.type === 'directory' && !isExpanded && !autoExpandTimer) {
       autoExpandTimer = setTimeout(() => {
-        userToggled = true
+        onToggleFolder(item.relativePath, true)
         autoExpandTimer = null
       }, 550)
     }
@@ -418,6 +436,7 @@
             item={child}
             depth={depth + 1}
             siblingItems={childList}
+            {expandedFolders}
             {activeOpenPath}
             {selectedPath}
             {renamingPath}
@@ -425,6 +444,7 @@
             {isCreatingNewNote}
             {draggedItem}
             {dropTargetDirPath}
+            {onToggleFolder}
             {onSelectItem}
             {onOpenFile}
             {onContextMenu}

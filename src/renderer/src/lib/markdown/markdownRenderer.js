@@ -7,10 +7,14 @@ import {
 } from './mathUtils.js'
 import { buildHighlightedCodeBlockHtml, escapeHtml } from '../code/codeHighlight.js'
 import { isMermaidLanguage, buildMermaidBlockHtml } from './mermaidRenderer.js'
+import { createFootnotePlugin } from './footnotePlugin.js'
+import { createEmbedPlugin } from './embedPlugin.js'
+import { createWorkspaceLinkPlugin } from './workspaceLinkPlugin.js'
 
 /**
  * Factory terpusat MarkdownIt dengan proteksi anti-XSS (`html: false`, validasi tautan aman,
- * target `_blank` + `noopener noreferrer`), diagram Mermaid, dan syntax highlighting.
+ * target `_blank` + `noopener noreferrer`), diagram Mermaid, embed konten, catatan kaki,
+ * dan syntax highlighting.
  */
 export function createSafeMarkdownIt({
   breaks = true,
@@ -26,6 +30,9 @@ export function createSafeMarkdownIt({
     typographer: Boolean(typographer)
   })
   md.validateLink = isSafeMarkdownLink
+  md.use(createFootnotePlugin({ editable }))
+  md.use(createWorkspaceLinkPlugin())
+  md.use(createEmbedPlugin({ editable }))
 
   const codeBlockFn =
     typeof renderCodeBlock === 'function'
@@ -52,14 +59,16 @@ export function createSafeMarkdownIt({
     ((tokens, idx, options, _env, self) => self.renderToken(tokens, idx, options))
 
   md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
-    const targetIdx = tokens[idx].attrIndex('target')
-    if (targetIdx < 0) tokens[idx].attrPush(['target', '_blank'])
-    else tokens[idx].attrs[targetIdx][1] = '_blank'
+    const href = tokens[idx].attrGet('href') || ''
+    if (!href.startsWith('#')) {
+      const targetIdx = tokens[idx].attrIndex('target')
+      if (targetIdx < 0) tokens[idx].attrPush(['target', '_blank'])
+      else tokens[idx].attrs[targetIdx][1] = '_blank'
 
-    const relIdx = tokens[idx].attrIndex('rel')
-    if (relIdx < 0) tokens[idx].attrPush(['rel', 'noopener noreferrer'])
-    else tokens[idx].attrs[relIdx][1] = 'noopener noreferrer'
-
+      const relIdx = tokens[idx].attrIndex('rel')
+      if (relIdx < 0) tokens[idx].attrPush(['rel', 'noopener noreferrer'])
+      else tokens[idx].attrs[relIdx][1] = 'noopener noreferrer'
+    }
     return defaultLinkOpen(tokens, idx, options, env, self)
   }
 
@@ -94,7 +103,7 @@ function buildMathHtmlTag(res, asBlock = false) {
 }
 
 /**
- * Pipeline terpusat untuk merender Markdown + KaTeX + Mermaid + Highlight.js
+ * Pipeline terpusat untuk merender Markdown + KaTeX + Mermaid + Embed + Footnote + Highlight.js
  * di chat AI, deskripsi node roadmap, dan tampilan read-only lainnya.
  */
 export function renderMarkdownWithMath(

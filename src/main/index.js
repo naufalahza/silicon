@@ -10,6 +10,8 @@ import {
 import fs from 'fs/promises'
 import { existsSync, readFileSync, writeFileSync, statSync, mkdirSync, cpSync } from 'fs'
 import { handleSquirrelStartupEvent } from './utils/squirrelStartup.js'
+import { sanitizeWorkspaceSession } from './utils/sessionSanitizer.js'
+import { readWorkspaceAsset, resolveWorkspaceLink } from './utils/assetService.js'
 import {
   getSystemFontList,
   readAppSettings,
@@ -304,134 +306,6 @@ function readSavedWindowStateSync() {
 
 function getWorkspaceSessionFilePath(workspacePath) {
   return join(workspacePath, '.silicon', 'session.json')
-}
-
-function sanitizeWorkspaceSession(raw) {
-  if (!raw || typeof raw !== 'object') return null
-  const clampNum = (val, min, max, fallback) => {
-    const n = Number(val)
-    if (!Number.isFinite(n)) return fallback
-    return Math.min(max, Math.max(min, Math.round(n)))
-  }
-  const allowedPanes = new Set(['graph', 'field-menu', 'roadmap', 'note', 'practice', 'skill', 'acp-registry'])
-  const activeMainPane = allowedPanes.has(raw.activeMainPane) ? raw.activeMainPane : 'graph'
-
-  const rawTabs = Array.isArray(raw.tabs) ? raw.tabs.slice(0, 40) : []
-  const tabs = []
-  const seenTabIds = new Set()
-  for (const t of rawTabs) {
-    if (!t || typeof t !== 'object') continue
-    if (t.kind === 'note' && t.path) {
-      const id = 'note:' + t.path
-      if (seenTabIds.has(id)) continue
-      seenTabIds.add(id)
-      tabs.push({
-        kind: 'note',
-        path: String(t.path),
-        relativePath: String(t.relativePath || ''),
-        fileName: String(t.fileName || ''),
-        title: String(t.title || ''),
-        isPreview: Boolean(t.isPreview)
-      })
-    } else if (t.kind === 'roadmap' && t.fieldName) {
-      const id = 'roadmap:' + String(t.fieldName).toLowerCase()
-      if (seenTabIds.has(id)) continue
-      seenTabIds.add(id)
-      tabs.push({
-        kind: 'roadmap',
-        fieldName: String(t.fieldName)
-      })
-    } else if (t.kind === 'skill' && t.skillId) {
-      const id = 'skill:' + t.skillId
-      if (seenTabIds.has(id)) continue
-      seenTabIds.add(id)
-      tabs.push({
-        kind: 'skill',
-        skillId: String(t.skillId),
-        title: String(t.title || t.skillId)
-      })
-    } else if (t.kind === 'practice') {
-      if (seenTabIds.has('practice')) continue
-      seenTabIds.add('practice')
-      tabs.push({
-        kind: 'practice',
-        title: String(t.title || 'Latihan')
-      })
-    } else if (t.kind === 'acp-registry') {
-      if (seenTabIds.has('acp-registry')) continue
-      seenTabIds.add('acp-registry')
-      tabs.push({ kind: 'acp-registry' })
-    }
-  }
-
-  const p = raw.panels && typeof raw.panels === 'object' ? raw.panels : {}
-  const panels = {
-    isFileTreeOpen: Boolean(p.isFileTreeOpen),
-    fileTreeWidth: clampNum(p.fileTreeWidth, 180, 420, 230),
-    selectedTreePath: p.selectedTreePath ? String(p.selectedTreePath) : null,
-    isChatPanelOpen: Boolean(p.isChatPanelOpen),
-    isThreadsPanelOpen: Boolean(p.isThreadsPanelOpen),
-    isAiChatExpanded: Boolean(p.isAiChatExpanded),
-    leftAiSidebarWidth: clampNum(p.leftAiSidebarWidth, 280, 620, 460),
-    rightAiSidebarWidth: clampNum(p.rightAiSidebarWidth, 280, 620, 480)
-  }
-
-  let camera = null
-  if (raw.camera && typeof raw.camera === 'object') {
-    const sc = Number(raw.camera.scale)
-    const px = Number(raw.camera.panX)
-    const py = Number(raw.camera.panY)
-    const ox = Number(raw.camera.offsetX)
-    const oy = Number(raw.camera.offsetY)
-    if (Number.isFinite(sc) && Number.isFinite(px) && Number.isFinite(py)) {
-      camera = {
-        scale: Math.min(2.4, Math.max(0.35, sc)),
-        panX: px,
-        panY: py,
-        ...(Number.isFinite(ox) && Number.isFinite(oy) ? { offsetX: ox, offsetY: oy } : {})
-      }
-    }
-  }
-
-  let practice = null
-  if (raw.practice && typeof raw.practice === 'object') {
-    const pr = raw.practice
-    practice = {
-      activeFilePath: pr.activeFilePath ? String(pr.activeFilePath) : null,
-      activeCategory: ['all', 'questions', 'coding'].includes(pr.activeCategory) ? pr.activeCategory : 'all',
-      searchQuery: typeof pr.searchQuery === 'string' ? pr.searchQuery : '',
-      sortBy: ['default', 'difficulty', 'status', 'title', 'lastSubmitted'].includes(pr.sortBy) ? pr.sortBy : 'default',
-      sortDir: pr.sortDir === 'asc' ? 'asc' : 'desc',
-      showFieldTags: pr.showFieldTags !== false,
-      filterMatchMode: pr.filterMatchMode === 'any' ? 'any' : 'all',
-      filterRules: Array.isArray(pr.filterRules)
-        ? pr.filterRules
-            .filter((r) => r && typeof r === 'object' && r.field)
-            .slice(0, 20)
-            .map((r) => ({
-              id: String(r.id || ('rule-' + Math.random().toString(36).slice(2, 7))),
-              field: String(r.field),
-              operator: r.operator === 'is_not' ? 'is_not' : 'is',
-              value: String(r.value ?? '')
-            }))
-        : []
-    }
-  }
-
-  return {
-    version: 1,
-    updatedAt: new Date().toISOString(),
-    activeMainPane,
-    activeNotePath: raw.activeNotePath ? String(raw.activeNotePath) : null,
-    activeRoadmapField: raw.activeRoadmapField ? String(raw.activeRoadmapField) : null,
-    activeSkillId: raw.activeSkillId ? String(raw.activeSkillId) : null,
-    tabs,
-    panels,
-    activeAiThreadId: raw.activeAiThreadId ? String(raw.activeAiThreadId) : null,
-    selectedFieldFilter: typeof raw.selectedFieldFilter === 'string' ? raw.selectedFieldFilter : '',
-    camera,
-    practice
-  }
 }
 
 async function readWorkspaceSession(workspacePath) {
@@ -2342,6 +2216,28 @@ app.whenReady().then(() => {
     return await readNoteFile({
       workspacePath: wsPath,
       filePath: payload.filePath
+    })
+  })
+
+  // Membaca konten embed lokal (gambar, audio, video, pdf, catatan) secara aman di dalam workspace
+  ipcMain.handle('workspace:read-asset', async (_event, payload) => {
+    const { workspacePath, currentFilePath = null, targetPath } = payload || {}
+    const wsPath = assertAuthorizedWorkspacePath(workspacePath)
+    return await readWorkspaceAsset({
+      workspacePath: wsPath,
+      currentFilePath,
+      targetPath
+    })
+  })
+
+  // Menyelesaikan target tautan berkas relatif workspace secara aman
+  ipcMain.handle('workspace:resolve-link', async (_event, payload) => {
+    const { workspacePath, currentFilePath = null, targetPath } = payload || {}
+    const wsPath = assertAuthorizedWorkspacePath(workspacePath)
+    return await resolveWorkspaceLink({
+      workspacePath: wsPath,
+      currentFilePath,
+      targetPath
     })
   })
 
