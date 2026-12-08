@@ -1,7 +1,12 @@
-import { resolve, dirname, basename, relative, extname } from 'path'
+import { resolve, dirname, basename, relative, extname, join } from 'path'
 import fs from 'fs/promises'
 import { existsSync } from 'fs'
-import { resolveSafeWorkspacePath, isHiddenAppPath } from './pathGuard.js'
+import { resolveSafeWorkspacePath, isHiddenAppPath, isHiddenAppEntryName } from './pathGuard.js'
+import {
+  parseFrontmatterAliases,
+  buildNoteLinkLookup,
+  resolveNoteTarget
+} from './noteLinkResolver.js'
 
 const MAX_INLINE_MEDIA_BYTES = 25 * 1024 * 1024 // 25 MB
 const MAX_MARKDOWN_EMBED_BYTES = 512 * 1024 // 512 KB
@@ -47,13 +52,18 @@ function parseEmbedTargetParts(rawTarget = '') {
   if (raw.startsWith('<') && raw.endsWith('>') && raw.length > 2) {
     raw = raw.slice(1, -1).trim()
   }
-  const qIdx = raw.indexOf('?')
   const hIdx = raw.indexOf('#')
-  const fragment = hIdx !== -1 ? raw.slice(hIdx + 1) : ''
-  let cutIdx = raw.length
-  if (qIdx !== -1) cutIdx = Math.min(cutIdx, qIdx)
-  if (hIdx !== -1) cutIdx = Math.min(cutIdx, hIdx)
-  raw = raw.slice(0, cutIdx).trim()
+  const rawBeforeHash = hIdx !== -1 ? raw.slice(0, hIdx) : raw
+  const rawFragment = hIdx !== -1 ? raw.slice(hIdx + 1) : ''
+  const qIdx = rawBeforeHash.indexOf('?')
+  raw = (qIdx !== -1 ? rawBeforeHash.slice(0, qIdx) : rawBeforeHash).trim()
+
+  let fragment = rawFragment.trim()
+  try {
+    fragment = decodeURIComponent(fragment)
+  } catch {
+    // Biarkan fragment mentah bila bukan percent-encoding valid
+  }
 
   if (!raw) {
     throw new Error('Path konten tidak valid.')
@@ -94,6 +104,70 @@ async function resolveBaseDir(workspacePath, currentFilePath) {
   return baseDir
 }
 
+async function resolveExistingCandidateWithMarkdownExts(workspacePath, rawCandidate, cleanTarget) {
+  let safeTargetPath = await resolveSafeWorkspacePath(workspacePath, rawCandidate, {
+    allowRoot: false
+  })
+  if (existsSync(safeTargetPath)) {
+    return safeTargetPath
+  }
+  if (!/\.(?:md|markdown)$/i.test(cleanTarget)) {
+    for (const ext of ['.md', '.markdown']) {
+      const candidateWithExt = `${rawCandidate}${ext}`
+      const safeWithExt = await resolveSafeWorkspacePath(workspacePath, candidateWithExt, {
+        allowRoot: false
+      })
+      if (existsSync(safeWithExt)) {
+        return safeWithExt
+      }
+    }
+  }
+  return safeTargetPath
+}
+
+async function scanWorkspaceMarkdownNodes(workspacePath, currentDir = workspacePath, results = []) {
+  if (!existsSync(currentDir)) return results
+  const entries = await fs.readdir(currentDir, { withFileTypes: true })
+  for (const entry of entries) {
+    if (
+      entry.isSymbolicLink() ||
+      isHiddenAppEntryName(entry.name) ||
+      entry.name.startsWith('.DS_Store')
+    ) {
+      continue
+    }
+    const fullPath = join(currentDir, entry.name)
+    if (entry.isDirectory()) {
+      await scanWorkspaceMarkdownNodes(workspacePath, fullPath, results)
+    } else if (entry.isFile() && /\.(?:md|markdown)$/i.test(entry.name)) {
+      const relPath = relative(workspacePath, fullPath).replace(/\\/g, '/')
+      let title = entry.name.replace(/\.(?:md|markdown)$/i, '')
+      let aliases = []
+      try {
+        const raw = await fs.readFile(fullPath, 'utf-8')
+        const fmMatch = raw.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/)
+        if (fmMatch) {
+          const titleMatch = fmMatch[1].match(/^title:[ \t]*["']?([^\r\n]+?)["']?[ \t]*$/m)
+          if (titleMatch && titleMatch[1]) {
+            title = titleMatch[1].trim()
+          }
+          aliases = parseFrontmatterAliases(fmMatch[1])
+        }
+      } catch {
+        // Abaikan jika gagal membaca frontmatter opsional
+      }
+      results.push({
+        path: fullPath,
+        relativePath: relPath,
+        fileName: entry.name,
+        title,
+        aliases
+      })
+    }
+  }
+  return results
+}
+
 export async function resolveWorkspaceLink({ workspacePath, currentFilePath = null, targetPath }) {
   try {
     const { cleanTarget, fragment } = parseEmbedTargetParts(targetPath)
@@ -102,15 +176,45 @@ export async function resolveWorkspaceLink({ workspacePath, currentFilePath = nu
       ? resolve(workspacePath, cleanTarget.slice(1))
       : resolve(baseDir, cleanTarget)
 
-    let safeTargetPath = await resolveSafeWorkspacePath(workspacePath, rawCandidate, {
-      allowRoot: false
-    })
+    let safeTargetPath = await resolveExistingCandidateWithMarkdownExts(
+      workspacePath,
+      rawCandidate,
+      cleanTarget
+    )
 
-    if (!existsSync(safeTargetPath) && !/\.(?:md|markdown)$/i.test(cleanTarget)) {
-      const mdCandidate = `${rawCandidate}.md`
-      const safeMd = await resolveSafeWorkspacePath(workspacePath, mdCandidate, { allowRoot: false })
-      if (existsSync(safeMd)) {
-        safeTargetPath = safeMd
+    // Fallback ala Obsidian: jalur dari root vault (mis. `Part-I/Chapter-04/4.1.md`) lalu pencarian shortest-path/title/alias
+    if (
+      !existsSync(safeTargetPath) &&
+      !cleanTarget.startsWith('/') &&
+      !cleanTarget.startsWith('./') &&
+      !cleanTarget.startsWith('../')
+    ) {
+      const rootCandidate = resolve(workspacePath, cleanTarget)
+      try {
+        const safeRootCandidate = await resolveExistingCandidateWithMarkdownExts(
+          workspacePath,
+          rootCandidate,
+          cleanTarget
+        )
+        if (existsSync(safeRootCandidate)) {
+          safeTargetPath = safeRootCandidate
+        }
+      } catch {
+        // Abaikan jika tidak aman atau keluar workspace
+      }
+    }
+
+    if (!existsSync(safeTargetPath)) {
+      const nodes = await scanWorkspaceMarkdownNodes(workspacePath)
+      const lookup = buildNoteLinkLookup(nodes)
+      const sourceRel = currentFilePath
+        ? relative(workspacePath, currentFilePath).replace(/\\/g, '/')
+        : ''
+      const matchedNode = resolveNoteTarget(sourceRel, cleanTarget, lookup)
+      if (matchedNode?.path) {
+        safeTargetPath = await resolveSafeWorkspacePath(workspacePath, matchedNode.path, {
+          allowRoot: false
+        })
       }
     }
 

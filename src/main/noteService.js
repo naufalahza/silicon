@@ -8,6 +8,12 @@ import {
   isHiddenAppEntryName
 } from './utils/pathGuard.js'
 import { writeFileAtomic, withFileLock } from './utils/atomicFile.js'
+import {
+  normalizeInternalLinkTarget,
+  parseFrontmatterAliases,
+  buildNoteLinkLookup,
+  resolveNoteTarget
+} from './utils/noteLinkResolver.js'
 
 const ALLOWED_NOTE_EXTENSIONS = new Set(['.md', '.markdown'])
 
@@ -144,7 +150,7 @@ async function collectMarkdownFiles(dirPath, results = []) {
     const full = join(dirPath, entry.name)
     if (entry.isDirectory()) {
       await collectMarkdownFiles(full, results)
-    } else if (entry.isFile() && entry.name.toLowerCase().endsWith('.md')) {
+    } else if (entry.isFile() && /\.(?:md|markdown)$/i.test(entry.name)) {
       results.push(full)
     }
   }
@@ -158,11 +164,31 @@ function extractFrontmatterTitle(rawContent) {
   return titleMatch ? unquoteYamlScalarSinglePass(titleMatch[1]) : null
 }
 
-export async function findExistingNoteByTitle(workspacePath, title, preferredField = null) {
-  const cleanTarget = String(title || '').trim().toLowerCase()
-  if (!workspacePath || !cleanTarget) return null
+function extractFrontmatterMeta(rawContent, fallbackTitle) {
+  const fmMatch = String(rawContent || '').match(/^---\r?\n([\s\S]*?)\r?\n---/)
+  if (!fmMatch) {
+    return { title: fallbackTitle, aliases: [] }
+  }
+  const titleMatch = fmMatch[1].match(/^title:[ \t]*([^\r\n]+?)[ \t]*$/m)
+  const title = titleMatch ? unquoteYamlScalarSinglePass(titleMatch[1]) || fallbackTitle : fallbackTitle
+  const aliases = parseFrontmatterAliases(fmMatch[1])
+  return { title, aliases }
+}
 
-  const sanitizedTitle = sanitizeNoteFileName(title)
+export async function findExistingNoteByTitle(
+  workspacePath,
+  title,
+  preferredField = null,
+  currentFilePath = null
+) {
+  if (!workspacePath || !title) return null
+  const norm = normalizeInternalLinkTarget(title)
+  if (!norm.cleanPath || norm.isExternal || norm.isSameNoteOnly) return null
+
+  const cleanTarget = norm.cleanPath.replace(/\.(?:md|markdown)$/i, '').trim()
+  if (!cleanTarget) return null
+
+  const sanitizedTitle = sanitizeNoteFileName(cleanTarget)
   const sanitizedTarget = sanitizedTitle.toLowerCase()
 
   const directCandidates = [join(workspacePath, `${sanitizedTitle}.md`)]
@@ -185,22 +211,40 @@ export async function findExistingNoteByTitle(workspacePath, title, preferredFie
   }
 
   const allFiles = await collectMarkdownFiles(workspacePath, [])
+  const nodes = []
   for (const filePath of allFiles) {
-    const baseName = basename(filePath, extname(filePath)).toLowerCase()
-    if (baseName === cleanTarget || baseName === sanitizedTarget) {
-      return filePath
-    }
-  }
-
-  for (const filePath of allFiles) {
+    const fileName = basename(filePath)
+    const fallbackTitle = fileName.replace(/\.(?:md|markdown)$/i, '')
+    let meta = { title: fallbackTitle, aliases: [] }
     try {
       const raw = await fs.readFile(filePath, 'utf-8')
-      const fmTitle = extractFrontmatterTitle(raw)
-      if (fmTitle && fmTitle.toLowerCase() === cleanTarget) {
-        return filePath
-      }
+      meta = extractFrontmatterMeta(raw, fallbackTitle)
     } catch {
-      // Abaikan file yang tidak bisa dibaca
+      // Abaikan jika gagal membaca frontmatter
+    }
+    nodes.push({
+      path: filePath,
+      relativePath: relative(workspacePath, filePath).replace(/\\/g, '/'),
+      fileName,
+      title: meta.title,
+      aliases: meta.aliases,
+      field: preferredField || null
+    })
+  }
+
+  const lookup = buildNoteLinkLookup(nodes)
+  const sourceRel = currentFilePath
+    ? relative(workspacePath, currentFilePath).replace(/\\/g, '/')
+    : ''
+  const matched = resolveNoteTarget(sourceRel, norm.cleanPath, lookup)
+  if (matched?.path) {
+    return matched.path
+  }
+
+  for (const node of nodes) {
+    const baseName = basename(node.path, extname(node.path)).toLowerCase()
+    if (baseName === sanitizedTarget) {
+      return node.path
     }
   }
 
@@ -213,6 +257,7 @@ export async function createNoteFile({
   field = null,
   targetDirPath = null,
   parentDirPath = null,
+  currentFilePath = null,
   tags = [],
   links = [],
   summary = '',
@@ -224,11 +269,17 @@ export async function createNoteFile({
     throw new Error('Judul catatan wajib diisi.')
   }
 
-  const cleanTitle = String(title).trim()
+  const rawTitleInput = String(title).trim()
+  const norm = normalizeInternalLinkTarget(rawTitleInput)
   const cleanField = field && String(field).trim() ? String(field).trim() : null
 
   if (openIfExists) {
-    const existing = await findExistingNoteByTitle(workspacePath, cleanTitle, cleanField)
+    const existing = await findExistingNoteByTitle(
+      workspacePath,
+      rawTitleInput,
+      cleanField,
+      currentFilePath
+    )
     if (existing) {
       const safeExisting = await resolveSafeWorkspacePath(workspacePath, existing, {
         allowRoot: false
@@ -243,11 +294,14 @@ export async function createNoteFile({
         fileName: basename(safeExisting),
         title: resolvedTitle,
         content,
-        existed: true
+        existed: true,
+        fragment: norm.fragment || ''
       }
     }
   }
 
+  const cleanTitle =
+    (norm.cleanPath || rawTitleInput).replace(/\.(?:md|markdown)$/i, '').trim() || rawTitleInput
   const requestedDir = targetDirPath || parentDirPath || workspacePath
   const targetDir = await resolveSafeWorkspacePath(workspacePath, requestedDir, {
     allowRoot: true
@@ -281,7 +335,8 @@ export async function createNoteFile({
     fileName: basename(targetFilePath),
     title: effectiveTitle,
     content,
-    existed: false
+    existed: false,
+    fragment: norm.fragment || ''
   }
 }
 

@@ -348,28 +348,126 @@ export function createFootnotePlugin({ editable = false } = {}) {
  * Menggulir kontainer editor/baca ke target catatan kaki atau referensi balik (`#fn-...` / `#fnref-...`)
  * dan memberi sorotan singkat tanpa membuka URL eksternal.
  */
-export function scrollToFootnoteTarget(anchorEl, containerEl = null) {
-  if (!anchorEl || typeof document === 'undefined') return false
-  const href = anchorEl.getAttribute('href') || ''
-  const dataTarget = anchorEl.getAttribute('data-footnote-target') || ''
-  const targetId = dataTarget || (href.startsWith('#') ? href.slice(1) : '')
-  if (!targetId) return false
+function normalizeHeadingMatchText(raw = '') {
+  return String(raw || '')
+    .replace(/\^[a-zA-Z0-9-]+\s*$/, '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase()
+}
 
-  let targetEl = null
-  if (containerEl && typeof containerEl.querySelector === 'function' && typeof CSS?.escape === 'function') {
-    targetEl = containerEl.querySelector(`[id="${CSS.escape(targetId)}"]`)
-  }
-  if (!targetEl) {
-    targetEl = document.getElementById(targetId)
-  }
+function slugifyHeadingMatchText(raw = '') {
+  return normalizeHeadingMatchText(raw)
+    .replace(/[^a-z0-9\s_-]+/g, '')
+    .replace(/\s+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '')
+}
+
+function flashScrolledTarget(targetEl) {
   if (!targetEl) return false
-
   targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' })
   targetEl.classList.add('is-footnote-target')
   window.setTimeout(() => {
     targetEl.classList.remove('is-footnote-target')
   }, 1600)
   return true
+}
+
+/**
+ * Menggulir kontainer editor/baca ke fragment internal Obsidian (#Heading, #H1#H2, #^block-id)
+ * atau ID DOM catatan kaki (#fn-..., #fnref-...).
+ */
+export function scrollToNoteFragment(rawFragment, containerEl = null) {
+  if (!rawFragment || typeof document === 'undefined') return false
+  let cleanFragment = String(rawFragment || '').trim().replace(/^#/, '')
+  if (!cleanFragment) return false
+  try {
+    cleanFragment = decodeURIComponent(cleanFragment)
+  } catch {
+    // Biarkan apa adanya jika bukan percent-encoding valid
+  }
+
+  const root = containerEl && typeof containerEl.querySelector === 'function' ? containerEl : document
+
+  if (typeof CSS?.escape === 'function') {
+    const byId = root.querySelector(`[id="${CSS.escape(cleanFragment)}"]`) || document.getElementById(cleanFragment)
+    if (byId) return flashScrolledTarget(byId)
+  }
+
+  if (cleanFragment.startsWith('^')) {
+    const blockId = cleanFragment.slice(1).trim()
+    if (!blockId) return false
+    const escapedSuffix = blockId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const blockSuffixRe = new RegExp(`(?:^|\\s)\\^${escapedSuffix}$`)
+    const candidates = root.querySelectorAll(
+      'p, li, blockquote, pre, h1, h2, h3, h4, h5, h6, td, div.wysiwyg-math-block, div.wysiwyg-code-block'
+    )
+    for (const el of candidates) {
+      if (el.getAttribute('data-block-id') === blockId) {
+        return flashScrolledTarget(el)
+      }
+      const txt = (el.textContent || '').trim()
+      if (blockSuffixRe.test(txt)) {
+        return flashScrolledTarget(el)
+      }
+    }
+    return false
+  }
+
+  const segments = cleanFragment
+    .split('#')
+    .map((s) => s.trim())
+    .filter(Boolean)
+  if (segments.length === 0) return false
+
+  const headings = Array.from(root.querySelectorAll('h1, h2, h3, h4, h5, h6'))
+  if (headings.length === 0) return false
+
+  let searchStartIdx = 0
+  let matchedHeading = null
+  for (const seg of segments) {
+    const segNorm = normalizeHeadingMatchText(seg)
+    const segSlug = slugifyHeadingMatchText(seg)
+    let foundIdx = -1
+    for (let i = searchStartIdx; i < headings.length; i += 1) {
+      const hText = headings[i].textContent || ''
+      const hNorm = normalizeHeadingMatchText(hText)
+      const hSlug = slugifyHeadingMatchText(hText)
+      if ((segNorm && hNorm === segNorm) || (segSlug && hSlug === segSlug)) {
+        foundIdx = i
+        break
+      }
+    }
+    if (foundIdx === -1) {
+      matchedHeading = null
+      break
+    }
+    matchedHeading = headings[foundIdx]
+    searchStartIdx = foundIdx + 1
+  }
+
+  if (!matchedHeading && segments.length > 1) {
+    const lastSeg = segments[segments.length - 1]
+    const lastNorm = normalizeHeadingMatchText(lastSeg)
+    const lastSlug = slugifyHeadingMatchText(lastSeg)
+    matchedHeading =
+      headings.find((h) => {
+        const txt = h.textContent || ''
+        return normalizeHeadingMatchText(txt) === lastNorm || slugifyHeadingMatchText(txt) === lastSlug
+      }) || null
+  }
+
+  return matchedHeading ? flashScrolledTarget(matchedHeading) : false
+}
+
+export function scrollToFootnoteTarget(anchorEl, containerEl = null) {
+  if (!anchorEl || typeof document === 'undefined') return false
+  const href = anchorEl.getAttribute('href') || ''
+  const dataTarget = anchorEl.getAttribute('data-footnote-target') || ''
+  const targetId = dataTarget || (href.startsWith('#') ? href.slice(1) : '')
+  if (!targetId) return false
+  return scrollToNoteFragment(targetId, containerEl)
 }
 
 /**

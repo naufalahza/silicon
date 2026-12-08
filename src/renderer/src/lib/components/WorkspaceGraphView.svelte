@@ -1443,7 +1443,19 @@
     workspaceTabs = nextTabs
   }
 
-  async function openNoteByFilePath(filePath, { preview = false } = {}) {
+  let pendingNoteScroll = $state({ path: '', fragment: '', seq: 0 })
+
+  function queueNoteScrollFragment(filePath, fragment = '') {
+    const cleanFrag = String(fragment || '').trim().replace(/^#/, '')
+    if (!filePath || !cleanFrag) return
+    pendingNoteScroll = {
+      path: filePath,
+      fragment: cleanFrag,
+      seq: pendingNoteScroll.seq + 1
+    }
+  }
+
+  async function openNoteByFilePath(filePath, { preview = false, fragment = '' } = {}) {
     if (!filePath || !workspace?.path) return
     const targetNorm = normalizeSlashes(filePath).toLowerCase()
     latestRequestedNotePath = targetNorm
@@ -1465,6 +1477,9 @@
         activeNotePath = existing.path
         activeMainPane = 'note'
         isAiChatExpanded = false
+        if (fragment) {
+          queueNoteScrollFragment(existing.path, fragment)
+        }
       }
       return
     }
@@ -1487,6 +1502,9 @@
       const finalPreview = pendingNoteOpenPreview.get(targetNorm) ?? Boolean(preview)
       if (readRes?.path && latestRequestedNotePath === targetNorm) {
         openNoteTabFromPayload(readRes, { preview: finalPreview })
+        if (fragment) {
+          queueNoteScrollFragment(readRes.path, fragment)
+        }
       }
     } catch (err) {
       onNotify('Gagal membuka catatan', err?.message || 'File catatan tidak dapat dibaca.')
@@ -1496,7 +1514,7 @@
     }
   }
 
-  async function openOrCreateNoteByTitle({ title, field = null, subtopic = null } = {}) {
+  async function openOrCreateNoteByTitle({ title, field = null, subtopic = null, currentFilePath = null } = {}) {
     if (!workspace?.path || !title) return
     await noteEditorRef?.flushSave?.()
     try {
@@ -1504,6 +1522,7 @@
         workspacePath: workspace.path,
         title,
         field: field || null,
+        currentFilePath: currentFilePath || null,
         summary: subtopic
           ? `Catatan materi untuk subtopik **${subtopic}**${field ? ` pada bidang *${field}*` : ''}.`
           : ''
@@ -1514,7 +1533,10 @@
           if (res.created && res.note.path) {
             setRememberedNoteMode(res.note.path, { mainMode: 'editor', viewMode: 'visual' }, { updateLast: false })
           }
-          openNoteTabFromPayload({ ...res.note, title })
+          openNoteTabFromPayload({ ...res.note, title: res.note.title || title })
+          if (res.note.fragment) {
+            queueNoteScrollFragment(res.note.path, res.note.fragment)
+          }
         }
       }
     } catch (err) {
@@ -4246,9 +4268,15 @@
             onModeChange={handleNoteModeChange}
             onDirtyChange={handleNoteDirtyChange}
             onDraftChange={handleNoteDraftChange}
-            onOpenNoteFile={(targetPath) => openNoteByFilePath(targetPath)}
-            onOpenWikilink={(targetTitle, fieldHint) =>
-              openOrCreateNoteByTitle({ title: targetTitle, field: fieldHint })}
+            onOpenNoteFile={(targetPath, fragment = '') => openNoteByFilePath(targetPath, { fragment })}
+            onOpenWikilink={(targetTitle, fieldHint, currentFilePath = null) =>
+              openOrCreateNoteByTitle({ title: targetTitle, field: fieldHint, currentFilePath })}
+            fragmentRequest={pendingNoteScroll}
+            onFragmentConsumed={(seq) => {
+              if (pendingNoteScroll.seq === seq) {
+                pendingNoteScroll = { path: '', fragment: '', seq }
+              }
+            }}
             onDeleted={handleNoteDeleted}
             {onNotify}
           />

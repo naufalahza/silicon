@@ -252,12 +252,30 @@ export function buildInlineMathHtml(
   return `<span class="wysiwyg-math-inline${compactCls}"${ceAttr} data-latex="${escaped}" data-math-latex="${escaped}" title="${editable ? 'Klik untuk menyunting rumus' : ''}">${rendered}</span>`
 }
 
+function formatWikilinkDefaultDisplay(cleanTarget = '') {
+  const hashIdx = cleanTarget.indexOf('#')
+  if (hashIdx === -1) return cleanTarget
+  const pathPart = cleanTarget.slice(0, hashIdx).trim()
+  const fragPart = cleanTarget.slice(hashIdx + 1).trim()
+  const fragDisplay = fragPart
+    .split('#')
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .join(' > ')
+  if (pathPart && fragDisplay) return `${pathPart} > ${fragDisplay}`
+  if (fragDisplay) return fragDisplay
+  return cleanTarget
+}
+
 export function buildWikilinkHtml(target = '', alias = '', editable = true) {
   const cleanTarget = String(target || '').trim()
   const cleanAlias = String(alias || '').trim()
-  const display = cleanAlias || cleanTarget
+  const display = cleanAlias || formatWikilinkDefaultDisplay(cleanTarget)
   const ceAttr = editable ? ' contenteditable="false"' : ''
-  return `<span class="wysiwyg-wikilink"${ceAttr} data-target="${escapeHtml(cleanTarget)}" data-alias="${escapeHtml(cleanAlias)}" title="Buka catatan: ${escapeHtml(cleanTarget)}">${escapeHtml(display)}</span>`
+  const titleText = cleanTarget.startsWith('#')
+    ? `Lompat ke bagian: ${cleanTarget}`
+    : `Buka catatan: ${cleanTarget}`
+  return `<span class="wysiwyg-wikilink"${ceAttr} data-target="${escapeHtml(cleanTarget)}" data-alias="${escapeHtml(cleanAlias)}" title="${escapeHtml(titleText)}">${escapeHtml(display)}</span>`
 }
 
 function createMarkdownRenderer(editable = true) {
@@ -282,9 +300,13 @@ function preprocessCustomSyntax(markdownBody, editable = true, options = {}) {
     renderBlock: (latex) => buildMathBlockHtml(latex, editable, includeMathml),
     renderInline: (latex) => buildInlineMathHtml(latex, editable, compactInlineFractions, includeMathml),
     onBeforeRestoreCode: (text, makeToken) =>
-      text.replace(/\[\[([^\]|\n]+)(?:\|([^\]\n]+))?\]\]/g, (_m, target, alias) =>
-        makeToken(buildWikilinkHtml(target, alias || '', editable), false)
-      )
+      text.replace(/(?<!!)\[\[([^\]\n]+?)\]\]/g, (_m, inner) => {
+        const splitIdx = inner.indexOf('|')
+        const rawTarget = splitIdx !== -1 ? inner.slice(0, splitIdx).replace(/\\$/, '') : inner
+        const rawAlias = splitIdx !== -1 ? inner.slice(splitIdx + 1) : ''
+        if (!rawTarget.trim()) return _m
+        return makeToken(buildWikilinkHtml(rawTarget, rawAlias, editable), false)
+      })
   })
 }
 

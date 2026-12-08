@@ -349,7 +349,7 @@ export async function openWorkspaceRelativeTarget({
       return false
     }
     if (res.isMarkdown && typeof onOpenNoteFile === 'function') {
-      await onOpenNoteFile(res.path)
+      await onOpenNoteFile(res.path, res.fragment || '')
       return true
     }
     if (window.api?.workspace?.openInDefaultApp) {

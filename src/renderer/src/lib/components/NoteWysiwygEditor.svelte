@@ -61,7 +61,7 @@
   import { renderEnhancedKatexHtml } from '$lib/markdown/mathUtils.js'
   import { isMermaidLanguage, mermaidAction } from '$lib/markdown/mermaidRenderer.js'
   import { embedAction } from '$lib/markdown/embedRenderer.js'
-  import { scrollToFootnoteTarget } from '$lib/markdown/footnotePlugin.js'
+  import { scrollToFootnoteTarget, scrollToNoteFragment } from '$lib/markdown/footnotePlugin.js'
   import { openWorkspaceRelativeTarget } from '$lib/markdown/workspaceLinkPlugin.js'
   import { isSafeMarkdownLink, isSafeWorkspaceRelativeTarget } from '$lib/markdown/safeLink.js'
   import { getCompactInlineMathHover } from '$lib/stores/mathPreferences.svelte.js'
@@ -90,6 +90,8 @@
     onModeChange = () => {},
     onOpenWikilink = () => {},
     onOpenNoteFile = null,
+    fragmentRequest = null,
+    onFragmentConsumed = () => {},
     onDeleted = () => {},
     onNotify = () => {}
   } = $props()
@@ -276,7 +278,8 @@
       .filter(
         (n) =>
           (n.title || '').toLowerCase().includes(q) ||
-          (n.field || '').toLowerCase().includes(q)
+          (n.field || '').toLowerCase().includes(q) ||
+          (Array.isArray(n.aliases) && n.aliases.some((a) => String(a || '').toLowerCase().includes(q)))
       )
       .slice(0, 8)
   })
@@ -751,13 +754,52 @@
       titleInputEl?.focus()
       titleInputEl?.select()
     }
+    if (
+      fragmentRequest?.fragment &&
+      fragmentRequest?.path &&
+      String(fragmentRequest.path).toLowerCase() === String(targetNote.path || '').toLowerCase()
+    ) {
+      lastHandledFragmentSeq = fragmentRequest.seq
+      await tick()
+      if (myLoadSeq !== loadSeq) return
+      scrollToActiveNoteFragment(fragmentRequest.fragment)
+      onFragmentConsumed(fragmentRequest.seq)
+    }
   }
+
+  function scrollToActiveNoteFragment(fragment) {
+    if (!fragment) return false
+    const rootEl = editorMode === 'visual' ? editorEl : editorMode === 'read' ? editorScrollEl : null
+    if (!rootEl) return false
+    return scrollToNoteFragment(fragment, rootEl)
+  }
+
+  let lastHandledFragmentSeq = -1
 
   $effect(() => {
     const target = note
     if (target?.path && target.path !== loadedNotePath) {
       untrack(() => {
         loadNoteIntoEditor(target)
+      })
+    }
+  })
+
+  $effect(() => {
+    const req = fragmentRequest
+    if (
+      req?.fragment &&
+      req?.path &&
+      req.seq !== lastHandledFragmentSeq &&
+      loadedNotePath &&
+      String(req.path).toLowerCase() === String(loadedNotePath).toLowerCase()
+    ) {
+      lastHandledFragmentSeq = req.seq
+      untrack(() => {
+        tick().then(() => {
+          scrollToActiveNoteFragment(req.fragment)
+          onFragmentConsumed(req.seq)
+        })
       })
     }
   })
@@ -2079,10 +2121,15 @@
         }
       },
       {
-        regex: /\[\[([^\]|\n]+)(?:\|([^\]\n]+))?\]\]$/,
+        regex: /(?<!!)\[\[([^\]\n]+?)\]\]$/,
         build: (m) => {
+          const inner = m[1]
+          const splitIdx = inner.indexOf('|')
+          const rawTarget = splitIdx !== -1 ? inner.slice(0, splitIdx).replace(/\\$/, '') : inner
+          const rawAlias = splitIdx !== -1 ? inner.slice(splitIdx + 1) : ''
+          if (!rawTarget.trim()) return null
           const temp = document.createElement('span')
-          temp.innerHTML = buildWikilinkHtml(m[1], m[2] || '', true)
+          temp.innerHTML = buildWikilinkHtml(rawTarget, rawAlias, true)
           return temp.firstElementChild
         }
       }
@@ -2724,13 +2771,17 @@
       return
     }
 
-    // 5. Klik Wikilink [[Target]] -> buka catatan tertaut
+    // 5. Klik Wikilink [[Target]] -> lompat ke bagian catatan saat ini atau buka catatan tertaut
     const wikiEl = target.closest('.wysiwyg-wikilink')
     if (wikiEl) {
       e.preventDefault()
       const linkTarget = wikiEl.getAttribute('data-target') || wikiEl.textContent?.trim()
       if (linkTarget) {
-        onOpenWikilink(linkTarget, frontmatter.tags?.[0] || null)
+        if (linkTarget.startsWith('#')) {
+          scrollToActiveNoteFragment(linkTarget.slice(1))
+        } else {
+          onOpenWikilink(linkTarget, frontmatter.tags?.[0] || null, note?.path || null)
+        }
       }
       return
     }
@@ -2832,7 +2883,11 @@
       e.preventDefault()
       const linkTarget = wikiEl.getAttribute('data-target') || wikiEl.textContent?.trim()
       if (linkTarget) {
-        onOpenWikilink(linkTarget, frontmatter.tags?.[0] || null)
+        if (linkTarget.startsWith('#')) {
+          scrollToActiveNoteFragment(linkTarget.slice(1))
+        } else {
+          onOpenWikilink(linkTarget, frontmatter.tags?.[0] || null, note?.path || null)
+        }
       }
       return
     }
@@ -3777,7 +3832,7 @@
             }}
             onmouseenter={() => (wikiMenu = { ...wikiMenu, selectedIndex: idx })}
             class="w-full px-3 py-1.5 text-left flex items-center justify-between gap-2 transition-colors {idx === wikiMenu.selectedIndex
-              ? 'bg-[var(--accent-purple)]/15 text-[var(--accent-purple)]'
+              ? 'bg-[var(--accent-blue)]/15 text-[var(--accent-blue)]'
               : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
           >
             <div class="flex items-center gap-2 min-w-0">

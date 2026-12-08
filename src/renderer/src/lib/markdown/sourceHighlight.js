@@ -164,13 +164,17 @@ function highlightInlineMarkdown(text) {
       }
     }
 
-    // 4. Wikilink [[Target]] atau [[Target|Alias]]
+    // 4. Wikilink [[Target]] atau [[Target|Alias]] (mendukung escaped \| di tabel)
     if (rest.startsWith('[[')) {
-      const m = rest.match(/^\[\[([^\]|\n]+)(?:\|([^\]\n]+))?\]\]/)
+      const m = rest.match(/^\[\[([^\]\n]+?)\]\]/)
       if (m) {
-        out += `<span class="md-src-syntax">[[</span><span class="md-src-wikilink">${escapeHtml(m[1])}</span>`
-        if (m[2] !== undefined) {
-          out += `<span class="md-src-syntax">|</span><span class="md-src-link-label">${escapeHtml(m[2])}</span>`
+        const inner = m[1]
+        const pipeIdx = inner.indexOf('|')
+        const targetPart = pipeIdx !== -1 ? inner.slice(0, pipeIdx) : inner
+        const aliasPart = pipeIdx !== -1 ? inner.slice(pipeIdx + 1) : undefined
+        out += `<span class="md-src-syntax">[[</span><span class="md-src-wikilink">${escapeHtml(targetPart)}</span>`
+        if (aliasPart !== undefined) {
+          out += `<span class="md-src-syntax">|</span><span class="md-src-link-label">${escapeHtml(aliasPart)}</span>`
         }
         out += `<span class="md-src-syntax">]]</span>`
         i += m[0].length

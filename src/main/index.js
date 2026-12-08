@@ -13,6 +13,12 @@ import { handleSquirrelStartupEvent } from './utils/squirrelStartup.js'
 import { sanitizeWorkspaceSession } from './utils/sessionSanitizer.js'
 import { readWorkspaceAsset, resolveWorkspaceLink } from './utils/assetService.js'
 import {
+  parseFrontmatterAliases,
+  parseMarkdownLinkTargetsFromBody,
+  buildNoteLinkLookup,
+  resolveNoteTarget
+} from './utils/noteLinkResolver.js'
+import {
   getSystemFontList,
   readAppSettings,
   loadAllSettings,
@@ -596,6 +602,7 @@ function parseMarkdownNoteMetadata(rawContent, fallbackTitle, fallbackField) {
   let title = fallbackTitle
   const tags = []
   const links = []
+  let aliases = []
   let body = rawContent
 
   const fmMatch = rawContent.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?/)
@@ -608,9 +615,26 @@ function parseMarkdownNoteMetadata(rawContent, fallbackTitle, fallbackField) {
       title = titleMatch[1].trim()
     }
 
+    aliases = parseFrontmatterAliases(fmBlock)
+
     const lines = fmBlock.split(/\r?\n/)
     let activeListKey = null
     for (const line of lines) {
+      const inlineListMatch = line.match(/^(tags|bidang|links|connections):[ \t]*\[(.*)\][ \t]*$/i)
+      if (inlineListMatch) {
+        const key = inlineListMatch[1].toLowerCase()
+        const items = inlineListMatch[2]
+          .split(',')
+          .map((s) => s.trim().replace(/^["']|["']$/g, ''))
+          .filter(Boolean)
+        if (key === 'tags' || key === 'bidang') {
+          tags.push(...items)
+        } else {
+          links.push(...items)
+        }
+        activeListKey = null
+        continue
+      }
       const keyMatch = line.match(/^([a-zA-Z0-9_-]+):\s*$/)
       if (keyMatch) {
         activeListKey = keyMatch[1].toLowerCase()
@@ -630,13 +654,9 @@ function parseMarkdownNoteMetadata(rawContent, fallbackTitle, fallbackField) {
     }
   }
 
-  // Ekstrak wikilinks [[Target]] dari body markdown
-  const wikiRegex = /\[\[([^\]|]+)(?:\|[^\]]+)?\]\]/g
-  let match
-  while ((match = wikiRegex.exec(body)) !== null) {
-    const targetName = match[1].trim()
-    if (targetName && !links.includes(targetName)) {
-      links.push(targetName)
+  for (const targetRef of parseMarkdownLinkTargetsFromBody(body)) {
+    if (targetRef && !links.includes(targetRef)) {
+      links.push(targetRef)
     }
   }
 
@@ -647,6 +667,7 @@ function parseMarkdownNoteMetadata(rawContent, fallbackTitle, fallbackField) {
     tags: tags.length > 0 ? tags : resolvedField ? [resolvedField] : [],
     field: resolvedField,
     links,
+    aliases,
     excerpt: body
       .replace(/^#+\s+.*$/gm, '')
       .replace(/\*\*Koneksi Konsep:\*\*.*$/gm, '')
@@ -712,9 +733,9 @@ async function buildWorkspaceGraphData(workspacePath) {
       const fullPath = join(currentDir, entry.name)
       if (entry.isDirectory()) {
         await scanWorkspaceMarkdownFiles(fullPath)
-      } else if (entry.isFile() && entry.name.toLowerCase().endsWith('.md')) {
+      } else if (entry.isFile() && /\.(?:md|markdown)$/i.test(entry.name)) {
         const raw = await fs.readFile(fullPath, 'utf-8')
-        const fallbackTitle = entry.name.replace(/\.md$/i, '')
+        const fallbackTitle = entry.name.replace(/\.(?:md|markdown)$/i, '')
         const relPath = relative(workspacePath, fullPath).replace(/\\/g, '/')
         const parsed = parseMarkdownNoteMetadata(raw, fallbackTitle, null)
         const resolvedField = resolveRegisteredFieldForNote(parsed.tags, relPath)
@@ -726,6 +747,7 @@ async function buildWorkspaceGraphData(workspacePath) {
           relativePath: relPath,
           field: resolvedField,
           tags: parsed.tags,
+          aliases: parsed.aliases,
           rawLinks: parsed.links,
           excerpt: parsed.excerpt
         })
@@ -754,12 +776,8 @@ async function buildWorkspaceGraphData(workspacePath) {
     }
   })
 
-  // Bangun graf koneksi (links) antar-node berdasarkan rawLinks dan kohesi Field
-  const nodeByTitle = new Map()
-  for (const n of nodes) {
-    nodeByTitle.set(n.title.toLowerCase(), n)
-    nodeByTitle.set(n.fileName.replace(/\.md$/i, '').toLowerCase(), n)
-  }
+  // Bangun graf koneksi (links) antar-node berdasarkan wikilinks, tautan Markdown relatif/vault, aliases, dan kohesi Field
+  const linkLookup = buildNoteLinkLookup(nodes)
 
   const edgeSet = new Set()
   const links = []
@@ -778,8 +796,8 @@ async function buildWorkspaceGraphData(workspacePath) {
   }
 
   for (const node of nodes) {
-    for (const targetTitle of node.rawLinks || []) {
-      const targetNode = nodeByTitle.get(targetTitle.toLowerCase())
+    for (const rawTarget of node.rawLinks || []) {
+      const targetNode = resolveNoteTarget(node, rawTarget, linkLookup)
       if (targetNode) {
         addLink(
           node.id,
