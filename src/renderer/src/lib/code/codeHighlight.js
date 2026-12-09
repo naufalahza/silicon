@@ -35,22 +35,260 @@ hljs.registerLanguage('markdown', markdown)
 hljs.registerLanguage('diff', diff)
 hljs.registerLanguage('plaintext', plaintext)
 
+const PSEUDOCODE_KEYWORDS = [
+  'program',
+  'kamus',
+  'deklarasi',
+  'algoritma',
+  'algorithm',
+  'procedure',
+  'function',
+  'endprocedure',
+  'endfunction',
+  'begin',
+  'end',
+  'return',
+  'const',
+  'type',
+  'record',
+  'struct',
+  'class',
+  'enum',
+  'var',
+  'let',
+  'array',
+  'of',
+  'set',
+  'list',
+  'matrix',
+  'pointer',
+  'if',
+  'then',
+  'else',
+  'elif',
+  'elseif',
+  'endif',
+  'depend',
+  'on',
+  'otherwise',
+  'enddepend',
+  'switch',
+  'case',
+  'default',
+  'endcase',
+  'endswitch',
+  'for',
+  'each',
+  'to',
+  'downto',
+  'step',
+  'by',
+  'do',
+  'endfor',
+  'while',
+  'endwhile',
+  'repeat',
+  'until',
+  'loop',
+  'endloop',
+  'break',
+  'continue',
+  'exit',
+  'input',
+  'output',
+  'inout',
+  'ref',
+  'read',
+  'write',
+  'print',
+  'println',
+  'and',
+  'or',
+  'not',
+  'xor',
+  'in',
+  'is',
+  'div',
+  'mod',
+  'void',
+  'new',
+  'delete',
+  'pass',
+  'raise',
+  'throw',
+  'try',
+  'catch',
+  'yield',
+  'async',
+  'await'
+]
+
+const PSEUDOCODE_LITERALS = ['true', 'false', 'null', 'nil', 'none', 'undefined']
+
+const PSEUDOCODE_BUILT_INS = [
+  'integer',
+  'real',
+  'char',
+  'string',
+  'boolean',
+  'int',
+  'float',
+  'double',
+  'bool',
+  'byte',
+  'length',
+  'size',
+  'len',
+  'append',
+  'push',
+  'pop',
+  'enqueue',
+  'dequeue',
+  'swap',
+  'min',
+  'max',
+  'abs',
+  'floor',
+  'ceil',
+  'round',
+  'sqrt',
+  'pow',
+  'ord',
+  'chr',
+  'typeof',
+  'sizeof'
+]
+
+const PSEUDOCODE_NON_CALL_KEYWORDS = [
+  'if',
+  'while',
+  'for',
+  'until',
+  'depend',
+  'switch',
+  'return',
+  'not',
+  'and',
+  'or',
+  'xor',
+  'div',
+  'mod',
+  'in',
+  'is',
+  'else',
+  'elif',
+  'elseif',
+  'then',
+  'do',
+  'to',
+  'downto',
+  'of',
+  'on',
+  'case',
+  'program',
+  'kamus',
+  'deklarasi',
+  'algoritma',
+  'procedure',
+  'function',
+  'algorithm',
+  'begin',
+  'end',
+  'type',
+  'record',
+  'struct',
+  'class',
+  'enum',
+  'const',
+  'var',
+  'let',
+  'array',
+  'repeat',
+  ...PSEUDOCODE_LITERALS,
+  ...PSEUDOCODE_BUILT_INS
+]
+
+const PSEUDOCODE_RESERVED_PATTERN = [...PSEUDOCODE_KEYWORDS, ...PSEUDOCODE_LITERALS, ...PSEUDOCODE_BUILT_INS].join('|')
+const PSEUDOCODE_PASCAL_TYPE_LOOKAHEAD = `(?!(?:${PSEUDOCODE_RESERVED_PATTERN})\\b)[A-Z][a-zA-Z0-9_]*[a-z][a-zA-Z0-9_]*(?!\\s*(?:\\(|←|<-))`
+
 hljs.registerLanguage('pseudocode', () => ({
   name: 'pseudocode',
-  case_insensitive: true,
-  keywords: {
-    keyword:
-      'algorithm function procedure begin end return if then else elif endif for each to downto while do endwhile repeat until switch case default break continue input output print read write var let const',
-    literal: 'true false null nil none',
-    built_in: 'length size append push pop swap min max abs floor ceil'
-  },
+  // Case-sensitivity tetap aktif agar konstanta ALL_CAPS & tipe PascalCase tidak tertukar dengan variabel biasa,
+  // sementara mode keyword/literal/built_in memakai flag /i secara eksplisit.
+  case_insensitive: false,
   contains: [
     hljs.HASH_COMMENT_MODE,
     hljs.C_LINE_COMMENT_MODE,
     hljs.C_BLOCK_COMMENT_MODE,
+    // Komentar kurung kurawal standar Rinaldi Munir ({ ... }), menghindari '{' kosong di akhir baris pada blok gaya C
+    hljs.COMMENT(/\{(?![ \t]*$)/, /\}/),
     hljs.QUOTE_STRING_MODE,
     hljs.APOS_STRING_MODE,
-    hljs.C_NUMBER_MODE
+    {
+      match: [/\b(?:procedure|function|algorithm)\b/i, /[ \t]+/, /[a-zA-Z_][a-zA-Z0-9_]*/],
+      scope: { 1: 'keyword', 3: 'title.function' }
+    },
+    {
+      match: [/\b(?:program|type|record|struct|class|enum)\b/i, /[ \t]+/, /[a-zA-Z_][a-zA-Z0-9_]*/],
+      scope: { 1: 'keyword', 3: 'title.class' }
+    },
+    {
+      match: [/->/, /[ \t]+/, new RegExp(PSEUDOCODE_PASCAL_TYPE_LOOKAHEAD)],
+      scope: { 1: 'operator', 3: 'type' }
+    },
+    {
+      match: [/\bof\b/i, /[ \t]+/, new RegExp(PSEUDOCODE_PASCAL_TYPE_LOOKAHEAD)],
+      scope: { 1: 'keyword', 3: 'type' }
+    },
+    {
+      match: [/:/, /[ \t]+/, new RegExp(PSEUDOCODE_PASCAL_TYPE_LOOKAHEAD)],
+      scope: { 1: 'punctuation', 3: 'type' }
+    },
+    {
+      match: [new RegExp(`(?!(?:${PSEUDOCODE_RESERVED_PATTERN})\\b)[A-Z][a-zA-Z0-9_]*[a-z][a-zA-Z0-9_]*`), /::/, /[a-zA-Z_][a-zA-Z0-9_]*/],
+      scope: { 1: 'type', 2: 'operator', 3: 'property' }
+    },
+    {
+      scope: 'title.function',
+      match: new RegExp(`\\b(?!(?:${PSEUDOCODE_NON_CALL_KEYWORDS.join('|')})\\b)[a-zA-Z_][a-zA-Z0-9_]*(?=\\s*\\()`, 'i')
+    },
+    {
+      scope: 'literal',
+      match: new RegExp(`\\b(?:${PSEUDOCODE_LITERALS.join('|')})\\b`, 'i')
+    },
+    {
+      scope: 'built_in',
+      match: new RegExp(`\\b(?:${PSEUDOCODE_BUILT_INS.join('|')})\\b`, 'i')
+    },
+    {
+      scope: 'keyword',
+      match: new RegExp(`\\b(?:${PSEUDOCODE_KEYWORDS.join('|')})\\b`, 'i')
+    },
+    {
+      match: [/\./, /(?!\d)[a-zA-Z_][a-zA-Z0-9_]*(?!\s*\()/],
+      scope: { 1: 'punctuation', 2: 'property' }
+    },
+    {
+      // Harus memerlukan digit setelah titik agar rentang '1..100' tetap terpisah menjadi angka '1', operator '..', dan angka '100'
+      scope: 'number',
+      match: /\b(?:0[xX][0-9a-fA-F]+|0[bB][01]+|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\b/
+    },
+    {
+      scope: 'operator',
+      match: /←|<-|->|:=|\.\.|::|≠|!=|<=|>=|<>|\+\+|--|&&|\|\||[=<>+\-*/%^!&|]/
+    },
+    {
+      scope: 'punctuation',
+      match: /[()[\]{}:,;.]/
+    },
+    {
+      scope: 'variable.constant',
+      match: /\b[A-Z][A-Z0-9_]+\b/
+    },
+    {
+      scope: 'variable',
+      match: /\b[a-zA-Z_][a-zA-Z0-9_]*\b/
+    }
   ]
 }))
 
@@ -122,6 +360,8 @@ const LANGUAGE_ALIASES = {
   txt: 'plaintext',
   plain: 'plaintext',
   pseudo: 'pseudocode',
+  algo: 'pseudocode',
+  algoritma: 'pseudocode',
   mmd: 'mermaid'
 }
 
@@ -146,6 +386,7 @@ export function normalizeDisplayLanguage(lang = 'plaintext') {
   if (raw === 'yml') return 'yaml'
   if (raw === 'sh' || raw === 'zsh' || raw === 'shell') return 'bash'
   if (raw === 'text' || raw === 'txt' || raw === 'plain') return 'plaintext'
+  if (raw === 'pseudo' || raw === 'algo' || raw === 'algoritma') return 'pseudocode'
   if (raw === 'mmd') return 'mermaid'
   return raw
 }

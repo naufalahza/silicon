@@ -326,7 +326,7 @@ function highlightCodeLinesSafe(lines, lang) {
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
+    .replace(/&#(?:x27|39);/gi, "'")
     .replace(/&amp;/g, '&')
   if (plainCheck === joined) {
     return html

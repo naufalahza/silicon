@@ -3,26 +3,28 @@
 <!-- Created using Krita: https://krita.org -->
 <svg xmlns="http://www.w3.org/2000/svg" 
     xmlns:xlink="http://www.w3.org/1999/xlink"
+    xmlns:krita="http://krita.org/namespaces/svg/krita"
+    xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
     width="192pt"
     height="192pt"
     viewBox="0 0 192 192">
 <defs>
-  <radialGradient id="gradient0" gradientUnits="objectBoundingBox" cx="0.122332752433544" cy="0.0538154688809916" fx="0.253978868909973" fy="0.247198988070175" r="0.913007408131378" spreadMethod="pad">
+  <radialGradient id="gradient0" gradientUnits="objectBoundingBox" cx="0.122332752433544" cy="0.0538154688809916" fx="0.253978868909973" fy="0.247198988070175" r="1.00779261199441" spreadMethod="pad">
    <stop stop-color="#b5c8d7" offset="0" stop-opacity="1"/>
    <stop stop-color="#454d60" offset="1" stop-opacity="1"/>
   </radialGradient>
-  <linearGradient id="gradient1" gradientUnits="objectBoundingBox" x1="0.349959265786225" y1="0.324391508749964" x2="0.804724826550668" y2="0.819782594229292" spreadMethod="pad">
+  <linearGradient id="gradient1" gradientUnits="objectBoundingBox" x1="0.349959265786225" y1="0.324391508749964" x2="0.758648702633206" y2="0.74280829579791" spreadMethod="pad">
    <stop stop-color="#475360" offset="0" stop-opacity="1"/>
    <stop stop-color="#323744" offset="1" stop-opacity="1"/>
   </linearGradient>
-  <linearGradient id="gradient2" gradientUnits="objectBoundingBox" x1="0.134565160075103" y1="0.275176710771615" x2="0.808005184870868" y2="0.859911846985269" spreadMethod="pad">
-   <stop stop-color="#525b68" offset="0" stop-opacity="1"/>
+  <linearGradient id="gradient2" gradientUnits="objectBoundingBox" x1="0.300469525317152" y1="0.544914992883238" x2="0.61369711626343" y2="0.886931818634777" spreadMethod="pad">
+   <stop stop-color="#4c586a" offset="0" stop-opacity="1"/>
    <stop stop-color="#3c414d" offset="1" stop-opacity="1"/>
   </linearGradient>
-  <linearGradient id="gradient3" gradientUnits="objectBoundingBox" x1="0.319457100466386" y1="0.50845441630371" x2="1.33091954983078" y2="1.21925803212839" spreadMethod="pad">
-   <stop stop-color="#454c5b" offset="0" stop-opacity="1"/>
+  <linearGradient id="gradient3" gradientUnits="objectBoundingBox" x1="1.15495184042831" y1="1.14638540404952" x2="0.0471105514588088" y2="0.0537408699426911" spreadMethod="pad">
+   <stop stop-color="#464f62" offset="0" stop-opacity="1"/>
    <stop stop-color="#61717f" offset="1" stop-opacity="1"/>
   </linearGradient>
  </defs>
-<path id="shape0" transform="translate(44.8706118355065, 43.1374122367101)" fill="url(#gradient0)" fill-rule="evenodd" stroke-opacity="0" stroke="#000000" stroke-width="0" stroke-linecap="square" stroke-linejoin="bevel" d="M0 78.1866L68.3651 46.4112L52.3811 0L40.0562 1.92578L18.2949 27.9238L0 78.1866"/><path id="shape1" transform="translate(96.6740220661986, 42.7522567703109)" fill="url(#gradient1)" fill-rule="evenodd" stroke-opacity="0" stroke="#000000" stroke-width="0" stroke-linecap="square" stroke-linejoin="bevel" d="M24.2648 57.1956L54.6921 98.2146L46.5456 64.7093L22.5104 22.1939C11.6546 12.2766 4.15112 4.87863 0 0L16.2365 46.5661L24.2648 57.1956"/><path id="shape2" transform="translate(44.5658673451169, 89.1634404555326)" fill="url(#gradient2)" fill-rule="evenodd" stroke-opacity="0" stroke="#000000" stroke-width="0" stroke-linecap="square" stroke-linejoin="bevel" d="M89.1633 58.3008L55.8474 56.5532L10.9769 44.9027L0 31.8928L69.1073 0L106.565 51.3613"/><path id="shape3" transform="translate(83.3399944850974, 71.459995271239)" fill="url(#gradient3)" fill-rule="evenodd" stroke-opacity="0" stroke="#000000" stroke-width="0" stroke-linecap="square" stroke-linejoin="bevel" d="M23.22 0L0 31.68L45.36 38.88L23.22 0"/>
+<path id="shape0" transform="translate(44.8706118355065, 43.1374122367101)" fill="url(#gradient0)" fill-rule="evenodd" stroke-opacity="0" stroke="#000000" stroke-width="0" stroke-linecap="square" stroke-linejoin="bevel" d="M0 78.1866L68.3651 46.4112L52.3811 0L40.0562 1.92578L18.2949 27.9238L0 78.1866" sodipodi:nodetypes="cccccc"/><path id="shape1" transform="translate(96.6740220661986, 42.7522567703109)" fill="url(#gradient1)" fill-rule="evenodd" stroke-opacity="0" stroke="#000000" stroke-width="0" stroke-linecap="square" stroke-linejoin="bevel" d="M24.2648 57.1956L54.6921 98.2146L46.5456 64.7093L22.5104 22.1939C11.6546 12.2766 4.15112 4.87863 0 0L16.2365 46.5661L24.2648 57.1956" sodipodi:nodetypes="ccccccc"/><path id="shape2" transform="translate(44.5658673451169, 88.970862722333)" fill="url(#gradient2)" fill-rule="evenodd" stroke-opacity="0" stroke="#000000" stroke-width="0" stroke-linecap="square" stroke-linejoin="bevel" d="M89.1633 58.3008L55.8474 56.5532L10.9769 44.9027L0 31.8928L69.1073 0L106.565 51.3613" sodipodi:nodetypes="cccccc"/><path id="shape3" transform="translate(77.0999945422821, 71.459995271239)" fill="url(#gradient3)" fill-rule="evenodd" stroke-opacity="0" stroke="#000000" stroke-width="0" stroke-linecap="square" stroke-linejoin="bevel" d="M29.46 0L8.42928 10.2785L0 34.8L34.0078 34.5017L47.1098 32.2247L43.7497 13.1373L29.46 0" sodipodi:nodetypes="ccccccc"/>
 </svg>
