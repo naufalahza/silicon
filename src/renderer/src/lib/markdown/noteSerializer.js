@@ -10,6 +10,10 @@ import {
   escapeHtml as escapeCodeHtml
 } from '../code/codeHighlight.js'
 import { buildMermaidBlockHtml } from './mermaidRenderer.js'
+import {
+  parseFrontmatterToNoteMeta,
+  serializeNoteFrontmatter
+} from './noteProperties.js'
 
 const MAX_READ_HTML_CACHE_ENTRIES = 400
 const readHtmlCache = new Map()
@@ -55,35 +59,16 @@ function escapeHtml(str) {
   return escapeCodeHtml(str)
 }
 
-function unquoteYaml(val) {
-  const s = String(val ?? '').trim()
-  if (s.length >= 2 && s.startsWith("'") && s.endsWith("'")) {
-    return s.slice(1, -1).replace(/''/g, "'")
-  }
-  if (s.length >= 2 && s.startsWith('"') && s.endsWith('"')) {
-    return s.slice(1, -1).replace(/\\([\\"])/g, '$1')
-  }
-  return s
-}
-
-function escapeYamlScalar(value) {
-  const str = String(value ?? '').trim()
-  if (!str) return '""'
-  if (/[:#[\]{}&*!|>'"%@`,?]/.test(str) || /^\s|\s$/.test(str)) {
-    return `"${str.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
-  }
-  return str
-}
-
 /**
  * Memisahkan YAML frontmatter dan isi Markdown dari file catatan (.md)
  */
 export function parseNoteDocument(rawMarkdown = '', fallbackTitle = 'Tanpa Judul') {
   const normalized = String(rawMarkdown || '').replace(/\r\n/g, '\n')
-  const frontmatter = {
+  let frontmatter = {
     title: fallbackTitle,
     tags: [],
     links: [],
+    properties: [],
     extraLines: []
   }
 
@@ -93,75 +78,7 @@ export function parseNoteDocument(rawMarkdown = '', fallbackTitle = 'Tanpa Judul
   if (fmMatch) {
     const fmBlock = fmMatch[1]
     body = normalized.slice(fmMatch[0].length).replace(/^\n+/, '')
-
-    const lines = fmBlock.split('\n')
-    let activeListKey = null
-
-    for (const line of lines) {
-      const trimmed = line.trim()
-      if (!trimmed) continue
-
-      const titleMatch = line.match(/^title:[ \t]*(.*?)[ \t]*$/)
-      if (titleMatch) {
-        frontmatter.title = unquoteYaml(titleMatch[1]) || fallbackTitle
-        activeListKey = null
-        continue
-      }
-
-      const masteryMatch = line.match(/^(?:mastery|penguasaan):[ \t]*(.*?)[ \t]*$/i)
-      if (masteryMatch) {
-        activeListKey = null
-        continue
-      }
-
-      // Inline array: tags: [A, B] or tags: []
-      const inlineListMatch = line.match(/^(tags|bidang|links|connections):[ \t]*\[(.*)\][ \t]*$/i)
-      if (inlineListMatch) {
-        const key = inlineListMatch[1].toLowerCase()
-        const rawItems = inlineListMatch[2].trim()
-        if (rawItems) {
-          const parsedItems = rawItems
-            .split(',')
-            .map((s) => unquoteYaml(s))
-            .filter(Boolean)
-          if (key === 'tags' || key === 'bidang') {
-            frontmatter.tags.push(...parsedItems)
-          } else {
-            frontmatter.links.push(...parsedItems)
-          }
-        }
-        activeListKey = null
-        continue
-      }
-
-      const listHeaderMatch = line.match(/^([a-zA-Z0-9_-]+):\s*$/)
-      if (listHeaderMatch) {
-        const key = listHeaderMatch[1].toLowerCase()
-        if (key === 'tags' || key === 'bidang' || key === 'links' || key === 'connections') {
-          activeListKey = key
-          continue
-        }
-        activeListKey = null
-        frontmatter.extraLines.push(line)
-        continue
-      }
-
-      const listItemMatch = line.match(/^\s*-\s*(.+?)\s*$/)
-      if (listItemMatch && activeListKey) {
-        const val = unquoteYaml(listItemMatch[1])
-        if (val) {
-          if (activeListKey === 'tags' || activeListKey === 'bidang') {
-            if (!frontmatter.tags.includes(val)) frontmatter.tags.push(val)
-          } else if (activeListKey === 'links' || activeListKey === 'connections') {
-            if (!frontmatter.links.includes(val)) frontmatter.links.push(val)
-          }
-        }
-        continue
-      }
-
-      activeListKey = null
-      frontmatter.extraLines.push(line)
-    }
+    frontmatter = parseFrontmatterToNoteMeta(fmBlock, fallbackTitle)
   }
 
   return {
@@ -174,32 +91,9 @@ export function parseNoteDocument(rawMarkdown = '', fallbackTitle = 'Tanpa Judul
  * Menggabungkan kembali frontmatter YAML dan isi body Markdown
  */
 export function serializeNoteDocument(frontmatter, body = '') {
-  const title = String(frontmatter?.title || 'Tanpa Judul').trim()
-  const tags = Array.isArray(frontmatter?.tags)
-    ? [...new Set(frontmatter.tags.map((t) => String(t || '').trim()).filter(Boolean))]
-    : []
-  const links = Array.isArray(frontmatter?.links)
-    ? [...new Set(frontmatter.links.map((l) => String(l || '').trim()).filter(Boolean))]
-    : []
-  const extraLines = Array.isArray(frontmatter?.extraLines)
-    ? frontmatter.extraLines.filter((l) => String(l || '').trim())
-    : []
-
-  const fmParts = [`title: ${escapeYamlScalar(title)}`]
-  if (tags.length > 0) {
-    fmParts.push(`tags:\n${tags.map((t) => `  - ${escapeYamlScalar(t)}`).join('\n')}`)
-  } else {
-    fmParts.push('tags: []')
-  }
-  if (links.length > 0) {
-    fmParts.push(`links:\n${links.map((l) => `  - ${escapeYamlScalar(l)}`).join('\n')}`)
-  }
-  for (const extra of extraLines) {
-    fmParts.push(extra)
-  }
-
+  const fmBlock = serializeNoteFrontmatter(frontmatter)
   const cleanBody = String(body || '').replace(/\r\n/g, '\n').replace(/^\n+/, '').replace(/\n+$/, '')
-  return `---\n${fmParts.join('\n')}\n---\n\n${cleanBody ? `${cleanBody}\n` : ''}`
+  return `---\n${fmBlock}\n---\n\n${cleanBody ? `${cleanBody}\n` : ''}`
 }
 
 /**

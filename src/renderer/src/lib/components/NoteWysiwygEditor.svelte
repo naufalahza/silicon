@@ -37,7 +37,6 @@
     Trash2,
     Copy,
     FolderSync,
-    Tag,
     Hash,
     Terminal,
     AlignLeft,
@@ -68,6 +67,7 @@
   import { matchesHotkeyEvent } from '$lib/hotkeys.js'
   import { highlightCodeHtml } from '$lib/code/codeHighlight.js'
   import { formatCodeSnippet } from '$lib/code/codeFormatter.js'
+  import NotePropertiesPanel from './NotePropertiesPanel.svelte'
   import {
     parseSkillDocumentClient,
     renderStyledMarkdownSourceHtml,
@@ -127,6 +127,7 @@
     title: '',
     tags: [],
     links: [],
+    properties: [],
     extraLines: []
   })
   let markdownBody = $state('')
@@ -149,11 +150,6 @@
   let editorScrollEl = $state(null)
   let sourceEditorEl = $state(null)
   let titleInputEl = $state(null)
-  let tagInputEl = $state(null)
-
-  // State Properti Tags
-  let isAddingTag = $state(false)
-  let newTagInput = $state('')
 
   // Menu titik tiga (More Actions)
   let isMoreMenuOpen = $state(false)
@@ -282,15 +278,6 @@
           (Array.isArray(n.aliases) && n.aliases.some((a) => String(a || '').toLowerCase().includes(q)))
       )
       .slice(0, 8)
-  })
-
-  let tagSuggestions = $derived.by(() => {
-    const existing = new Set((frontmatter.tags || []).map((t) => t.toLowerCase()))
-    const q = newTagInput.trim().toLowerCase()
-    return (fields || [])
-      .map((f) => f.name)
-      .filter((name) => !existing.has(name.toLowerCase()) && (!q || name.toLowerCase().includes(q)))
-      .slice(0, 6)
   })
 
   let noteStats = $derived(computeNoteStats(markdownBody))
@@ -701,6 +688,7 @@
         title: (useParsed ? parsedSkill.name : sData.name) || sId || 'Skill',
         tags: [],
         links: [],
+        properties: [],
         extraLines: []
       }
       markdownBody = resolvedInstructions
@@ -1159,31 +1147,8 @@
     }
   }
 
-  async function openAddTagInput() {
-    isAddingTag = true
-    await tick()
-    tagInputEl?.focus()
-  }
-
-  function addTag(rawTag) {
-    const clean = String(rawTag || '').trim()
-    if (!clean) return
-    if (!frontmatter.tags.some((t) => t.toLowerCase() === clean.toLowerCase())) {
-      frontmatter = {
-        ...frontmatter,
-        tags: [...frontmatter.tags, clean]
-      }
-      markDirtyAndScheduleSave()
-    }
-    newTagInput = ''
-    isAddingTag = false
-  }
-
-  function removeTag(tagToRemove) {
-    frontmatter = {
-      ...frontmatter,
-      tags: frontmatter.tags.filter((t) => t !== tagToRemove)
-    }
+  function handlePropertiesUpdate(nextFrontmatter) {
+    frontmatter = nextFrontmatter
     markDirtyAndScheduleSave()
   }
 
@@ -3383,8 +3348,8 @@
       {/if}
 
       <!-- Obsidian-Style Properties Metadata Block (Bukan YAML mentah) -->
+      {#if isSkillDoc}
       <div class="mt-4 mb-6 py-3 border-y border-[var(--border-color)]/50 space-y-2 select-none">
-        {#if isSkillDoc}
           <!-- Baris Perintah & Status Skill -->
           <div class="flex items-center gap-4 text-xs">
             <div class="w-28 shrink-0 flex items-center gap-1.5 text-[var(--text-muted)] font-sans">
@@ -3505,92 +3470,16 @@
               {/each}
             </div>
           </div>
-        {:else}
-        <!-- Baris Topik / Tags -->
-        <div class="flex items-start gap-4 text-xs">
-          <div class="w-28 shrink-0 flex items-center gap-1.5 text-[var(--text-muted)] pt-1 font-sans">
-            <Tag class="w-3.5 h-3.5" />
-            <span>Topik</span>
-          </div>
-
-          <div class="flex-1 flex flex-wrap items-center gap-1.5 min-w-0">
-            {#each frontmatter.tags as tag (tag)}
-              <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-xs font-sans font-medium bg-[var(--accent-blue)]/15 text-[var(--accent-blue)] border border-[var(--accent-blue)]/25">
-                <span>{tag}</span>
-                {#if editorMode !== 'read'}
-                  <button
-                    type="button"
-                    onclick={() => removeTag(tag)}
-                    aria-label="Hapus topik {tag}"
-                    class="opacity-70 hover:opacity-100 hover:text-[var(--accent-red)] transition-opacity"
-                  >
-                    <X class="w-3 h-3" />
-                  </button>
-                {/if}
-              </span>
-            {/each}
-
-            {#if editorMode !== 'read'}
-              {#if isAddingTag}
-                <div class="relative">
-                  <input
-                    bind:this={tagInputEl}
-                    type="text"
-                    bind:value={newTagInput}
-                    onkeydown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault()
-                        addTag(newTagInput)
-                      } else if (e.key === 'Escape') {
-                        isAddingTag = false
-                        newTagInput = ''
-                      }
-                    }}
-                    onblur={() => {
-                      setTimeout(() => {
-                        if (newTagInput.trim()) addTag(newTagInput)
-                        else isAddingTag = false
-                      }, 150)
-                    }}
-                    placeholder="Nama topik..."
-                    class="w-40 px-2 py-0.5 rounded-md border border-[var(--accent-blue)] bg-[var(--bg-secondary)] text-xs font-sans text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none select-text"
-                  />
-
-                  {#if tagSuggestions.length > 0}
-                    <div class="absolute left-0 top-full mt-1 w-56 rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] py-1 shadow-xl z-30">
-                      {#each tagSuggestions as sug (sug)}
-                        <button
-                          type="button"
-                          onmousedown={(e) => {
-                            e.preventDefault()
-                            addTag(sug)
-                          }}
-                          class="w-full px-2.5 py-1.5 text-left text-xs font-sans text-[var(--text-primary)] hover:bg-[var(--bg-hover)] hover:text-[var(--accent-blue)] transition-colors truncate"
-                        >
-                          {sug}
-                        </button>
-                      {/each}
-                    </div>
-                  {/if}
-                </div>
-              {:else}
-                <button
-                  type="button"
-                  onclick={openAddTagInput}
-                  class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-sans text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)] border border-transparent hover:border-[var(--border-color)] transition-colors"
-                >
-                  <Plus class="w-3 h-3" />
-                  <span>Tambah topik</span>
-                </button>
-              {/if}
-            {:else if frontmatter.tags.length === 0}
-              <span class="text-xs font-sans text-[var(--text-muted)] italic pt-0.5">Tanpa topik</span>
-            {/if}
-          </div>
-        </div>
-
-        {/if}
       </div>
+      {:else}
+        <NotePropertiesPanel
+          {frontmatter}
+          {fields}
+          {allNotes}
+          readonly={editorMode === 'read'}
+          onUpdate={handlePropertiesUpdate}
+        />
+      {/if}
 
       {/if}
 

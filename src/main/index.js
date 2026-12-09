@@ -11,6 +11,7 @@ import fs from 'fs/promises'
 import { existsSync, readFileSync, writeFileSync, statSync, mkdirSync, cpSync } from 'fs'
 import { handleSquirrelStartupEvent } from './utils/squirrelStartup.js'
 import { sanitizeWorkspaceSession } from './utils/sessionSanitizer.js'
+import { parseSimpleYaml, isForbiddenYamlKey } from './utils/yamlLite.js'
 import { readWorkspaceAsset, resolveWorkspaceLink } from './utils/assetService.js'
 import {
   parseFrontmatterAliases,
@@ -595,61 +596,68 @@ async function readWorkspaceFileTree(workspacePath, currentDir = workspacePath) 
   return nodes
 }
 
+function toCleanStringArray(val) {
+  if (Array.isArray(val)) {
+    return [...new Set(val.map((v) => String(v ?? '').trim()).filter(Boolean))]
+  }
+  if (typeof val === 'string' && val.trim()) {
+    return [val.trim()]
+  }
+  return []
+}
+
 /**
- * Mem-parsing frontmatter YAML sederhana dan wikilinks [[...]] dari file Markdown catatan
+ * Mem-parsing frontmatter YAML (termasuk properti custom) dan wikilinks [[...]] dari file Markdown catatan
  */
 function parseMarkdownNoteMetadata(rawContent, fallbackTitle, fallbackField) {
   let title = fallbackTitle
   const tags = []
   const links = []
   let aliases = []
+  const properties = {}
   let body = rawContent
 
   const fmMatch = rawContent.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?/)
   if (fmMatch) {
     const fmBlock = fmMatch[1]
     body = rawContent.slice(fmMatch[0].length).trim()
-
-    const titleMatch = fmBlock.match(/^title:[ \t]*["']?([^\r\n]+?)["']?[ \t]*$/m)
-    if (titleMatch && titleMatch[1]) {
-      title = titleMatch[1].trim()
-    }
-
     aliases = parseFrontmatterAliases(fmBlock)
 
-    const lines = fmBlock.split(/\r?\n/)
-    let activeListKey = null
-    for (const line of lines) {
-      const inlineListMatch = line.match(/^(tags|bidang|links|connections):[ \t]*\[(.*)\][ \t]*$/i)
-      if (inlineListMatch) {
-        const key = inlineListMatch[1].toLowerCase()
-        const items = inlineListMatch[2]
-          .split(',')
-          .map((s) => s.trim().replace(/^["']|["']$/g, ''))
+    const parsedYaml = parseSimpleYaml(fmBlock)
+    for (const [rawKey, rawVal] of Object.entries(parsedYaml)) {
+      if (!rawKey || isForbiddenYamlKey(rawKey)) continue
+      const lowerKey = rawKey.toLowerCase()
+
+      if (lowerKey === 'title') {
+        if (rawVal !== null && rawVal !== undefined && String(rawVal).trim()) {
+          title = String(rawVal).trim()
+        }
+        continue
+      }
+      if (lowerKey === 'mastery' || lowerKey === 'penguasaan') continue
+      if (lowerKey === 'tags') {
+        for (const item of toCleanStringArray(rawVal)) {
+          if (!tags.includes(item)) tags.push(item)
+        }
+        continue
+      }
+      if (lowerKey === 'links' || lowerKey === 'connections') {
+        for (const item of toCleanStringArray(rawVal)) {
+          if (!links.includes(item)) links.push(item)
+        }
+        continue
+      }
+
+      const propKey = lowerKey === 'alias' ? 'aliases' : rawKey
+      if (propKey === 'aliases') {
+        properties.aliases = aliases.length > 0 ? aliases : toCleanStringArray(rawVal)
+      } else if (Array.isArray(rawVal)) {
+        properties[propKey] = rawVal
+          .filter((item) => !item || typeof item !== 'object')
+          .map((item) => String(item ?? '').trim())
           .filter(Boolean)
-        if (key === 'tags' || key === 'bidang') {
-          tags.push(...items)
-        } else {
-          links.push(...items)
-        }
-        activeListKey = null
-        continue
-      }
-      const keyMatch = line.match(/^([a-zA-Z0-9_-]+):\s*$/)
-      if (keyMatch) {
-        activeListKey = keyMatch[1].toLowerCase()
-        continue
-      }
-      const itemMatch = line.match(/^\s*-\s*["']?(.+?)["']?\s*$/)
-      if (itemMatch && activeListKey) {
-        const val = itemMatch[1].trim()
-        if (activeListKey === 'tags' || activeListKey === 'bidang') {
-          tags.push(val)
-        } else if (activeListKey === 'links' || activeListKey === 'connections') {
-          links.push(val)
-        }
-      } else if (!line.match(/^\s/)) {
-        activeListKey = null
+      } else if (!rawVal || typeof rawVal !== 'object') {
+        properties[propKey] = rawVal
       }
     }
   }
@@ -660,7 +668,11 @@ function parseMarkdownNoteMetadata(rawContent, fallbackTitle, fallbackField) {
     }
   }
 
-  const resolvedField = fallbackField || (tags.length > 0 && tags[0] !== 'Umum' ? tags[0] : null)
+  const bidangCandidates = toCleanStringArray(properties.bidang)
+  const resolvedField =
+    fallbackField ||
+    (tags.length > 0 && tags[0] !== 'Umum' ? tags[0] : null) ||
+    (bidangCandidates.length > 0 ? bidangCandidates[0] : null)
 
   return {
     title,
@@ -668,6 +680,7 @@ function parseMarkdownNoteMetadata(rawContent, fallbackTitle, fallbackField) {
     field: resolvedField,
     links,
     aliases,
+    properties,
     excerpt: body
       .replace(/^#+\s+.*$/gm, '')
       .replace(/\*\*Koneksi Konsep:\*\*.*$/gm, '')
@@ -706,9 +719,13 @@ async function buildWorkspaceGraphData(workspacePath) {
 
   const nodes = []
 
-  function resolveRegisteredFieldForNote(parsedTags, relPath) {
+  function resolveRegisteredFieldForNote(parsedTags, parsedProps, relPath) {
     for (const tag of Array.isArray(parsedTags) ? parsedTags : []) {
       const matched = registeredFieldMap.get(String(tag || '').trim().toLowerCase())
+      if (matched) return matched
+    }
+    for (const b of toCleanStringArray(parsedProps?.bidang)) {
+      const matched = registeredFieldMap.get(String(b || '').trim().toLowerCase())
       if (matched) return matched
     }
     const dirSegments = String(relPath || '').split('/').slice(0, -1)
@@ -738,16 +755,20 @@ async function buildWorkspaceGraphData(workspacePath) {
         const fallbackTitle = entry.name.replace(/\.(?:md|markdown)$/i, '')
         const relPath = relative(workspacePath, fullPath).replace(/\\/g, '/')
         const parsed = parseMarkdownNoteMetadata(raw, fallbackTitle, null)
-        const resolvedField = resolveRegisteredFieldForNote(parsed.tags, relPath)
+        const resolvedField = resolveRegisteredFieldForNote(parsed.tags, parsed.properties, relPath)
+        const slashIdx = relPath.lastIndexOf('/')
+        const folder = slashIdx !== -1 ? relPath.slice(0, slashIdx) : ''
         nodes.push({
           id: relPath,
           title: parsed.title,
           fileName: entry.name,
           path: fullPath,
           relativePath: relPath,
+          folder,
           field: resolvedField,
           tags: parsed.tags,
           aliases: parsed.aliases,
+          properties: parsed.properties,
           rawLinks: parsed.links,
           excerpt: parsed.excerpt
         })
@@ -761,9 +782,14 @@ async function buildWorkspaceGraphData(workspacePath) {
     const targetLower = String(fieldName || '').trim().toLowerCase()
     if (!targetLower) return false
     if (String(node?.field || '').trim().toLowerCase() === targetLower) return true
-    return (
+    if (
       Array.isArray(node?.tags) &&
       node.tags.some((t) => String(t || '').trim().toLowerCase() === targetLower)
+    ) {
+      return true
+    }
+    return toCleanStringArray(node?.properties?.bidang).some(
+      (b) => String(b || '').trim().toLowerCase() === targetLower
     )
   }
 
@@ -779,20 +805,33 @@ async function buildWorkspaceGraphData(workspacePath) {
   // Bangun graf koneksi (links) antar-node berdasarkan wikilinks, tautan Markdown relatif/vault, aliases, dan kohesi Field
   const linkLookup = buildNoteLinkLookup(nodes)
 
-  const edgeSet = new Set()
+  const edgeMap = new Map()
   const links = []
 
-  function addLink(sourceId, targetId, field = null) {
+  function addLink(sourceId, targetId, field = null, isImplicitClusterLink = false) {
     if (!sourceId || !targetId || sourceId === targetId) return
     const key = [sourceId, targetId].sort().join('::')
-    if (edgeSet.has(key)) return
-    edgeSet.add(key)
-    links.push({
+    const existing = edgeMap.get(key)
+    if (existing) {
+      if (!isImplicitClusterLink && existing.isImplicitClusterLink) {
+        existing.source = sourceId
+        existing.target = targetId
+        existing.isImplicitClusterLink = false
+      } else if (!isImplicitClusterLink && existing.source === targetId && existing.target === sourceId) {
+        existing.bidirectional = true
+      }
+      return
+    }
+    const edgeObj = {
       id: key,
       source: sourceId,
       target: targetId,
-      field
-    })
+      field,
+      bidirectional: false,
+      isImplicitClusterLink: Boolean(isImplicitClusterLink)
+    }
+    edgeMap.set(key, edgeObj)
+    links.push(edgeObj)
   }
 
   for (const node of nodes) {
@@ -802,7 +841,8 @@ async function buildWorkspaceGraphData(workspacePath) {
         addLink(
           node.id,
           targetNode.id,
-          node.field && node.field === targetNode.field ? node.field : null
+          node.field && node.field === targetNode.field ? node.field : null,
+          false
         )
       }
     }
@@ -821,7 +861,7 @@ async function buildWorkspaceGraphData(workspacePath) {
             (l.target === candidate.id && memberNodes.some((m) => m.id === l.source))
         )
         if (!hasAnyEdgeInField) {
-          addLink(hubNode.id, candidate.id, field.name)
+          addLink(hubNode.id, candidate.id, field.name, true)
         }
       }
     }

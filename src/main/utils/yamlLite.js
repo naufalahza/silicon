@@ -3,6 +3,12 @@
  * yang aman terhadap perintah LaTeX (\theta, \nabla, \rho, \frac, \text, dll.).
  */
 
+const FORBIDDEN_YAML_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
+export function isForbiddenYamlKey(key) {
+  return FORBIDDEN_YAML_KEYS.has(String(key ?? ''))
+}
+
 export function unquoteYaml(val) {
   const s = String(val ?? '').trim()
   if (!s || s === 'null' || s === '~') return null
@@ -61,6 +67,47 @@ export function stripInlineYamlComment(valStr) {
   return s.trim()
 }
 
+export function splitInlineYamlArray(rawInner = '') {
+  const items = []
+  let current = ''
+  let quote = null
+  for (let i = 0; i < rawInner.length; i += 1) {
+    const ch = rawInner[i]
+    if (quote) {
+      if (quote === '"' && ch === '\\' && i + 1 < rawInner.length) {
+        current += ch + rawInner[i + 1]
+        i += 1
+        continue
+      }
+      if (quote === "'" && ch === "'" && rawInner[i + 1] === "'") {
+        current += "''"
+        i += 1
+        continue
+      }
+      if (ch === quote) {
+        quote = null
+      }
+      current += ch
+      continue
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch
+      current += ch
+      continue
+    }
+    if (ch === ',') {
+      const cleaned = current.trim()
+      if (cleaned) items.push(parseYamlScalar(cleaned))
+      current = ''
+      continue
+    }
+    current += ch
+  }
+  const tail = current.trim()
+  if (tail) items.push(parseYamlScalar(tail))
+  return items
+}
+
 export function parseYamlScalar(rawVal) {
   const s = stripInlineYamlComment(rawVal)
   if (!s || s === 'null' || s === '~') return null
@@ -70,6 +117,10 @@ export function parseYamlScalar(rawVal) {
   if (s === '{}') return {}
   if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
     return unquoteYaml(s)
+  }
+  if (s.startsWith('[') && s.endsWith(']')) {
+    const inner = s.slice(1, -1).trim()
+    return inner ? splitInlineYamlArray(inner) : []
   }
   if (/^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(s)) {
     const n = Number(s)
@@ -192,6 +243,19 @@ function nextSignificantLineIndex(lines, startIdx) {
   return lines.length
 }
 
+function sanitizeJsonYamlValue(val) {
+  if (Array.isArray(val)) return val.map(sanitizeJsonYamlValue)
+  if (val && typeof val === 'object') {
+    const clean = {}
+    for (const [k, v] of Object.entries(val)) {
+      if (isForbiddenYamlKey(k)) continue
+      clean[k] = sanitizeJsonYamlValue(v)
+    }
+    return clean
+  }
+  return val
+}
+
 /**
  * Parser YAML rekursif yang mendukung nested mappings, nested sequences, dan block scalars (`|`, `|-`, `>`, `>-`).
  */
@@ -202,7 +266,7 @@ export function parseSimpleYaml(yamlText = '') {
   // Toleransi jika blok ditulis dalam format JSON
   if (trimmedAll.startsWith('{') || trimmedAll.startsWith('[')) {
     try {
-      return JSON.parse(trimmedAll)
+      return sanitizeJsonYamlValue(JSON.parse(trimmedAll))
     } catch {
       // Lanjut parse sebagai YAML
     }
@@ -272,21 +336,21 @@ export function parseSimpleYaml(yamlText = '') {
 
         if (/^[|>][+-]?$/.test(cleanRest)) {
           const blk = readYamlBlockScalar(lines, idx + 1, seqIndent, cleanRest)
-          obj[kv.key] = blk.text
+          if (!isForbiddenYamlKey(kv.key)) obj[kv.key] = blk.text
           idx = blk.nextIndex
         } else if (cleanRest === '') {
           const nextSig = nextSignificantLineIndex(lines, idx + 1)
           const nextIndent = nextSig < lines.length ? lines[nextSig].match(/^(\s*)/)[1].length : -1
           if (nextIndent > itemIndent) {
             const child = parseNode(nextSig, itemIndent + 1)
-            obj[kv.key] = child.value
+            if (!isForbiddenYamlKey(kv.key)) obj[kv.key] = child.value
             idx = child.nextIndex
           } else {
-            obj[kv.key] = null
+            if (!isForbiddenYamlKey(kv.key)) obj[kv.key] = null
             idx += 1
           }
         } else {
-          obj[kv.key] = parseYamlScalar(cleanRest)
+          if (!isForbiddenYamlKey(kv.key)) obj[kv.key] = parseYamlScalar(cleanRest)
           idx += 1
         }
 
@@ -298,7 +362,11 @@ export function parseSimpleYaml(yamlText = '') {
           if (nextIndent > seqIndent && !(nextTrim === '-' || nextTrim.startsWith('- '))) {
             const restMap = parseMapping(nextSig, nextIndent)
             if (restMap.value && typeof restMap.value === 'object' && !Array.isArray(restMap.value)) {
-              Object.assign(obj, restMap.value)
+              for (const [rk, rv] of Object.entries(restMap.value)) {
+                if (!isForbiddenYamlKey(rk)) {
+                  obj[rk] = rv
+                }
+              }
             }
             idx = restMap.nextIndex
           }
@@ -344,7 +412,7 @@ export function parseSimpleYaml(yamlText = '') {
 
       if (/^[|>][+-]?$/.test(cleanRest)) {
         const blk = readYamlBlockScalar(lines, idx + 1, mapIndent, cleanRest)
-        obj[kv.key] = blk.text
+        if (!isForbiddenYamlKey(kv.key)) obj[kv.key] = blk.text
         idx = blk.nextIndex
         continue
       }
@@ -357,17 +425,17 @@ export function parseSimpleYaml(yamlText = '') {
           // YAML mengizinkan sequence berada pada indentasi yang sama dengan key-nya
           if (nextIndent > mapIndent || (nextIndent === mapIndent && (nextTrim === '-' || nextTrim.startsWith('- ')))) {
             const child = parseNode(nextSig, nextIndent)
-            obj[kv.key] = child.value
+            if (!isForbiddenYamlKey(kv.key)) obj[kv.key] = child.value
             idx = child.nextIndex
             continue
           }
         }
-        obj[kv.key] = null
+        if (!isForbiddenYamlKey(kv.key)) obj[kv.key] = null
         idx += 1
         continue
       }
 
-      obj[kv.key] = parseYamlScalar(cleanRest)
+      if (!isForbiddenYamlKey(kv.key)) obj[kv.key] = parseYamlScalar(cleanRest)
       idx += 1
     }
 

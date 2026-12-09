@@ -43,15 +43,44 @@
     Code2,
     ClipboardCheck,
     Library,
-    MoreHorizontal
+    MoreHorizontal,
+    Filter
   } from 'lucide-svelte'
   import FileTreeItem from './FileTreeItem.svelte'
   import AiFieldCreationChat from './AiFieldCreationChat.svelte'
   import AiChatComposer from './AiChatComposer.svelte'
   import FileTreeNewNoteRow from './FileTreeNewNoteRow.svelte'
   import AcpAgentIcon from './AcpAgentIcon.svelte'
+  import GraphFilterPopover from './GraphFilterPopover.svelte'
+  import GraphGroupPopover from './GraphGroupPopover.svelte'
+  import GraphSettingsPanel from './GraphSettingsPanel.svelte'
   import { resolveFieldColor } from '../fieldColors.js'
-  import { computeFieldClusters, prepareForceGraphData } from '../graph/graphLayout.js'
+  import {
+    computeNodeGroups,
+    prepareGroupedForceData,
+    getGroupableProperties,
+    getNodeGroupKey
+  } from '../graph/graphLayout.js'
+  import {
+    createDefaultGraphFilter,
+    countActiveFilterRules,
+    getSingleActiveFieldFilter,
+    getFilterableProperties,
+    filterGraphData,
+    migrateLegacyFieldFilter,
+    sanitizeGraphFilterTree
+  } from '../graph/graphFilter.js'
+  import {
+    DEFAULT_GRAPH_SETTINGS,
+    DEFAULT_GRAPH_GROUP_BY,
+    sanitizeGraphSettings,
+    sanitizeGraphGroupBy,
+    computeLabelOpacity,
+    getEffectiveRepelStrength,
+    getEffectiveLinkStrength,
+    getEffectiveCenterStrength,
+    getEffectiveCollideRadius
+  } from '../graph/graphSettings.js'
   import { invalidateEmbedAssetCache } from '../markdown/embedRenderer.js'
 
   // Lazy-load komponen berat (editor catatan, @xyflow/svelte, monaco-editor/practice, ACP registry) agar startup chunk tetap ringan
@@ -547,16 +576,22 @@
   let draggedNodeId = $state(null)
 
   let hoveredNodeId = $state(null)
-  let selectedFieldFilter = $state('')
-  let isFieldFilterDropdownOpen = $state(false)
-  let fieldFilterSearchQuery = $state('')
-  let fieldFilterInputEl = $state(null)
-  let filteredFieldFilterOptions = $derived.by(() => {
-    const q = fieldFilterSearchQuery.trim().toLowerCase()
-    const list = Array.isArray(fields) ? fields : []
-    if (!q) return list
-    return list.filter((f) => String(f?.name || '').toLowerCase().includes(q))
+  let graphFilter = $state(createDefaultGraphFilter())
+  let graphGroupBy = $state({ ...DEFAULT_GRAPH_GROUP_BY })
+  let graphSettings = $state({ ...DEFAULT_GRAPH_SETTINGS })
+  /** @type {null | 'filter' | 'group' | 'settings'} */
+  let activeGraphPopover = $state(null)
+
+  let filterableProperties = $derived.by(() => getFilterableProperties(rawNodes, fields))
+  let groupableProperties = $derived.by(() => getGroupableProperties(rawNodes))
+  let activeFilterCount = $derived(countActiveFilterRules(graphFilter))
+  let singleSelectedField = $derived(getSingleActiveFieldFilter(graphFilter, fields))
+  let activeGroupLabel = $derived.by(() => {
+    const prop = graphGroupBy?.property || ''
+    if (!prop) return ''
+    return groupableProperties.find((p) => p.id === prop)?.label || prop.replace(/^prop:/, '')
   })
+  let labelBaseOpacity = $derived(computeLabelOpacity(scale, graphSettings.textFadeThreshold, false))
   let activeRoadmapField = $state(null)
 
   // Mode tampilan tengah: 'graph' | 'field-menu' | 'roadmap' | 'note' | 'practice' | 'practice-item' | 'acp-registry'
@@ -685,17 +720,17 @@
   })
 
   /**
-   * Menghitung geometri aura klaster Field (elips miring yang membungkus node-node dalam Field tersebut)
+   * Menghitung geometri aura kelompok node berdasarkan properti aktif (Field, Folder, Topik, dll.)
    */
-  let fieldClusters = $derived.by(() => {
+  let nodeGroups = $derived.by(() => {
     void simTickVersion
-    return computeFieldClusters({
-      fields,
+    return computeNodeGroups({
       simNodes,
-      selectedFieldFilter,
+      groupBy: graphGroupBy,
       getFieldColor
     })
   })
+  let groupColorByKey = $derived(new Map(nodeGroups.map((g) => [g.key, g.color.hex])))
 
   function cancelPendingGraphTick() {
     if (graphTickRafId !== null && typeof cancelAnimationFrame === 'function') {
@@ -724,55 +759,112 @@
     return node ? node[axis] || 0 : 0
   }
 
+  let activeGroupCenters = new Map()
+  let activeNodeGroupMap = new Map()
+
   function initOrUpdateForceSimulation(nodesData, linksData, fieldList) {
     cancelPendingGraphTick()
     if (simulation) {
       simulation.stop()
     }
 
-    const { preparedNodes, preparedLinks, fieldCenters } = prepareForceGraphData(
+    const { preparedNodes, preparedLinks, groupCenters, nodeGroupMap } = prepareGroupedForceData(
       nodesData,
       linksData,
+      graphGroupBy,
       fieldList,
-      simNodes
+      simNodes,
+      getFieldColor
     )
+    activeGroupCenters = groupCenters
+    activeNodeGroupMap = nodeGroupMap
 
     simNodes = preparedNodes
     simLinks = preparedLinks
     simTickVersion += 1
+
+    const linkDist = Math.max(24, Number(graphSettings.linkDistance ?? DEFAULT_GRAPH_SETTINGS.linkDistance) * 0.55)
+    const linkStr = getEffectiveLinkStrength(graphSettings.linkForce)
+    const repelStr = getEffectiveRepelStrength(graphSettings.repelForce)
+    const collideRad = getEffectiveCollideRadius(graphSettings.nodeSize)
 
     simulation = forceSimulation(simNodes)
       .force(
         'link',
         forceLink(simLinks)
           .id((d) => d.id)
-          .distance(135)
-          .strength(0.55)
+          .distance(linkDist)
+          .strength(linkStr)
       )
-      .force('charge', forceManyBody().strength(-320))
-      .force('collide', forceCollide(36))
+      .force('charge', forceManyBody().strength(repelStr))
+      .force('collide', forceCollide(collideRad))
       .force(
         'x',
         forceX((d) => {
-          if (d.field && fieldCenters.has(d.field)) {
-            return fieldCenters.get(d.field).x
+          const gKey = activeNodeGroupMap.get(d.id)
+          if (gKey && activeGroupCenters.has(gKey)) {
+            return activeGroupCenters.get(gKey).x
           }
-          return -170
-        }).strength((d) => (d.field ? 0.14 : 0.12))
+          return graphGroupBy?.property ? -170 : 0
+        }).strength((d) =>
+          getEffectiveCenterStrength(graphSettings.centerForce, activeNodeGroupMap.has(d.id))
+        )
       )
       .force(
         'y',
         forceY((d) => {
-          if (d.field && fieldCenters.has(d.field)) {
-            return fieldCenters.get(d.field).y
+          const gKey = activeNodeGroupMap.get(d.id)
+          if (gKey && activeGroupCenters.has(gKey)) {
+            return activeGroupCenters.get(gKey).y
           }
-          return 10
-        }).strength((d) => (d.field ? 0.14 : 0.12))
+          return graphGroupBy?.property ? 10 : 0
+        }).strength((d) =>
+          getEffectiveCenterStrength(graphSettings.centerForce, activeNodeGroupMap.has(d.id))
+        )
       )
       .alphaDecay(0.035)
       .on('tick', () => {
         scheduleGraphFrameSync()
       })
+  }
+
+  function updateSimulationForces({ restartAlpha = 0.35 } = {}) {
+    if (!simulation) return
+    const linkDist = Math.max(24, Number(graphSettings.linkDistance ?? DEFAULT_GRAPH_SETTINGS.linkDistance) * 0.55)
+    const linkStr = getEffectiveLinkStrength(graphSettings.linkForce)
+    const repelStr = getEffectiveRepelStrength(graphSettings.repelForce)
+    const collideRad = getEffectiveCollideRadius(graphSettings.nodeSize)
+
+    const linkForceObj = simulation.force('link')
+    if (linkForceObj) {
+      linkForceObj.distance(linkDist).strength(linkStr)
+    }
+    const chargeForceObj = simulation.force('charge')
+    if (chargeForceObj) {
+      chargeForceObj.strength(repelStr)
+    }
+    const collideForceObj = simulation.force('collide')
+    if (collideForceObj) {
+      collideForceObj.radius(collideRad)
+    }
+    const xForceObj = simulation.force('x')
+    if (xForceObj) {
+      xForceObj.strength((d) =>
+        getEffectiveCenterStrength(graphSettings.centerForce, activeNodeGroupMap.has(d.id))
+      )
+    }
+    const yForceObj = simulation.force('y')
+    if (yForceObj) {
+      yForceObj.strength((d) =>
+        getEffectiveCenterStrength(graphSettings.centerForce, activeNodeGroupMap.has(d.id))
+      )
+    }
+    simulation.alpha(restartAlpha).restart()
+  }
+
+  function restartGraphAnimation() {
+    if (!simulation) return
+    simulation.alpha(0.95).restart()
   }
 
   async function refreshAvailableModels() {
@@ -807,36 +899,17 @@
     nodesList = rawNodes,
     linksList = rawLinks,
     fieldList = fields,
-    filterField = selectedFieldFilter
+    activeFilter = graphFilter
   ) {
-    const activeFilter = String(filterField || '').trim()
-    if (!activeFilter) {
-      return {
-        nodes: nodesList || [],
-        links: linksList || [],
-        fields: fieldList || []
-      }
-    }
-    const activeLower = activeFilter.toLowerCase()
-    const filteredNodes = (nodesList || []).filter(
-      (n) =>
-        String(n?.field || '').trim().toLowerCase() === activeLower ||
-        (Array.isArray(n?.tags) &&
-          n.tags.some((t) => String(t || '').trim().toLowerCase() === activeLower))
-    )
-    const allowedIds = new Set(filteredNodes.map((n) => n.id))
-    const filteredLinks = (linksList || []).filter((l) => {
-      const sId = typeof l.source === 'object' ? l.source.id : l.source
-      const tId = typeof l.target === 'object' ? l.target.id : l.target
-      return allowedIds.has(sId) && allowedIds.has(tId)
-    })
-    const filteredFields = (fieldList || []).filter(
-      (f) => String(f?.name || '').trim().toLowerCase() === activeLower
+    const { nodes: filteredNodes, links: filteredLinks } = filterGraphData(
+      nodesList,
+      linksList,
+      activeFilter
     )
     return {
       nodes: filteredNodes,
       links: filteredLinks,
-      fields: filteredFields
+      fields: fieldList || []
     }
   }
 
@@ -848,22 +921,27 @@
     }
   }
 
-  function selectGraphFieldFilter(fieldName = '') {
-    selectedFieldFilter = String(fieldName || '').trim()
-    fieldFilterSearchQuery = ''
-    isFieldFilterDropdownOpen = false
+  function handleGraphFilterChange(nextFilter) {
+    graphFilter = sanitizeGraphFilterTree(nextFilter)
     hoveredNodeId = null
-    applyFieldFilterToSimulation({ recenter: true })
+    applyFieldFilterToSimulation({ recenter: false })
   }
 
-  async function toggleFieldFilterDropdown() {
-    const nextOpen = !isFieldFilterDropdownOpen
-    isFieldFilterDropdownOpen = nextOpen
-    if (nextOpen) {
-      fieldFilterSearchQuery = ''
-      await tick()
-      fieldFilterInputEl?.focus()
+  function handleGraphGroupByChange(nextGroupBy) {
+    graphGroupBy = sanitizeGraphGroupBy(nextGroupBy)
+    hoveredNodeId = null
+    applyFieldFilterToSimulation({ recenter: false })
+  }
+
+  function handleGraphSettingsChange(nextSettings, { isForce = false } = {}) {
+    graphSettings = sanitizeGraphSettings(nextSettings)
+    if (isForce) {
+      updateSimulationForces({ restartAlpha: 0.38 })
     }
+  }
+
+  function toggleGraphPopover(name) {
+    activeGraphPopover = activeGraphPopover === name ? null : name
   }
 
   function buildWorkspaceSessionSnapshot() {
@@ -932,7 +1010,10 @@
       noteViewModes: { ...noteViewModes },
       lastNoteViewMode: lastNoteViewMode ? { ...lastNoteViewMode } : null,
       activeAiThreadId,
-      selectedFieldFilter,
+      selectedFieldFilter: singleSelectedField,
+      graphFilter,
+      graphGroupBy,
+      graphSettings,
       camera: {
         scale,
         panX,
@@ -1019,14 +1100,22 @@
     isThreadsPanelOpen = Boolean(p.isThreadsPanelOpen)
     isAiChatExpanded = Boolean(p.isAiChatExpanded)
 
-    if (
+    if (session.graphFilter && typeof session.graphFilter === 'object') {
+      graphFilter = sanitizeGraphFilterTree(session.graphFilter)
+    } else if (
       session.selectedFieldFilter &&
       fields.some((f) => String(f?.name || '').toLowerCase() === session.selectedFieldFilter.toLowerCase())
     ) {
-      selectedFieldFilter = session.selectedFieldFilter
+      graphFilter = migrateLegacyFieldFilter(session.selectedFieldFilter)
     } else {
-      selectedFieldFilter = ''
+      graphFilter = createDefaultGraphFilter()
     }
+    graphGroupBy = session.graphGroupBy
+      ? sanitizeGraphGroupBy(session.graphGroupBy)
+      : { ...DEFAULT_GRAPH_GROUP_BY }
+    graphSettings = session.graphSettings
+      ? sanitizeGraphSettings(session.graphSettings)
+      : { ...DEFAULT_GRAPH_SETTINGS }
 
     activeAiThreadId = session.activeAiThreadId || null
 
@@ -1257,12 +1346,9 @@
         if (data.session) {
           await restoreWorkspaceSession(data.session, targetWs)
         } else {
-          if (
-            selectedFieldFilter &&
-            !fields.some((f) => String(f?.name || '').toLowerCase() === selectedFieldFilter.toLowerCase())
-          ) {
-            selectedFieldFilter = ''
-          }
+          graphFilter = createDefaultGraphFilter()
+          graphGroupBy = { ...DEFAULT_GRAPH_GROUP_BY }
+          graphSettings = { ...DEFAULT_GRAPH_SETTINGS }
           if (appSettings) {
             applyWorkspaceDefaultPanels(targetWs)
           }
@@ -1346,10 +1432,10 @@
     if (data.links) rawLinks = data.links
     if (data.roadmaps) roadmaps = data.roadmaps
     if (
-      selectedFieldFilter &&
-      !fields.some((f) => String(f?.name || '').toLowerCase() === selectedFieldFilter.toLowerCase())
+      singleSelectedField &&
+      !fields.some((f) => String(f?.name || '').toLowerCase() === singleSelectedField.toLowerCase())
     ) {
-      selectedFieldFilter = ''
+      graphFilter = createDefaultGraphFilter()
     }
     applyFieldFilterToSimulation()
   }
@@ -1365,7 +1451,7 @@
     const resolvedField =
       defaultField ??
       (activeMainPane === 'roadmap' ? activeRoadmapField : null) ??
-      (selectedFieldFilter || null)
+      (singleSelectedField || null)
 
     pendingNewNote = {
       targetDirPath: targetDir?.path || workspace.path,
@@ -2824,8 +2910,8 @@
         cancelRenameThread()
         return
       }
-      if (isFieldFilterDropdownOpen) {
-        isFieldFilterDropdownOpen = false
+      if (activeGraphPopover) {
+        activeGraphPopover = null
         return
       }
       if (treeContextMenu.visible) {
@@ -3188,7 +3274,7 @@
     if (e.target instanceof Element && e.target.closest('[data-graph-overlay]')) {
       return
     }
-    isFieldFilterDropdownOpen = false
+    activeGraphPopover = null
     isPanning = true
     panStart = { x: e.clientX - panX, y: e.clientY - panY }
   }
@@ -3269,13 +3355,14 @@
     }
   }
 
-  function handleGlobalMouseUp() {
+  function handleGlobalMouseUp(options = {}) {
+    const cancelled = Boolean(options?.cancelled)
     if (activeResizer) {
       activeResizer = null
     }
     if (draggedNodeId) {
       const node = simNodes.find((n) => n.id === draggedNodeId)
-      const wasClick = !nodeDragOrigin.moved
+      const wasClick = !cancelled && !nodeDragOrigin.moved
       if (node) {
         node.fx = null
         node.fy = null
@@ -3355,7 +3442,7 @@
       const res = await window.api?.workspace?.createNote({
         workspacePath: workspace.path,
         title: payload.title,
-        field: payload.field || activeRoadmapField || (selectedFieldFilter || null),
+        field: payload.field || activeRoadmapField || (singleSelectedField || null),
         summary: payload.summary || ''
       })
       if (res) {
@@ -3426,8 +3513,8 @@
       }
     }
 
-    if (selectedFieldFilter && selectedFieldFilter.trim().toLowerCase() === lowerField) {
-      selectedFieldFilter = ''
+    if (singleSelectedField && singleSelectedField.trim().toLowerCase() === lowerField) {
+      graphFilter = createDefaultGraphFilter()
     }
     if (activeRoadmapField && activeRoadmapField.trim().toLowerCase() === lowerField) {
       const nextRoadmap = remainingTabs.find((t) => t.kind === 'roadmap')
@@ -3561,9 +3648,10 @@
       lastNoteViewMode = null
       activeAiThreadId = null
       isDraftingNewThread = false
-      selectedFieldFilter = ''
-      isFieldFilterDropdownOpen = false
-      fieldFilterSearchQuery = ''
+      graphFilter = createDefaultGraphFilter()
+      graphGroupBy = { ...DEFAULT_GRAPH_GROUP_BY }
+      graphSettings = { ...DEFAULT_GRAPH_SETTINGS }
+      activeGraphPopover = null
       workspaceTabs = []
       codingWorkspaceRefs = {}
       activeNotePath = null
@@ -3613,7 +3701,9 @@
     void leftAiSidebarWidth
     void rightAiSidebarWidth
     void activeAiThreadId
-    void selectedFieldFilter
+    void graphFilter
+    void graphGroupBy
+    void graphSettings
     void scale
     void panX
     void panY
@@ -3649,16 +3739,16 @@
   bind:innerWidth={viewportWidth}
   onbeforeunload={() => flushSessionState({ sync: true })}
   onmousemove={handleGlobalMouseMove}
-  onmouseup={handleGlobalMouseUp}
-  onblur={handleGlobalMouseUp}
+  onmouseup={() => handleGlobalMouseUp({ cancelled: false })}
+  onblur={() => handleGlobalMouseUp({ cancelled: true })}
   onkeydown={handleWorkspaceKeydown}
   onclick={(e) => {
     if (
-      isFieldFilterDropdownOpen &&
+      activeGraphPopover &&
       e.target &&
-      !e.target.closest?.('[data-graph-field-combobox]')
+      !e.target.closest?.('[data-graph-popover-root]')
     ) {
-      isFieldFilterDropdownOpen = false
+      activeGraphPopover = null
     }
     if (
       threadMenuOpenId &&
@@ -4490,15 +4580,41 @@
           <circle cx="2" cy="2" r="1" fill="var(--border-color)" opacity="0.45" />
         </pattern>
 
-        <!-- Radial Gradient halus multi-stop untuk Aura Klaster Field (bebas overhead feGaussianBlur 60fps) -->
-        {#each fieldClusters as cluster (cluster.name)}
-          <radialGradient id="aura-grad-{cluster.name.replace(/[^a-zA-Z0-9]/g, '-')}">
+        <!-- Radial Gradient halus multi-stop untuk Aura Kelompok Node (bebas overhead feGaussianBlur 60fps) -->
+        {#each nodeGroups as cluster, idx (cluster.key)}
+          <radialGradient id="aura-grad-{idx}-{cluster.name.replace(/[^a-zA-Z0-9]/g, '-')}">
             <stop offset="0%" stop-color={cluster.color.hex} stop-opacity="0.28" />
             <stop offset="45%" stop-color={cluster.color.hex} stop-opacity="0.14" />
             <stop offset="78%" stop-color={cluster.color.hex} stop-opacity="0.04" />
             <stop offset="100%" stop-color={cluster.color.hex} stop-opacity="0" />
           </radialGradient>
         {/each}
+
+        <!-- Marker panah arah tautan -->
+        <marker
+          id="graph-arrow-default"
+          viewBox="0 0 8 8"
+          markerWidth="6.5"
+          markerHeight="6.5"
+          refX="7"
+          refY="4"
+          orient="auto"
+          markerUnits="strokeWidth"
+        >
+          <path d="M 0 1 L 7 4 L 0 7 z" fill="var(--text-secondary)" opacity="0.8" />
+        </marker>
+        <marker
+          id="graph-arrow-active"
+          viewBox="0 0 8 8"
+          markerWidth="6.5"
+          markerHeight="6.5"
+          refX="7"
+          refY="4"
+          orient="auto"
+          markerUnits="strokeWidth"
+        >
+          <path d="M 0 1 L 7 4 L 0 7 z" fill="var(--accent-blue)" opacity="0.95" />
+        </marker>
       </defs>
 
       <!-- Latar belakang dot grid -->
@@ -4506,10 +4622,10 @@
 
       <!-- Transform Group untuk Zoom & Pan -->
       <g transform="translate({panX}, {panY}) scale({scale})">
-        <!-- Layer 1: Klaster Aura Field -->
-        {#each fieldClusters as cluster (cluster.name)}
-          {@const gradId = `aura-grad-${cluster.name.replace(/[^a-zA-Z0-9]/g, '-')}`}
-          {@const isSelectedCluster = Boolean(selectedFieldFilter && selectedFieldFilter.toLowerCase() === cluster.name.toLowerCase())}
+        <!-- Layer 1: Klaster Aura Kelompok Node -->
+        {#each nodeGroups as cluster, idx (cluster.key)}
+          {@const gradId = `aura-grad-${idx}-${cluster.name.replace(/[^a-zA-Z0-9]/g, '-')}`}
+          {@const isSelectedCluster = Boolean(cluster.isFieldGroup && singleSelectedField && singleSelectedField.toLowerCase() === cluster.name.toLowerCase())}
           <g class="transition-opacity duration-300">
             <ellipse
               cx={cluster.cx}
@@ -4527,14 +4643,37 @@
         {#each simLinks as link (link.id)}
           {@const isIncident = hoverContext.active && hoverContext.incidentLinks.has(link.id)}
           {@const isDimmed = hoverContext.active && !isIncident}
+          {@const x1 = getLinkCoord(link.source, 'x', simTickVersion)}
+          {@const y1 = getLinkCoord(link.source, 'y', simTickVersion)}
+          {@const x2 = getLinkCoord(link.target, 'x', simTickVersion)}
+          {@const y2 = getLinkCoord(link.target, 'y', simTickVersion)}
+          {@const sId = typeof link.source === 'object' ? link.source?.id : link.source}
+          {@const tId = typeof link.target === 'object' ? link.target?.id : link.target}
+          {@const showArrow = Boolean(graphSettings.arrows && !link.isImplicitClusterLink)}
+          {@const dx = x2 - x1}
+          {@const dy = y2 - y1}
+          {@const dist = Math.hypot(dx, dy)}
+          {@const nodeSizeFactor = Number(graphSettings.nodeSize ?? 1)}
+          {@const endTrim = showArrow ? (hoveredNodeId === tId ? 12 : 10.5) * nodeSizeFactor + 4 : 0}
+          {@const startTrim = showArrow && link.bidirectional ? (hoveredNodeId === sId ? 12 : 10.5) * nodeSizeFactor + 4 : 0}
+          {@const canTrim = showArrow && dist > endTrim + startTrim + 6}
+          {@const ux = canTrim ? dx / dist : 0}
+          {@const uy = canTrim ? dy / dist : 0}
+          {@const ax1 = canTrim ? x1 + ux * startTrim : x1}
+          {@const ay1 = canTrim ? y1 + uy * startTrim : y1}
+          {@const ax2 = canTrim ? x2 - ux * endTrim : x2}
+          {@const ay2 = canTrim ? y2 - uy * endTrim : y2}
+          {@const linkThick = Number(graphSettings.linkThickness ?? 1)}
           <line
-            x1={getLinkCoord(link.source, 'x', simTickVersion)}
-            y1={getLinkCoord(link.source, 'y', simTickVersion)}
-            x2={getLinkCoord(link.target, 'x', simTickVersion)}
-            y2={getLinkCoord(link.target, 'y', simTickVersion)}
+            x1={ax1}
+            y1={ay1}
+            x2={ax2}
+            y2={ay2}
             stroke={isIncident ? 'var(--accent-blue)' : 'var(--text-secondary)'}
-            stroke-width={isIncident ? 2.4 : 1.75}
+            stroke-width={(isIncident ? 2.4 : 1.6) * linkThick}
             stroke-opacity={isIncident ? 0.95 : isDimmed ? 0.2 : 0.65}
+            marker-end={canTrim ? (isIncident ? 'url(#graph-arrow-active)' : 'url(#graph-arrow-default)') : undefined}
+            marker-start={canTrim && link.bidirectional ? (isIncident ? 'url(#graph-arrow-active)' : 'url(#graph-arrow-default)') : undefined}
             class="transition-[stroke,stroke-opacity,stroke-width] duration-150"
           />
         {/each}
@@ -4544,6 +4683,11 @@
           {@const isHovered = hoveredNodeId === node.id}
           {@const isNeighbor = hoverContext.active && hoverContext.neighborNodes.has(node.id)}
           {@const isDimmed = hoverContext.active && !isNeighbor}
+          {@const nodeSizeFactor = Number(graphSettings.nodeSize ?? 1)}
+          {@const baseR = (isHovered ? 12 : 10.5) * nodeSizeFactor}
+          {@const gKey = graphGroupBy?.property ? getNodeGroupKey(node, graphGroupBy.property) : ''}
+          {@const groupTint = gKey && graphGroupBy.property !== 'field' ? groupColorByKey.get(gKey) : ''}
+          {@const labelOpacity = isHovered || isNeighbor ? 1 : isDimmed ? 0 : labelBaseOpacity}
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <g
             transform="translate({getNodeCoord(node, 'x', simTickVersion)}, {getNodeCoord(node, 'y', simTickVersion)})"
@@ -4559,22 +4703,23 @@
           >
             {#if isHovered}
               <circle
-                r={17}
+                r={17 * nodeSizeFactor}
                 fill="var(--accent-blue)"
                 fill-opacity="0.2"
               />
             {/if}
 
             <circle
-              r={isHovered ? 12 : 10.5}
-              fill={isHovered ? 'var(--accent-blue)' : 'var(--text-secondary)'}
+              r={baseR}
+              fill={isHovered ? 'var(--accent-blue)' : groupTint || 'var(--text-secondary)'}
               class="transition-[fill] duration-150"
             />
-            {#if node.title}
+            {#if node.title && labelOpacity > 0.02}
               <text
-                y={24}
+                y={13.5 + 10.5 * nodeSizeFactor}
                 text-anchor="middle"
                 fill={isHovered ? 'var(--text-primary)' : 'var(--text-secondary)'}
+                fill-opacity={labelOpacity}
                 class="pointer-events-none select-none font-sans text-[11px] font-medium transition-colors duration-150"
               >
                 {node.title.length > 26 ? `${node.title.slice(0, 24)}…` : node.title}
@@ -4583,32 +4728,51 @@
           </g>
         {/each}
 
-        <!-- Layer 4: Label Nama Field di Depan Node (Klik untuk membuka Roadmap Bidang) -->
-        {#each fieldClusters as cluster (cluster.name)}
-          <!-- svelte-ignore a11y_click_events_have_key_events -->
-          <!-- svelte-ignore a11y_no_static_element_interactions -->
-          <g
-            onclick={(e) => {
-              e.stopPropagation()
-              openFieldRoadmapPage(cluster.name)
-            }}
-            class="select-none cursor-pointer hover:opacity-100"
-          >
-            <text
-              x={cluster.cx + 22}
-              y={cluster.cy + 14}
-              text-anchor="middle"
-              fill={cluster.color.hex}
-              class="font-sans text-[13px] font-medium tracking-tight opacity-90"
+        <!-- Layer 4: Label Nama Kelompok di Depan Node -->
+        {#each nodeGroups as cluster (cluster.key)}
+          {#if cluster.isFieldGroup}
+            <!-- svelte-ignore a11y_click_events_have_key_events -->
+            <!-- svelte-ignore a11y_no_static_element_interactions -->
+            <g
+              onclick={(e) => {
+                e.stopPropagation()
+                openFieldRoadmapPage(cluster.name)
+              }}
+              class="select-none cursor-pointer hover:opacity-100"
             >
-              {#if cluster.line2}
-                <tspan x={cluster.cx + 22} dy="-0.4em">{cluster.line1}</tspan>
-                <tspan x={cluster.cx + 22} dy="1.3em">{cluster.line2}</tspan>
-              {:else}
-                <tspan x={cluster.cx + 22} dy="0">{cluster.line1}</tspan>
-              {/if}
-            </text>
-          </g>
+              <text
+                x={cluster.cx + 22}
+                y={cluster.cy + 14}
+                text-anchor="middle"
+                fill={cluster.color.hex}
+                class="font-sans text-[13px] font-medium tracking-tight opacity-90"
+              >
+                {#if cluster.line2}
+                  <tspan x={cluster.cx + 22} dy="-0.4em">{cluster.line1}</tspan>
+                  <tspan x={cluster.cx + 22} dy="1.3em">{cluster.line2}</tspan>
+                {:else}
+                  <tspan x={cluster.cx + 22} dy="0">{cluster.line1}</tspan>
+                {/if}
+              </text>
+            </g>
+          {:else}
+            <g class="select-none pointer-events-none">
+              <text
+                x={cluster.cx + 22}
+                y={cluster.cy + 14}
+                text-anchor="middle"
+                fill={cluster.color.hex}
+                class="font-sans text-[13px] font-medium tracking-tight opacity-85"
+              >
+                {#if cluster.line2}
+                  <tspan x={cluster.cx + 22} dy="-0.4em">{cluster.line1}</tspan>
+                  <tspan x={cluster.cx + 22} dy="1.3em">{cluster.line2}</tspan>
+                {:else}
+                  <tspan x={cluster.cx + 22} dy="0">{cluster.line1}</tspan>
+                {/if}
+              </text>
+            </g>
+          {/if}
         {/each}
       </g>
     </svg>
@@ -4622,16 +4786,16 @@
           Mulai dengan membuat Bidang yang ingin dipelajari di bawah.
         </p>
       </div>
-    {:else if !isLoading && simNodes.length === 0 && fields.length > 0}
+    {:else if !isLoading && simNodes.length === 0 && (fields.length > 0 || activeFilterCount > 0)}
       <div class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center pb-16 text-center px-6">
         <p class="text-sm font-sans font-medium text-[var(--text-secondary)]">
-          {selectedFieldFilter
-            ? `Belum ada catatan pada bidang "${selectedFieldFilter}"`
+          {activeFilterCount > 0
+            ? 'Tidak ada catatan yang cocok dengan filter aktif'
             : 'Belum ada catatan pada graf'}
         </p>
         <p class="mt-1 max-w-md text-xs font-sans text-[var(--text-muted)] leading-relaxed">
-          {selectedFieldFilter
-            ? 'Pilih "Semua Bidang" pada filter di pojok kanan atas atau buat catatan baru untuk bidang ini.'
+          {activeFilterCount > 0
+            ? 'Ubah atau reset aturan pada panel Filter di pojok kanan atas untuk menampilkan catatan.'
             : `${fields.length} bidang siap dipelajari (${fields.map((f) => f.name).slice(0, 3).join(', ')}${fields.length > 3 ? ', ...' : ''}). Buka Perpustakaan di bilah kiri untuk menelusuri roadmap dan membuat catatan.`}
         </p>
       </div>
@@ -4647,155 +4811,90 @@
       aria-label="Kontrol Kanvas Graf"
       class="absolute top-3.5 right-4 z-20 flex items-center gap-2 cursor-default"
     >
-      <!-- Combobox Filter Bidang -->
-      <div class="relative" data-graph-field-combobox>
+      <!-- Filter, Group By, & Setelan Graf -->
+      <div class="relative flex items-center gap-1.5" data-graph-popover-root>
+        <!-- Tombol Filter Custom -->
         <button
           type="button"
-          role="combobox"
-          aria-controls="graph-field-filter-listbox"
-          aria-expanded={isFieldFilterDropdownOpen}
-          aria-haspopup="listbox"
-          aria-label="Filter Bidang pada Graf"
-          onclick={toggleFieldFilterDropdown}
-          class="h-8 inline-flex items-center gap-2 pl-2.5 pr-2 rounded-lg border text-xs font-sans shadow-md backdrop-blur transition-colors {selectedFieldFilter
+          aria-expanded={activeGraphPopover === 'filter'}
+          aria-label="Filter Catatan pada Graf"
+          onclick={() => toggleGraphPopover('filter')}
+          class="h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg border text-xs font-sans shadow-md backdrop-blur transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-blue)] {activeFilterCount > 0 || activeGraphPopover === 'filter'
             ? 'border-[var(--accent-blue)]/55 bg-[var(--bg-secondary)]/95 text-[var(--accent-blue)] font-medium'
             : 'border-[var(--border-color)] bg-[var(--bg-secondary)]/90 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
         >
-          {#if selectedFieldFilter}
+          {#if singleSelectedField}
             <span
               class="w-2 h-2 rounded-full shrink-0"
-              style="background-color: {getFieldColor(selectedFieldFilter).hex};"
+              style="background-color: {getFieldColor(singleSelectedField).hex};"
             ></span>
+            <span class="max-w-[140px] truncate">{singleSelectedField}</span>
           {:else}
-            <Layers class="w-3.5 h-3.5 shrink-0 opacity-80" />
+            <Filter class="w-3.5 h-3.5 shrink-0 opacity-85" />
+            <span>Filter</span>
+            {#if activeFilterCount > 0}
+              <span class="px-1.5 py-0.2 rounded-full text-[10px] bg-[var(--accent-blue)]/20 text-[var(--accent-blue)] font-semibold">
+                {activeFilterCount}
+              </span>
+            {/if}
           {/if}
-          <span class="max-w-[180px] truncate">
-            {selectedFieldFilter || 'Semua Bidang'}
-          </span>
-          {#if selectedFieldFilter}
-            <span
-              role="button"
-              tabindex="-1"
-              aria-label="Hapus filter bidang"
-              title="Tampilkan semua bidang"
-              onclick={(e) => {
-                e.stopPropagation()
-                selectGraphFieldFilter('')
-              }}
-              onkeydown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault()
-                  e.stopPropagation()
-                  selectGraphFieldFilter('')
-                }
-              }}
-              class="p-0.5 rounded hover:bg-[var(--accent-blue)]/20 text-[var(--accent-blue)] transition-colors"
-            >
-              <X class="w-3 h-3" />
-            </span>
-          {/if}
-          <ChevronDown class="w-3.5 h-3.5 opacity-70 shrink-0 transition-transform duration-150 {isFieldFilterDropdownOpen ? 'rotate-180' : ''}" />
         </button>
 
-        {#if isFieldFilterDropdownOpen}
-          <div
-            id="graph-field-filter-listbox"
-            role="listbox"
-            aria-label="Daftar Filter Bidang"
-            class="absolute right-0 mt-1.5 w-64 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] shadow-2xl overflow-hidden z-50"
-          >
-            <div class="p-2 border-b border-[var(--border-color)]/70 bg-[var(--bg-secondary)]/60">
-              <div class="h-7 flex items-center rounded-md border border-[var(--border-color)] bg-[var(--bg-primary)] px-2 focus-within:border-[var(--accent-blue)] transition-colors">
-                <Search class="w-3 h-3 text-[var(--text-muted)] mr-1.5 shrink-0" />
-                <input
-                  bind:this={fieldFilterInputEl}
-                  bind:value={fieldFilterSearchQuery}
-                  type="text"
-                  placeholder="Cari bidang..."
-                  onkeydown={(e) => {
-                    if (e.key === 'Escape') {
-                      e.stopPropagation()
-                      isFieldFilterDropdownOpen = false
-                    } else if (e.key === 'Enter') {
-                      e.preventDefault()
-                      const firstMatch = filteredFieldFilterOptions[0]
-                      if (firstMatch) {
-                        selectGraphFieldFilter(firstMatch.name)
-                      } else if (!fieldFilterSearchQuery.trim()) {
-                        selectGraphFieldFilter('')
-                      }
-                    }
-                  }}
-                  class="w-full h-full bg-transparent text-xs font-sans text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
-                />
-              </div>
-            </div>
+        <!-- Tombol Kelompokkan (Group By) -->
+        <button
+          type="button"
+          aria-expanded={activeGraphPopover === 'group'}
+          aria-label="Kelompokkan Node Graf"
+          onclick={() => toggleGraphPopover('group')}
+          class="h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg border text-xs font-sans shadow-md backdrop-blur transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-blue)] {activeGraphPopover === 'group'
+            ? 'border-[var(--accent-blue)]/55 bg-[var(--bg-secondary)]/95 text-[var(--accent-blue)] font-medium'
+            : 'border-[var(--border-color)] bg-[var(--bg-secondary)]/90 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
+        >
+          <Layers class="w-3.5 h-3.5 shrink-0 opacity-85" />
+          <span class="max-w-[130px] truncate">
+            {graphGroupBy.property ? `Grup: ${activeGroupLabel}` : 'Grup'}
+          </span>
+        </button>
 
-            <div class="max-h-60 overflow-y-auto py-1">
-              {#if !fieldFilterSearchQuery.trim() || 'semua bidang'.includes(fieldFilterSearchQuery.trim().toLowerCase())}
-                <button
-                  type="button"
-                  role="option"
-                  aria-selected={!selectedFieldFilter}
-                  onclick={() => selectGraphFieldFilter('')}
-                  class="w-full px-3 py-1.5 text-left text-xs font-sans flex items-center justify-between gap-2 hover:bg-[var(--bg-hover)] transition-colors {!selectedFieldFilter
-                    ? 'text-[var(--accent-blue)] font-medium bg-[var(--accent-blue)]/8'
-                    : 'text-[var(--text-primary)]'}"
-                >
-                  <span class="flex items-center gap-2 min-w-0">
-                    <Layers class="w-3.5 h-3.5 shrink-0 opacity-75" />
-                    <span class="truncate">Semua Bidang</span>
-                  </span>
-                  <span class="flex items-center gap-1.5 shrink-0">
-                    <span class="text-[10px] font-sans text-[var(--text-muted)]">{rawNodes.length}</span>
-                    {#if !selectedFieldFilter}
-                      <Check class="w-3.5 h-3.5 text-[var(--accent-blue)]" />
-                    {/if}
-                  </span>
-                </button>
-              {/if}
+        <!-- Tombol Setelan Graf -->
+        <button
+          type="button"
+          aria-expanded={activeGraphPopover === 'settings'}
+          aria-label="Setelan Graf"
+          title="Setelan Graf"
+          onclick={() => toggleGraphPopover('settings')}
+          class="h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg border text-xs font-sans shadow-md backdrop-blur transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-blue)] {activeGraphPopover === 'settings'
+            ? 'border-[var(--accent-blue)]/55 bg-[var(--bg-secondary)]/95 text-[var(--accent-blue)] font-medium'
+            : 'border-[var(--border-color)] bg-[var(--bg-secondary)]/90 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
+        >
+          <Settings class="w-3.5 h-3.5 shrink-0 opacity-85" />
+          <span class="hidden sm:inline">Setelan</span>
+        </button>
 
-              {#if filteredFieldFilterOptions.length > 0}
-                {#if !fieldFilterSearchQuery.trim()}
-                  <div class="my-1 border-t border-[var(--border-color)]/60"></div>
-                {/if}
-                {#each filteredFieldFilterOptions as fieldOpt (fieldOpt.name)}
-                  {@const isSelected = selectedFieldFilter.toLowerCase() === fieldOpt.name.toLowerCase()}
-                  <button
-                    type="button"
-                    role="option"
-                    aria-selected={isSelected}
-                    onclick={() => selectGraphFieldFilter(fieldOpt.name)}
-                    class="w-full px-3 py-1.5 text-left text-xs font-sans flex items-center justify-between gap-2 hover:bg-[var(--bg-hover)] transition-colors {isSelected
-                      ? 'text-[var(--accent-blue)] font-medium bg-[var(--accent-blue)]/8'
-                      : 'text-[var(--text-primary)]'}"
-                  >
-                    <span class="flex items-center gap-2 min-w-0">
-                      <span
-                        class="w-2 h-2 rounded-full shrink-0"
-                        style="background-color: {getFieldColor(fieldOpt.name).hex};"
-                      ></span>
-                      <span class="truncate" title={fieldOpt.name}>{fieldOpt.name}</span>
-                    </span>
-                    <span class="flex items-center gap-1.5 shrink-0">
-                      <span class="text-[10px] font-sans text-[var(--text-muted)]">{fieldOpt.nodeCount ?? 0}</span>
-                      {#if isSelected}
-                        <Check class="w-3.5 h-3.5 text-[var(--accent-blue)]" />
-                      {/if}
-                    </span>
-                  </button>
-                {/each}
-              {:else if fields.length === 0}
-                <div class="px-3 py-2 text-[11px] font-sans text-[var(--text-muted)]">
-                  Belum ada bidang tersedia.
-                </div>
-              {:else}
-                <div class="px-3 py-2 text-[11px] font-sans text-[var(--text-muted)]">
-                  Bidang tidak ditemukan.
-                </div>
-              {/if}
-            </div>
-          </div>
+        {#if activeGraphPopover === 'filter'}
+          <GraphFilterPopover
+            filter={graphFilter}
+            propertyOptions={filterableProperties}
+            matchedCount={simNodes.length}
+            totalCount={rawNodes.length}
+            onchange={handleGraphFilterChange}
+            onclose={() => (activeGraphPopover = null)}
+          />
+        {:else if activeGraphPopover === 'group'}
+          <GraphGroupPopover
+            groupBy={graphGroupBy}
+            propertyOptions={groupableProperties}
+            activeGroups={nodeGroups}
+            onchange={handleGraphGroupByChange}
+            onclose={() => (activeGraphPopover = null)}
+          />
+        {:else if activeGraphPopover === 'settings'}
+          <GraphSettingsPanel
+            settings={graphSettings}
+            onchange={handleGraphSettingsChange}
+            onanimate={restartGraphAnimation}
+            onclose={() => (activeGraphPopover = null)}
+          />
         {/if}
       </div>
 
