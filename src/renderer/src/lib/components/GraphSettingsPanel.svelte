@@ -30,7 +30,7 @@
 <div
   role="dialog"
   aria-label="Setelan Graf Catatan"
-  class="absolute right-0 mt-1.5 w-64 max-h-[calc(100vh-8rem)] flex flex-col rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] shadow-2xl overflow-hidden z-50 select-none"
+  class="absolute top-full right-0 mt-1.5 w-64 max-h-[min(560px,calc(100vh-11rem))] flex flex-col rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] shadow-2xl overflow-hidden z-50 select-none"
 >
   <div class="flex items-center justify-between px-3 py-2 border-b border-[var(--border-color)]/75 bg-[var(--bg-secondary)]/70 shrink-0">
     <span class="text-xs font-sans font-semibold text-[var(--text-primary)]">Setelan Graf</span>

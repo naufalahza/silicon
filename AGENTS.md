@@ -4,7 +4,8 @@
 > **Sumber Kebenaran Proyek:**
 > - Identitas aplikasi: **Silicon** — ikon resmi di [`resources/silicon.svg`](./resources/silicon.svg) (sumber asli: [`notebook-app/silicon.svg`](./notebook-app/silicon.svg); aset window icon di `resources/icon.ico` & `resources/icon.png`; komponen UI di [`SiliconIcon.svelte`](./src/renderer/src/lib/components/SiliconIcon.svelte)).
 > - Spesifikasi fungsional & domain: [`notebook-app/app-spec.md`](./notebook-app/app-spec.md), [`notebook-app/syntax.md`](./notebook-app/syntax.md), dan [`notebook-app/ui.md`](./notebook-app/ui.md).
-> - **Catatan Status Dokumen:** [`notebook-app/functional-requirements.md`](./notebook-app/functional-requirements.md) berstatus **`deprecated`** (arsip historis saja). Gambar di `notebook-app/_assets/wireframe/` sudah **tua** — gunakan **source code terbaru** di `src/` beserta aturan di [`.rules/`](./.rules/) sebagai acuan desain UI terkini.
+> - Dokumentasi teknis arsitektur & fitur utama: [`notebook-app/docs/README.md`](./notebook-app/docs/README.md) (diperbarui secara inkremental mengikuti fitur utama).
+> - **Catatan Status Dokumen:** [`notebook-app/software-requirement-specification.md`](./notebook-app/software-requirement-specification.md) berstatus **`deprecated`** (arsip historis saja). Gambar di `notebook-app/_assets/wireframe/` sudah **tua** — gunakan **source code terbaru** di `src/` beserta aturan di [`.rules/`](./.rules/) sebagai acuan desain UI terkini.
 > - **Skill Code Review Proyek:** Untuk setiap audit kode, PR review, atau refactoring besar, ikuti panduan iteratif di [`.agents/skills/code-review/SKILL.md`](./.agents/skills/code-review/SKILL.md).
 
 > [!CAUTION]
@@ -23,32 +24,38 @@
 
 ## 1. Gambaran Umum & Sistem Pembelajaran (`notebook-app/app-spec.md`)
 
-**Silicon** adalah aplikasi desktop berbasis **Electron + Electron Vite + Svelte 5 (Runes) + Tailwind CSS** untuk melatih pemahaman berbagai bidang *Software Engineering*:
+**Silicon** adalah aplikasi desktop berbasis **Electron + Electron Vite + Svelte 5 (Runes) + Tailwind CSS** untuk melatih literasi dan pemahaman berbagai bidang *Software Engineering*:
 
-1. **Workspace, Graph View (`d3-force`), & Field:**
-   - Pelajar memulai dari **Workspace** kosong untuk mengelola ruang belajar lokal.
-   - **Field** (mirip mata kuliah perguruan tinggi) dikaitkan otomatis oleh AI dengan *Software Engineering*. Setiap Field memiliki **Roadmap DAG interaktif** berbasis **Svelte Flow (`@xyflow/svelte`)** dengan target **minimum 50 node topik ilmu**.
-   - Saat pembuatan Field, AI melakukan **Probing awal 6–10 soal dasar** untuk memetakan pemahaman awal dan lubang pengetahuan (*knowledge gaps*).
-2. **Note Taking & Discovery-Based Learning:**
-   - AI menyusun silabus/roadmap kurikulum perguruan tinggi dan **tidak menyuapi materi penuh**, melainkan memandu pelajar membaca/menonton referensi eksternal (atau file referensi di dalam workspace) lalu meringkasnya pada **Node** catatan Markdown (`.md`) di editor **WYSIWYG / Source / Read**.
-   - *(Dalam roadmap pengembangan: Active Recall / Blurting & Radar Chart performa pelajar dengan `plotly.js`.)*
-3. **Practice (Latihan Soal & Latihan Coding):**
-   - **Latihan Soal (`.silicon/practice/questions/*.json`):** Disimpan sebagai berkas JSON terstruktur (`schemaVersion: 1`, field teks tetap mendukung Markdown + LaTeX), mendukung gaya `to_the_point` atau `long_form`, **`sub_questions` multi-lapis rekursif**, dengan **4 tipe jawaban**:
-     1. **Pilihan Ganda (`multiple_choice`)**: **5 opsi (`A`–`E`)**
-     2. **Isian Bilangan (`numeric`)**: angka/desimal/ilmiah/pecahan yang diverifikasi komputasi matematika aman
+1. **Workspace, Prasyarat Sumber Belajar, Field, & Perpustakaan:**
+   - Pelajar memulai dari **Workspace** kosong untuk menyimpan catatan dan sumber lokal, serta **diharuskan mencari sumber pembelajaran** (internet, buku, atau slide PPT) terlebih dahulu sebagai patokan belajar.
+   - **Field** (mirip mata kuliah perguruan tinggi) dikaitkan otomatis oleh AI dengan *Software Engineering*. Setiap Field memiliki **Roadmap DAG interaktif** berbasis **Svelte Flow (`@xyflow/svelte`)** dengan target **minimum 50 node topik ilmu**, dan disimpan di **Perpustakaan**.
+   - Saat pembuatan Field, AI melakukan **Probing awal** melalui beberapa soal ilmu dasar (6–10 soal; inspirasi: MIT OCW 6.006 ps0) untuk memetakan pemahaman awal dan lubang pengetahuan (*knowledge gaps*).
+2. **Knowledge Graph (`d3-force`):**
+   - Pada visi `app-spec.md`, tiap node merepresentasikan node pengetahuan/roadmap yang ukurannya tumbuh seiring progres (menyelesaikan soal atau membuat catatan).
+   - Pada implementasi aktual, Graph View (`d3-force`) memvisualisasikan catatan workspace, tautan internal (`[[...]]`, Markdown links, alias), klaster/grup warna PCA ellipse, filter rekursif, serta kontrol fisika/tampilan.
+3. **Discovery-Based Learning & Batasan AI:**
+   - AI menyusun roadmap berdasarkan kurikulum perguruan tinggi terpercaya dan **tidak menyuapi materi penuh**, melainkan memandu pelajar mencari referensi eksternal dan mereview hasil temuan pelajar. Pelajar meringkas pemahaman pada catatan Markdown (`.md`) di editor **Visual (WYSIWYG) / Source / Raw / Read**.
+   - **Batasan AI Wajib (`app-spec.md`):**
+     1. **Tidak membuat catatan yang isinya materi kecuali diminta secara eksplisit.**
+     2. **Tidak membuat roadmap jika tidak menyimpan materi yang relevan yang cukup.**
+4. **Practice (Latihan Soal & Latihan Coding):**
+   - **Latihan Soal (`.silicon/practice/questions/*.json`):** Disimpan sebagai berkas JSON terstruktur (`schemaVersion: 1`, field teks tetap mendukung Markdown + LaTeX), mendukung gaya `to_the_point` atau `long_form`, **`sub_questions` multi-lapis rekursif**, ruang proses pengerjaan (teks; spesifikasi mendukung teks atau gambar per soal/sub-soal), dengan **4 tipe jawaban**:
+     1. **Pilihan Ganda (`multiple_choice`)**: beberapa opsi jawaban (**Default 5** opsi `A`–`E`; **2 opsi jika Benar/Salah**)
+     2. **Isian Bilangan (`numeric`)**: angka/desimal/ilmiah/pecahan yang diverifikasi komputasi matematika AST aman
      3. **Isian Singkat (`short_text`)**
      4. **Teks Markdown (`markdown_text`)**
    - **Latihan Coding (`.silicon/practice/coding/<slug>/`):** Berkas spesifikasi **`problem.json`** + kode solusi pelajar di subdirektori **`solutions/`**; mendukung mode **`implementation` (LeetCode-Style)** dan **`debugging` (2-tahap: identifikasi bug -> perbaiki kode)**, mode bahasa **`restricted`** maupun **`free`**, editor **Monaco**, dan test runner lokal multi-bahasa.
-   - **Skala Kesulitan `1–10`:** AI **dibatasi ketat pada tingkat `1–5`** (`MAX_AI_PRACTICE_DIFFICULTY = 5`); tingkat **`6–10`** (hingga setara olimpiade internasional) **hanya** berasal dari impor soal buatan manusia atau OCR.
-4. **Project-Based Learning *(direncanakan di `projects/`)*:**
-   - AI merekomendasikan dan membimbing proyek perangkat lunak sesuai spesifikasi tanpa menuliskan keseluruhan proyek.
+   - **Skala Kesulitan `1–10`:** Tingkat 1 (elementer), tingkat 5 (persiapan ujian tingkat Sarjana), tingkat 10 (setara olimpiade internasional). AI **dibatasi ketat pada tingkat `1–5`** (`MAX_AI_PRACTICE_DIFFICULTY = 5`); tingkat **`6–10`** **hanya** berasal dari impor soal buatan manusia atau fitur **OCR teks soal**.
+5. **Project-Based Learning & Roadmap Pengembangan (`app-spec.md`):**
+   - **Project-Based Learning:** AI merekomendasikan & membimbing proyek perangkat lunak sesuai spesifikasi (estimasi waktu, framework, bahasa pemrograman) tanpa menuliskan keseluruhan proyek. Suatu Field dapat dikaitkan dengan suatu Project sehingga progres proyek dihitung sebagai progres node pada roadmap, dan proyek dapat dihubungkan dengan direktori luar.
+   - **Fitur Roadmap Pengembangan Lainnya:** *Document Extraction* (ekstraksi dokumen ke kumpulan Markdown), *Unix CLI Practice* (lokal / WSL di Windows / SSH), *Git Commit Tree Visualization* (sub-jenis Unix CLI Practice), *Template Workspace (SE Career Learning Path)*, *Architecture & Design System* (simulasi arsitektur + monitoring studi kasus), serta *Kustomisasi Tema* (CSS/JSON).
 
 ---
 
 ## 2. Tech Stack Aktual & Arsitektur Aplikasi
 
 ### Library Terpasang & Aktif (`package.json`)
-- **Runtime & Bundler:** Electron (`^33.2.0`), `electron-vite`, Vite (`^5.4`)
+- **Runtime & Bundler:** Electron (`^33.2.0`), `electron-vite`, Vite (`^5.4`), Electron Forge (`^8.0.1`)
 - **UI Framework & Styling:** **Svelte 5 (Runes-only)**, Tailwind CSS v3 (`darkMode: 'class'`), tema **Atom One Dark / Light**
 - **Tipografi:** Default sistem (**`Segoe UI`** & **`Consolas`**) + fallback font lokal variable `.woff2` (**`Roboto`** & **`Roboto Mono`**) serta deteksi font sistem via **`font-list`**
 - **Visualisasi & Editor:** **`d3-force`** (Graph View), **`@xyflow/svelte`** (Svelte Flow Roadmap DAG), **`monaco-editor`** (Coding Practice)
@@ -58,10 +65,10 @@
 ### Arsitektur Multi-Window & Proses Electron
 - **Main Process (`src/main/`):**
   - Mengelola 2 `BrowserWindow` frameless (`mainWindow` + `settingsWindow` di `?window=settings`) dengan ikon aplikasi Silicon (`resources/icon.ico` / `resources/icon.png`).
-  - Layanan inti: `index.js` (lifecycle & IPC), `fileService.js`, `fieldService.js`, `noteService.js`, `settingsService.js`, `roadmapService.js`, `practiceService.js`, `practiceParser.js` (migrasi legacy + domain), `aiChatService.js`, `acpService.js`, `acpMcpBridge.js`, `ai/*`, dan `utils/*`.
+  - Layanan inti: `index.js` (lifecycle & IPC), `fileService.js`, `fieldService.js`, `noteService.js`, `settingsService.js`, `roadmapService.js`, `practiceService.js`, `practiceParser.js` (domain + migrasi legacy), `aiChatService.js`, `acpService.js`, `acpMcpBridge.js`, `ai/*`, dan `utils/*` (`pathGuard`, `atomicFile`, `assetService`, `noteLinkResolver`, `mathEvaluator`, `practiceJson`, `practiceStorage`, `yamlLite`, `sessionSanitizer`, `acpSecurity`, `squirrelStartup`).
   - **Dual-Mode AI:** Direct LLM Providers (**Google**, **Anthropic**, **OpenAI**, **Ollama**, **llama.cpp**) + **External ACP Agents (Agent Client Protocol)** melalui JSON-RPC 2.0 stdio dan **Localhost Streamable HTTP MCP Bridge** (`127.0.0.1:0`, server `silicon_app`).
 - **Preload (`src/preload/index.js`):** Ekspos `window.api` via `contextBridge` (`window`, `system`, `settings`, `workspace`, `practice`, `ai`, `acp`) dengan `contextIsolation: true`, `nodeIntegration: false`, dan `sandbox: true`.
-- **Renderer (`src/renderer/src/`):** 100% Svelte 5 runes; mendukung unified tab bar (`graph`, `note`, `roadmap`, `skill`, `practice`, `practice-item`, `acp-registry`).
+- **Renderer (`src/renderer/src/`):** 100% Svelte 5 runes; mendukung unified tab bar (`note`, `roadmap`, `skill`, `practice`, `practice-item`, `acp-registry`) serta pusat tampilan graf (`graph`) dan perpustakaan bidang (`field-menu`).
 
 ---
 
@@ -81,7 +88,7 @@ Nama_Workspace/
 │       ├── agents/               # TEACHING_AGENT.md, RESEARCH_AGENT.md, CODING_AGENT.md, EVALUATION_AGENT.md
 │       └── skills/<slug>/SKILL.md# Built-in (pseudocode, interactive-design, create-field, create-soal) + custom
 ├── Note A.md                     # Catatan Markdown (.md) bebas di root atau sub-folder mana saja
-├── image1.png                    # Aset gambar, data, model 3D, PDF, dll. bebas di workspace
+├── image1.png                    # Aset gambar, data, model 3D, PDF, slide, dll. bebas di workspace
 ├── data.json
 ├── model.obj
 └── a folder/                     # Organisasi folder sepenuhnya bebas dikelola pengguna
@@ -123,11 +130,12 @@ Setiap perubahan kode di repo ini **wajib** mematuhi batas keamanan dan kualitas
 
 ---
 
-## 5. Daftar Aturan Modular (`.rules/`) & Skill Review
+## 5. Daftar Aturan Modular (`.rules/`), Dokumentasi Teknis, & Skill Review
 
-- [`.rules/01-architecture-and-workspace.md`](./.rules/01-architecture-and-workspace.md) — Tech stack aktual, multi-window Electron, otorisasi workspace IPC, struktur `userData` & Workspace, path guard terpusat, atomic writes, jalur baca murni read-only, dan keamanan eksekusi kode.
+- [`.rules/01-architecture-and-workspace.md`](./.rules/01-architecture-and-workspace.md) — Tech stack aktual, multi-window Electron, otorisasi workspace IPC, struktur `userData` & Workspace, path guard terpusat, atomic writes, jalur baca murni read-only, dan keamanan eksekusi kode/shell.
 - [`.rules/02-ui-ux-and-design-system.md`](./.rules/02-ui-ux-and-design-system.md) — Zero Internal-Data Exposure, anti-placeholder wireframe, token semantik Atom One Dark/Light (`--on-accent`), tipografi `Segoe UI` / `Consolas` (fallback `Roboto` / `Roboto Mono`), aksesibilitas, dan standar layar utama.
-- [`.rules/03-markdown-and-content-rendering.md`](./.rules/03-markdown-and-content-rendering.md) — Pipeline terpusat `markdown-it` + KaTeX + `pele` Mermaid + `highlight.js`, anti-XSS WYSIWYG, YAML round-trip aman LaTeX, serta skema JSON Latihan Soal (`.silicon/practice/questions/*.json`) & Latihan Coding (`coding/<slug>/problem.json`).
-- [`.rules/04-ai-agents-skills-and-tools.md`](./.rules/04-ai-agents-skills-and-tools.md) — Arsitektur Dual-Mode (Direct LLM + ACP/MCP), 4 AI Agents, built-in & custom `SKILL.md`, status AI Tools, katalog model, Zero-Fallback, integritas `llmHistory`, dan keamanan ACP/MCP.
+- [`.rules/03-markdown-and-content-rendering.md`](./.rules/03-markdown-and-content-rendering.md) — Pipeline terpusat `markdown-it` + KaTeX + `pele` Mermaid + `highlight.js` + Wikilinks/Embeds/Footnotes, anti-XSS WYSIWYG, YAML round-trip aman LaTeX, serta skema JSON Latihan Soal (`.silicon/practice/questions/*.json`) & Latihan Coding (`coding/<slug>/problem.json`).
+- [`.rules/04-ai-agents-skills-and-tools.md`](./.rules/04-ai-agents-skills-and-tools.md) — Arsitektur Dual-Mode (Direct LLM + ACP/MCP), 4 AI Agents, built-in & custom `SKILL.md`, AI Tools & Batasan AI, katalog model, Zero-Fallback, integritas `llmHistory`, dan keamanan ACP/MCP.
 - [`.rules/05-security-performance-and-code-quality.md`](./.rules/05-security-performance-and-code-quality.md) — Daftar periksa keamanan non-negotiable, anti-hidden state machines, side-effect hygiene, komentar & anti dead code, anggaran performa & bundle, batas ukuran file, serta gerbang verifikasi.
+- [`notebook-app/docs/README.md`](./notebook-app/docs/README.md) — Dokumentasi teknis terstruktur per subsistem & fitur utama aplikasi.
 - [`.agents/skills/code-review/SKILL.md`](./.agents/skills/code-review/SKILL.md) — Skill code review iteratif 5-pass khusus proyek Silicon.

@@ -12,7 +12,7 @@ Skill ini memandu proses **code review iteratif berbasis bukti** yang dirancang 
 - Pengguna meminta review kode menyeluruh, audit fitur baru, pencarian *hidden state machine* / *unwanted side effects* / *useless comments & dead code*, atau review diff/PR di repo ini.
 - Sebelum melakukan refactor besar pada file inti (`WorkspaceGraphView.svelte`, `aiChatService.js`, `NoteWysiwygEditor.svelte`, `FieldRoadmapView.svelte`, `SettingsWindow.svelte`, `acpService.js`, `roadmapService.js`, `practiceService.js`, `AiFieldCreationChat.svelte`, `RoadmapEditorInspector.svelte`, `index.js`).
 - Setelah menambahkan IPC channel baru, AI tool baru, integrasi ACP/MCP, parser Markdown/YAML/JSON, atau komponen `{@html}` / `innerHTML`.
-- Saat memverifikasi apakah kode masih sinkron dengan `notebook-app/app-spec.md`, `notebook-app/syntax.md`, `notebook-app/ui.md`, `.rules/`, dan `AGENTS.md`.
+- Saat memverifikasi apakah kode masih sinkron dengan `notebook-app/app-spec.md`, `notebook-app/syntax.md`, `notebook-app/ui.md`, `notebook-app/docs/`, `.rules/`, dan `AGENTS.md`.
 
 ## Prinsip Utama Review
 
@@ -42,21 +42,21 @@ Jalankan pemeriksaan cepat sebelum membaca kode secara manual:
    - Ukuran file (god-file detection): daftar file `.js`/`.svelte` dengan baris > **600** (peringatan lunak) dan > **1.000** (wajib rencana dekomposisi).
 
 ### Pass 1 — Electron Core, Preload, IPC & Batas Filesystem
-**Target:** `src/main/index.js`, `src/preload/index.js`, `src/main/fileService.js`, `src/main/noteService.js`, `src/main/fieldService.js`, `src/main/settingsService.js`, `src/main/utils/pathGuard.js`, `src/main/utils/squirrelStartup.js`, `src/renderer/index.html`.
+**Target:** `src/main/index.js`, `src/preload/index.js`, `src/main/fileService.js`, `src/main/noteService.js`, `src/main/fieldService.js`, `src/main/settingsService.js`, `src/main/utils/pathGuard.js`, `src/main/utils/atomicFile.js`, `src/main/utils/assetService.js`, `src/main/utils/noteLinkResolver.js`, `src/main/utils/sessionSanitizer.js`, `src/main/utils/squirrelStartup.js`, `src/renderer/index.html`.
 
 Periksa secara ketat:
 - **BrowserWindow, Preload, & Navigation Security:**
   - `contextIsolation: true`, `nodeIntegration: false`, dan `sandbox: true` pada SEMUA `BrowserWindow` (`mainWindow` & `settingsWindow`); tidak ada fallback `window.api = api` saat `!process.contextIsolated`.
   - `setWindowOpenHandler`, `will-navigate`, dan `will-redirect` aktif pada kedua window; `shell.openExternal` wajib melalui `new URL()` dengan allowlist `http:`/`https:`.
-  - CSP di `src/renderer/index.html` bebas `'unsafe-inline'` pada `script-src`, memuat `object-src 'none'; base-uri 'self'; form-action 'none'; frame-src 'none'`.
-  - Anti-RCE lokal: `saveNoteFile` dibatasi ke `.md`/`.markdown`, dan `workspace:open-in-default-app` (`shell.openPath`) memblokir ekstensi executable OS (`.exe`, `.bat`, `.cmd`, `.ps1`, `.vbs`, `.lnk`, `.hta`, `.js`, `.msi`, `.scr`, dll.).
+  - CSP di `src/renderer/index.html` bebas `'unsafe-inline'` pada `script-src`, memuat `object-src 'none'; base-uri 'self'; form-action 'none'`.
+  - Anti-RCE lokal: `saveNoteFile` dibatasi ke `.md`/`.markdown`, dan `workspace:open-in-default-app` (`shell.openPath`) memblokir ekstensi executable OS (`.exe`, `.bat`, `.cmd`, `.ps1`, `.vbs`, `.lnk`, `.hta`, `.js`, `.msi`, `.scr`, `.dll`, dll.).
 - **Otorisasi Workspace, Path Traversal, & Isolasi `.silicon/` (Windows & Symlink):**
   - Pastikan IPC Main Process memvalidasi `workspacePath` terhadap `activeWorkspaceContext.path` / allowlist terverifikasi (tolak `workspacePath` arbitrer dari renderer) dan tidak pernah membuat folder baru diam-diam pada `workspace:open-path`.
   - Verifikasi `pathGuard.js` memeriksa `path.isAbsolute(rel)` (anti cross-drive `D:\` -> `C:\`), menolak **NTFS Alternate Data Streams (`:`)**, menggunakan `fs.realpath()` + **`fs.lstat()` saat `ENOENT`** (anti dangling-symlink write-escape), tidak men-dereference symlink sebelum delete/rename/move, dan memblokir `.silicon` (case-insensitive + trailing dot `.silicon.`).
   - Pastikan operasi `.silicon/ai/skills/` di `settingsService.js` juga melewati `resolveSafeSubpath`.
 - **State Machine, Cache, Kredensial, & Read/Write Purity:**
-  - Audit lifecycle `settingsWindow` (`settingsCreatePromise`, antrean `pendingContextPayload`, `workspaceEpoch`), `activeWorkspaceContext`, dan `win.getNormalBounds()`.
-  - Audit 7 cache global di `settingsService.js`: pastikan cache diperbarui *setelah* atomic write sukses, `getProviderCredentialStatuses()` tidak menimbun plaintext API key ke heap, dan tidak ada silent Base64 plaintext fallback saat `safeStorage` tidak tersedia.
+  - Audit lifecycle `settingsWindow` (`createPromise`, antrean `pendingContextPayload`, `workspaceContextEpoch`), `activeWorkspaceContext`, dan `win.getNormalBounds()`.
+  - Audit cache global di `settingsService.js`: pastikan cache diperbarui *setelah* atomic write sukses, `getProviderCredentialStatuses()` tidak menimbun plaintext API key ke heap, dan tidak ada silent Base64 plaintext fallback saat `safeStorage` tidak tersedia.
   - Pastikan jalur baca (`workspace:load-data`) murni read-only (tidak scaffold/migrasi/invalidate cache), dan hindari `*Sync`/`ipcRenderer.sendSync` di jalur hot.
 
 ### Pass 2 — AI Orchestration, ACP/MCP, Roadmap & Practice Backend
@@ -67,12 +67,13 @@ Periksa secara ketat:
   - **Dilarang keras** `node:vm`, `eval`, atau `new Function`. Verifikasi `mathEvaluator.js` memiliki depth guard pada seluruh cabang rekursi (`parseUnary`, `parseExponentiation`) dan menolak nilai boolean pada `ReturnStmt`.
   - Eksekutor kode latihan (`practiceService.js`): `process.env` disaring ke allowlist minimal, timeout mematikan seluruh *process tree* di Windows (`taskkill /pid <pid> /T /F`) dan POSIX (`-pid`), dan `isHidden` test case disensor sebelum dikirim lewat IPC (tanpa fallback ke `allCases` saat `includeHidden === false`).
 - **Keamanan ACP & MCP Bridge:**
-  - URL registry & archive wajib `https:` dengan **`redirect: 'manual'`** dan validasi setiap hop sebelum request dijalankan; blokir IP privat/loopback/CGNAT dan **IPv4-mapped IPv6 (`::ffff:`)**; validasi URL sebelum `fs.rm(installDir)`; SHA-256 wajib atau konfirmasi eksplisit; bebas Zip-Slip/Tar-Slip; containment `resolvedExe`; tanpa `cmd.exe /c` dengan argumen mentah; `customEnv` terenkripsi `safeStorage` + disaring `sanitizeRegistryEnv`.
+  - URL registry & archive wajib `https:` dengan **`redirect: 'manual'`** dan validasi setiap hop sebelum request dijalankan; blokir IP privat/loopback/CGNAT/NAT64 dan **IPv4-mapped IPv6 (`::ffff:`)**; validasi URL sebelum `fs.rm(installDir)`; SHA-256 wajib atau konfirmasi eksplisit; bebas Zip-Slip/Tar-Slip & symlink; containment `resolvedExe`; tanpa `cmd.exe /c` dengan argumen mentah; `customEnv` terenkripsi `safeStorage` + disaring `sanitizeRegistryEnv`.
   - `fs/write_text_file` & auto-approve `session/request_permission` wajib **fail-closed** (tidak boleh percaya `_meta.mcp.server` mentah dari agen).
   - MCP HTTP bridge (`acpMcpBridge.js`): Bearer token (`crypto.timingSafeEqual`), validasi `Host` & `Origin`, `req.destroy()` saat payload melebihi batas, `try/catch` pada SSE `res.write`, batas klien SSE, dan ref-checked `unregisterMcpTurnHandler`.
-- **State Machine, Konkurensi, Read Purity, & Kebijakan Zero-Fallback:**
+- **State Machine, Konkurensi, Read Purity, Batasan AI, & Kebijakan Zero-Fallback:**
   - `AcpClientProcess` wajib memakai `Map<sessionId, TurnContext>` + `initPromise` + `_rejectAllPending` di `kill()` + cleanup session probe ephemeral.
   - `ACTIVE_CHAT_TURNS` dan `cancelActiveChatTurn` wajib mencakup Direct LLM **dan** ACP; cek `llmHistory` tidak menghasilkan dangling `tool_use` atau orphan `role: 'tool'` di `confirmAndLinkTopicFromThread`, `answerPendingQuestion`, maupun `optimizeLlmHistoryForRequest`; cek rollback error tidak mendesinkronkan mutasi disk.
+  - Cek **Batasan AI (`app-spec.md`)**: AI tidak menulis catatan materi kecuali diminta eksplisit, dan tidak membangun roadmap jika materi/sumber relevan belum mencukupi.
   - Cek read paths (`listPracticeItems`, `loadAllWorkspaceRoadmaps`, `fetchAcpAgentModels`) tidak diam-diam memigrasi/menghapus/menulis ulang file, dan cek `resolveChatMentionsContext` meneruskan `fields` ke loader roadmap.
   - Cek debugging 2-tahap tidak mengunci balik `unlocked: false` jika sudah `unlocked`/`solved`, dan seluruh operasi evaluasi/draft practice memakai atomic read-modify-write di dalam mutex.
   - Cek katalog model (`modelCatalog.js`) konsisten dengan standar proyek (`gemini-4-hydrogen`, `claude-sonnet-5-5`, `gpt-6.2-sol` + model produksi valid; tidak ada ID fiktif/usang di luar `LEGACY_CLOUD_MODEL_ALIASES` dan tidak ada silent substring model rewrite).
@@ -82,14 +83,14 @@ Periksa secara ketat:
   - Verifikasi `yamlLite.js` bebas prototype pollution (`__proto__`/`constructor`), menghormati single-quote YAML, dan menjaga backslash LaTeX (`\theta`, `\tau`, `\nabla`, `\rho`). Identifikasi dead serializers di `practiceParser.js`.
 
 ### Pass 3 — Core Frontend, Svelte 5 Runes, Editor, Graph, Roadmap & Settings
-**Target:** `src/renderer/src/App.svelte`, `SettingsWindow.svelte`, `WorkspaceGraphView.svelte`, `NoteWysiwygEditor.svelte`, `FieldRoadmapView.svelte`, `RoadmapEditorInspector.svelte`, `RoadmapFlowNode.svelte`, `RoadmapGroupNode.svelte`, `FileTreeItem.svelte`, `CreateNoteModal.svelte`, `CreateWorkspaceModal.svelte`, `app.css`, `lib/markdown/*`, `lib/hotkeys.js`, `lib/roadmapReferences.js`.
+**Target:** `src/renderer/src/App.svelte`, `SettingsWindow.svelte`, `WorkspaceGraphView.svelte`, `GraphFilterPopover.svelte`, `GraphGroupPopover.svelte`, `GraphSettingsPanel.svelte`, `lib/graph/*`, `NoteWysiwygEditor.svelte`, `NotePropertiesPanel.svelte`, `FieldRoadmapView.svelte`, `RoadmapEditorInspector.svelte`, `RoadmapFlowNode.svelte`, `RoadmapGroupNode.svelte`, `FileTreeItem.svelte`, `CreateNoteModal.svelte`, `CreateWorkspaceModal.svelte`, `app.css`, `lib/markdown/*`, `lib/hotkeys.js`, `lib/roadmapReferences.js`.
 
 Periksa secara ketat:
 - **Keamanan DOM & Markdown Rendering:**
   - Audit semua `innerHTML` dan `{@html}`: teks mentah selalu di-escape (`escapeHtml` / `textContent`), `MarkdownIt({ html: false })` + `safeLink.js` (`http:`/`https:`/`#`), KaTeX `trust: false`, tidak ada placeholder statis `@@...@@` yang bisa menembus atribut HTML (`href`/`alt`/`data-mermaid`) atau blok kode, dan sanitasi nama font sebelum inline `style=""`.
 - **Hidden State Machines, Svelte 5 Lifecycle, & Side Effects:**
   - 100% Svelte 5 runes; registrasi listener IPC (`window.api.*.on*`) di `onMount` **WAJIB sinkron sebelum `await` pertama**.
-  - Audit sentinel temporal (`nextEditorModeOverride`, `prevObservedField`, `lastSyncedField`, 6 sentinel hidrasi), boolean soup seleksi/panel/popover, serta drag/pan/resize yang lupa cleanup pada `window.blur`.
+  - Audit sentinel temporal (`nextEditorModeOverride`, `prevObservedField`, `lastSyncedField`, sentinel hidrasi), boolean soup seleksi/panel/popover, serta drag/pan/resize yang lupa cleanup pada `window.blur`.
   - Audit `persistNote` & `loadNoteIntoEditor` (wajib capture `targetPath`/`saveSeq`/`loadSeq` sebelum `await`), `FieldRoadmapView.flushPendingPersist()` (wajib return Promise agar bisa di-`await`), `SettingsWindow` `onContextChanged` saat `inFlightSavePromise` aktif, dan `beforeunload` yang melewati flush catatan/roadmap/coding.
   - Audit `mermaidRenderer.js` (eviction `peleModulePromise` saat gagal & cleanup `window` `keydown` listener saat modal zoom diganti/destroy).
 - **Performa, UI Standards, & Zero Internal-Data Exposure:**
@@ -112,10 +113,10 @@ Periksa secara ketat:
 
 ### Pass 5 — Sinkronisasi Spesifikasi & Evaluasi Maintainability
 Cocokkan implementasi aktual dengan dokumen terbaru di `notebook-app/` dan `.rules/`:
-- `notebook-app/app-spec.md`: Roadmap ≥ 50 node topik, Probing 6–10 soal dasar, Latihan Soal (4 tipe jawaban + MC 5 opsi A–E + recursive `sub_questions`), Latihan Coding (LeetCode + Debugging 2-tahap + restricted/free language), Kesulitan 1–10 (AI cap 1–5, >5 hanya import/OCR), 5 AI Tools.
+- `notebook-app/app-spec.md`: Prasyarat sumber belajar, Roadmap ≥ 50 node topik disimpan di Perpustakaan, Probing awal, Knowledge Graph, Discovery-Based Learning & **Batasan AI** (tidak membuat catatan materi kecuali diminta eksplisit; tidak membuat roadmap jika materi relevan belum cukup), Latihan Soal (4 tipe jawaban + MC default 5 opsi / 2 Benar-Salah + recursive `sub_questions` + proses pengerjaan teks/gambar), Latihan Coding (Implementasi + Debugging 2-tahap + restricted/free language), Kesulitan 1–10 (AI cap 1–5, >5 hanya impor/OCR), Project-Based Learning (keterkaitan Field/roadmap & direktori luar), 5 kategori AI Tools (CRUD file, web search, shell script, visualisasi sederhana, buat soal), dan Roadmap Pengembangan.
 - `notebook-app/syntax.md`: Struktur workspace bebas (`.silicon/` tersembunyi, JSON practice), frontmatter notes.
 - `notebook-app/ui.md`: Default font (`Segoe UI` & `Consolas`, fallback `Roboto` & `Roboto Mono`), tema Atom One Dark/Light, source code sebagai acuan UI terbaru.
-- Verifikasi konsistensi internal antar `AGENTS.md`, `.rules/*.md`, dan `SKILL.md` sendiri agar tidak ada kontradiksi atau korupsi dokumen.
+- Verifikasi konsistensi internal antar `AGENTS.md`, `README.md`, `.rules/*.md`, `notebook-app/docs/*.md`, dan `SKILL.md` sendiri agar tidak ada kontradiksi atau korupsi dokumen.
 
 ---
 
@@ -140,7 +141,7 @@ Selalu sajikan hasil review dalam struktur berikut:
    - Bukti kode / mekanisme kegagalan
    - Dampak nyata pada pengguna/sistem
    - Rekomendasi perbaikan konkret
-3. **Matriks Sinkronisasi Spesifikasi & Dokumen Aturan** (`app-spec.md`, `syntax.md`, `ui.md`, `AGENTS.md`, `.rules/`, `SKILL.md`).
+3. **Matriks Sinkronisasi Spesifikasi & Dokumen Aturan** (`app-spec.md`, `syntax.md`, `ui.md`, `notebook-app/docs/`, `AGENTS.md`, `README.md`, `.rules/`, `SKILL.md`).
 4. **Rencana Prioritas Perbaikan (P0 Security/Crash -> P1 State/Race/Side Effects -> P2 Perf/UI/Hygiene -> Refactoring God-Files)**.
 
 ## Gotchas (Jebakan Umum di Proyek Ini)
@@ -149,5 +150,5 @@ Selalu sajikan hasil review dalam struktur berikut:
 - **Jangan anggap `MarkdownIt({ html: false })` otomatis bebas XSS/attribute breakout:** Periksa `safeLink.js`, substitusi placeholder pasca-render (`applyMathPlaceholders`), dan mutasi `innerHTML` di `NoteWysiwygEditor.svelte`.
 - **Jangan anggap fungsi `load*`/`list*`/`get*` aman tanpa efek samping:** Selalu cek apakah jalur baca diam-diam memanggil `scaffold*`, `migrate*`, `write*`, `invalidate*`, atau memutasi objek argumen in-place.
 - **Jangan anggap flag boolean guard aman tanpa `try/finally`:** Setiap `suppressChangeEvent = true` atau `isApplyingSessionState = true` tanpa `finally` dapat mematikan fitur selamanya saat terjadi error.
-- **Jangan gunakan `notebook-app/functional-requirements.md` atau wireframe lama sebagai kebenaran mutlak:** Cek `app-spec.md`, `ui.md`, `modelCatalog.js`, dan source code terbaru.
-- **Jangan mengulang perbaikan di satu tempat saja:** Proyek ini masih memiliki duplikasi (Markdown pipelines, YAML unescapers, model derivation, styling `text-[#21252B]`). Selalu audit seluruh salinannya!
+- **Jangan gunakan `notebook-app/software-requirement-specification.md` (deprecated) atau wireframe lama sebagai kebenaran mutlak:** Cek `app-spec.md`, `ui.md`, `modelCatalog.js`, dan source code terbaru.
+- **Jangan mengulang perbaikan di satu tempat saja:** Proyek ini masih memiliki beberapa duplikasi historis—selalu audit seluruh salinannya!

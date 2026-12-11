@@ -4809,7 +4809,7 @@
       role="toolbar"
       tabindex="-1"
       aria-label="Kontrol Kanvas Graf"
-      class="absolute top-3.5 right-4 z-20 flex items-center gap-2 cursor-default"
+      class="absolute top-3.5 right-4 z-30 flex items-center gap-2 cursor-default"
     >
       <!-- Filter, Group By, & Setelan Graf -->
       <div class="relative flex items-center gap-1.5" data-graph-popover-root>

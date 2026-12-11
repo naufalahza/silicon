@@ -10,15 +10,15 @@ Setiap PR atau perubahan kode **wajib** memenuhi seluruh invarian berikut sebelu
    - Main Process adalah satu-satunya otoritas `workspacePath` (validasi terhadap `activeWorkspaceContext.path` atau allowlist workspace terverifikasi; tolak `workspacePath` arbitrer dari renderer IPC).
    - Wajib melalui satu modul utilitas path bersama (`src/main/utils/pathGuard.js`, termasuk operasi `.silicon/ai/skills/` via `resolveSafeSubpath`)—bukan cek `startsWith` atau `sanitizeFileName` ad-hoc.
    - Wajib memeriksa `path.isAbsolute(rel)` setelah `path.relative(realRoot, realTarget)` untuk memblokir lintas-drive Windows (`D:\` -> `C:\`), menolak **NTFS Alternate Data Streams (`:`)**, dan menggunakan `fs.realpath()` + `fs.lstat()` (**termasuk cek `lstat` saat `ENOENT` untuk menutup dangling-symlink write-escape**).
-   - Wajib memblokir segmen `.silicon` (case-insensitive + trailing dot `.silicon.`) di seluruh operasi baca/tulis/hapus catatan, file, AI tool, dan ACP.
+   - Wajib memblokir segmen `.silicon` (case-insensitive + trailing dot `.silicon.`) di seluruh operasi baca/tulis/hapus catatan, file, aset, AI tool, dan ACP.
 2. **Protocol Allowlist, Anti-SSRF, & Anti-RCE Lokal:**
    - `setWindowOpenHandler`, `will-navigate`, `will-redirect`, `openExternal`, `md.validateLink` (`safeLink.js`), dan `AcpAgentIcon` (`https:` saja) hanya boleh mengizinkan protokol tervalidasi via `new URL()`.
    - Tolak `file://`, `smb://`, `ms-msdt:`, `search-ms:`, `data:`, `javascript:`, protocol-relative `//`, dan path relatif yang dapat resolve menjadi `file://` di Electron produksi.
-   - Batasi `saveNoteFile` hanya untuk `.md`/`.markdown`, dan blokir ekstensi executable OS (`.exe`, `.bat`, `.cmd`, `.ps1`, `.vbs`, `.lnk`, `.hta`, `.js`, `.msi`, `.scr`, dll.) pada `shell.openPath()`.
+   - Batasi `saveNoteFile` hanya untuk `.md`/`.markdown`, dan blokir ekstensi executable OS (`.exe`, `.bat`, `.cmd`, `.ps1`, `.vbs`, `.lnk`, `.hta`, `.js`, `.msi`, `.scr`, `.dll`, dll.) pada `shell.openPath()`.
 3. **Zero Untrusted Code Evaluation & Sandboxed Practice Runner:**
    - **Dilarang keras** menggunakan `node:vm`, `eval()`, atau `new Function()` pada output LLM atau input user (gunakan `mathEvaluator.js` dengan depth guard penuh & penolakan boolean pada `ReturnStmt`).
    - Eksekusi kode latihan (`practiceService.js`) wajib menyaring `process.env` ke allowlist minimal, mematikan seluruh *process tree* saat timeout (`taskkill /pid <pid> /T /F` di Windows, `-pid` di POSIX), dan menyensor hidden test case (`isHidden: true`) dari payload IPC.
-   - Parser YAML (`yamlLite.js`) wajib memblokir `__proto__`, `constructor`, `prototype` (anti prototype pollution).
+   - Parser YAML (`yamlLite.js`, `noteProperties.js`) wajib memblokir `__proto__`, `constructor`, `prototype` (anti prototype pollution).
 4. **Zero Unescaped `innerHTML`, Anti-Attribute Breakout, & Strict CSP:**
    - Jangan pernah menyisipkan `textContent` atau hasil regex Markdown ke `innerHTML` tanpa `escapeHtml()` / DOM API (`textContent`).
    - Dilarang memakai substitusi placeholder statis (`@@...@@`) global pada string HTML yang bisa menembus atribut HTML (`href`, `alt`, `data-mermaid`) atau blok kode.
@@ -26,14 +26,14 @@ Setiap PR atau perubahan kode **wajib** memenuhi seluruh invarian berikut sebelu
 5. **ACP & MCP Hardening:**
    - MCP bridge lokal wajib Bearer token + cek `Host`/`Origin` + `try/catch` SSE `res.write` + batas klien SSE.
    - ACP `fs/write_text_file` & auto-approve `session/request_permission` wajib **fail-closed** (jangan percaya metadata `_meta.mcp.server` mentah dari agen).
-   - ACP installer/spawner wajib `https:`, **`redirect: 'manual'`** dengan validasi tiap hop, blokir IP privat & IPv4-mapped IPv6 (`::ffff:`), validasi URL sebelum `fs.rm(installDir)`, verifikasi SHA-256, bebas Zip-Slip, containment `resolvedExe`, tanpa `cmd.exe /c` dengan argumen mentah, serta `safeStorage` + `sanitizeRegistryEnv` untuk `customEnv`.
+   - ACP installer/spawner wajib `https:`, **`redirect: 'manual'`** dengan validasi tiap hop, blokir IP privat & IPv4-mapped IPv6 (`::ffff:`), validasi URL sebelum `fs.rm(installDir)`, verifikasi SHA-256, bebas Zip-Slip/Tar-Slip, containment `resolvedExe`, tanpa `cmd.exe /c` dengan argumen mentah, serta `safeStorage` + `sanitizeRegistryEnv` untuk `customEnv`.
 
 ---
 
 ## 2. Anti-Hidden State Machines & Side-Effect Hygiene
 
 1. **Eksplisitkan State Machine (Anti Boolean Soup & Sentinel Temporal):**
-   - Ganti kombinasi boolean/pointer yang saling eksklusif (`selectedNodeId`/`selectedGroupId`/`selectedEdgeId`, `isFileTreeOpen`/`isChatPanelOpen`/`isThreadsPanelOpen`, 9 menu popover di editor, `isSettingsWindowReady`/`shouldShowSettingsWhenReady`) dengan **discriminated union** atau **enum state eksplisit** (`IDLE | CREATING | LOADING | READY | DESTROYED`).
+   - Ganti kombinasi boolean/pointer yang saling eksklusif (`selectedNodeId`/`selectedGroupId`/`selectedEdgeId`, `isFileTreeOpen`/`isChatPanelOpen`/`isThreadsPanelOpen`, 9 menu popover di editor, `isSettingsWindowReady`/`shouldShowSettingsWhenReady`) dengan **discriminated union** atau **enum state eksplisit** (`closed | creating | loading | ready`).
    - Hindari variabel sentinel temporal (`nextEditorModeOverride`, `prevObservedField`, `lastLoadedWorkspacePath`, `isApplyingSessionState`) yang bergantung pada urutan eksekusi `$effect`.
    - Setiap flag guard/suppress sementara (`suppressChangeEvent`, `isApplyingSessionState`, `isCancelingTurn`, `isEvaluating*`) **WAJIB** menggunakan **`try { ... } finally { ... }`** agar tidak pernah stuck `true` saat terjadi exception atau kegagalan IPC.
    - Setiap state interaksi pointer global (`isDragging`, `isPanning`, `activeResizer`, splitter drag) wajib direset pada **`window.blur`** selain `window.mouseup` dan dibersihkan saat unmount.
@@ -42,7 +42,7 @@ Setiap PR atau perubahan kode **wajib** memenuhi seluruh invarian berikut sebelu
    - Fungsi/IPC yang secara semantik bersifat baca (`workspace:load-data`, `listPracticeItems`, `loadAllWorkspaceRoadmaps`, `getProviderCredentialStatuses`, `readWorkspaceSession`, `parse*`, `compute*`) **dilarang** melakukan side effect tersembunyi: tidak boleh membuat direktori, memigrasi/menghapus file, menulis ulang `.silicon/*.json`, menghapus cache, mendekripsi seluruh secret ke heap, atau memutasi objek argumen in-place.
    - Jalankan scaffolding & migrasi hanya secara eksplisit satu kali saat membuka/membuat workspace dengan per-workspace promise lock.
 3. **Atomic Writes, Cache Consistency, & Promise-Cache Eviction:**
-   - Semua file JSON state (`app-settings.json`, `ai-credentials.json`, `.silicon/settings.json`, `.silicon/roadmaps.json`, `.silicon/session.json`, `threads/index.json`, `acp/installed.json`, `recent-workspaces.json`, `window-state.json`) wajib ditulis secara atomik (temp file + `rename` dengan retry Windows) di dalam **per-file async mutex** (re-read di dalam lock untuk pola read-modify-write).
+   - Semua file JSON state (`app-settings.json`, `ai-credentials.json`, `.silicon/settings.json`, `.silicon/roadmaps.json`, `.silicon/session.json`, `threads/index.json`, `acp/installed.json`, `recent-workspaces.json`, `window-state.json`) wajib ditulis secara atomik (temp file + `rename` dengan retry Windows via `atomicFile.js`) di dalam **per-file async mutex** (`withFileLock`, re-read di dalam lock untuk pola read-modify-write).
    - Perbarui cache memori **hanya setelah** penulisan disk berhasil (anti cache-poisoning), dan selalu panggil `invalidateWorkspaceSettingsCache(workspacePath)` bila `.silicon/settings.json` diubah.
    - Setiap promise cache tingkat modul (`loadPele`, `loadPrettierStandalone`, `loadPrettierPlugin`, `loadSqlFormatter`, `loadMonacoRuntime`) **wajib** diletakkan di module scope (`<script module>` pada Svelte) dan **mengevict cache pada `.catch`** agar error transien tidak merusak fitur permanen.
 4. **Svelte 5 Lifecycle, `$effect` Hygiene, & Async Race Safety:**
@@ -84,6 +84,7 @@ Setiap PR atau perubahan kode **wajib** memenuhi seluruh invarian berikut sebelu
    - **Hapus Dead Code secara proaktif:** Jangan simpan komponen tak terpakai (`PracticeQuestionCard.svelte`), ekspor/serializer mati (`practiceParser.js` Markdown serializers, `formatMarkdownCodeBlocks`), handler tool tak terdaftar (`start_field_creation`), impor/prop tak terpakai, cabang identik, atau variabel `$state` write-only (`isAppQuitting`, `isLinkedFromCreation`).
 3. **Pengujian & Verifikasi Minimum:**
    - Setiap perubahan wajib lulus `npm run build` (tanpa warning chunk conflict baru) dan `npm test`.
-   - Tambahkan unit test otomatis (`node --test tests/*.test.mjs`) untuk setiap perbaikan logika kritis: `pathGuard` (termasuk dangling symlink & NTFS ADS), `mathEvaluator`, `yamlLite` (termasuk single-quote & prototype pollution), `practiceParser`/`practiceJson`, `codeFormatter`, `chatComposerUtils`, dan `hotkeys`.
+   - Tambahkan unit test otomatis (`node --test tests/*.test.mjs`) untuk setiap perbaikan logika kritis: `pathGuard` (termasuk dangling symlink & NTFS ADS), `mathEvaluator`, `yamlLite` (termasuk single-quote & prototype pollution), `practiceParser`/`practiceJson`, `noteLinkResolver`, `graphFilter`/`graphLayout`, `codeFormatter`, `chatComposerUtils`, dan `hotkeys`.
 4. **Gerbang Code Review Iteratif:**
    - Gunakan skill khusus proyek ini di [`.agents/skills/code-review/SKILL.md`](../.agents/skills/code-review/SKILL.md) untuk melakukan audit iteratif 5-pass sebelum merge perubahan arsitektur, fitur AI/ACP, parser, atau editor.
+   - Setiap penambahan fitur utama atau perubahan arsitektur besar juga wajib memperbarui dokumentasi teknis terkait di [`notebook-app/docs/`](../notebook-app/docs/README.md).

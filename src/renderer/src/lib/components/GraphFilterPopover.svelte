@@ -314,7 +314,7 @@
 <div
   role="dialog"
   aria-label="Filter Graf Catatan"
-  class="absolute right-0 mt-1.5 w-[500px] max-w-[calc(100vw-2rem)] max-h-[75vh] flex flex-col rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] shadow-2xl overflow-hidden z-50"
+  class="absolute top-full right-0 mt-1.5 w-[min(480px,75vw)] max-h-[min(540px,calc(100vh-11rem))] flex flex-col rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] shadow-2xl overflow-hidden z-50"
 >
   <div class="flex items-center justify-between px-3 py-2 border-b border-[var(--border-color)]/75 bg-[var(--bg-secondary)]/70 shrink-0">
     <div class="flex items-center gap-2">
