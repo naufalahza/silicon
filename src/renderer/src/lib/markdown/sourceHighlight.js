@@ -19,7 +19,6 @@ export function parseSkillDocumentClient(skillId = '', rawContent = '') {
   let name = skillId || 'Skill'
   let description = ''
   let enabled = true
-  let agents = []
   let tools = []
   let body = normalized
 
@@ -36,9 +35,8 @@ export function parseSkillDocumentClient(skillId = '', rawContent = '') {
       const itemMatch = line.match(/^[ \t]*-[ \t]*(.*?)[ \t]*$/)
       if (itemMatch && activeListKey) {
         const val = unquoteYamlScalar(itemMatch[1])
-        if (val) {
-          if (activeListKey === 'agents' && !agents.includes(val)) agents.push(val)
-          if (activeListKey === 'tools' && !tools.includes(val)) tools.push(val)
+        if (val && activeListKey === 'tools' && !tools.includes(val)) {
+          tools.push(val)
         }
         continue
       }
@@ -50,7 +48,6 @@ export function parseSkillDocumentClient(skillId = '', rawContent = '') {
         const parsedItems = rawItems
           ? rawItems.split(',').map((s) => unquoteYamlScalar(s)).filter(Boolean)
           : []
-        if (key === 'agents') agents = parsedItems
         if (key === 'tools') tools = parsedItems
         activeListKey = null
         continue
@@ -61,7 +58,7 @@ export function parseSkillDocumentClient(skillId = '', rawContent = '') {
         const key = keyMatch[1].toLowerCase()
         const rawVal = keyMatch[2]
         if (rawVal === '') {
-          if (key === 'agents' || key === 'tools') {
+          if (key === 'tools') {
             activeListKey = key
           } else {
             activeListKey = null
@@ -92,7 +89,6 @@ export function parseSkillDocumentClient(skillId = '', rawContent = '') {
     name,
     description,
     enabled,
-    agents: agents.length > 0 ? agents : ['TEACHING_AGENT'],
     tools: tools.length > 0 ? tools : ['read_file'],
     instructions: body
   }

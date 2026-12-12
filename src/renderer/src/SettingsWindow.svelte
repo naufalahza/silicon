@@ -148,13 +148,6 @@
     window.api?.workspace?.openExternalUrl?.(url)
   }
 
-  const AGENT_ROLE_OPTIONS = [
-    { id: 'TEACHING_AGENT', label: 'Tutor AI' },
-    { id: 'RESEARCH_AGENT', label: 'Riset Referensi' },
-    { id: 'CODING_AGENT', label: 'Mentor Coding' },
-    { id: 'EVALUATION_AGENT', label: 'Evaluator' }
-  ]
-
   const initialParams =
     typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : new URLSearchParams()
   const requestedTab = initialParams.get('tab')
@@ -463,7 +456,7 @@
         match('ai', 'acp', 'registry', 'agent', 'agen', 'eksternal', 'protocol', 'client', 'oauth', 'env', 'koneksi') ||
         acpInstalledAgents.some((a) => match(a.name, a.id, a.description)),
       aiSkills:
-        match('ai', 'skill', 'skills', 'pseudocode', 'interactive-design', 'create-field', 'create-soal') ||
+        match('ai', 'skill', 'skills', 'pseudocode', 'create-field', 'create-soal') ||
         skills.some((s) => match(s.name, s.description))
     }
   })
@@ -471,10 +464,6 @@
   let hasAnySearchMatch = $derived(
     searchMatches ? Object.values(searchMatches).some(Boolean) : true
   )
-
-  function getAgentLabel(agentId) {
-    return AGENT_ROLE_OPTIONS.find((a) => a.id === agentId)?.label || agentId
-  }
 
   function isValidHexColor(val) {
     return /^#[0-9a-fA-F]{6}$/.test(String(val || '').trim())
@@ -3115,15 +3104,6 @@
                               {skill.description}
                             </p>
                           {/if}
-                          <div class="flex flex-wrap items-center gap-1.5 pt-0.5">
-                            {#each skill.agents || [] as agentId}
-                              <span
-                                class="text-[10px] px-1.5 py-0.5 rounded bg-[var(--accent-purple)]/12 text-[var(--accent-purple)] border border-[var(--accent-purple)]/25"
-                              >
-                                {getAgentLabel(agentId)}
-                              </span>
-                            {/each}
-                          </div>
                         </div>
 
                         <div class="flex items-center gap-1.5 shrink-0">

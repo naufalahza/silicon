@@ -79,6 +79,7 @@ import {
   importFilesToFieldSources
 } from './roadmapService.js'
 import { withFileLock, writeJsonAtomic } from './utils/atomicFile.js'
+import { syncWorkspaceBuiltInSkills } from './ai/builtInSkills.js'
 import {
   createNoteFile,
   readNoteFile,
@@ -400,11 +401,7 @@ async function scaffoldWorkspaceStructure(workspacePath, options = {}) {
     join(workspacePath, '.silicon'),
     join(workspacePath, '.silicon', 'practice', 'questions'),
     join(workspacePath, '.silicon', 'practice', 'coding'),
-    join(workspacePath, '.silicon', 'ai', 'skills', 'pseudocode'),
-    join(workspacePath, '.silicon', 'ai', 'skills', 'interactive-design'),
-    join(workspacePath, '.silicon', 'ai', 'skills', 'create-field'),
-    join(workspacePath, '.silicon', 'ai', 'skills', 'create-soal'),
-    join(workspacePath, '.silicon', 'ai', 'agents')
+    join(workspacePath, '.silicon', 'ai', 'skills')
   ]
 
   for (const dir of directories) {
@@ -444,103 +441,8 @@ async function scaffoldWorkspaceStructure(workspacePath, options = {}) {
     })
   }
 
-  // .silicon/ai/skills/
-  const pseudocodeSkillPath = join(workspacePath, '.silicon', 'ai', 'skills', 'pseudocode', 'SKILL.md')
-  let shouldWritePseudocodeSkill = !existsSync(pseudocodeSkillPath)
-  if (!shouldWritePseudocodeSkill) {
-    try {
-      const existingPseudocode = await fs.readFile(pseudocodeSkillPath, 'utf-8')
-      if (
-        existingPseudocode.includes(
-          'Gunakan notasi algoritmik standar saat membantu pelajar merancang solusi.'
-        )
-      ) {
-        shouldWritePseudocodeSkill = true
-      }
-    } catch {
-      shouldWritePseudocodeSkill = true
-    }
-  }
-  if (shouldWritePseudocodeSkill) {
-    await fs.writeFile(pseudocodeSkillPath, "---\nname: pseudocode\ndescription: Membuat pseudocode menggunakan notasi algoritmik standar buku Algoritma dan Pemrograman karya Rinaldi Munir dengan modifikasi keyword struktur utama menjadi lowercase (program, kamus, algoritma). Gunakan skill ini saat pengguna meminta pembuatan pseudocode, konversi kode ke pseudocode, atau penulisan algoritma dalam format notasi algoritmik Rinaldi Munir.\n---\n# Pseudocode Rinaldi Munir\n\nSkill ini memandu pembuatan pseudocode sesuai notasi algoritmik pada buku *Algoritma dan Pemrograman* karya Rinaldi Munir, dengan penyesuaian khusus pada tiga keyword struktur utama.\n\n## When to Use\n\n- Pengguna meminta dibuatkan pseudocode untuk suatu masalah, logika, atau soal pemrograman.\n- Pengguna meminta konversi kode program (C, C++, Python, Java, Go, dll.) ke dalam bentuk pseudocode.\n- Pengguna menyebut notasi algoritmik, format Rinaldi Munir, atau format `program` / `kamus` / `algoritma`.\n\n## Aturan Modifikasi Khusus\n\nTerapkan perubahan berikut secara konsisten pada setiap pseudocode yang dihasilkan:\n\n- Gunakan `program` (lowercase), bukan `PROGRAM`.\n- Gunakan `kamus` (lowercase), bukan `DEKLARASI`.\n- Gunakan `algoritma` (lowercase), bukan `ALGORITMA`.\n\n## Struktur dan Sintaks Standar\n\n### 1. Kerangka Utama Program\n\n```text\nprogram NamaProgram\n{ Penjelasan singkat mengenai spesifikasi dan tujuan program }\n\nkamus\n{ Deklarasi konstanta, tipe bentukan, variabel, prosedur, dan fungsi }\n\nalgoritma\n{ Langkah-langkah eksekusi algoritma }\n```\n\n### 2. Komentar\n\n- Tulis komentar di dalam kurung kurawal `{ ... }`.\n- Sertakan komentar spesifikasi tepat di bawah baris `program`, `procedure`, atau `function`.\n\n### 3. Bagian `kamus` (Deklarasi)\n\n- **Tipe data dasar**: `integer`, `real`, `char`, `string`, `boolean`.\n- **Variabel**: `nama_var : tipe_data` (contoh: `x, y : integer`).\n- **Konstanta**: `const NAMA_KONSTANTA = nilai` (contoh: `const PHI = 3.14`).\n- **Tipe bentukan (record)**:\n\n```text\ntype Mahasiswa : < nim : string,\n                   nama : string,\n                   ipk : real >\n```\n\n- **Larik (array)**: `tab : array [1..100] of integer`.\n\n### 4. Operasi Dasar di Bagian `algoritma`\n\n- **Assignment (pengisian nilai)**: gunakan tanda panah kiri `<-` atau `←` (contoh: `x ← 10`).\n- **Input**: `read(x)`\n- **Output**: `write(x)`\n- **Operator relasional**: `=`, `≠` (atau `!=`), `<`, `<=`, `>`, `>=`.\n- **Operator logika**: `and`, `or`, `not`.\n- **Operator aritmatika**: `+`, `-`, `*`, `/`, `div` (pembagian bulat), `mod` (sisa bagi).\n\n### 5. Percabangan (Kondisional)\n\n- **If-Then-Else**:\n\n```text\nif <kondisi> then\n    <aksi_1>\nelse\n    <aksi_2>\nendif\n```\n\n- **Depend On (Case)**:\n\n```text\ndepend on (<ekspresi>)\n    <nilai_1> : <aksi_1>\n    <nilai_2> : <aksi_2>\n    otherwise : <aksi_default>\nenddepend\n```\n\n### 6. Pengulangan (Looping)\n\n- **For**:\n\n```text\nfor i ← 1 to N do\n    <aksi>\nendfor\n```\n\n(Gunakan `downto` untuk pengulangan menurun.)\n\n- **While**:\n\n```text\nwhile <kondisi> do\n    <aksi>\nendwhile\n```\n\n- **Repeat-Until**:\n\n```text\nrepeat\n    <aksi>\nuntil <kondisi>\n```\n\n### 7. Prosedur dan Fungsi\n\n- **Prosedur** (sertakan mode parameter `input`, `output`, atau `input/output`):\n\n```text\nprocedure NamaProsedur(input a : integer, output hasil : integer)\n{ Spesifikasi prosedur }\n\nkamus\n{ Variabel lokal jika ada }\n\nalgoritma\n    <aksi>\n```\n\n- **Fungsi** (sertakan tipe nilai balik dengan `->`):\n\n```text\nfunction NamaFungsi(input a : integer) -> integer\n{ Spesifikasi fungsi }\n\nkamus\n{ Variabel lokal jika ada }\n\nalgoritma\n    <aksi>\n    return <nilai>\n```\n\n## Steps\n\n1. Pahami masalah atau kode sumber yang diberikan pengguna.\n2. Identifikasi semua variabel, konstanta, tipe bentukan, prosedur, dan fungsi yang dibutuhkan, lalu deklarasikan seluruhnya di bagian `kamus`.\n3. Tulis logika penyelesaian secara terstruktur di bagian `algoritma` menggunakan sintaks notasi algoritmik Rinaldi Munir.\n4. Pastikan keyword struktur utama menggunakan `program`, `kamus`, dan `algoritma` dalam huruf kecil (lowercase).\n5. Sajikan pseudocode di dalam blok kode yang rapi dengan indentasi yang jelas.\n\n## Gotchas\n\n- Jangan pernah menulis `PROGRAM`, `DEKLARASI`, atau `ALGORITMA` dalam huruf kapital, dan jangan gunakan kata `deklarasi` sebagai pengganti `kamus`.\n- Jangan mencampur sintaks bahasa pemrograman tertentu (seperti `print()`, `def`, `int x = 0;`, atau kurung kurawal `{}` sebagai blok kode) ke dalam pseudocode.\n- Pastikan setiap variabel yang dipakai di bagian `algoritma` sudah dideklarasikan terlebih dahulu di bagian `kamus`.\n", 'utf-8')
-  }
-
-  const interactiveDesignSkillPath = join(
-    workspacePath,
-    '.silicon',
-    'ai',
-    'skills',
-    'interactive-design',
-    'SKILL.md'
-  )
-  if (!existsSync(interactiveDesignSkillPath)) {
-    await fs.writeFile(
-      interactiveDesignSkillPath,
-      `---\nname: interactive-design\ndescription: Merancang simulasi interaktif, grafik Plotly, dan visualisasi konsep teknik.\n---\n\n# Interactive Design Skill\nBantu pelajar memahami konsep abstrak melalui visualisasi data dan persamaan.\n`,
-      'utf-8'
-    )
-  }
-
-  const createFieldSkillPath = join(
-    workspacePath,
-    '.silicon',
-    'ai',
-    'skills',
-    'create-field',
-    'SKILL.md'
-  )
-  if (!existsSync(createFieldSkillPath)) {
-    await fs.writeFile(
-      createFieldSkillPath,
-      `---\nname: create-field\ndescription: Memandu pembuatan Bidang & Roadmap pembelajaran Software Engineering terstruktur lengkap dengan pemetaan pemahaman awal (probing) yang variatif dan acak.\nenabled: true\nagents:\n  - TEACHING_AGENT\n  - RESEARCH_AGENT\ntools:\n  - web_search\n  - read_file\n---\n\n# Skill /create-field\n1. Aktifkan penuh alur pembuatan bidang baru dan kaitkan topik yang diminta secara eksplisit dengan Software Engineering.\n2. Lakukan klarifikasi preferensi belajar (1 pertanyaan interaktif) lalu lanjutkan 3-5 soal probing pemahaman awal (SATU soal per giliran).\n3. WAJIB buat setiap soal probing benar-benar acak, segar, dan variatif di setiap sesi (hindari contoh buku teks klise yang berulang, acak skenario/angka/dimensi kognitif, gunakan default 5 opsi (A–E, atau jumlah opsi lain minimal 2 bila lebih sesuai) serta acak posisi kunci jawaban) sambil tetap 100% relevan dengan bidang yang diminta.\n4. Susun rancangan roadmap perguruan tinggi yang lengkap (WAJIB minimal 50 node materi spesifik, disarankan 50-70 node, terkelompok dalam 8-14 group dengan struktur DAG bercabang). Kamu dapat mengirim modul secara bertahap (2-3 batch @ 25-30 node dengan append: true pada propose_topic_plan) agar JSON selalu valid dan tidak terpotong — termasuk ketika diminta bersamaan dengan /create-soal di thread yang sama.\n5. Jangan membuat folder atau file catatan Markdown secara otomatis saat membentuk bidang.\n`,
-      'utf-8'
-    )
-  }
-
-  const createSoalSkillPath = join(
-    workspacePath,
-    '.silicon',
-    'ai',
-    'skills',
-    'create-soal',
-    'SKILL.md'
-  )
-  if (!existsSync(createSoalSkillPath)) {
-    await fs.writeFile(
-      createSoalSkillPath,
-      `---\nname: create-soal\ndescription: Merancang dan menyimpan latihan soal tunggal (langsung to-the-point atau teks panjang dengan sub-soal berlapis) maupun latihan coding secara interaktif dengan tingkat kesulitan AI antara level 1 hingga 5.\nenabled: true\nagents:\n  - EVALUATION_AGENT\n  - CODING_AGENT\ntools:\n  - read_file\n  - write_file\n  - web_search\n---\n\n# Skill /create-soal\n1. Identifikasi topik/materi yang diminta pelajar dari prompt /create-soal.\n2. Sebelum membuat file latihan, WAJIB tanyakan informasi relevan yang belum disebutkan pelajar menggunakan kartu pertanyaan interaktif (satu pertanyaan per giliran), mencakup:\n   - Gaya/jenis latihan: Soal Langsung (to-the-point), Soal Teks Panjang / Bertingkat (sub-soal berlapis), atau Latihan Coding (pilih mode: Implementasi Solusi atau Debugging, serta kebijakan bahasa: Bebas atau Dibatasi ke bahasa tertentu).\n   - Tipe jawaban (untuk Latihan Soal): Pilihan Ganda (tepat 5 opsi A-E), Isian Bilangan, Isian Singkat, Teks Markdown, atau Campuran (untuk soal bersub-soal).\n   - Tingkat kesulitan (WAJIB hanya level 1 sampai 5 — AI DILARANG membuat kesulitan di atas level 5).\n3. Jika pelajar sudah menyebutkan sebagian detail pada prompt awalnya, cukup tanyakan detail penting yang masih kurang.\n4. Untuk soal pilihan ganda, WAJIB susun tepat 5 opsi jawaban (A, B, C, D, E). Tidak ada opsi "Saya tidak tau".\n5. Setelah informasi lengkap, susun satu latihan soal berkualitas setara perguruan tinggi (mendukung Markdown & LaTeX) dengan kesulitan STRICT 1 hingga 5 lalu simpan ke halaman Latihan menggunakan alat pembuatan latihan.\n`,
-      'utf-8'
-    )
-  }
-
-  // .silicon/ai/agents/
-  const agents = [
-    {
-      file: 'TEACHING_AGENT.md',
-      content: `# Teaching Agent\nBertugas menyusun kurikulum/silabus setara pendidikan perguruan tinggi, mengaitkan bidang ilmu dengan Software Engineering, melakukan probing awal (5-10 soal dasar), serta memandu discovery learning dan project-based learning.\n`
-    },
-    {
-      file: 'RESEARCH_AGENT.md',
-      content: `# Research Agent\nBertugas meneliti setiap topik/materi secara mendalam, mencari referensi eksternal yang kredibel, serta memastikan kebenaran konten.\n`
-    },
-    {
-      file: 'CODING_AGENT.md',
-      content: `# Coding Agent\nBertugas merancang soal latihan coding beserta test case, mengeksekusi script terminal secara terisolasi, membuat simulasi Streamlit, serta memberikan code review pada Project.\n`
-    },
-    {
-      file: 'EVALUATION_AGENT.md',
-      content: `# Evaluation Agent\nBertugas membuat soal latihan terstruktur (JSON) dari catatan, memeriksa jawaban secara akurat, menilai sesi Blurting, dan memperbarui performa pelajar.\n`
-    }
-  ]
-
-  for (const agent of agents) {
-    const agentPath = join(workspacePath, '.silicon', 'ai', 'agents', agent.file)
-    if (!existsSync(agentPath)) {
-      await fs.writeFile(agentPath, agent.content, 'utf-8')
-    }
-  }
-
-
+  // .silicon/ai/skills/ (built-in: pseudocode, create-field, create-soal)
+  await syncWorkspaceBuiltInSkills(workspacePath)
 
   await migrateLegacyPracticeDirectory(workspacePath)
   invalidateWorkspaceSettingsCache(workspacePath)

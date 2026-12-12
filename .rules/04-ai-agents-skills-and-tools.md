@@ -26,28 +26,16 @@ Aplikasi mendukung **dua jalur eksekusi AI** yang terintegrasi dalam satu antarm
 ## 2. Batasan AI Pedagogis (`notebook-app/app-spec.md`)
 
 > [!IMPORTANT]
-> Seluruh system prompt (`systemPromptBuilder.js`), template agen (`.silicon/ai/agents/`), dan skill bawaan **wajib** menegakkan dua batasan keras dari `notebook-app/app-spec.md`:
+> Seluruh system prompt (`systemPromptBuilder.js`) dan skill bawaan (`src/main/ai/builtInSkills.js`) **wajib** menegakkan dua batasan keras dari `notebook-app/app-spec.md`:
 > 1. **Tidak membuat catatan yang isinya materi kecuali diminta secara eksplisit oleh pelajar.** AI bertugas memandu pelajar mencari referensi (internet, buku, slide PPT, video) dan mereview hasil ringkasan pelajar, bukan menyuapi catatan materi penuh secara otomatis.
 > 2. **Tidak membuat roadmap jika tidak menyimpan materi/sumber relevan yang cukup.** Sebelum membangun roadmap kurikulum (≥ 50 node), pastikan pelajar telah memiliki atau memverifikasi sumber pembelajaran (internet/buku/slide PPT/catatan) yang cukup dan relevan sebagai patokan belajar.
 
 ---
 
-## 3. Orkestrasi AI Agents & Aturan Pedagogis (`.silicon/ai/agents/`)
+## 3. Sistem AI Skills (`.silicon/ai/skills/<skill-name>/SKILL.md`)
 
-Direktori `.silicon/ai/agents/` menyimpan instruksi 4 peran agen utama (pastikan template default selalu sinkron dengan `app-spec.md`, stack aktual, dan skema JSON—jangan lagi menyebut `~~~question`, Streamlit, atau Blurting yang sudah tidak ada di `app-spec.md`):
-
-| Agent | File Internal | Tanggung Jawab Pedagogis |
-| :--- | :--- | :--- |
-| **Teaching Agent** | `TEACHING_AGENT.md` | Mengaitkan setiap **Field** dengan *Software Engineering*, memastikan kecukupan sumber belajar sebelum menyusun **Roadmap kurikulum perguruan tinggi dengan minimum 50 node topik**, melakukan **probing awal** melalui beberapa soal ilmu dasar (6–10 soal) untuk memetakan lubang pengetahuan, memandu *Discovery-Based Learning* (tidak membuat catatan materi kecuali diminta eksplisit), serta membimbing *Project-Based Learning* tanpa menuliskan keseluruhan proyek (termasuk keterkaitan progres proyek dengan node roadmap). |
-| **Research Agent** | `RESEARCH_AGENT.md` | Meneliti topik secara mendalam, mencari referensi kredibel (silabus universitas seperti MIT OCW, buku teks, paper, dokumentasi resmi, video seperti freeCodeCamp, atau berkas referensi di workspace), dan memverifikasi keakuratan teknis. |
-| **Coding Agent** | `CODING_AGENT.md` | Merancang soal **Latihan Coding** (`implementation` LeetCode-style & `debugging` 2-tahap, mode bahasa `restricted`/`free`) beserta test case, memverifikasi solusi via runner kode lokal, memberikan *code review*, serta membantu visualisasi sederhana saat diaktifkan. |
-| **Evaluation Agent** | `EVALUATION_AGENT.md` | Men-generate **Latihan Soal** (`.silicon/practice/questions/*.json`, kesulitan AI maksimal **1–5**, 4 tipe jawaban termasuk pilihan ganda default 5 opsi / 2 opsi Benar-Salah + `sub_questions` rekursif), memeriksa jawaban secara akurat (termasuk verifikasi numerik deterministik AST), serta memberi umpan balik atas hasil temuan & pengerjaan pelajar. |
-
----
-
-## 4. Sistem AI Skills (`.silicon/ai/skills/<skill-name>/SKILL.md`)
-
-- Built-in skills di workspace meliputi `pseudocode` (notasi algoritmik Rinaldi Munir dengan keyword lowercase `program`, `kamus`, `algoritma`), `interactive-design`, `create-field`, dan `create-soal`.
+- Silicon menggunakan orkestrasi AI terpadu (`systemPromptBuilder.js`) + sistem **Skills** modular (tanpa direktori `.silicon/ai/agents/` terpisah).
+- Built-in skills di workspace meliputi `pseudocode` (notasi algoritmik Rinaldi Munir dengan keyword lowercase `program`, `kamus`, `algoritma`), `create-field` (pembuatan Bidang & Roadmap DAG ≥ 50 node + probing variatif), dan `create-soal` (perancangan Latihan Soal & Latihan Coding dengan tingkat kesulitan AI ketat 1–5).
 - Pengguna dapat membuat, mengedit (dalam tab editor Markdown), mengaktifkan/menonaktifkan, dan menghapus skill kustom via **Settings -> AI -> Skills**.
 - Format standar frontmatter `SKILL.md`:
   ```markdown
@@ -55,8 +43,6 @@ Direktori `.silicon/ai/agents/` menyimpan instruksi 4 peran agen utama (pastikan
   name: nama-skill-kebab-case
   description: Deskripsi singkat kapan dan untuk tugas apa skill ini digunakan.
   enabled: true
-  agents:
-    - TEACHING_AGENT
   tools:
     - read_file
   ---
@@ -64,7 +50,7 @@ Direktori `.silicon/ai/agents/` menyimpan instruksi 4 peran agen utama (pastikan
 
 ---
 
-## 5. Spesifikasi AI Tools & Status Implementasi
+## 4. Spesifikasi AI Tools & Status Implementasi
 
 1. **Lima Kategori AI Tools (`notebook-app/app-spec.md`):**
    - **Operasi CRUD File** (`read_workspace_files`, `write_topic_note` *(aktif)*; update/delete file terkontrol sesuai kebutuhan) — Wajib memakai path guard terpusat (`resolveSafeWorkspacePath`) agar `./.silicon/` dan symlink luar workspace terblokir, serta mematuhi batasan tidak menulis catatan materi kecuali diminta eksplisit.
@@ -78,7 +64,7 @@ Direktori `.silicon/ai/agents/` menyimpan instruksi 4 peran agen utama (pastikan
 
 ---
 
-## 6. Kebijakan Keamanan AI, Transparansi, & Guardrails (Mutlak)
+## 5. Kebijakan Keamanan AI, Transparansi, & Guardrails (Mutlak)
 
 1. **Kebijakan Zero-Fallback & Transparansi Penuh:**
    - **DILARANG KERAS** menyembunyikan kegagalan AI, API key kosong, kuota habis (429), server lokal mati, atau output AI tidak lengkap dengan berpindah diam-diam ke:
@@ -107,4 +93,4 @@ Direktori `.silicon/ai/agents/` menyimpan instruksi 4 peran agen utama (pastikan
      - Di `answerPendingQuestion`, hanya sisipkan `role: 'tool'` bila pesan terakhir `llmHistory` benar-benar berisi `toolCalls` yang cocok (untuk ACP, simpan sebagai `role: 'user'`).
    - Jangan melakukan rollback mentah pada `llmHistory`/`uiMessages` bila tool side-effect (pembuatan bidang/catatan/soal) sudah tertulis ke disk—simpan hasil parsial agar konsisten dengan filesystem.
    - Batasi respons AI pada domain pembelajaran dan *Software Engineering*, serta beri peringatan saat mendekati/mencapai limit provider (429).
-   - **Zero Internal-Data Exposure:** Output AI maupun status UI tidak boleh menyebut `FR-XX-XX`, nama file internal `.silicon/ai/agents/*.md`, `oauth-personal`, `step.toolName` mentah, `agent.id` mentah, atau `stopReason` mentah.
+   - **Zero Internal-Data Exposure:** Output AI maupun status UI tidak boleh menyebut `FR-XX-XX`, path tersembunyi `.silicon/`, `oauth-personal`, `step.toolName` mentah, `agent.id` mentah, atau `stopReason` mentah.

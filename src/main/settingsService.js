@@ -6,9 +6,9 @@ import { existsSync } from 'fs'
 import fontList from 'font-list'
 import { withFileLock, writeFileAtomic, writeJsonAtomic } from './utils/atomicFile.js'
 import { resolveSafeSubpath } from './utils/pathGuard.js'
+import { BUILT_IN_SKILL_IDS } from './ai/builtInSkills.js'
 
 const VALID_ROADMAP_HOVER_EDGE_MODES = new Set(['both', 'initial', 'terminal'])
-const BUILT_IN_SKILL_IDS = new Set(['pseudocode', 'interactive-design', 'create-field', 'create-soal'])
 
 function sanitizeRoadmapHoverEdgeMode(mode) {
   const clean = String(mode || '').trim().toLowerCase()
@@ -560,7 +560,6 @@ export function parseSkillMarkdown(skillId, rawContent) {
   let name = skillId
   let description = ''
   let enabled = true
-  let agents = ['TEACHING_AGENT']
   let tools = ['read_file']
   let body = rawContent || ''
 
@@ -580,7 +579,6 @@ export function parseSkillMarkdown(skillId, rawContent) {
       enabled = enabledMatch[1].toLowerCase() === 'true'
     }
 
-    const parsedAgents = []
     const parsedTools = []
     let activeListKey = null
     for (const line of fmBlock.split(/\r?\n/)) {
@@ -591,7 +589,6 @@ export function parseSkillMarkdown(skillId, rawContent) {
         const items = rawItems
           ? rawItems.split(',').map((s) => unquoteSkillScalar(s)).filter(Boolean)
           : []
-        if (k === 'agents') parsedAgents.push(...items)
         if (k === 'tools') parsedTools.push(...items)
         activeListKey = null
         continue
@@ -599,21 +596,19 @@ export function parseSkillMarkdown(skillId, rawContent) {
       const keyMatch = line.match(/^([a-zA-Z0-9_-]+):[ \t]*$/)
       if (keyMatch) {
         const k = keyMatch[1].toLowerCase()
-        activeListKey = k === 'agents' || k === 'tools' ? k : null
+        activeListKey = k === 'tools' ? k : null
         continue
       }
       const itemMatch = line.match(/^[ \t]*-[ \t]*(.+?)[ \t]*$/)
       if (itemMatch && activeListKey) {
         const val = unquoteSkillScalar(itemMatch[1])
-        if (val) {
-          if (activeListKey === 'agents') parsedAgents.push(val)
-          if (activeListKey === 'tools') parsedTools.push(val)
+        if (val && activeListKey === 'tools') {
+          parsedTools.push(val)
         }
       } else if (!/^[ \t]/.test(line)) {
         activeListKey = null
       }
     }
-    if (parsedAgents.length > 0) agents = parsedAgents
     if (parsedTools.length > 0) tools = parsedTools
   }
 
@@ -622,7 +617,6 @@ export function parseSkillMarkdown(skillId, rawContent) {
     name,
     description,
     enabled,
-    agents,
     tools,
     instructions: body,
     isBuiltIn: BUILT_IN_SKILL_IDS.has(skillId)
@@ -630,12 +624,9 @@ export function parseSkillMarkdown(skillId, rawContent) {
 }
 
 export function serializeSkillMarkdown(skill) {
-  const agentsList =
-    Array.isArray(skill.agents) && skill.agents.length > 0 ? skill.agents : ['TEACHING_AGENT']
   const toolsList =
     Array.isArray(skill.tools) && skill.tools.length > 0 ? skill.tools : ['read_file']
 
-  const agentsYaml = agentsList.map((a) => `  - ${a}`).join('\n')
   const toolsYaml = toolsList.map((t) => `  - ${t}`).join('\n')
   const cleanName = escapeSkillScalar(skill.name || skill.id)
   const cleanDesc = escapeSkillScalar(skill.description || '')
@@ -645,8 +636,6 @@ export function serializeSkillMarkdown(skill) {
 name: ${cleanName}
 ${descLine}
 enabled: ${skill.enabled !== false}
-agents:
-${agentsYaml}
 tools:
 ${toolsYaml}
 ---
@@ -783,7 +772,6 @@ export async function createWorkspaceSkillFile(workspacePath) {
     name: slug,
     description: '',
     enabled: true,
-    agents: ['TEACHING_AGENT'],
     tools: ['read_file', 'write_file'],
     instructions:
       '# Pedoman Skill\n\nJelaskan tujuan, gaya penjelasan, atau langkah kerja asisten AI saat skill ini diaktifkan.'
@@ -809,7 +797,6 @@ export async function saveWorkspaceSkillMarkdown(
     name,
     description = '',
     enabled = true,
-    agents = ['TEACHING_AGENT'],
     tools = ['read_file'],
     instructions = '',
     renameSlug = false
@@ -852,7 +839,6 @@ export async function saveWorkspaceSkillMarkdown(
     name: isBuiltIn ? finalSlug : cleanName,
     description,
     enabled: enabled !== false,
-    agents: Array.isArray(agents) && agents.length > 0 ? agents : ['TEACHING_AGENT'],
     tools: Array.isArray(tools) && tools.length > 0 ? tools : ['read_file'],
     instructions
   })
@@ -886,7 +872,6 @@ export async function saveWorkspaceSkill(workspacePath, skillInput) {
     name: skillInput?.name ? String(skillInput.name).trim() || slug : slug,
     description: skillInput?.description || '',
     enabled: skillInput?.enabled !== false,
-    agents: Array.isArray(skillInput?.agents) ? skillInput.agents : ['TEACHING_AGENT'],
     tools: Array.isArray(skillInput?.tools) ? skillInput.tools : ['read_file'],
     instructions:
       skillInput?.instructions ||

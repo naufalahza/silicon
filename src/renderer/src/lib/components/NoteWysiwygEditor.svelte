@@ -135,7 +135,6 @@
     id: '',
     description: '',
     enabled: true,
-    agents: ['TEACHING_AGENT'],
     tools: ['read_file'],
     isBuiltIn: false
   })
@@ -221,13 +220,6 @@
   let focusOutTimer = null
   let loadSeq = 0
   let saveSeq = 0
-
-  const SKILL_AGENT_OPTIONS = [
-    { id: 'TEACHING_AGENT', label: 'Tutor AI' },
-    { id: 'RESEARCH_AGENT', label: 'Riset Referensi' },
-    { id: 'CODING_AGENT', label: 'Mentor Coding' },
-    { id: 'EVALUATION_AGENT', label: 'Evaluator' }
-  ]
 
   const SKILL_TOOL_OPTIONS = [
     { id: 'read_file', label: 'Baca File' },
@@ -338,7 +330,6 @@
       name: (frontmatter.title || skillMeta.id || '').trim(),
       description: String(skillMeta.description || ''),
       enabled: skillMeta.enabled !== false,
-      agents: [...(skillMeta.agents || ['TEACHING_AGENT'])],
       tools: [...(skillMeta.tools || ['read_file'])],
       instructions: String(markdownBody || '').trim()
     })
@@ -346,15 +337,12 @@
 
   function buildSerializedMarkdownFromFields() {
     if (isSkillDoc) {
-      const agentsYaml = (skillMeta.agents?.length ? skillMeta.agents : ['TEACHING_AGENT'])
-        .map((a) => `  - ${a}`)
-        .join('\n')
       const toolsYaml = (skillMeta.tools?.length ? skillMeta.tools : ['read_file'])
         .map((t) => `  - ${t}`)
         .join('\n')
       const cleanDesc = String(skillMeta.description || '').replace(/\r?\n/g, ' ').trim()
       const descLine = cleanDesc ? `description: ${cleanDesc}` : 'description:'
-      return `---\nname: ${(frontmatter.title || skillMeta.id || '').trim()}\n${descLine}\nenabled: ${skillMeta.enabled !== false}\nagents:\n${agentsYaml}\ntools:\n${toolsYaml}\n---\n\n${(markdownBody || '').trim()}\n`
+      return `---\nname: ${(frontmatter.title || skillMeta.id || '').trim()}\n${descLine}\nenabled: ${skillMeta.enabled !== false}\ntools:\n${toolsYaml}\n---\n\n${(markdownBody || '').trim()}\n`
     }
     return serializeNoteDocument(frontmatter, markdownBody)
   }
@@ -374,10 +362,6 @@
         ...skillMeta,
         description: parsedSkill.description || '',
         enabled: parsedSkill.enabled !== false,
-        agents:
-          Array.isArray(parsedSkill.agents) && parsedSkill.agents.length > 0
-            ? parsedSkill.agents
-            : ['TEACHING_AGENT'],
         tools:
           Array.isArray(parsedSkill.tools) && parsedSkill.tools.length > 0
             ? parsedSkill.tools
@@ -674,13 +658,11 @@
         : typeof sData.instructions === 'string'
           ? sData.instructions
           : parsedSkill.instructions || ''
-      const rawAgents = useParsed ? parsedSkill.agents : sData.agents
       const rawTools = useParsed ? parsedSkill.tools : sData.tools
       skillMeta = {
         id: sId,
         description: (useParsed ? parsedSkill.description : sData.description) || '',
         enabled: (useParsed ? parsedSkill.enabled : sData.enabled) !== false,
-        agents: Array.isArray(rawAgents) && rawAgents.length > 0 ? [...rawAgents] : ['TEACHING_AGENT'],
         tools: Array.isArray(rawTools) && rawTools.length > 0 ? [...rawTools] : ['read_file'],
         isBuiltIn: Boolean(sData.isBuiltIn)
       }
@@ -926,9 +908,6 @@
       }
       saveState = 'saving'
       try {
-        const plainAgents = (Array.isArray(skillMeta.agents) ? skillMeta.agents : ['TEACHING_AGENT'])
-          .map((a) => String(a || '').trim())
-          .filter(Boolean)
         const plainTools = (Array.isArray(skillMeta.tools) ? skillMeta.tools : ['read_file'])
           .map((t) => String(t || '').trim())
           .filter(Boolean)
@@ -938,7 +917,6 @@
           name: String((frontmatter.title || skillMeta.id || '').trim() || skillMeta.id || ''),
           description: String(skillMeta.description || ''),
           enabled: skillMeta.enabled !== false,
-          agents: plainAgents.length > 0 ? plainAgents : ['TEACHING_AGENT'],
           tools: plainTools.length > 0 ? plainTools : ['read_file'],
           instructions: String(markdownBody || ''),
           renameSlug: Boolean(renameFile)
@@ -953,7 +931,6 @@
                 id: res.skill.id,
                 description: res.skill.description || '',
                 enabled: res.skill.enabled !== false,
-                agents: [...(res.skill.agents || ['TEACHING_AGENT'])],
                 tools: [...(res.skill.tools || ['read_file'])],
                 isBuiltIn: Boolean(res.skill.isBuiltIn)
               }
@@ -3412,34 +3389,6 @@
                   {skillMeta.description || 'Tanpa deskripsi'}
                 </span>
               {/if}
-            </div>
-          </div>
-
-          <!-- Baris Peran AI Terkait -->
-          <div class="flex items-start gap-4 text-xs">
-            <div class="w-28 shrink-0 flex items-center gap-1.5 text-[var(--text-muted)] pt-1 font-sans">
-              <Cpu class="w-3.5 h-3.5" />
-              <span>Peran AI</span>
-            </div>
-            <div class="flex-1 flex flex-wrap items-center gap-1.5 min-w-0">
-              {#each SKILL_AGENT_OPTIONS as role (role.id)}
-                {@const active = skillMeta.agents.includes(role.id)}
-                {#if editorMode !== 'read'}
-                  <button
-                    type="button"
-                    onclick={() => toggleSkillArrayValue('agents', role.id)}
-                    class="px-2 py-0.5 rounded-md text-[11px] font-sans border transition-colors {active
-                      ? 'bg-[var(--accent-purple)]/15 text-[var(--accent-purple)] border-[var(--accent-purple)]/35 font-medium'
-                      : 'bg-[var(--bg-surface)]/50 text-[var(--text-muted)] border-[var(--border-color)]/60 hover:text-[var(--text-primary)]'}"
-                  >
-                    {role.label}
-                  </button>
-                {:else if active}
-                  <span class="px-2 py-0.5 rounded-md text-[11px] font-sans bg-[var(--accent-purple)]/15 text-[var(--accent-purple)] border border-[var(--accent-purple)]/30 font-medium">
-                    {role.label}
-                  </span>
-                {/if}
-              {/each}
             </div>
           </div>
 

@@ -7,8 +7,8 @@
 
 > [!CAUTION]
 > **A. UI PENGGUNA WAJIB BUTA TERHADAP DATA INTERNAL SISTEM**
-> - **DILARANG KERAS** merender kode Functional Requirement (`FR-01-01` s/d `FR-03-16`), nama file wireframe (`*.png`), path tersembunyi (`.silicon/`, `settings.json`), nama file agen (`TEACHING_AGENT.md`, `RESEARCH_AGENT.md`), sintaks mentah (`~~~question`), atau identifier protokol/alat internal mentah (`oauth-personal`, `selectedNode.id`, `step.toolName` mentah) pada antarmuka pengguna (judul, badge, tombol, tooltip, placeholder, toast, atau pesan error).
-> - Selalu petakan identifier internal ke label bahasa Indonesia yang natural dan ramah pengguna (mis. `oauth-personal` -> `"Akun Google"`, `web_search` -> `"Menjelajahi web..."`, `TEACHING_AGENT` -> `"Tutor AI"`).
+> - **DILARANG KERAS** merender kode Functional Requirement (`FR-01-01` s/d `FR-03-16`), nama file wireframe (`*.png`), path tersembunyi (`.silicon/`, `settings.json`), sintaks mentah (`~~~question`), atau identifier protokol/alat internal mentah (`oauth-personal`, `selectedNode.id`, `step.toolName` mentah) pada antarmuka pengguna (judul, badge, tombol, tooltip, placeholder, toast, atau pesan error).
+> - Selalu petakan identifier internal ke label bahasa Indonesia yang natural dan ramah pengguna (mis. `oauth-personal` -> `"Akun Google"`, `web_search` -> `"Menjelajahi web..."`).
 >
 > **B. LARANGAN PLACEHOLDER WIREFRAME / SKELETON MENTAH DI UI PRODUKSI**
 > - **DILARANG KERAS** membiarkan kotak kosong bergaris putus-putus atau teks placeholder mentah di UI produksi (contoh: kotak kosong `border-dashed`, atau teks `"Deskripsi 1 kalimat"`).

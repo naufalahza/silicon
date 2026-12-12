@@ -11,7 +11,7 @@
 > [!CAUTION]
 > **1. LARANGAN MUTLAK MENAMPILKAN DATA INTERNAL SISTEM & KODE REQUIREMENT (`FR-XX-XX`) DI UI PENGGUNA!**
 > Aplikasi yang di-deliver ke pengguna **WAJIB BUTA (blind) terhadap metadata spesifikasi & detail internal developer**:
-> - **DILARANG KERAS** merender kode `FR-XX-XX`, nama file wireframe (`*.png`), path tersembunyi (`.silicon/`, `settings.json`), nama file definisi agen (`TEACHING_AGENT.md`, `RESEARCH_AGENT.md`), sintaks mentah (`~~~question`), atau identifier internal mentah (`oauth-personal`, `selectedNode.id`, `step.toolName` mentah, `agent.id` mentah, `stopReason` mentah) di teks UI, badge, tombol, tooltip, placeholder, toast, maupun pesan error.
+> - **DILARANG KERAS** merender kode `FR-XX-XX`, nama file wireframe (`*.png`), path tersembunyi (`.silicon/`, `settings.json`), sintaks mentah (`~~~question`), atau identifier internal mentah (`oauth-personal`, `selectedNode.id`, `step.toolName` mentah, `agent.id` mentah, `stopReason` mentah) di teks UI, badge, tombol, tooltip, placeholder, toast, maupun pesan error.
 >
 > **2. LARANGAN PLACEHOLDER WIREFRAME / SKELETON MENTAH!**
 > - **DILARANG KERAS** membiarkan kotak kosong bergaris putus-putus (`border-dashed`), border hitam tebal `2px solid black`, teks placeholder mentah, atau gambar statis `roadmap.sh` di UI produksi.
@@ -85,8 +85,7 @@ Nama_Workspace/
 │   ├── roadmaps.json             # Peta DAG kurikulum per Field (schema v4)
 │   └── ai/
 │       ├── threads/              # index.json + <threadId>.json
-│       ├── agents/               # TEACHING_AGENT.md, RESEARCH_AGENT.md, CODING_AGENT.md, EVALUATION_AGENT.md
-│       └── skills/<slug>/SKILL.md# Built-in (pseudocode, interactive-design, create-field, create-soal) + custom
+│       └── skills/<slug>/SKILL.md# Built-in (pseudocode, create-field, create-soal) + custom
 ├── Note A.md                     # Catatan Markdown (.md) bebas di root atau sub-folder mana saja
 ├── image1.png                    # Aset gambar, data, model 3D, PDF, slide, dll. bebas di workspace
 ├── data.json
@@ -135,7 +134,7 @@ Setiap perubahan kode di repo ini **wajib** mematuhi batas keamanan dan kualitas
 - [`.rules/01-architecture-and-workspace.md`](./.rules/01-architecture-and-workspace.md) — Tech stack aktual, multi-window Electron, otorisasi workspace IPC, struktur `userData` & Workspace, path guard terpusat, atomic writes, jalur baca murni read-only, dan keamanan eksekusi kode/shell.
 - [`.rules/02-ui-ux-and-design-system.md`](./.rules/02-ui-ux-and-design-system.md) — Zero Internal-Data Exposure, anti-placeholder wireframe, token semantik Atom One Dark/Light (`--on-accent`), tipografi `Segoe UI` / `Consolas` (fallback `Roboto` / `Roboto Mono`), aksesibilitas, dan standar layar utama.
 - [`.rules/03-markdown-and-content-rendering.md`](./.rules/03-markdown-and-content-rendering.md) — Pipeline terpusat `markdown-it` + KaTeX + `pele` Mermaid + `highlight.js` + Wikilinks/Embeds/Footnotes, anti-XSS WYSIWYG, YAML round-trip aman LaTeX, serta skema JSON Latihan Soal (`.silicon/practice/questions/*.json`) & Latihan Coding (`coding/<slug>/problem.json`).
-- [`.rules/04-ai-agents-skills-and-tools.md`](./.rules/04-ai-agents-skills-and-tools.md) — Arsitektur Dual-Mode (Direct LLM + ACP/MCP), 4 AI Agents, built-in & custom `SKILL.md`, AI Tools & Batasan AI, katalog model, Zero-Fallback, integritas `llmHistory`, dan keamanan ACP/MCP.
+- [`.rules/04-ai-agents-skills-and-tools.md`](./.rules/04-ai-agents-skills-and-tools.md) — Arsitektur Dual-Mode (Direct LLM + ACP/MCP), built-in & custom `SKILL.md`, AI Tools & Batasan AI, katalog model, Zero-Fallback, integritas `llmHistory`, dan keamanan ACP/MCP.
 - [`.rules/05-security-performance-and-code-quality.md`](./.rules/05-security-performance-and-code-quality.md) — Daftar periksa keamanan non-negotiable, anti-hidden state machines, side-effect hygiene, komentar & anti dead code, anggaran performa & bundle, batas ukuran file, serta gerbang verifikasi.
 - [`notebook-app/docs/README.md`](./notebook-app/docs/README.md) — Dokumentasi teknis terstruktur per subsistem & fitur utama aplikasi.
 - [`.agents/skills/code-review/SKILL.md`](./.agents/skills/code-review/SKILL.md) — Skill code review iteratif 5-pass khusus proyek Silicon.

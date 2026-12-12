@@ -81,8 +81,7 @@ Nama_Workspace/
 │   ├── roadmaps.json             # Peta DAG kurikulum per Field (schema v4)
 │   └── ai/
 │       ├── threads/              # index.json + <threadId>.json
-│       ├── agents/               # TEACHING_AGENT.md, RESEARCH_AGENT.md, CODING_AGENT.md, EVALUATION_AGENT.md
-│       └── skills/<slug>/SKILL.md# Built-in (pseudocode, interactive-design, create-field, create-soal) + custom
+│       └── skills/<slug>/SKILL.md# Built-in (pseudocode, create-field, create-soal) + custom
 ├── Note A.md                     # Catatan Markdown (.md) bebas di root atau sub-folder mana saja
 ├── image1.png                    # Berkas aset/sumber (gambar, PDF, slide PPT, data JSON, model 3D, dll.) bebas di workspace
 ├── data.json
