@@ -34,6 +34,11 @@ test('builtInSkills: contains only pseudocode, create-field, and create-soal wit
     assert.doesNotMatch(content, /\bFR-\d{2}-\d{2}\b/)
     assert.doesNotMatch(content, /^agents:/m)
   }
+
+  // Prasyarat sumber belajar wajib pada create-field beserta kategorisasi rekomendasi
+  assert.match(CREATE_FIELD_SKILL_MARKDOWN, /Prasyarat Mutlak Sumber Belajar/i)
+  assert.match(CREATE_FIELD_SKILL_MARKDOWN, /Gratis.*Freemium.*Berbayar/i)
+  assert.match(CREATE_FIELD_SKILL_MARKDOWN, /buku fisik/i)
 })
 
 test('builtInSkills: syncWorkspaceBuiltInSkills scaffolds clean workspace without interactive-design or agents/', async () => {

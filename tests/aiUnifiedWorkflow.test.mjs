@@ -146,6 +146,8 @@ test('systemPromptBuilder: unified prompt supports simultaneous create-field and
   assert.match(prompt, /create_practice_soal/i)
   assert.match(prompt, /```mermaid/i)
   assert.match(prompt, /BERSAMAAN/i)
+  assert.match(prompt, /PRASYARAT MUTLAK SUMBER BELAJAR/i)
+  assert.match(prompt, /Gratis.*Freemium.*Berbayar/i)
 
   const acpAppendix = buildUnifiedAcpAppendix([
     'propose_topic_plan',

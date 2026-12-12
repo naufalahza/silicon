@@ -70,6 +70,7 @@ type Mahasiswa : < nim : string,
 - **Operator relasional**: \`=\`, \`≠\` (atau \`!=\`), \`<\`, \`<=\`, \`>\`, \`>=\`.
 - **Operator logika**: \`and\`, \`or\`, \`not\`.
 - **Operator aritmatika**: \`+\`, \`-\`, \`*\`, \`/\`, \`div\` (pembagian bulat), \`mod\` (sisa bagi).
+- **Operator pointer dan dereference**: \`->\` atau \`→\.
 
 ### 5. Percabangan (Kondisional)
 
@@ -167,7 +168,7 @@ algoritma
 
 export const CREATE_FIELD_SKILL_MARKDOWN = `---
 name: create-field
-description: Merancang Bidang ilmu dan Roadmap kurikulum Software Engineering setara perguruan tinggi (minimal 50 node materi granular dalam struktur DAG bercabang) lengkap dengan klarifikasi preferensi belajar dan pemetaan pemahaman awal (probing) yang variatif. Gunakan skill ini saat pengguna meminta pembuatan bidang belajar baru, silabus terstruktur, atau peta kurikulum yang dikaitkan dengan Software Engineering.
+description: Merancang Bidang ilmu dan Roadmap kurikulum Software Engineering setara perguruan tinggi (minimal 50 node materi granular dalam struktur DAG bercabang) setelah memverifikasi keberadaan sumber belajar relevan, lengkap dengan rekomendasi sumber belajar terkategori bila belum tersedia serta pemetaan pemahaman awal (probing) yang variatif. Gunakan skill ini saat pengguna meminta pembuatan bidang belajar baru, silabus terstruktur, atau peta kurikulum yang dikaitkan dengan Software Engineering.
 enabled: true
 tools:
   - web_search
@@ -175,7 +176,7 @@ tools:
 ---
 # Pembuatan Bidang & Roadmap Pembelajaran
 
-Skill ini memandu penyusunan **Bidang** dan **Roadmap kurikulum** berbasis *Discovery-Based Learning* setara perguruan tinggi yang terintegrasi secara eksplisit dengan *Software Engineering*.
+Skill ini memandu penyusunan **Bidang** dan **Roadmap kurikulum** berbasis *Discovery-Based Learning* setara perguruan tinggi yang terintegrasi secara eksplisit dengan *Software Engineering*, dengan prasyarat mutlak ketersediaan sumber belajar relevan sebagai patokan.
 
 ## When to Use
 
@@ -185,25 +186,36 @@ Skill ini memandu penyusunan **Bidang** dan **Roadmap kurikulum** berbasis *Disc
 
 ## Prinsip & Standar Kurikulum
 
-### 1. Keterkaitan dengan Software Engineering
+### 1. Prasyarat Mutlak Sumber Belajar (Gerbang Wajib)
+
+Pembuatan bidang dan roadmap **hanya dapat dilakukan** apabila terdapat **sumber belajar yang relevan** sebagai patokan, berupa:
+
+- **Berkas lokal di workspace:** E-book (PDF/EPUB), materi slide kuliah (PPT/PPTX/PDF), catatan/silabus relevan, atau dokumen referensi lain yang tersedia di workspace (periksa melalui \`read_workspace_files\` atau \`@mention\` pada prompt).
+- **Rujukan eksternal yang dicantumkan pada prompt:** URL website, dokumentasi resmi, kursus terbuka, artikel/paper, atau judul buku fisik (termasuk buku yang dimiliki sendiri atau dipinjam dari perpustakaan).
+
+**Jika tidak ada sumber belajar relevan** (baik di workspace maupun dicantumkan pelajar pada prompt):
+
+1. **Tunda pembuatan bidang & roadmap** — jangan memanggil \`propose_topic_plan\` maupun \`create_topic_field\` terlebih dahulu (meskipun pelajar meminta langsung dibuatkan).
+2. Gunakan \`web_search\` untuk meneliti dan **menyediakan daftar rekomendasi sumber belajar yang relevan, kredibel, dan terstruktur**, dikategorikan secara jelas berdasarkan:
+   - **Jenis Sumber:** Buku / E-book, Slide / Materi Kuliah, Kursus Terbuka (OCW/MOOC), Website / Dokumentasi Resmi, Artikel / Paper, Video Pembelajaran, dll.
+   - **Keterlibatan Biaya:** **Gratis**, **Freemium**, atau **Berbayar**.
+   - **Atribut Pendukung:** Tingkat kesulitan (Pemula / Menengah / Lanjutan), bahasa, ringkasan cakupan, serta tautan resmi bila tersedia.
+3. Ajak pelajar untuk menambahkan berkas sumber belajar ke workspace atau mencantumkan sumber belajar pilihan mereka (termasuk buku fisik/perpustakaan atau website) di balasan berikutnya agar pembuatan bidang dan roadmap dapat dilanjutkan.
+
+### 2. Keterkaitan dengan Software Engineering
 
 - Kaitkan setiap bidang secara eksplisit dengan praktik, fondasi teoretis, atau arsitektur *Software Engineering* dalam ringkasan \`se_connection\`.
 - Tolak secara sopan apabila topik yang diminta sama sekali tidak relevan dengan ilmu komputer, matematika/sains pendukung, maupun rekayasa perangkat lunak.
 
-### 2. Validasi Kecukupan Sumber Belajar
-
-- Pastikan setiap subtopik bertumpu pada referensi terpercaya setara perguruan tinggi (silabus universitas seperti MIT OCW, dokumentasi resmi, buku teks standar, paper, kuliah terbuka, atau sumber belajar di workspace).
-- Gunakan \`web_search\` atau \`read_workspace_files\` bila diperlukan untuk memverifikasi cakupan silabus dan rujukan kredibel sebelum menyusun roadmap.
-
 ### 3. Pemetaan Pemahaman Awal (Probing)
 
-- Ajukan **1 pertanyaan preferensi belajar** (\`ask_user_question\`, \`kind: "preference"\`) mengenai fokus, tujuan, atau bahasa pemrograman yang diinginkan, dilanjutkan **3–5 soal probing** (\`kind: "probing"\`, **satu pertanyaan per giliran**).
+- Setelah prasyarat sumber belajar terpenuhi, ajukan **1 pertanyaan preferensi belajar** (\`ask_user_question\`, \`kind: "preference"\`) mengenai fokus, tujuan, atau bahasa pemrograman yang diinginkan, dilanjutkan **3–5 soal probing** (\`kind: "probing"\`, **satu pertanyaan per giliran**).
 - Setiap soal probing **wajib**:
   - Segar, acak, dan variatif di setiap sesi — hindari soal klise buku teks yang berulang; variasikan skenario rekayasa, nilai numerik, dan dimensi kognitif (konsep, analisis, trace, edge case, trade-off).
   - Menggunakan **default 5 opsi (\`A\`–\`E\`)**, atau jumlah opsi lain minimal 2 bila lebih sesuai konteks soal, dengan posisi kunci jawaban yang diacak.
   - Menyertakan \`correct_key\`, \`explanation\` ringkas (1–2 kalimat), dan \`show_idontknow: true\`.
   - Menjaga tiap opsi hanya berisi \`key\` dan \`title\` yang ringkas serta netral — **tanpa \`description\`** maupun petunjuk jawaban.
-- **Alur Langsung:** Apabila pelajar secara eksplisit meminta langsung dibuatkan bidang atau roadmap tanpa tanya jawab, lewati klarifikasi dan probing lalu langsung susun rancangan roadmap lengkap.
+- **Alur Langsung:** Apabila sumber belajar relevan **sudah tersedia/dicantumkan** dan pelajar secara eksplisit meminta langsung dibuatkan bidang atau roadmap tanpa tanya jawab, lewati klarifikasi dan probing lalu langsung susun rancangan roadmap lengkap.
 
 ### 4. Standar Roadmap DAG Perguruan Tinggi
 
@@ -218,16 +230,20 @@ Skill ini memandu penyusunan **Bidang** dan **Roadmap kurikulum** berbasis *Disc
 
 ## Steps
 
-1. **Verifikasi Relevansi & Konteks:** Analisis topik yang diminta pelajar, periksa konteks workspace dengan \`read_workspace_files\` jika relevan, dan lakukan \`web_search\` untuk acuan silabus bila dibutuhkan.
-2. **Klarifikasi & Probing Bertahap:** Jika pelajar tidak meminta pembuatan langsung, ajukan 1 pertanyaan preferensi diikuti 3–5 soal probing melalui \`ask_user_question\` (satu panggilan per giliran; jangan mengulang daftar opsi di teks balasan karena kartu interaktif dirender otomatis).
-3. **Susun Roadmap via Batching Aman:** Bangun rancangan roadmap secara bertahap menggunakan **2–3 batch \`propose_topic_plan\`** (@ 25–30 node per panggilan) agar payload JSON selalu valid dan tidak terpotong:
+1. **Verifikasi Relevansi & Sumber Belajar (Wajib Pertama):**
+   - Pastikan topik berkaitan dengan *Software Engineering* atau ilmu pendukungnya.
+   - Periksa prompt pelajar (URL website, judul buku fisik/perpustakaan, atau \`@mention\`) dan cek isi workspace menggunakan \`read_workspace_files\` untuk menemukan berkas sumber relevan (E-book PDF, slide kuliah, dll.).
+   - **Jika tidak ditemukan sumber belajar relevan:** jalankan \`web_search\`, sajikan daftar rekomendasi sumber belajar yang dikategorikan berdasarkan **Jenis Sumber** (Slide, Kursus, Website, Artikel, Buku/E-book, Video, dll.), **Keterlibatan Biaya** (Gratis, Freemium, Berbayar), serta **Tingkat/Cakupan**, lalu hentikan alur di sini hingga pelajar menyediakan atau mencantumkan sumber belajarnya.
+2. **Klarifikasi & Probing Bertahap:** Setelah sumber belajar relevan terverifikasi, jika pelajar tidak meminta pembuatan langsung, ajukan 1 pertanyaan preferensi diikuti 3–5 soal probing melalui \`ask_user_question\` (satu panggilan per giliran; jangan mengulang daftar opsi di teks balasan karena kartu interaktif dirender otomatis).
+3. **Susun Roadmap via Batching Aman:** Bangun rancangan roadmap yang selaras dengan sumber belajar pelajar dan silabus perguruan tinggi secara bertahap menggunakan **2–3 batch \`propose_topic_plan\`** (@ 25–30 node per panggilan) agar payload JSON selalu valid dan tidak terpotong:
    - **Batch 1 (\`append: false\`):** Sertakan \`field_name\`, \`se_connection\`, \`focus_summary\`, \`baseline_summary\`, dan 25–30 node tahap Fondasi & Inti.
    - **Batch 2+ (\`append: true\`):** Gunakan \`field_name\` yang sama persis untuk menambahkan 25–30 node tahap Terapan & Lanjutan hingga total mencapai minimal 50 node, dengan \`links\`/\`prerequisites\` merujuk tepat pada judul node yang sudah ada.
-4. **Simpan Bidang ke Workspace:** Setelah rancangan lengkap dikonfirmasi pelajar (atau jika pelajar meminta langsung dibuatkan), panggil \`create_topic_field({ field_name })\` tanpa perlu mengirim ulang array \`modules\` bila draf sudah lengkap.
-5. **Kombinasi Multi-Skill:** Jika dipanggil bersamaan dengan \`/create-soal\` dalam satu giliran atau percakapan, selesaikan penyusunan roadmap secara bertahap terlebih dahulu lalu lanjutkan pembuatan latihan soal dengan \`field\` mengacu pada bidang tersebut.
+4. **Simpan Bidang ke Workspace:** Setelah rancangan lengkap dikonfirmasi pelajar (atau jika pelajar meminta langsung dibuatkan dengan sumber belajar yang sudah ada), panggil \`create_topic_field({ field_name })\` tanpa perlu mengirim ulang array \`modules\` bila draf sudah lengkap.
+5. **Kombinasi Multi-Skill:** Jika dipanggil bersamaan dengan \`/create-soal\` dalam satu giliran atau percakapan, pastikan prasyarat sumber belajar terpenuhi terlebih dahulu untuk pembuatan bidang, selesaikan penyusunan roadmap secara bertahap, lalu lanjutkan pembuatan latihan soal dengan \`field\` mengacu pada bidang tersebut.
 
 ## Gotchas
 
+- **Dilarang keras** membuat bidang atau roadmap apabila belum ada sumber belajar relevan (baik berkas di workspace maupun website/buku fisik yang dicantumkan pada prompt); selalu berikan rekomendasi sumber belajar terkategori terlebih dahulu.
 - **Dilarang keras** membuat folder atau berkas catatan Markdown (\`.md\`) secara otomatis saat membentuk bidang; catatan hanya dibuat bila diminta secara eksplisit oleh pelajar.
 - **Jangan** memaksakan 50–70 node penuh dalam satu panggilan \`propose_topic_plan\` raksasa yang berisiko terpotong batas token; selalu gunakan strategi batching \`append: true\`.
 - **Jangan** menurunkan target di bawah 50 node atau membuat roadmap 1 jalur linear tanpa percabangan DAG dan tanpa pengelompokan \`group\`.
@@ -329,7 +345,8 @@ export const BUILT_IN_SKILL_SPECS = [
     content: CREATE_FIELD_SKILL_MARKDOWN,
     legacyMarkers: [
       '# Skill /create-field',
-      'Aktifkan penuh alur pembuatan bidang baru dan kaitkan topik yang diminta secara eksplisit dengan Software Engineering.'
+      'Aktifkan penuh alur pembuatan bidang baru dan kaitkan topik yang diminta secara eksplisit dengan Software Engineering.',
+      '### 2. Validasi Kecukupan Sumber Belajar'
     ]
   },
   {
