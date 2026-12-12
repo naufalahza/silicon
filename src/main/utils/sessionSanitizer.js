@@ -4,6 +4,22 @@ import { isForbiddenYamlKey } from './yamlLite.js'
 const VALID_MAIN_MODES = new Set(['editor', 'read'])
 const VALID_VIEW_MODES = new Set(['visual', 'markdown', 'raw'])
 const VALID_GRAPH_FILTER_MATCH = new Set(['all', 'any', 'none'])
+const VALID_GRAPH_FILTER_PROPS = new Set([
+  'topic',
+  'field',
+  'group',
+  'level',
+  'status',
+  'progress',
+  'notesCount',
+  'solvedPracticeCount',
+  'totalPracticeCount',
+  'completedReferencesCount',
+  'hasNotes',
+  'completed'
+])
+const VALID_GRAPH_GROUP_PROPS = new Set(['', 'field', 'group', 'status', 'level'])
+const VALID_GRAPH_COLOR_MODES = new Set(['group', 'progress', 'level'])
 const VALID_GRAPH_FILTER_OPS = new Set([
   'links_to',
   'linked_from',
@@ -22,9 +38,7 @@ const VALID_GRAPH_FILTER_OPS = new Set([
   'lt',
   'lte',
   'is_true',
-  'is_false',
-  'before',
-  'after'
+  'is_false'
 ])
 
 function sanitizeNoteModeEntry(raw) {
@@ -49,8 +63,8 @@ function sanitizeGraphFilterNode(raw, depth = 0) {
     return depth === 0 ? { id: 'root', type: 'group', match: 'all', items: [] } : null
   }
   if (raw.type === 'rule') {
-    const prop = typeof raw.property === 'string' ? raw.property.trim().slice(0, 128) : 'file'
-    if (prop.startsWith('prop:') && isForbiddenYamlKey(prop.slice(5))) {
+    const prop = typeof raw.property === 'string' ? raw.property.trim().slice(0, 128) : ''
+    if (!prop || isForbiddenYamlKey(prop) || !VALID_GRAPH_FILTER_PROPS.has(prop)) {
       return null
     }
     const operator = VALID_GRAPH_FILTER_OPS.has(raw.operator) ? raw.operator : 'contains'
@@ -59,7 +73,7 @@ function sanitizeGraphFilterNode(raw, depth = 0) {
     return {
       id: raw.id ? String(raw.id).slice(0, 48) : 'rule-' + Math.random().toString(36).slice(2, 8),
       type: 'rule',
-      property: prop || 'file',
+      property: prop,
       operator,
       value
     }
@@ -85,19 +99,28 @@ function sanitizeGraphGroupBy(raw) {
   if (!raw || typeof raw !== 'object') {
     return { property: 'field', direction: 'asc' }
   }
+  const direction = raw.direction === 'desc' ? 'desc' : 'asc'
   const prop = typeof raw.property === 'string' ? raw.property.trim().slice(0, 120) : ''
-  if (prop.startsWith('prop:') && isForbiddenYamlKey(prop.slice(5))) {
-    return { property: '', direction: 'asc' }
+  if (isForbiddenYamlKey(prop) || (prop.startsWith('prop:') && isForbiddenYamlKey(prop.slice(5)))) {
+    return { property: '', direction }
+  }
+  if (VALID_GRAPH_GROUP_PROPS.has(prop)) {
+    return { property: prop, direction }
   }
   return {
-    property: prop,
-    direction: raw.direction === 'desc' ? 'desc' : 'asc'
+    property: 'field',
+    direction
   }
 }
 
 function sanitizeGraphSettings(raw) {
   if (!raw || typeof raw !== 'object') {
     return {
+      colorMode: 'group',
+      scaleByProgress: true,
+      progressScaleStrength: 1.0,
+      showProgressRing: true,
+      showClusterAura: true,
       arrows: false,
       textFadeThreshold: 0,
       nodeSize: 1.0,
@@ -105,10 +128,15 @@ function sanitizeGraphSettings(raw) {
       centerForce: 0.52,
       repelForce: 10.0,
       linkForce: 1.0,
-      linkDistance: 250
+      linkDistance: 165
     }
   }
   return {
+    colorMode: VALID_GRAPH_COLOR_MODES.has(raw.colorMode) ? raw.colorMode : 'group',
+    scaleByProgress: raw.scaleByProgress === undefined ? true : Boolean(raw.scaleByProgress),
+    progressScaleStrength: clampFloat(raw.progressScaleStrength, 0.5, 2.0, 1.0),
+    showProgressRing: raw.showProgressRing === undefined ? true : Boolean(raw.showProgressRing),
+    showClusterAura: raw.showClusterAura === undefined ? true : Boolean(raw.showClusterAura),
     arrows: Boolean(raw.arrows),
     textFadeThreshold: clampFloat(raw.textFadeThreshold, -3, 3, 0),
     nodeSize: clampFloat(raw.nodeSize, 0.4, 2.5, 1.0),
@@ -116,7 +144,7 @@ function sanitizeGraphSettings(raw) {
     centerForce: clampFloat(raw.centerForce, 0, 1, 0.52),
     repelForce: clampFloat(raw.repelForce, 0, 20, 10.0),
     linkForce: clampFloat(raw.linkForce, 0, 1, 1.0),
-    linkDistance: Math.round(clampFloat(raw.linkDistance, 40, 500, 250))
+    linkDistance: Math.round(clampFloat(raw.linkDistance, 40, 500, 165))
   }
 }
 

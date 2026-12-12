@@ -54,7 +54,13 @@
   import GraphFilterPopover from './GraphFilterPopover.svelte'
   import GraphGroupPopover from './GraphGroupPopover.svelte'
   import GraphSettingsPanel from './GraphSettingsPanel.svelte'
+  import UnderstandingGraphNodeCard from './UnderstandingGraphNodeCard.svelte'
   import { resolveFieldColor } from '../fieldColors.js'
+  import {
+    buildUnderstandingGraphData,
+    computeUnderstandingNodeRadius,
+    resolveUnderstandingNodeVisual
+  } from '../graph/understandingGraph.js'
   import {
     computeNodeGroups,
     prepareGroupedForceData,
@@ -533,8 +539,13 @@
   let fileTree = $state([])
   let fields = $state([])
   let rawNodes = $state.raw([])
-  let rawLinks = $state.raw([])
   let roadmaps = $state({})
+
+  // Graf Pemahaman diturunkan langsung dari node & edge Roadmap seluruh Bidang
+  let understandingGraph = $derived.by(() => buildUnderstandingGraphData(roadmaps, fields))
+  let understandingNodes = $derived(understandingGraph.nodes)
+  let understandingLinks = $derived(understandingGraph.links)
+  let understandingSummary = $derived(understandingGraph.summary)
 
   // Graph Simulation State (d3-force) — menggunakan $state.raw + simTickVersion agar posisi node/edge reaktif 60fps tanpa kloning array
   let simNodes = $state.raw([])
@@ -582,8 +593,11 @@
   /** @type {null | 'filter' | 'group' | 'settings'} */
   let activeGraphPopover = $state(null)
 
-  let filterableProperties = $derived.by(() => getFilterableProperties(rawNodes, fields))
-  let groupableProperties = $derived.by(() => getGroupableProperties(rawNodes))
+  let filterableProperties = $derived.by(() => getFilterableProperties(understandingNodes, fields))
+  let groupableProperties = $derived.by(() => getGroupableProperties())
+  let hoveredNode = $derived(
+    hoveredNodeId ? simNodes.find((n) => n.id === hoveredNodeId) || null : null
+  )
   let activeFilterCount = $derived(countActiveFilterRules(graphFilter))
   let singleSelectedField = $derived(getSingleActiveFieldFilter(graphFilter, fields))
   let activeGroupLabel = $derived.by(() => {
@@ -593,6 +607,8 @@
   })
   let labelBaseOpacity = $derived(computeLabelOpacity(scale, graphSettings.textFadeThreshold, false))
   let activeRoadmapField = $state(null)
+  let pendingRoadmapFocusNode = $state(null)
+  let roadmapFocusSeq = 0
 
   // Mode tampilan tengah: 'graph' | 'field-menu' | 'roadmap' | 'note' | 'practice' | 'practice-item' | 'acp-registry'
   let activeMainPane = $state('graph')
@@ -669,7 +685,7 @@
     },
     {
       id: 'graph-view',
-      label: 'Graf Catatan',
+      label: 'Graf Pemahaman',
       icon: Share2
     },
     {
@@ -688,17 +704,21 @@
     return resolveFieldColor(fieldName, fields, roadmaps)
   }
 
-  // Himpunan node tetangga dan garis yang terhubung langsung ke hoveredNode
+  // Himpunan node tetangga dan garis prasyarat/lanjutan yang terhubung langsung ke hoveredNode
   let hoverContext = $derived.by(() => {
     if (!hoveredNodeId) {
       return {
         active: false,
         neighborNodes: new Set(),
-        incidentLinks: new Set()
+        incidentLinks: new Set(),
+        incomingLinks: new Set(),
+        outgoingLinks: new Set()
       }
     }
     const neighborNodes = new Set([hoveredNodeId])
     const incidentLinks = new Set()
+    const incomingLinks = new Set()
+    const outgoingLinks = new Set()
 
     for (const l of simLinks) {
       const sId = typeof l.source === 'object' ? l.source.id : l.source
@@ -706,16 +726,20 @@
       if (sId === hoveredNodeId) {
         neighborNodes.add(tId)
         incidentLinks.add(l.id)
+        outgoingLinks.add(l.id)
       } else if (tId === hoveredNodeId) {
         neighborNodes.add(sId)
         incidentLinks.add(l.id)
+        incomingLinks.add(l.id)
       }
     }
 
     return {
       active: true,
       neighborNodes,
-      incidentLinks
+      incidentLinks,
+      incomingLinks,
+      outgoingLinks
     }
   })
 
@@ -783,10 +807,10 @@
     simLinks = preparedLinks
     simTickVersion += 1
 
-    const linkDist = Math.max(24, Number(graphSettings.linkDistance ?? DEFAULT_GRAPH_SETTINGS.linkDistance) * 0.55)
+    const linkDist = Math.max(24, Number(graphSettings.linkDistance ?? DEFAULT_GRAPH_SETTINGS.linkDistance) * 0.65)
     const linkStr = getEffectiveLinkStrength(graphSettings.linkForce)
     const repelStr = getEffectiveRepelStrength(graphSettings.repelForce)
-    const collideRad = getEffectiveCollideRadius(graphSettings.nodeSize)
+    const activeSettings = graphSettings
 
     simulation = forceSimulation(simNodes)
       .force(
@@ -797,7 +821,7 @@
           .strength(linkStr)
       )
       .force('charge', forceManyBody().strength(repelStr))
-      .force('collide', forceCollide(collideRad))
+      .force('collide', forceCollide((d) => getEffectiveCollideRadius(d, activeSettings)))
       .force(
         'x',
         forceX((d) => {
@@ -830,10 +854,10 @@
 
   function updateSimulationForces({ restartAlpha = 0.35 } = {}) {
     if (!simulation) return
-    const linkDist = Math.max(24, Number(graphSettings.linkDistance ?? DEFAULT_GRAPH_SETTINGS.linkDistance) * 0.55)
+    const linkDist = Math.max(24, Number(graphSettings.linkDistance ?? DEFAULT_GRAPH_SETTINGS.linkDistance) * 0.65)
     const linkStr = getEffectiveLinkStrength(graphSettings.linkForce)
     const repelStr = getEffectiveRepelStrength(graphSettings.repelForce)
-    const collideRad = getEffectiveCollideRadius(graphSettings.nodeSize)
+    const activeSettings = graphSettings
 
     const linkForceObj = simulation.force('link')
     if (linkForceObj) {
@@ -845,7 +869,7 @@
     }
     const collideForceObj = simulation.force('collide')
     if (collideForceObj) {
-      collideForceObj.radius(collideRad)
+      collideForceObj.radius((d) => getEffectiveCollideRadius(d, activeSettings))
     }
     const xForceObj = simulation.force('x')
     if (xForceObj) {
@@ -896,8 +920,8 @@
   }
 
   function getFilteredGraphInputs(
-    nodesList = rawNodes,
-    linksList = rawLinks,
+    nodesList = understandingNodes,
+    linksList = understandingLinks,
     fieldList = fields,
     activeFilter = graphFilter
   ) {
@@ -1336,7 +1360,6 @@
         fileTree = data.fileTree || []
         fields = data.fields || []
         rawNodes = data.nodes || []
-        rawLinks = data.links || []
         roadmaps = data.roadmaps || {}
         if (data.settings?.aiDefaults) {
           const wsModel = data.settings.aiDefaults.model
@@ -1394,13 +1417,14 @@
     panY = canvasHeight / 2 - 20
   }
 
-  async function openFieldRoadmapPage(fieldName = null) {
+  async function openFieldRoadmapPage(fieldName = null, { focusNodeId = null } = {}) {
     await noteEditorRef?.flushSave?.()
     await fieldRoadmapRef?.flushPendingPersist?.()
     await flushActiveCodingPracticeSave()
     isAiChatExpanded = false
     const cleanField = String(fieldName || '').trim()
     if (!cleanField) {
+      pendingRoadmapFocusNode = null
       activeRoadmapField = null
       activeMainPane = 'field-menu'
       refreshWorkspaceRoadmapsAndTree()
@@ -1420,6 +1444,13 @@
         }
       ]
     }
+    pendingRoadmapFocusNode = focusNodeId
+      ? {
+          fieldName: resolvedFieldName,
+          nodeId: String(focusNodeId),
+          token: ++roadmapFocusSeq
+        }
+      : null
     activeRoadmapField = resolvedFieldName
     activeMainPane = 'roadmap'
   }
@@ -1429,7 +1460,6 @@
     if (data.fileTree) fileTree = data.fileTree
     if (data.fields) fields = data.fields
     if (data.nodes) rawNodes = data.nodes
-    if (data.links) rawLinks = data.links
     if (data.roadmaps) roadmaps = data.roadmaps
     if (
       singleSelectedField &&
@@ -3371,14 +3401,14 @@
         simulation.alphaTarget(0)
       }
       draggedNodeId = null
-      if (wasClick && node?.path) {
-        openNoteByFilePath(node.path)
+      if (wasClick && node?.field) {
+        openFieldRoadmapPage(node.field, { focusNodeId: node.roadmapNodeId })
       }
     }
     isPanning = false
   }
 
-  // Membuka sidebar Chat AI saat user mengirim prompt dari Floating Bar graf catatan
+  // Membuka sidebar Chat AI saat user mengirim prompt dari Floating Bar Graf Pemahaman
   async function handleCreateFieldSubmit({ text = '', mentions = [] } = {}) {
     const clean = String(text || '').trim()
     if (!clean) return
@@ -3417,13 +3447,12 @@
     return clean
   }
 
-  // Sinkronisasi Graph View, File Tree, & Roadmaps ketika AI membuat bidang/catatan
+  // Sinkronisasi Graf Pemahaman, File Tree, & Roadmaps ketika AI membuat bidang/catatan
   function handleAiWorkspaceDataUpdated({ workspaceData, linkedTopic, notifyTitle, notifySubtitle } = {}) {
     if (workspaceData) {
       fileTree = workspaceData.fileTree || fileTree
       fields = workspaceData.fields || fields
       rawNodes = workspaceData.nodes || rawNodes
-      rawLinks = workspaceData.links || rawLinks
       if (workspaceData.roadmaps) {
         roadmaps = workspaceData.roadmaps
       }
@@ -3449,7 +3478,6 @@
         fileTree = res.fileTree || fileTree
         fields = res.fields || fields
         rawNodes = res.nodes || rawNodes
-        rawLinks = res.links || rawLinks
         if (res.roadmaps) {
           roadmaps = res.roadmaps
         }
@@ -3472,6 +3500,7 @@
       ...roadmaps,
       [fieldName]: updatedRoadmap
     }
+    applyFieldFilterToSimulation()
   }
 
   function sanitizeFolderName(rawName) {
@@ -3652,6 +3681,8 @@
       graphGroupBy = { ...DEFAULT_GRAPH_GROUP_BY }
       graphSettings = { ...DEFAULT_GRAPH_SETTINGS }
       activeGraphPopover = null
+      hoveredNodeId = null
+      pendingRoadmapFocusNode = null
       workspaceTabs = []
       codingWorkspaceRefs = {}
       activeNotePath = null
@@ -4075,7 +4106,7 @@
     {/if}
   {/if}
 
-  <!-- 3. Area Utama Tengah: Workspace Tab Bar + Editor Catatan / Menu Bidang / Graph View -->
+  <!-- 3. Area Utama Tengah: Workspace Tab Bar + Editor Catatan / Menu Bidang / Graf Pemahaman -->
   <div
     class="flex-1 h-full flex flex-col min-w-0 min-h-0 overflow-hidden bg-[var(--bg-primary)] {isAiChatExpanded &&
     isChatPanelOpen
@@ -4413,7 +4444,13 @@
             allNotes={rawNodes}
             roadmapHoverEdgeMode={appSettings?.appearance?.roadmapHoverEdgeMode || 'both'}
             activeField={activeMainPane === 'roadmap' ? activeRoadmapField : null}
+            focusNodeRequest={pendingRoadmapFocusNode}
             hideTabBar={true}
+            onFocusNodeHandled={(token) => {
+              if (pendingRoadmapFocusNode?.token === token) {
+                pendingRoadmapFocusNode = null
+              }
+            }}
             onSelectField={(fieldName) => {
               if (fieldName) {
                 openFieldRoadmapPage(fieldName)
@@ -4563,7 +4600,7 @@
         onwheel={handleCanvasWheel}
         onmousedown={handleCanvasMouseDown}
         role="application"
-        aria-label="Graph View Workspace"
+        aria-label="Graf Pemahaman Workspace"
         class="flex-1 h-full relative overflow-hidden bg-[var(--bg-primary)] {activeMainPane !== 'graph'
           ? 'hidden'
           : ''} {isPanning ? 'cursor-grabbing' : 'cursor-grab'}"
@@ -4604,7 +4641,7 @@
           <path d="M 0 1 L 7 4 L 0 7 z" fill="var(--text-secondary)" opacity="0.8" />
         </marker>
         <marker
-          id="graph-arrow-active"
+          id="graph-arrow-incoming"
           viewBox="0 0 8 8"
           markerWidth="6.5"
           markerHeight="6.5"
@@ -4615,6 +4652,18 @@
         >
           <path d="M 0 1 L 7 4 L 0 7 z" fill="var(--accent-blue)" opacity="0.95" />
         </marker>
+        <marker
+          id="graph-arrow-outgoing"
+          viewBox="0 0 8 8"
+          markerWidth="6.5"
+          markerHeight="6.5"
+          refX="7"
+          refY="4"
+          orient="auto"
+          markerUnits="strokeWidth"
+        >
+          <path d="M 0 1 L 7 4 L 0 7 z" fill="var(--accent-cyan)" opacity="0.95" />
+        </marker>
       </defs>
 
       <!-- Latar belakang dot grid -->
@@ -4623,70 +4672,83 @@
       <!-- Transform Group untuk Zoom & Pan -->
       <g transform="translate({panX}, {panY}) scale({scale})">
         <!-- Layer 1: Klaster Aura Kelompok Node -->
-        {#each nodeGroups as cluster, idx (cluster.key)}
-          {@const gradId = `aura-grad-${idx}-${cluster.name.replace(/[^a-zA-Z0-9]/g, '-')}`}
-          {@const isSelectedCluster = Boolean(cluster.isFieldGroup && singleSelectedField && singleSelectedField.toLowerCase() === cluster.name.toLowerCase())}
-          <g class="transition-opacity duration-300">
-            <ellipse
-              cx={cluster.cx}
-              cy={cluster.cy}
-              rx={cluster.rx}
-              ry={cluster.ry}
-              transform="rotate({cluster.angleDeg} {cluster.cx} {cluster.cy})"
-              fill="url(#{gradId})"
-              opacity={isSelectedCluster ? 1 : 0.88}
-            />
-          </g>
-        {/each}
+        {#if graphSettings.showClusterAura !== false}
+          {#each nodeGroups as cluster, idx (cluster.key)}
+            {@const gradId = `aura-grad-${idx}-${cluster.name.replace(/[^a-zA-Z0-9]/g, '-')}`}
+            {@const isSelectedCluster = Boolean(cluster.isFieldGroup && singleSelectedField && singleSelectedField.toLowerCase() === cluster.name.toLowerCase())}
+            <g class="transition-opacity duration-300">
+              <ellipse
+                cx={cluster.cx}
+                cy={cluster.cy}
+                rx={cluster.rx}
+                ry={cluster.ry}
+                transform="rotate({cluster.angleDeg} {cluster.cx} {cluster.cy})"
+                fill="url(#{gradId})"
+                opacity={isSelectedCluster ? 1 : 0.85}
+              />
+            </g>
+          {/each}
+        {/if}
 
-        <!-- Layer 2: Garis Koneksi Antar-Node (Edges) -->
+        <!-- Layer 2: Jalur Prasyarat Antar-Node Roadmap (Edges) -->
         {#each simLinks as link (link.id)}
-          {@const isIncident = hoverContext.active && hoverContext.incidentLinks.has(link.id)}
+          {@const isIncoming = hoverContext.active && hoverContext.incomingLinks.has(link.id)}
+          {@const isOutgoing = hoverContext.active && hoverContext.outgoingLinks.has(link.id)}
+          {@const isIncident = isIncoming || isOutgoing}
           {@const isDimmed = hoverContext.active && !isIncident}
           {@const x1 = getLinkCoord(link.source, 'x', simTickVersion)}
           {@const y1 = getLinkCoord(link.source, 'y', simTickVersion)}
           {@const x2 = getLinkCoord(link.target, 'x', simTickVersion)}
           {@const y2 = getLinkCoord(link.target, 'y', simTickVersion)}
-          {@const sId = typeof link.source === 'object' ? link.source?.id : link.source}
           {@const tId = typeof link.target === 'object' ? link.target?.id : link.target}
           {@const showArrow = Boolean(graphSettings.arrows && !link.isImplicitClusterLink)}
           {@const dx = x2 - x1}
           {@const dy = y2 - y1}
           {@const dist = Math.hypot(dx, dy)}
-          {@const nodeSizeFactor = Number(graphSettings.nodeSize ?? 1)}
-          {@const endTrim = showArrow ? (hoveredNodeId === tId ? 12 : 10.5) * nodeSizeFactor + 4 : 0}
-          {@const startTrim = showArrow && link.bidirectional ? (hoveredNodeId === sId ? 12 : 10.5) * nodeSizeFactor + 4 : 0}
-          {@const canTrim = showArrow && dist > endTrim + startTrim + 6}
+          {@const targetNodeObj = typeof link.target === 'object' ? link.target : null}
+          {@const targetHasRing = graphSettings.showProgressRing !== false && (targetNodeObj?.progressPct || 0) > 0}
+          {@const targetR = computeUnderstandingNodeRadius(targetNodeObj, graphSettings, { isHovered: hoveredNodeId === tId })}
+          {@const endTrim = showArrow ? targetR + (targetHasRing ? 6.5 : 4) : 0}
+          {@const canTrim = showArrow && dist > endTrim + 6}
           {@const ux = canTrim ? dx / dist : 0}
           {@const uy = canTrim ? dy / dist : 0}
-          {@const ax1 = canTrim ? x1 + ux * startTrim : x1}
-          {@const ay1 = canTrim ? y1 + uy * startTrim : y1}
           {@const ax2 = canTrim ? x2 - ux * endTrim : x2}
           {@const ay2 = canTrim ? y2 - uy * endTrim : y2}
           {@const linkThick = Number(graphSettings.linkThickness ?? 1)}
+          {@const edgeStroke = isIncoming ? 'var(--accent-blue)' : isOutgoing ? 'var(--accent-cyan)' : 'var(--text-secondary)'}
+          {@const edgeMarker = isIncoming ? 'url(#graph-arrow-incoming)' : isOutgoing ? 'url(#graph-arrow-outgoing)' : 'url(#graph-arrow-default)'}
           <line
-            x1={ax1}
-            y1={ay1}
+            x1={x1}
+            y1={y1}
             x2={ax2}
             y2={ay2}
-            stroke={isIncident ? 'var(--accent-blue)' : 'var(--text-secondary)'}
-            stroke-width={(isIncident ? 2.4 : 1.6) * linkThick}
-            stroke-opacity={isIncident ? 0.95 : isDimmed ? 0.2 : 0.65}
-            marker-end={canTrim ? (isIncident ? 'url(#graph-arrow-active)' : 'url(#graph-arrow-default)') : undefined}
-            marker-start={canTrim && link.bidirectional ? (isIncident ? 'url(#graph-arrow-active)' : 'url(#graph-arrow-default)') : undefined}
+            stroke={edgeStroke}
+            stroke-width={(isIncident ? 2.3 : 1.45) * linkThick}
+            stroke-opacity={isIncident ? 0.95 : isDimmed ? 0.16 : 0.55}
+            marker-end={canTrim ? edgeMarker : undefined}
             class="transition-[stroke,stroke-opacity,stroke-width] duration-150"
           />
         {/each}
 
-        <!-- Layer 3: Node Catatan (Nodes, tanpa outline) -->
+        <!-- Layer 3: Node Topik Roadmap (Ukuran tumbuh mengikuti progres pemahaman) -->
         {#each simNodes as node (node.id)}
           {@const isHovered = hoveredNodeId === node.id}
           {@const isNeighbor = hoverContext.active && hoverContext.neighborNodes.has(node.id)}
           {@const isDimmed = hoverContext.active && !isNeighbor}
-          {@const nodeSizeFactor = Number(graphSettings.nodeSize ?? 1)}
-          {@const baseR = (isHovered ? 12 : 10.5) * nodeSizeFactor}
+          {@const baseR = computeUnderstandingNodeRadius(node, graphSettings, { isHovered })}
+          {@const hasRing = graphSettings.showProgressRing !== false && (node.progressPct || 0) > 0}
+          {@const ringR = baseR + 3.2}
+          {@const ringCirc = 2 * Math.PI * ringR}
+          {@const ringOffset = ringCirc * (1 - Math.min(100, Math.max(0, node.progressPct || 0)) / 100)}
           {@const gKey = graphGroupBy?.property ? getNodeGroupKey(node, graphGroupBy.property) : ''}
-          {@const groupTint = gKey && graphGroupBy.property !== 'field' ? groupColorByKey.get(gKey) : ''}
+          {@const visual = resolveUnderstandingNodeVisual(node, {
+            colorMode: graphSettings.colorMode || 'group',
+            groupByProperty: graphGroupBy?.property || '',
+            groupKey: gKey,
+            groupColorByKey,
+            getFieldColor,
+            isHovered
+          })}
           {@const labelOpacity = isHovered || isNeighbor ? 1 : isDimmed ? 0 : labelBaseOpacity}
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <g
@@ -4699,24 +4761,45 @@
               if (!draggedNodeId && hoveredNodeId === node.id) hoveredNodeId = null
             }}
             class="cursor-pointer transition-opacity duration-150"
-            style="opacity: {isDimmed ? 0.25 : 1}"
+            style="opacity: {isDimmed ? 0.22 : 1}"
           >
             {#if isHovered}
               <circle
-                r={17 * nodeSizeFactor}
-                fill="var(--accent-blue)"
-                fill-opacity="0.2"
+                r={baseR + 6.5}
+                fill={visual.fill}
+                fill-opacity="0.22"
+              />
+            {/if}
+
+            {#if hasRing}
+              <circle
+                r={ringR}
+                fill="none"
+                stroke="var(--border-color)"
+                stroke-opacity="0.45"
+                stroke-width="2"
+              />
+              <circle
+                r={ringR}
+                fill="none"
+                stroke={node.progressPct >= 100 ? 'var(--accent-green)' : 'var(--accent-blue)'}
+                stroke-width="2.2"
+                stroke-linecap="round"
+                stroke-dasharray={ringCirc}
+                stroke-dashoffset={ringOffset}
+                transform="rotate(-90)"
               />
             {/if}
 
             <circle
               r={baseR}
-              fill={isHovered ? 'var(--accent-blue)' : groupTint || 'var(--text-secondary)'}
+              fill={visual.fill}
+              fill-opacity={visual.fillOpacity}
               class="transition-[fill] duration-150"
             />
             {#if node.title && labelOpacity > 0.02}
               <text
-                y={13.5 + 10.5 * nodeSizeFactor}
+                y={baseR + (hasRing ? 15.5 : 13.5)}
                 text-anchor="middle"
                 fill={isHovered ? 'var(--text-primary)' : 'var(--text-secondary)'}
                 fill-opacity={labelOpacity}
@@ -4729,53 +4812,62 @@
         {/each}
 
         <!-- Layer 4: Label Nama Kelompok di Depan Node -->
-        {#each nodeGroups as cluster (cluster.key)}
-          {#if cluster.isFieldGroup}
-            <!-- svelte-ignore a11y_click_events_have_key_events -->
-            <!-- svelte-ignore a11y_no_static_element_interactions -->
-            <g
-              onclick={(e) => {
-                e.stopPropagation()
-                openFieldRoadmapPage(cluster.name)
-              }}
-              class="select-none cursor-pointer hover:opacity-100"
-            >
-              <text
-                x={cluster.cx + 22}
-                y={cluster.cy + 14}
-                text-anchor="middle"
-                fill={cluster.color.hex}
-                class="font-sans text-[13px] font-medium tracking-tight opacity-90"
+        {#if graphSettings.showClusterAura !== false}
+          {#each nodeGroups as cluster (cluster.key)}
+            {#if cluster.isFieldGroup}
+              <!-- svelte-ignore a11y_click_events_have_key_events -->
+              <!-- svelte-ignore a11y_no_static_element_interactions -->
+              <g
+                onclick={(e) => {
+                  e.stopPropagation()
+                  openFieldRoadmapPage(cluster.name)
+                }}
+                class="select-none cursor-pointer hover:opacity-100"
               >
-                {#if cluster.line2}
-                  <tspan x={cluster.cx + 22} dy="-0.4em">{cluster.line1}</tspan>
-                  <tspan x={cluster.cx + 22} dy="1.3em">{cluster.line2}</tspan>
-                {:else}
-                  <tspan x={cluster.cx + 22} dy="0">{cluster.line1}</tspan>
-                {/if}
-              </text>
-            </g>
-          {:else}
-            <g class="select-none pointer-events-none">
-              <text
-                x={cluster.cx + 22}
-                y={cluster.cy + 14}
-                text-anchor="middle"
-                fill={cluster.color.hex}
-                class="font-sans text-[13px] font-medium tracking-tight opacity-85"
-              >
-                {#if cluster.line2}
-                  <tspan x={cluster.cx + 22} dy="-0.4em">{cluster.line1}</tspan>
-                  <tspan x={cluster.cx + 22} dy="1.3em">{cluster.line2}</tspan>
-                {:else}
-                  <tspan x={cluster.cx + 22} dy="0">{cluster.line1}</tspan>
-                {/if}
-              </text>
-            </g>
-          {/if}
-        {/each}
+                <text
+                  x={cluster.cx + 22}
+                  y={cluster.cy + 14}
+                  text-anchor="middle"
+                  fill={cluster.color.hex}
+                  class="font-sans text-[13px] font-medium tracking-tight opacity-90"
+                >
+                  {#if cluster.line2}
+                    <tspan x={cluster.cx + 22} dy="-0.4em">{cluster.line1}</tspan>
+                    <tspan x={cluster.cx + 22} dy="1.3em">{cluster.line2}</tspan>
+                  {:else}
+                    <tspan x={cluster.cx + 22} dy="0">{cluster.line1}</tspan>
+                  {/if}
+                </text>
+              </g>
+            {:else}
+              <g class="select-none pointer-events-none">
+                <text
+                  x={cluster.cx + 22}
+                  y={cluster.cy + 14}
+                  text-anchor="middle"
+                  fill={cluster.color.hex}
+                  class="font-sans text-[13px] font-medium tracking-tight opacity-85"
+                >
+                  {#if cluster.line2}
+                    <tspan x={cluster.cx + 22} dy="-0.4em">{cluster.line1}</tspan>
+                    <tspan x={cluster.cx + 22} dy="1.3em">{cluster.line2}</tspan>
+                  {:else}
+                    <tspan x={cluster.cx + 22} dy="0">{cluster.line1}</tspan>
+                  {/if}
+                </text>
+              </g>
+            {/if}
+          {/each}
+        {/if}
       </g>
     </svg>
+
+    <UnderstandingGraphNodeCard
+      summary={understandingSummary}
+      visibleCount={simNodes.length}
+      {hoveredNode}
+      fieldColorHex={hoveredNode?.field ? getFieldColor(hoveredNode.field).hex : '#61AFEF'}
+    />
 
     {#if !isLoading && simNodes.length === 0 && fields.length === 0}
       <div class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center pb-16 text-center px-6">
@@ -4790,13 +4882,13 @@
       <div class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center pb-16 text-center px-6">
         <p class="text-sm font-sans font-medium text-[var(--text-secondary)]">
           {activeFilterCount > 0
-            ? 'Tidak ada catatan yang cocok dengan filter aktif'
-            : 'Belum ada catatan pada graf'}
+            ? 'Tidak ada topik yang cocok dengan filter aktif'
+            : 'Belum ada topik pada Graf Pemahaman'}
         </p>
         <p class="mt-1 max-w-md text-xs font-sans text-[var(--text-muted)] leading-relaxed">
           {activeFilterCount > 0
-            ? 'Ubah atau reset aturan pada panel Filter di pojok kanan atas untuk menampilkan catatan.'
-            : `${fields.length} bidang siap dipelajari (${fields.map((f) => f.name).slice(0, 3).join(', ')}${fields.length > 3 ? ', ...' : ''}). Buka Perpustakaan di bilah kiri untuk menelusuri roadmap dan membuat catatan.`}
+            ? 'Ubah atau reset aturan pada panel Filter di pojok kanan atas untuk menampilkan node pemahaman.'
+            : `${fields.length} bidang tersedia (${fields.map((f) => f.name).slice(0, 3).join(', ')}${fields.length > 3 ? ', ...' : ''}). Buka Perpustakaan di bilah kiri untuk menyusun node topik pada roadmap.`}
         </p>
       </div>
     {/if}
@@ -4808,7 +4900,7 @@
       onwheel={(e) => e.stopPropagation()}
       role="toolbar"
       tabindex="-1"
-      aria-label="Kontrol Kanvas Graf"
+      aria-label="Kontrol Kanvas Graf Pemahaman"
       class="absolute top-3.5 right-4 z-30 flex items-center gap-2 cursor-default"
     >
       <!-- Filter, Group By, & Setelan Graf -->
@@ -4817,7 +4909,7 @@
         <button
           type="button"
           aria-expanded={activeGraphPopover === 'filter'}
-          aria-label="Filter Catatan pada Graf"
+          aria-label="Filter Topik pada Graf Pemahaman"
           onclick={() => toggleGraphPopover('filter')}
           class="h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg border text-xs font-sans shadow-md backdrop-blur transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-blue)] {activeFilterCount > 0 || activeGraphPopover === 'filter'
             ? 'border-[var(--accent-blue)]/55 bg-[var(--bg-secondary)]/95 text-[var(--accent-blue)] font-medium'
@@ -4844,7 +4936,7 @@
         <button
           type="button"
           aria-expanded={activeGraphPopover === 'group'}
-          aria-label="Kelompokkan Node Graf"
+          aria-label="Kelompokkan Node Graf Pemahaman"
           onclick={() => toggleGraphPopover('group')}
           class="h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg border text-xs font-sans shadow-md backdrop-blur transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-blue)] {activeGraphPopover === 'group'
             ? 'border-[var(--accent-blue)]/55 bg-[var(--bg-secondary)]/95 text-[var(--accent-blue)] font-medium'
@@ -4860,8 +4952,8 @@
         <button
           type="button"
           aria-expanded={activeGraphPopover === 'settings'}
-          aria-label="Setelan Graf"
-          title="Setelan Graf"
+          aria-label="Setelan Graf Pemahaman"
+          title="Setelan Graf Pemahaman"
           onclick={() => toggleGraphPopover('settings')}
           class="h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg border text-xs font-sans shadow-md backdrop-blur transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-blue)] {activeGraphPopover === 'settings'
             ? 'border-[var(--accent-blue)]/55 bg-[var(--bg-secondary)]/95 text-[var(--accent-blue)] font-medium'
@@ -4876,7 +4968,7 @@
             filter={graphFilter}
             propertyOptions={filterableProperties}
             matchedCount={simNodes.length}
-            totalCount={rawNodes.length}
+            totalCount={understandingNodes.length}
             onchange={handleGraphFilterChange}
             onclose={() => (activeGraphPopover = null)}
           />

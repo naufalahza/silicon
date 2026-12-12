@@ -24,7 +24,7 @@ Seluruh komponen Svelte wajib menggunakan CSS Custom Properties dari `app.css` a
 
 | Token CSS | Atom One Dark | Atom One Light | Penggunaan Utama |
 | :--- | :--- | :--- | :--- |
-| `--bg-primary` | `#282C34` | `#FAFAFA` | Kanvas kerja utama (Graph View, Editor, Roadmap, Practice) |
+| `--bg-primary` | `#282C34` | `#FAFAFA` | Kanvas kerja utama (Graf Pemahaman, Editor, Roadmap, Practice) |
 | `--bg-secondary` | `#21252B` | `#EAEAEB` | Titlebar, Activity Rail, Sidebar (`File Tree`, `AI Chat`, `Threads`), Tab bar |
 | `--bg-surface` / `--bg-hover` | `#2C313A` / `#323842` | `#E5E5E6` / `#DBDBDC` | Kartu, popover, modal, tombol sekunder, hover state |
 | `--border-color` | `#3E4451` / `#181A1F` | `#D3D4D5` | Pemisah pane `1px`, border kartu halus |
@@ -54,12 +54,12 @@ Seluruh komponen Svelte wajib menggunakan CSS Custom Properties dari `app.css` a
    - *(Template Workspace / SE Career Learning Path saat ini masuk dalam Roadmap Pengembangan di `notebook-app/app-spec.md`.)*
    - Toast notifikasi wajib membedakan jenis pesan (sukses, peringatan, error) dengan ikon & warna semantik sesuai konteks (jangan selalu ikon centang hijau untuk error!).
 2. **Workspace Shell, Unified Tab Bar, & Sidebars (`WorkspaceGraphView.svelte`):**
-   - Custom titlebar frameless, left/right Activity Rails (`File Tree`, `Knowledge Graph`, `Perpustakaan / Bidang`, `Latihan`, serta posisi dinamis `AI Chat` & `Threads`), panel dock yang dapat di-resize dan di-collapse, serta unified tab bar (`note`, `roadmap`, `skill`, `practice`, `practice-item`, `acp-registry`) + kanvas utama (`graph`, `field-menu`).
+   - Custom titlebar frameless, left/right Activity Rails (`File Tree`, `Graf Pemahaman`, `Perpustakaan / Bidang`, `Latihan`, serta posisi dinamis `AI Chat` & `Threads`), panel dock yang dapat di-resize dan di-collapse, serta unified tab bar (`note`, `roadmap`, `skill`, `practice`, `practice-item`, `acp-registry`) + kanvas utama (`graph`, `field-menu`).
    - Aksi **"Muat ulang pohon folder"** hanya menyegarkan pohon file & data graf/roadmap—**dilarang** me-reset sesi tab/kamera yang sedang dibuka user.
    - Hormati pengaturan `general.confirmBeforeDelete` secara konsisten di seluruh alur hapus (catatan, folder, bidang, skill, latihan).
-3. **Knowledge Graph (`d3-force`) & Interactive Roadmap (`@xyflow/svelte`):**
-   - **Knowledge Graph (`WorkspaceGraphView.svelte`, `GraphFilterPopover`, `GraphGroupPopover`, `GraphSettingsPanel`):** Mendukung filter boolean rekursif (properti bawaan & custom frontmatter), pengelompokan klaster PCA ellipse, dan pengaturan fisika/tampilan; klaster memakai radial gradient halus tanpa filter `feGaussianBlur` berat pada 60fps tick; gunakan `$state.raw` untuk simNodes/simLinks dan hindari `transition-all` pada garis `<line>` yang bergerak tiap frame.
-   - **Field Roadmap (`FieldRoadmapView.svelte` & `RoadmapEditorInspector.svelte`):** Render pohon/DAG kurikulum interaktif menggunakan **Svelte Flow (`@xyflow/svelte`)** dengan dukungan mode baca & edit, grup terukur (`RoadmapGroupNode`), drawer detail subtopik (deskripsi Markdown+KaTeX, referensi, catatan terkait, latihan terkait), dan undo/konfirmasi untuk penghapusan node/edge.
+3. **Graf Pemahaman (`d3-force`) & Interactive Roadmap (`@xyflow/svelte`):**
+   - **Graf Pemahaman (`WorkspaceGraphView.svelte`, `understandingGraph.js`, `UnderstandingGraphNodeCard.svelte`, `GraphFilterPopover`, `GraphGroupPopover`, `GraphSettingsPanel`):** Memvisualisasikan node topik **Roadmap** & jalur prasyarat berarah lintas Field dengan ukuran & cincin progres dinamis sesuai pencapaian belajar, mode pewarnaan (`Kelompok`/`Status Progres`/`Tingkat`), filter boolean rekursif atribut Roadmap, pengelompokan klaster PCA ellipse, HUD & kartu pratinjau hover non-blocking, serta klik-untuk-fokus langsung ke node Roadmap; klaster memakai radial gradient halus tanpa filter `feGaussianBlur` berat pada 60fps tick; gunakan `$state.raw` untuk `simNodes`/`simLinks` dan hindari `transition-all` pada garis `<line>` yang bergerak tiap frame.
+   - **Field Roadmap (`FieldRoadmapView.svelte` & `RoadmapEditorInspector.svelte`):** Render pohon/DAG kurikulum interaktif menggunakan **Svelte Flow (`@xyflow/svelte`)** dengan dukungan mode baca & edit, grup terukur (`RoadmapGroupNode`), drawer detail subtopik (deskripsi Markdown+KaTeX, referensi, catatan terkait, latihan terkait), fokus node langsung dari Graf Pemahaman (`focusNodeRequest`), dan undo/konfirmasi untuk penghapusan node/edge.
 4. **AI Chat, Probing, & ACP UI (`AiFieldCreationChat.svelte`, `AiChatComposer.svelte`, `AcpRegistryView.svelte`):**
    - Composer mendukung `@` mention (`field`, `folder`, `note`, `file`, `roadmap-node`) dan `/` slash-command skill dengan kursor multiline yang stabil.
    - Tampilkan *collapsible activity steps* berlabel ramah pengguna, kartu pertanyaan/probing interaktif (pilihan + "Saya belum tahu" + opsi kustom), kartu persetujuan izin ACP, dan banner error transparan (dengan tombol Coba Lagi / Buka Setelan AI / Login Google).

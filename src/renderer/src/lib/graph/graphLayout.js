@@ -1,41 +1,67 @@
 /**
- * Helper geometri murni untuk tata letak klaster & inisialisasi posisi Graph View (`d3-force`).
- * Diekstrak dari WorkspaceGraphView.svelte agar mudah diuji dan tidak membebani komponen UI.
+ * Helper geometri murni untuk tata letak klaster & inisialisasi posisi Graf Pemahaman (`d3-force`).
  */
 
 import { FIELD_COLOR_PRESETS, hexToRgbString } from '../fieldColors.js'
-import { isForbiddenYamlKey } from '../../../../main/utils/yamlLite.js'
+import {
+  UNDERSTANDING_LEVEL_LABELS,
+  UNDERSTANDING_STATUS_LABELS
+} from './understandingGraph.js'
 
-const STANDALONE_OFFSETS = [
-  { x: -120, y: -70 },
-  { x: -200, y: 80 },
-  { x: -240, y: -20 },
-  { x: -150, y: 155 }
+const GOLDEN_ANGLE_RAD = Math.PI * (3 - Math.sqrt(5))
+
+const STATUS_ORDER = [
+  UNDERSTANDING_STATUS_LABELS.completed,
+  UNDERSTANDING_STATUS_LABELS.in_progress,
+  UNDERSTANDING_STATUS_LABELS.not_started
 ]
 
-const CLUSTER_RING_OFFSETS = [
-  { x: 110, y: -20 },
-  { x: -50, y: -110 },
-  { x: 190, y: -155 },
-  { x: -125, y: 30 },
-  { x: -235, y: 145 }
+const LEVEL_ORDER = [
+  UNDERSTANDING_LEVEL_LABELS.dasar,
+  UNDERSTANDING_LEVEL_LABELS.menengah,
+  UNDERSTANDING_LEVEL_LABELS.lanjut
 ]
+
+const STATUS_COLOR_MAP = {
+  [UNDERSTANDING_STATUS_LABELS.completed]: '#98C379',
+  [UNDERSTANDING_STATUS_LABELS.in_progress]: '#61AFEF',
+  [UNDERSTANDING_STATUS_LABELS.not_started]: '#828997'
+}
+
+const LEVEL_COLOR_MAP = {
+  [UNDERSTANDING_LEVEL_LABELS.dasar]: '#56B6C2',
+  [UNDERSTANDING_LEVEL_LABELS.menengah]: '#E5C07B',
+  [UNDERSTANDING_LEVEL_LABELS.lanjut]: '#C678DD'
+}
+
+/**
+ * Distribusi phyllotaxis deterministik agar puluhan node roadmap tidak bertumpuk di satu titik awal.
+ */
+function computeSpiralOffset(index, spacing = 34) {
+  const i = Math.max(0, Number(index) || 0)
+  const r = spacing * Math.sqrt(i + 0.5)
+  const theta = i * GOLDEN_ANGLE_RAD
+  return {
+    x: Math.cos(theta) * r,
+    y: Math.sin(theta) * r
+  }
+}
 
 export function computeFieldCenters(fieldList = []) {
   const map = new Map()
   if (!Array.isArray(fieldList) || fieldList.length === 0) return map
 
   if (fieldList.length === 1) {
-    map.set(fieldList[0].name, { x: 110, y: 10 })
+    map.set(fieldList[0].name, { x: 0, y: 0 })
     return map
   }
 
-  const radius = Math.min(340, 175 + fieldList.length * 32)
+  const radius = Math.min(620, 220 + fieldList.length * 46)
   fieldList.forEach((f, idx) => {
     const angle = (idx / fieldList.length) * Math.PI * 2 - Math.PI / 4
     map.set(f.name, {
       x: Math.cos(angle) * radius,
-      y: Math.sin(angle) * radius * 0.78
+      y: Math.sin(angle) * radius * 0.8
     })
   })
   return map
@@ -60,24 +86,20 @@ export function prepareForceGraphData(nodesData = [], linksData = [], fieldList 
       const center = fieldCenters.get(n.field)
       const idxInField = fieldMemberCounter.get(n.field) || 0
       fieldMemberCounter.set(n.field, idxInField + 1)
-      const preset =
-        CLUSTER_RING_OFFSETS[idxInField % CLUSTER_RING_OFFSETS.length] || {
-          x: Math.cos(idxInField) * 90,
-          y: Math.sin(idxInField) * 90
-        }
+      const offset = computeSpiralOffset(idxInField, 32)
       return {
         ...n,
-        x: center.x + preset.x,
-        y: center.y + preset.y
+        x: center.x + offset.x,
+        y: center.y + offset.y
       }
     }
 
-    const preset = STANDALONE_OFFSETS[standaloneIdx % STANDALONE_OFFSETS.length]
+    const offset = computeSpiralOffset(standaloneIdx, 36)
     standaloneIdx += 1
     return {
       ...n,
-      x: preset.x,
-      y: preset.y
+      x: offset.x,
+      y: offset.y
     }
   })
 
@@ -135,8 +157,8 @@ function computeEllipseForNodes(name, memberNodes, color, extra = {}) {
     if (ry > maxPerp) maxPerp = ry
   }
 
-  const rx = maxAlong + 95
-  const ry = Math.max(115, maxPerp + 85)
+  const rx = maxAlong + 90
+  const ry = Math.max(110, maxPerp + 80)
 
   const words = String(name || '').split(/\s+/)
   let line1 = name
@@ -185,33 +207,13 @@ export function computeFieldClusters({
   return result
 }
 
-export function getGroupableProperties(nodes = []) {
-  const builtIns = [
+export function getGroupableProperties() {
+  return [
     { id: 'field', label: 'Bidang' },
-    { id: 'folder', label: 'Folder' },
-    { id: 'tags', label: 'Topik (tags)' },
-    { id: 'aliases', label: 'Aliases' }
+    { id: 'group', label: 'Modul / Grup' },
+    { id: 'status', label: 'Status Progres' },
+    { id: 'level', label: 'Tingkat' }
   ]
-
-  const customKeys = new Map()
-  for (const node of Array.isArray(nodes) ? nodes : []) {
-    const props = node?.properties && typeof node.properties === 'object' ? node.properties : null
-    if (!props) continue
-    for (const key of Object.keys(props)) {
-      if (!key || isForbiddenYamlKey(key)) continue
-      const lower = key.toLowerCase()
-      if (lower === 'tags' || lower === 'aliases') continue
-      if (!customKeys.has(lower)) {
-        customKeys.set(lower, key)
-      }
-    }
-  }
-
-  const customs = Array.from(customKeys.values())
-    .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }))
-    .map((key) => ({ id: `prop:${key}`, label: key }))
-
-  return [...builtIns, ...customs]
 }
 
 export function getNodeGroupKey(node, groupByProperty = '') {
@@ -221,55 +223,34 @@ export function getNodeGroupKey(node, groupByProperty = '') {
   if (prop === 'field') {
     return String(node.field || '').trim()
   }
-  if (prop === 'folder') {
-    return String(node.folder || '').trim()
+  if (prop === 'group') {
+    return String(node.group || '').trim()
   }
-  if (prop === 'tags') {
-    if (!Array.isArray(node.tags)) return ''
-    const first = node.tags.find((t) => String(t || '').trim())
-    return first ? String(first).trim() : ''
+  if (prop === 'status') {
+    return String(node.statusLabel || '').trim()
   }
-  if (prop === 'aliases') {
-    const list = Array.isArray(node.aliases)
-      ? node.aliases
-      : Array.isArray(node.properties?.aliases)
-        ? node.properties.aliases
-        : []
-    const first = list.find((a) => String(a || '').trim())
-    return first ? String(first).trim() : ''
-  }
-  if (prop.startsWith('prop:')) {
-    const key = prop.slice(5)
-    if (!key || isForbiddenYamlKey(key)) return ''
-    const props = node.properties && typeof node.properties === 'object' ? node.properties : null
-    if (!props) return ''
-    let raw
-    if (Object.prototype.hasOwnProperty.call(props, key)) {
-      raw = props[key]
-    } else {
-      const lower = key.toLowerCase()
-      for (const [k, v] of Object.entries(props)) {
-        if (k.toLowerCase() === lower) {
-          raw = v
-          break
-        }
-      }
-    }
-    if (raw === undefined || raw === null) return ''
-    if (typeof raw === 'boolean') return raw ? 'Ya (true)' : 'Tidak (false)'
-    if (Array.isArray(raw)) {
-      const first = raw.find((item) => String(item ?? '').trim() !== '')
-      return first !== undefined ? String(first).trim() : ''
-    }
-    return String(raw).trim()
+  if (prop === 'level') {
+    return String(node.levelLabel || '').trim()
   }
 
   return ''
 }
 
-export function sortGroupKeys(keys = [], direction = 'asc') {
+export function sortGroupKeys(keys = [], direction = 'asc', groupByProperty = '') {
   const unique = Array.from(new Set(keys.filter(Boolean)))
-  unique.sort((a, b) => String(a).localeCompare(String(b), undefined, { sensitivity: 'base' }))
+  if (groupByProperty === 'status' || groupByProperty === 'level') {
+    const order = groupByProperty === 'status' ? STATUS_ORDER : LEVEL_ORDER
+    unique.sort((a, b) => {
+      const ia = order.indexOf(a)
+      const ib = order.indexOf(b)
+      if (ia !== -1 && ib !== -1) return ia - ib
+      if (ia !== -1) return -1
+      if (ib !== -1) return 1
+      return String(a).localeCompare(String(b), undefined, { sensitivity: 'base' })
+    })
+  } else {
+    unique.sort((a, b) => String(a).localeCompare(String(b), undefined, { sensitivity: 'base' }))
+  }
   if (direction === 'desc') {
     unique.reverse()
   }
@@ -285,10 +266,27 @@ export function computeGroupColorMap(
   if (groupByProperty === 'field') {
     for (const key of groupKeys) {
       const c = getFieldColor(key)
+      const hex = c?.hex || '#61AFEF'
       colorMap.set(key, {
-        hex: c?.hex || '#61AFEF',
-        rgb: c?.rgb || hexToRgbString(c?.hex || '#61AFEF')
+        hex,
+        rgb: c?.rgb || hexToRgbString(hex)
       })
+    }
+    return colorMap
+  }
+
+  if (groupByProperty === 'status') {
+    for (const key of groupKeys) {
+      const hex = STATUS_COLOR_MAP[key] || '#61AFEF'
+      colorMap.set(key, { hex, rgb: hexToRgbString(hex) })
+    }
+    return colorMap
+  }
+
+  if (groupByProperty === 'level') {
+    for (const key of groupKeys) {
+      const hex = LEVEL_COLOR_MAP[key] || '#61AFEF'
+      colorMap.set(key, { hex, rgb: hexToRgbString(hex) })
     }
     return colorMap
   }
@@ -332,7 +330,7 @@ export function prepareGroupedForceData(
     }
   }
 
-  const sortedKeys = prop ? sortGroupKeys(rawKeys, direction) : []
+  const sortedKeys = prop ? sortGroupKeys(rawKeys, direction, prop) : []
   const groupCenters = computeFieldCenters(sortedKeys.map((name) => ({ name })))
   const groupColorMap = computeGroupColorMap(sortedKeys, prop, getFieldColor)
 
@@ -350,26 +348,22 @@ export function prepareGroupedForceData(
       const center = groupCenters.get(groupKey)
       const idxInGroup = groupMemberCounter.get(groupKey) || 0
       groupMemberCounter.set(groupKey, idxInGroup + 1)
-      const preset =
-        CLUSTER_RING_OFFSETS[idxInGroup % CLUSTER_RING_OFFSETS.length] || {
-          x: Math.cos(idxInGroup) * 90,
-          y: Math.sin(idxInGroup) * 90
-        }
+      const offset = computeSpiralOffset(idxInGroup, 32)
       return {
         ...n,
         _groupKey: groupKey,
-        x: center.x + preset.x,
-        y: center.y + preset.y
+        x: center.x + offset.x,
+        y: center.y + offset.y
       }
     }
 
-    const preset = STANDALONE_OFFSETS[standaloneIdx % STANDALONE_OFFSETS.length]
+    const offset = computeSpiralOffset(standaloneIdx, 36)
     standaloneIdx += 1
     return {
       ...n,
       _groupKey: groupKey,
-      x: preset.x,
-      y: preset.y
+      x: offset.x,
+      y: offset.y
     }
   })
 
@@ -411,7 +405,7 @@ export function computeNodeGroups({
     arr.push(n)
   }
 
-  const sortedKeys = sortGroupKeys(Array.from(buckets.keys()), direction)
+  const sortedKeys = sortGroupKeys(Array.from(buckets.keys()), direction, prop)
   const colorMap = computeGroupColorMap(sortedKeys, prop, getFieldColor)
 
   const result = []

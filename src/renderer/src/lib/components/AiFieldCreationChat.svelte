@@ -1048,7 +1048,7 @@
           workspaceData: res.workspaceData,
           linkedTopic: res.createdField,
           notifyTitle: `Bidang "${res.createdField}" dibuat`,
-          notifySubtitle: 'Bidang ditambahkan ke Graph View dan Roadmap.'
+          notifySubtitle: 'Bidang ditambahkan ke Graf Pemahaman dan Roadmap.'
         })
       }
       await scrollToBottom()

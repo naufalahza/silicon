@@ -2,16 +2,17 @@
   import {
     Plus,
     X,
-    FileText,
-    Folder,
+    BookOpen,
+    Box,
     Layers,
-    Tag,
-    CornerUpRight,
-    Type,
-    List,
+    Gauge,
+    CheckCircle2,
+    FileText,
+    ListChecks,
+    Signal,
     Hash,
     CheckSquare,
-    Calendar,
+    Type,
     RotateCcw
   } from 'lucide-svelte'
   import {
@@ -43,8 +44,8 @@
   function getPropertyDef(propId) {
     return (
       propertyOptions.find((p) => p.id === propId) || {
-        id: propId || 'file',
-        label: propId || 'Catatan',
+        id: propId || 'topic',
+        label: propId || 'Topik',
         type: 'text',
         suggestions: []
       }
@@ -52,15 +53,16 @@
   }
 
   function getPropertyIcon(propDef) {
-    if (propDef.id === 'file') return FileText
-    if (propDef.id === 'folder' || propDef.id === 'path') return Folder
+    if (propDef.id === 'topic') return Box
     if (propDef.id === 'field') return Layers
-    if (propDef.id === 'tags') return Tag
-    if (propDef.id === 'aliases') return CornerUpRight
-    if (propDef.type === 'list') return List
+    if (propDef.id === 'group') return BookOpen
+    if (propDef.id === 'status') return CheckCircle2
+    if (propDef.id === 'level') return Signal
+    if (propDef.id === 'progress') return Gauge
+    if (propDef.id === 'notesCount' || propDef.id === 'hasNotes') return FileText
+    if (propDef.id === 'solvedPracticeCount' || propDef.id === 'totalPracticeCount') return ListChecks
     if (propDef.type === 'number') return Hash
     if (propDef.type === 'checkbox') return CheckSquare
-    if (propDef.type === 'date') return Calendar
     return Type
   }
 
@@ -90,8 +92,8 @@
 
   function handleAddRule(groupId) {
     const newRule = createFilterRule({
-      property: 'file',
-      operator: 'links_to',
+      property: 'topic',
+      operator: 'contains',
       value: ''
     })
     onchange(
@@ -107,8 +109,8 @@
       match: 'all',
       items: [
         createFilterRule({
-          property: 'file',
-          operator: 'links_to',
+          property: 'status',
+          operator: 'is',
           value: ''
         })
       ]
@@ -132,11 +134,15 @@
     onchange(
       mapTree(filter, ruleId, (r) => {
         const keepOp = validOps.includes(r.operator) ? r.operator : defaultOp
+        const resetVal =
+          !operatorRequiresValue(keepOp) || def.type === 'enum' || def.type === 'number'
+            ? ''
+            : r.value
         return {
           ...r,
           property: nextPropId,
           operator: keepOp,
-          value: operatorRequiresValue(keepOp) ? r.value : ''
+          value: resetVal
         }
       })
     )
@@ -215,13 +221,13 @@
                 di mana
               </span>
               <div class="flex-1 min-w-0 flex items-center rounded-md border border-[var(--border-color)] bg-[var(--bg-primary)] overflow-hidden focus-within:border-[var(--accent-blue)] transition-colors">
-                <div class="flex items-center gap-1 pl-2 pr-1 h-7 shrink-0 max-w-[130px]">
+                <div class="flex items-center gap-1 pl-2 pr-1 h-7 shrink-0 max-w-[144px]">
                   <PropIcon class="w-3 h-3 text-[var(--text-muted)] shrink-0" />
                   <select
-                    aria-label="Properti filter"
+                    aria-label="Atribut filter"
                     value={item.property}
                     onchange={(e) => handleRulePropertyChange(item.id, e.currentTarget.value)}
-                    class="bg-transparent text-[11px] font-sans text-[var(--text-primary)] focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-blue)] cursor-pointer truncate max-w-[100px]"
+                    class="bg-transparent text-[11px] font-sans text-[var(--text-primary)] focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-blue)] cursor-pointer truncate max-w-[114px]"
                   >
                     {#each propertyOptions as opt (opt.id)}
                       <option value={opt.id} class="bg-[var(--bg-surface)] text-[var(--text-primary)]">
@@ -248,21 +254,41 @@
 
                 {#if needsValue}
                   <div class="w-px h-4 bg-[var(--border-color)] shrink-0"></div>
-                  <input
-                    type={propDef.type === 'number' ? 'number' : propDef.type === 'date' ? 'date' : 'text'}
-                    step={propDef.type === 'number' ? 'any' : undefined}
-                    value={item.value || ''}
-                    list={propDef.suggestions?.length ? listId : undefined}
-                    placeholder="Kosong"
-                    oninput={(e) => handleRuleValueChange(item.id, e.currentTarget.value)}
-                    class="flex-1 min-w-[70px] h-7 px-2 bg-transparent text-[11px] font-sans text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
-                  />
-                  {#if propDef.suggestions?.length}
-                    <datalist id={listId}>
-                      {#each propDef.suggestions.slice(0, 60) as sug (sug)}
-                        <option value={sug}></option>
+                  {#if propDef.type === 'enum' && propDef.suggestions?.length}
+                    <select
+                      aria-label="Nilai filter"
+                      value={item.value || ''}
+                      onchange={(e) => handleRuleValueChange(item.id, e.currentTarget.value)}
+                      class="flex-1 min-w-[80px] h-7 px-2 bg-transparent text-[11px] font-sans text-[var(--text-primary)] focus:outline-none cursor-pointer"
+                    >
+                      <option value="" class="bg-[var(--bg-surface)] text-[var(--text-muted)]">
+                        Pilih...
+                      </option>
+                      {#each propDef.suggestions as sug (sug)}
+                        <option value={sug} class="bg-[var(--bg-surface)] text-[var(--text-primary)]">
+                          {sug}
+                        </option>
                       {/each}
-                    </datalist>
+                    </select>
+                  {:else}
+                    <input
+                      type={propDef.type === 'number' ? 'number' : 'text'}
+                      step={propDef.type === 'number' ? 'any' : undefined}
+                      min={propDef.type === 'number' ? '0' : undefined}
+                      max={propDef.id === 'progress' ? '100' : undefined}
+                      value={item.value || ''}
+                      list={propDef.suggestions?.length ? listId : undefined}
+                      placeholder={propDef.id === 'progress' ? '0–100' : 'Nilai...'}
+                      oninput={(e) => handleRuleValueChange(item.id, e.currentTarget.value)}
+                      class="flex-1 min-w-[70px] h-7 px-2 bg-transparent text-[11px] font-sans text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+                    />
+                    {#if propDef.suggestions?.length}
+                      <datalist id={listId}>
+                        {#each propDef.suggestions.slice(0, 60) as sug (sug)}
+                          <option value={sug}></option>
+                        {/each}
+                      </datalist>
+                    {/if}
                   {/if}
                 {:else}
                   <div class="flex-1"></div>
@@ -284,7 +310,7 @@
       </div>
     {:else}
       <div class="text-[11px] font-sans text-[var(--text-muted)] px-1 py-0.5">
-        Belum ada aturan filter. Menampilkan seluruh catatan.
+        Belum ada aturan filter. Menampilkan seluruh topik pada Graf Pemahaman.
       </div>
     {/if}
 
@@ -313,14 +339,14 @@
 
 <div
   role="dialog"
-  aria-label="Filter Graf Catatan"
-  class="absolute top-full right-0 mt-1.5 w-[min(480px,75vw)] max-h-[min(540px,calc(100vh-11rem))] flex flex-col rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] shadow-2xl overflow-hidden z-50"
+  aria-label="Filter Graf Pemahaman"
+  class="absolute top-full right-0 mt-1.5 w-[min(490px,78vw)] max-h-[min(540px,calc(100vh-11rem))] flex flex-col rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] shadow-2xl overflow-hidden z-50"
 >
   <div class="flex items-center justify-between px-3 py-2 border-b border-[var(--border-color)]/75 bg-[var(--bg-secondary)]/70 shrink-0">
     <div class="flex items-center gap-2">
       <span class="text-xs font-sans font-semibold text-[var(--text-primary)]">Filter</span>
       <span class="px-1.5 py-0.5 rounded text-[10px] font-sans bg-[var(--bg-primary)] text-[var(--text-secondary)] border border-[var(--border-color)]/70">
-        {matchedCount}/{totalCount} catatan
+        {matchedCount}/{totalCount} topik
       </span>
       {#if activeRulesCount > 0}
         <span class="px-1.5 py-0.5 rounded text-[10px] font-sans bg-[var(--accent-blue)]/15 text-[var(--accent-blue)] font-medium">

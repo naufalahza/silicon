@@ -31,7 +31,7 @@ export const HOTKEY_ACTIONS = [
   },
   {
     id: 'open-graph-view',
-    label: 'Navigasi: Buka Graf Catatan',
+    label: 'Navigasi: Buka Graf Pemahaman',
     category: 'Navigasi',
     defaultCombo: ''
   },

@@ -10,7 +10,7 @@ test('graphLayout: computeFieldCenters produces deterministic finite coordinates
   assert.equal(computeFieldCenters([]).size, 0)
 
   const single = computeFieldCenters([{ name: 'Sistem Operasi' }])
-  assert.deepEqual(single.get('Sistem Operasi'), { x: 110, y: 10 })
+  assert.deepEqual(single.get('Sistem Operasi'), { x: 0, y: 0 })
 
   const multi = computeFieldCenters([
     { name: 'Algoritma' },
@@ -23,22 +23,25 @@ test('graphLayout: computeFieldCenters produces deterministic finite coordinates
   }
 })
 
-test('graphLayout: prepareForceGraphData preserves existing coordinates and assigns new node positions', () => {
+test('graphLayout: prepareForceGraphData preserves existing coordinates and spreads 50+ nodes without overlap', () => {
   const fields = [{ name: 'Algoritma' }]
-  const prevNodes = [{ id: 'n1', field: 'Algoritma', x: 123, y: 456 }]
-  const nodesData = [
-    { id: 'n1', field: 'Algoritma', title: 'Tree' },
-    { id: 'n2', field: 'Algoritma', title: 'Graph' },
-    { id: 'n3', field: '', title: 'Standalone' }
-  ]
-  const linksData = [{ id: 'l1', source: 'n1', target: 'n2' }]
+  const prevNodes = [{ id: 'Algoritma::n0', field: 'Algoritma', x: 123, y: 456 }]
+  const nodesData = Array.from({ length: 55 }, (_, i) => ({
+    id: `Algoritma::n${i}`,
+    field: 'Algoritma',
+    title: `Topik ${i}`
+  }))
+  const linksData = [{ id: 'l1', source: 'Algoritma::n0', target: 'Algoritma::n1' }]
 
   const { preparedNodes, preparedLinks } = prepareForceGraphData(nodesData, linksData, fields, prevNodes)
-  assert.equal(preparedNodes.length, 3)
+  assert.equal(preparedNodes.length, 55)
   assert.equal(preparedNodes[0].x, 123)
   assert.equal(preparedNodes[0].y, 456)
-  assert.ok(Number.isFinite(preparedNodes[1].x) && Number.isFinite(preparedNodes[1].y))
-  assert.ok(Number.isFinite(preparedNodes[2].x) && Number.isFinite(preparedNodes[2].y))
+
+  const uniqueCoords = new Set(
+    preparedNodes.slice(1).map((n) => `${Math.round(n.x * 10)}:${Math.round(n.y * 10)}`)
+  )
+  assert.equal(uniqueCoords.size, 54)
   assert.equal(preparedLinks.length, 1)
 })
 
@@ -59,7 +62,7 @@ test('graphLayout: computeFieldClusters builds bounding ellipses and respects se
   assert.equal(all[0].cy, 20)
   assert.equal(all[0].line1, 'Algoritma Struktur')
   assert.equal(all[0].line2, 'Data')
-  assert.ok(all[0].rx >= 165 && all[0].ry >= 115)
+  assert.ok(all[0].rx >= 160 && all[0].ry >= 110)
 
   const filtered = computeFieldClusters({
     fields,

@@ -1,14 +1,32 @@
 import { isForbiddenYamlKey } from '../../../../main/utils/yamlLite.js'
-import { inferPropertyType } from '../markdown/noteProperties.js'
+import {
+  UNDERSTANDING_LEVEL_LABELS,
+  UNDERSTANDING_STATUS_LABELS
+} from './understandingGraph.js'
 
 export const GRAPH_FILTER_MAX_DEPTH = 4
 export const GRAPH_FILTER_MAX_ITEMS = 40
 
 const VALUE_LESS_OPERATORS = new Set(['is_empty', 'is_not_empty', 'is_true', 'is_false'])
 
+export const VALID_FILTER_PROPERTIES = new Set([
+  'topic',
+  'field',
+  'group',
+  'level',
+  'status',
+  'progress',
+  'notesCount',
+  'solvedPracticeCount',
+  'totalPracticeCount',
+  'completedReferencesCount',
+  'hasNotes',
+  'completed'
+])
+
 export const OPERATOR_LABELS = {
-  links_to: 'terhubung ke',
-  linked_from: 'dihubungkan dari',
+  links_to: 'mengarah ke',
+  linked_from: 'prasyarat dari',
   contains: 'mengandung',
   does_not_contain: 'tidak mengandung',
   is: 'sama dengan',
@@ -23,10 +41,8 @@ export const OPERATOR_LABELS = {
   gte: '≥',
   lt: '<',
   lte: '≤',
-  is_true: 'dicentang',
-  is_false: 'tidak dicentang',
-  before: 'sebelum',
-  after: 'setelah'
+  is_true: 'ya',
+  is_false: 'tidak'
 }
 
 export const MATCH_MODE_LABELS = {
@@ -43,8 +59,9 @@ function makeFilterId(prefix = 'flt') {
 }
 
 export function createFilterRule(overrides = {}) {
-  const property = typeof overrides.property === 'string' && overrides.property ? overrides.property : 'file'
-  const defaultOp = property === 'file' ? 'links_to' : property === 'field' ? 'is' : 'contains'
+  const rawProp = typeof overrides.property === 'string' && overrides.property ? overrides.property : 'topic'
+  const property = VALID_FILTER_PROPERTIES.has(rawProp) ? rawProp : 'topic'
+  const defaultOp = getDefaultOperatorForPropertyId(property)
   return {
     id: overrides.id ? String(overrides.id) : makeFilterId('rule'),
     type: 'rule',
@@ -146,29 +163,25 @@ export function getSingleActiveFieldFilter(group, fields = []) {
 
 export function getOperatorsForPropertyType(propType) {
   switch (propType) {
-    case 'file':
+    case 'topic':
       return [
-        'links_to',
-        'linked_from',
         'contains',
         'does_not_contain',
         'is',
         'is_not',
         'starts_with',
-        'ends_with'
+        'ends_with',
+        'links_to',
+        'linked_from'
       ]
     case 'field':
       return ['is', 'is_not', 'contains', 'does_not_contain', 'is_empty', 'is_not_empty']
-    case 'list':
-      return ['contains', 'does_not_contain', 'is_empty', 'is_not_empty']
+    case 'enum':
+      return ['is', 'is_not']
     case 'number':
-      return ['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'is_empty', 'is_not_empty']
+      return ['gte', 'lte', 'gt', 'lt', 'eq', 'neq']
     case 'checkbox':
-      return ['is_true', 'is_false', 'is_empty', 'is_not_empty']
-    case 'date':
-      return ['is', 'is_not', 'before', 'after', 'is_empty', 'is_not_empty']
-    case 'folder':
-    case 'path':
+      return ['is_true', 'is_false']
     case 'text':
     default:
       return [
@@ -185,87 +198,55 @@ export function getOperatorsForPropertyType(propType) {
 }
 
 export function getDefaultOperatorForPropertyType(propType) {
-  if (propType === 'file') return 'links_to'
-  if (propType === 'field') return 'is'
-  if (propType === 'number') return 'eq'
+  if (propType === 'topic') return 'contains'
+  if (propType === 'field' || propType === 'enum') return 'is'
+  if (propType === 'number') return 'gte'
   if (propType === 'checkbox') return 'is_true'
-  if (propType === 'date') return 'is'
+  return 'contains'
+}
+
+function getDefaultOperatorForPropertyId(propId) {
+  if (propId === 'field' || propId === 'status' || propId === 'level') return 'is'
+  if (
+    propId === 'progress' ||
+    propId === 'notesCount' ||
+    propId === 'solvedPracticeCount' ||
+    propId === 'totalPracticeCount' ||
+    propId === 'completedReferencesCount'
+  ) {
+    return 'gte'
+  }
+  if (propId === 'hasNotes' || propId === 'completed') return 'is_true'
   return 'contains'
 }
 
 export function getFilterableProperties(nodes = [], fields = []) {
-  const fileSuggestions = new Set()
-  const folderSuggestions = new Set()
-  const pathSuggestions = new Set()
+  const topicSuggestions = new Set()
   const fieldSuggestions = new Set()
-  const tagSuggestions = new Set()
-  const aliasSuggestions = new Set()
+  const groupSuggestions = new Set()
+  const levelSuggestions = new Set(Object.values(UNDERSTANDING_LEVEL_LABELS))
 
   for (const f of Array.isArray(fields) ? fields : []) {
-    const name = String(f?.name || '').trim()
+    const name = String(typeof f === 'string' ? f : f?.name || '').trim()
     if (name) fieldSuggestions.add(name)
   }
 
-  const customMap = new Map()
-
   for (const node of Array.isArray(nodes) ? nodes : []) {
     if (!node) continue
-    if (node.title) fileSuggestions.add(String(node.title))
-    if (node.folder) folderSuggestions.add(String(node.folder))
-    if (node.relativePath) pathSuggestions.add(String(node.relativePath))
+    if (node.title) topicSuggestions.add(String(node.title))
     if (node.field) fieldSuggestions.add(String(node.field))
-    for (const t of Array.isArray(node.tags) ? node.tags : []) {
-      const clean = String(t || '').trim()
-      if (clean) tagSuggestions.add(clean)
-    }
-    for (const a of Array.isArray(node.aliases) ? node.aliases : []) {
-      const clean = String(a || '').trim()
-      if (clean) aliasSuggestions.add(clean)
-    }
-
-    const props = node.properties && typeof node.properties === 'object' ? node.properties : null
-    if (!props) continue
-    for (const [rawKey, rawVal] of Object.entries(props)) {
-      if (!rawKey || isForbiddenYamlKey(rawKey)) continue
-      const lower = rawKey.toLowerCase()
-      if (lower === 'tags' || lower === 'aliases') continue
-      let entry = customMap.get(lower)
-      if (!entry) {
-        entry = {
-          id: `prop:${rawKey}`,
-          key: rawKey,
-          label: rawKey,
-          type: inferPropertyType(rawKey, rawVal),
-          builtIn: false,
-          suggestions: new Set()
-        }
-        customMap.set(lower, entry)
-      } else {
-        const inferred = inferPropertyType(rawKey, rawVal)
-        if (entry.type === 'text' && inferred !== 'text') {
-          entry.type = inferred
-        }
-      }
-      if (Array.isArray(rawVal)) {
-        for (const item of rawVal) {
-          const clean = String(item ?? '').trim()
-          if (clean) entry.suggestions.add(clean)
-        }
-      } else if (rawVal !== null && rawVal !== undefined && typeof rawVal !== 'boolean') {
-        const clean = String(rawVal).trim()
-        if (clean) entry.suggestions.add(clean)
-      }
-    }
+    if (node.group) groupSuggestions.add(String(node.group))
+    if (node.levelLabel) levelSuggestions.add(String(node.levelLabel))
   }
 
-  const builtIns = [
+  return [
     {
-      id: 'file',
-      key: 'file',
-      label: 'Catatan (file)',
-      type: 'file',
+      id: 'topic',
+      key: 'topic',
+      label: 'Topik',
+      type: 'topic',
       builtIn: true,
-      suggestions: Array.from(fileSuggestions).sort((a, b) => a.localeCompare(b))
+      suggestions: Array.from(topicSuggestions).sort((a, b) => a.localeCompare(b))
     },
     {
       id: 'field',
@@ -276,51 +257,90 @@ export function getFilterableProperties(nodes = [], fields = []) {
       suggestions: Array.from(fieldSuggestions).sort((a, b) => a.localeCompare(b))
     },
     {
-      id: 'folder',
-      key: 'folder',
-      label: 'Folder',
-      type: 'folder',
+      id: 'group',
+      key: 'group',
+      label: 'Modul / Grup',
+      type: 'text',
       builtIn: true,
-      suggestions: Array.from(folderSuggestions).sort((a, b) => a.localeCompare(b))
+      suggestions: Array.from(groupSuggestions).sort((a, b) => a.localeCompare(b))
     },
     {
-      id: 'path',
-      key: 'path',
-      label: 'Path',
-      type: 'path',
+      id: 'status',
+      key: 'status',
+      label: 'Status Progres',
+      type: 'enum',
       builtIn: true,
-      suggestions: Array.from(pathSuggestions).sort((a, b) => a.localeCompare(b))
+      suggestions: [
+        UNDERSTANDING_STATUS_LABELS.completed,
+        UNDERSTANDING_STATUS_LABELS.in_progress,
+        UNDERSTANDING_STATUS_LABELS.not_started
+      ]
     },
     {
-      id: 'tags',
-      key: 'tags',
-      label: 'Topik (tags)',
-      type: 'list',
+      id: 'level',
+      key: 'level',
+      label: 'Tingkat',
+      type: 'enum',
       builtIn: true,
-      suggestions: Array.from(tagSuggestions).sort((a, b) => a.localeCompare(b))
+      suggestions: Array.from(levelSuggestions)
     },
     {
-      id: 'aliases',
-      key: 'aliases',
-      label: 'Aliases',
-      type: 'list',
+      id: 'progress',
+      key: 'progress',
+      label: 'Progres (%)',
+      type: 'number',
       builtIn: true,
-      suggestions: Array.from(aliasSuggestions).sort((a, b) => a.localeCompare(b))
+      suggestions: []
+    },
+    {
+      id: 'notesCount',
+      key: 'notesCount',
+      label: 'Jumlah Catatan',
+      type: 'number',
+      builtIn: true,
+      suggestions: []
+    },
+    {
+      id: 'solvedPracticeCount',
+      key: 'solvedPracticeCount',
+      label: 'Latihan Selesai',
+      type: 'number',
+      builtIn: true,
+      suggestions: []
+    },
+    {
+      id: 'totalPracticeCount',
+      key: 'totalPracticeCount',
+      label: 'Total Latihan',
+      type: 'number',
+      builtIn: true,
+      suggestions: []
+    },
+    {
+      id: 'completedReferencesCount',
+      key: 'completedReferencesCount',
+      label: 'Referensi Selesai',
+      type: 'number',
+      builtIn: true,
+      suggestions: []
+    },
+    {
+      id: 'hasNotes',
+      key: 'hasNotes',
+      label: 'Memiliki Catatan',
+      type: 'checkbox',
+      builtIn: true,
+      suggestions: []
+    },
+    {
+      id: 'completed',
+      key: 'completed',
+      label: 'Tuntas',
+      type: 'checkbox',
+      builtIn: true,
+      suggestions: []
     }
   ]
-
-  const customs = Array.from(customMap.values())
-    .map((entry) => ({
-      id: entry.id,
-      key: entry.key,
-      label: entry.label,
-      type: entry.type,
-      builtIn: false,
-      suggestions: Array.from(entry.suggestions).sort((a, b) => a.localeCompare(b))
-    }))
-    .sort((a, b) => a.label.localeCompare(b.label))
-
-  return [...builtIns, ...customs]
 }
 
 export function buildLinkAdjacency(links = []) {
@@ -354,39 +374,34 @@ export function buildLinkAdjacency(links = []) {
 
 function getPropertyRawValue(node, propId) {
   if (!node) return undefined
-  if (propId === 'file') {
-    return node.title || String(node.fileName || '').replace(/\.(?:md|markdown)$/i, '') || node.id || ''
+  switch (propId) {
+    case 'topic':
+      return node.title || ''
+    case 'field':
+      return node.field || ''
+    case 'group':
+      return node.group || ''
+    case 'level':
+      return node.levelLabel || node.level || ''
+    case 'status':
+      return node.statusLabel || node.status || ''
+    case 'progress':
+      return Number(node.progressPct ?? 0)
+    case 'notesCount':
+      return Number(node.notesCount ?? 0)
+    case 'solvedPracticeCount':
+      return Number(node.solvedPracticeCount ?? 0)
+    case 'totalPracticeCount':
+      return Number(node.totalPracticeCount ?? 0)
+    case 'completedReferencesCount':
+      return Number(node.completedReferencesCount ?? 0)
+    case 'hasNotes':
+      return Boolean(node.hasNotes || (node.notesCount || 0) > 0)
+    case 'completed':
+      return Boolean(node.completed || node.status === 'completed')
+    default:
+      return undefined
   }
-  if (propId === 'folder') {
-    return node.folder || ''
-  }
-  if (propId === 'path') {
-    return node.relativePath || node.id || ''
-  }
-  if (propId === 'field') {
-    return node.field || ''
-  }
-  if (propId === 'tags') {
-    return Array.isArray(node.tags) ? node.tags : []
-  }
-  if (propId === 'aliases') {
-    if (Array.isArray(node.aliases)) return node.aliases
-    return node.properties?.aliases
-  }
-  if (String(propId).startsWith('prop:')) {
-    const key = propId.slice(5)
-    if (!key || isForbiddenYamlKey(key)) return undefined
-    const props = node.properties && typeof node.properties === 'object' ? node.properties : null
-    if (!props) return undefined
-    if (Object.prototype.hasOwnProperty.call(props, key)) {
-      return props[key]
-    }
-    const lower = key.toLowerCase()
-    for (const [k, v] of Object.entries(props)) {
-      if (k.toLowerCase() === lower) return v
-    }
-  }
-  return undefined
 }
 
 function isEmptyRawValue(raw) {
@@ -395,31 +410,9 @@ function isEmptyRawValue(raw) {
   return String(raw).trim() === ''
 }
 
-function normalizeLinkQuery(rawQuery) {
-  return String(rawQuery || '')
-    .trim()
-    .replace(/^\[\[/, '')
-    .replace(/\]\]$/, '')
-    .split('|')[0]
-    .split('#')[0]
-    .replace(/\.(?:md|markdown)$/i, '')
-    .trim()
-    .toLowerCase()
-}
-
-function nodeMatchesLinkQuery(targetNode, cleanQuery) {
+function nodeMatchesTopicQuery(targetNode, cleanQuery) {
   if (!targetNode || !cleanQuery) return false
-  const candidates = [
-    targetNode.title,
-    String(targetNode.fileName || '').replace(/\.(?:md|markdown)$/i, ''),
-    String(targetNode.relativePath || '').replace(/\.(?:md|markdown)$/i, ''),
-    String(targetNode.id || '').replace(/\.(?:md|markdown)$/i, '')
-  ]
-  if (Array.isArray(targetNode.aliases)) {
-    for (const a of targetNode.aliases) {
-      candidates.push(a)
-    }
-  }
+  const candidates = [targetNode.title, targetNode.group]
   for (const c of candidates) {
     const lower = String(c || '').trim().toLowerCase()
     if (!lower) continue
@@ -448,18 +441,32 @@ function evaluateStringCompare(candidateStr, op, queryLower) {
   }
 }
 
+function normalizeStatusQuery(rawQuery) {
+  const lower = String(rawQuery || '').trim().toLowerCase()
+  if (lower === 'completed' || lower === 'selesai' || lower === 'tuntas') {
+    return UNDERSTANDING_STATUS_LABELS.completed.toLowerCase()
+  }
+  if (lower === 'in_progress' || lower === 'sedang dipelajari' || lower === 'berjalan') {
+    return UNDERSTANDING_STATUS_LABELS.in_progress.toLowerCase()
+  }
+  if (lower === 'not_started' || lower === 'belum dimulai') {
+    return UNDERSTANDING_STATUS_LABELS.not_started.toLowerCase()
+  }
+  return lower
+}
+
 export function evaluateFilterRule(node, rule, context = {}) {
   if (!rule || rule.type !== 'rule') return true
   if (!isFilterRuleActive(rule)) return true
 
-  const propId = rule.property || 'file'
+  const propId = rule.property || 'topic'
+  if (!VALID_FILTER_PROPERTIES.has(propId)) return true
   const op = rule.operator || 'contains'
   const queryRaw = String(rule.value ?? '').trim()
-  const queryLower = queryRaw.toLowerCase()
+  const queryLower = propId === 'status' ? normalizeStatusQuery(queryRaw) : queryRaw.toLowerCase()
 
-  if (propId === 'file' && (op === 'links_to' || op === 'linked_from')) {
-    const cleanQ = normalizeLinkQuery(queryRaw)
-    if (!cleanQ) return true
+  if (propId === 'topic' && (op === 'links_to' || op === 'linked_from')) {
+    if (!queryLower) return true
     const adjacency = context.adjacency || { outgoing: new Map(), incoming: new Map() }
     const nodeById = context.nodeById || new Map()
     const peerIds =
@@ -467,7 +474,7 @@ export function evaluateFilterRule(node, rule, context = {}) {
     if (!peerIds || peerIds.size === 0) return false
     for (const peerId of peerIds) {
       const peerNode = nodeById.get(peerId)
-      if (nodeMatchesLinkQuery(peerNode, cleanQ)) return true
+      if (nodeMatchesTopicQuery(peerNode, queryLower)) return true
     }
     return false
   }
@@ -501,39 +508,6 @@ export function evaluateFilterRule(node, rule, context = {}) {
     if (op === 'lte') return valNum <= targetNum
   }
 
-  if (op === 'before' || op === 'after') {
-    const valStr = String(raw ?? '').trim().slice(0, 10)
-    const targetDate = queryRaw.slice(0, 10)
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(valStr) || !/^\d{4}-\d{2}-\d{2}$/.test(targetDate)) {
-      return false
-    }
-    return op === 'before' ? valStr < targetDate : valStr > targetDate
-  }
-
-  if (Array.isArray(raw)) {
-    const items = raw.map((item) => String(item ?? '').trim()).filter(Boolean)
-    if (op === 'contains' || op === 'is' || op === 'starts_with' || op === 'ends_with') {
-      return items.some((item) => evaluateStringCompare(item, op, queryLower))
-    }
-    if (op === 'does_not_contain' || op === 'is_not') {
-      const inverseOp = op === 'does_not_contain' ? 'contains' : 'is'
-      return !items.some((item) => evaluateStringCompare(item, inverseOp, queryLower))
-    }
-    return false
-  }
-
-  if (propId === 'file') {
-    const candidates = [
-      node.title,
-      String(node.fileName || '').replace(/\.(?:md|markdown)$/i, '')
-    ].filter(Boolean)
-    if (op === 'does_not_contain' || op === 'is_not') {
-      const posOp = op === 'does_not_contain' ? 'contains' : 'is'
-      return !candidates.some((c) => evaluateStringCompare(c, posOp, queryLower))
-    }
-    return candidates.some((c) => evaluateStringCompare(c, op, queryLower))
-  }
-
   if (raw === undefined || raw === null) {
     return op === 'does_not_contain' || op === 'is_not'
   }
@@ -564,7 +538,6 @@ export function evaluateGraphFilter(node, filterTree, context = {}) {
   if (match === 'any') {
     return activeChildren.some((child) => evaluateGraphFilter(node, child, context))
   }
-  // 'none'
   return !activeChildren.some((child) => evaluateGraphFilter(node, child, context))
 }
 
@@ -601,17 +574,17 @@ export function sanitizeGraphFilterTree(raw, depth = 0) {
     return depth === 0 ? createDefaultGraphFilter() : null
   }
   if (raw.type === 'rule') {
-    const prop = typeof raw.property === 'string' ? raw.property.trim().slice(0, 128) : 'file'
-    if (prop.startsWith('prop:') && isForbiddenYamlKey(prop.slice(5))) {
+    const prop = typeof raw.property === 'string' ? raw.property.trim().slice(0, 128) : ''
+    if (!prop || isForbiddenYamlKey(prop) || !VALID_FILTER_PROPERTIES.has(prop)) {
       return null
     }
-    const op = VALID_OPERATORS.has(raw.operator) ? raw.operator : 'contains'
+    const op = VALID_OPERATORS.has(raw.operator) ? raw.operator : getDefaultOperatorForPropertyId(prop)
     const value =
       raw.value !== undefined && raw.value !== null ? String(raw.value).slice(0, 240) : ''
     return {
       id: raw.id ? String(raw.id).slice(0, 48) : makeFilterId('rule'),
       type: 'rule',
-      property: prop || 'file',
+      property: prop,
       operator: op,
       value
     }

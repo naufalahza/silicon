@@ -30,9 +30,9 @@
    - Pelajar memulai dari **Workspace** kosong untuk menyimpan catatan dan sumber lokal, serta **diharuskan mencari sumber pembelajaran** (internet, buku, atau slide PPT) terlebih dahulu sebagai patokan belajar.
    - **Field** (mirip mata kuliah perguruan tinggi) dikaitkan otomatis oleh AI dengan *Software Engineering*. Setiap Field memiliki **Roadmap DAG interaktif** berbasis **Svelte Flow (`@xyflow/svelte`)** dengan target **minimum 50 node topik ilmu**, dan disimpan di **Perpustakaan**.
    - Saat pembuatan Field, AI melakukan **Probing awal** melalui beberapa soal ilmu dasar (6–10 soal; inspirasi: MIT OCW 6.006 ps0) untuk memetakan pemahaman awal dan lubang pengetahuan (*knowledge gaps*).
-2. **Knowledge Graph (`d3-force`):**
-   - Pada visi `app-spec.md`, tiap node merepresentasikan node pengetahuan/roadmap yang ukurannya tumbuh seiring progres (menyelesaikan soal atau membuat catatan).
-   - Pada implementasi aktual, Graph View (`d3-force`) memvisualisasikan catatan workspace, tautan internal (`[[...]]`, Markdown links, alias), klaster/grup warna PCA ellipse, filter rekursif, serta kontrol fisika/tampilan.
+2. **Graf Pemahaman / Knowledge Graph (`d3-force`):**
+   - Selaras dengan `app-spec.md`, **Graf Pemahaman** (`understandingGraph.js`, `UnderstandingGraphNodeCard.svelte`, `WorkspaceGraphView.svelte`) memvisualisasikan seluruh **node topik Roadmap** beserta jalur prasyarat berarah lintas Field.
+   - Radius node dan cincin progres tumbuh secara dinamis mengikuti progres belajar (catatan terkait, referensi selesai, dan latihan soal/coding selesai), dilengkapi mode pewarnaan (`Kelompok` / `Status Progres` / `Tingkat`), filter rekursif atribut Roadmap, pengelompokan klaster PCA ellipse, kontrol fisika/tampilan, dan klik-untuk-fokus langsung ke node Roadmap terkait.
 3. **Discovery-Based Learning & Batasan AI:**
    - AI menyusun roadmap berdasarkan kurikulum perguruan tinggi terpercaya dan **tidak menyuapi materi penuh**, melainkan memandu pelajar mencari referensi eksternal dan mereview hasil temuan pelajar. Pelajar meringkas pemahaman pada catatan Markdown (`.md`) di editor **Visual (WYSIWYG) / Source / Raw / Read**.
    - **Batasan AI Wajib (`app-spec.md`):**
@@ -58,7 +58,7 @@
 - **Runtime & Bundler:** Electron (`^33.2.0`), `electron-vite`, Vite (`^5.4`), Electron Forge (`^8.0.1`)
 - **UI Framework & Styling:** **Svelte 5 (Runes-only)**, Tailwind CSS v3 (`darkMode: 'class'`), tema **Atom One Dark / Light**
 - **Tipografi:** Default sistem (**`Segoe UI`** & **`Consolas`**) + fallback font lokal variable `.woff2` (**`Roboto`** & **`Roboto Mono`**) serta deteksi font sistem via **`font-list`**
-- **Visualisasi & Editor:** **`d3-force`** (Graph View), **`@xyflow/svelte`** (Svelte Flow Roadmap DAG), **`monaco-editor`** (Coding Practice)
+- **Visualisasi & Editor:** **`d3-force`** (Graf Pemahaman), **`@xyflow/svelte`** (Svelte Flow Roadmap DAG), **`monaco-editor`** (Coding Practice)
 - **Markdown, Math, Diagram, & Code Tooling:** **`markdown-it`**, **KaTeX**, **`pele`** (`pele/lazy` untuk diagram Mermaid SVG), **`highlight.js/lib/core`**, **`prettier`**, **`sql-formatter`**, **`lucide-svelte`**
 - **Direncanakan di `app-spec.md` (Belum Terpasang):** `plotly.js` *(jangan diimpor sebelum dipasang)*.
 
@@ -68,7 +68,7 @@
   - Layanan inti: `index.js` (lifecycle & IPC), `fileService.js`, `fieldService.js`, `noteService.js`, `settingsService.js`, `roadmapService.js`, `practiceService.js`, `practiceParser.js` (domain + migrasi legacy), `aiChatService.js`, `acpService.js`, `acpMcpBridge.js`, `ai/*`, dan `utils/*` (`pathGuard`, `atomicFile`, `assetService`, `noteLinkResolver`, `mathEvaluator`, `practiceJson`, `practiceStorage`, `yamlLite`, `sessionSanitizer`, `acpSecurity`, `squirrelStartup`).
   - **Dual-Mode AI:** Direct LLM Providers (**Google**, **Anthropic**, **OpenAI**, **Ollama**, **llama.cpp**) + **External ACP Agents (Agent Client Protocol)** melalui JSON-RPC 2.0 stdio dan **Localhost Streamable HTTP MCP Bridge** (`127.0.0.1:0`, server `silicon_app`).
 - **Preload (`src/preload/index.js`):** Ekspos `window.api` via `contextBridge` (`window`, `system`, `settings`, `workspace`, `practice`, `ai`, `acp`) dengan `contextIsolation: true`, `nodeIntegration: false`, dan `sandbox: true`.
-- **Renderer (`src/renderer/src/`):** 100% Svelte 5 runes; mendukung unified tab bar (`note`, `roadmap`, `skill`, `practice`, `practice-item`, `acp-registry`) serta pusat tampilan graf (`graph`) dan perpustakaan bidang (`field-menu`).
+- **Renderer (`src/renderer/src/`):** 100% Svelte 5 runes; mendukung unified tab bar (`note`, `roadmap`, `skill`, `practice`, `practice-item`, `acp-registry`) serta pusat tampilan Graf Pemahaman (`graph`) dan perpustakaan bidang (`field-menu`).
 
 ---
 

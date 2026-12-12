@@ -1584,8 +1584,8 @@
                       bind:value={settings.general.defaultWorkspaceView}
                       class="px-3 py-1.5 text-xs rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)]"
                     >
-                      <option value="graph">Graph View</option>
-                      <option value="graph-with-tree">Graph View + Pohon Folder</option>
+                      <option value="graph">Graf Pemahaman</option>
+                      <option value="graph-with-tree">Graf Pemahaman + Pohon Folder</option>
                     </select>
                   </div>
 

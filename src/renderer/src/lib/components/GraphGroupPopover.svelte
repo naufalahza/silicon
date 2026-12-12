@@ -33,7 +33,7 @@
 
 <div
   role="dialog"
-  aria-label="Pengelompokan Node Graf"
+  aria-label="Pengelompokan Node Graf Pemahaman"
   class="absolute top-full right-0 mt-1.5 w-80 max-w-[75vw] max-h-[min(460px,calc(100vh-11rem))] flex flex-col rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] shadow-2xl overflow-hidden z-50"
 >
   <div class="flex items-center justify-between px-3 py-2 border-b border-[var(--border-color)]/75 bg-[var(--bg-secondary)]/70">
@@ -54,13 +54,13 @@
     <div class="flex items-center gap-2">
       <div class="flex-1 min-w-0 flex items-center rounded-md border border-[var(--border-color)] bg-[var(--bg-primary)] overflow-hidden focus-within:border-[var(--accent-blue)] transition-colors">
         <select
-          aria-label="Properti pengelompokan"
+          aria-label="Atribut pengelompokan"
           value={groupBy?.property || ''}
           onchange={handlePropertyChange}
           class="flex-1 min-w-0 h-8 px-2.5 bg-transparent text-xs font-sans text-[var(--text-primary)] focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-blue)] cursor-pointer truncate"
         >
           <option value="" class="bg-[var(--bg-surface)] text-[var(--text-muted)]">
-            Properti (Tanpa grup)
+            Tanpa kelompok
           </option>
           {#each propertyOptions as opt (opt.id)}
             <option value={opt.id} class="bg-[var(--bg-surface)] text-[var(--text-primary)]">
@@ -121,12 +121,12 @@
         </div>
       {:else}
         <div class="text-[11px] font-sans text-[var(--text-muted)] pt-1 border-t border-[var(--border-color)]/60">
-          Belum ada catatan yang memiliki nilai properti ini.
+          Belum ada topik yang memiliki nilai atribut ini.
         </div>
       {/if}
     {:else}
       <div class="text-[11px] font-sans text-[var(--text-muted)]">
-        Pilih properti untuk mengelompokkan dan mewarnai node pada graf.
+        Pilih atribut Roadmap untuk mengelompokkan dan mewarnai node pada Graf Pemahaman.
       </div>
     {/if}
   </div>

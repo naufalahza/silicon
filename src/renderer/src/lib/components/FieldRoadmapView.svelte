@@ -73,8 +73,10 @@
     roadmaps = {},
     allNotes = [],
     activeField = null,
+    focusNodeRequest = null,
     hideTabBar = false,
     onSelectField = () => {},
+    onFocusNodeHandled = () => {},
     onCreateEmptyField = async () => {},
     onDeleteField = async () => {},
     onCreateNoteInWorkspace = async () => {},
@@ -673,6 +675,26 @@
         isEditorMode = false
       }
     }
+  })
+
+  let lastHandledFocusToken = null
+
+  $effect(() => {
+    const req = focusNodeRequest
+    if (!req || !req.nodeId || req.token === lastHandledFocusToken) return
+    const targetField = String(req.fieldName || '').trim().toLowerCase()
+    const currentField = String(activeField || '').trim().toLowerCase()
+    if (!targetField || targetField !== currentField) return
+    const nodes = currentRoadmapNodes || []
+    if (!nodes.some((n) => n.id === req.nodeId)) return
+    lastHandledFocusToken = req.token
+    isEditorMode = false
+    selectedNodeId = req.nodeId
+    selectedGroupId = null
+    selectedEdgeId = null
+    isAddingNote = false
+    isAddingReference = false
+    untrack(() => onFocusNodeHandled(req.token))
   })
 
   function openFieldRoadmap(fieldName, { editorMode = false } = {}) {
@@ -1974,7 +1996,7 @@
               Belum ada bidang pembelajaran
             </h2>
             <p class="mt-2 text-xs font-sans text-[var(--text-secondary)] leading-relaxed">
-              Buat bidang kosong untuk merancang peta topik sendiri secara manual, atau minta AI menyusun kurikulum melalui Graf Catatan dan Chat AI.
+              Buat bidang kosong untuk merancang peta topik sendiri secara manual, atau minta AI menyusun kurikulum melalui Graf Pemahaman dan Chat AI.
             </p>
             <div class="mt-6 flex items-center justify-center gap-2.5 flex-wrap">
               <button
