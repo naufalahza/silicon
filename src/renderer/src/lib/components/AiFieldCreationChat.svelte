@@ -10,6 +10,8 @@
     Sparkles,
     Brain,
     ChevronRight,
+    ChevronDown,
+    ChevronUp,
     Check,
     ArrowUpRight,
     Loader2,
@@ -102,6 +104,7 @@
     fileTree = [],
     isSidebarMode = false,
     isExpanded = false,
+    isTabMode = false,
     selectedModel = $bindable('gemini-4-hydrogen'),
     selectedThinking = $bindable('Medium'),
     selectedExternalAgentId = $bindable(null),
@@ -432,7 +435,66 @@
   )
   let headerTitle = $derived(displayTitle || defaultThreadTitle)
   let isBusy = $derived(isLoadingThread || isThinking || isConfirmingPlan || isAuthenticatingAcp)
+  let isEmptyChat = $derived(
+    !isLoadingThread &&
+      messages.length === 0 &&
+      !optimisticUserMsg &&
+      !optimisticProbingResult &&
+      optimisticPermissionResults.length === 0 &&
+      !isThinking &&
+      !streamingThinking &&
+      !streamingText &&
+      inFlightSteps.length === 0 &&
+      !pendingPermission &&
+      !pendingQuestion &&
+      !activeError &&
+      !acpAuthProgress
+  )
+  let isPendingQuestionMinimized = $state(false)
+  let pendingQuestionManualState = null // null | 'expanded' | 'minimized'
+  let lastFeedScrollTop = 0
+  let isProgrammaticScroll = false
   let threadOpSeq = 0
+
+  $effect(() => {
+    const qKey = pendingQuestion
+      ? `${activeThread?.id || ''}:${pendingQuestion.id || ''}:${pendingQuestion.badge || ''}:${pendingQuestion.prompt || ''}`
+      : ''
+    void qKey
+    isPendingQuestionMinimized = false
+    pendingQuestionManualState = null
+  })
+
+  function handleChatFeedScroll() {
+    if (!chatScrollContainer) return
+    const { scrollTop, scrollHeight, clientHeight } = chatScrollContainer
+    const distanceFromBottom = scrollHeight - clientHeight - scrollTop
+    const scrolledUp = scrollTop < lastFeedScrollTop - 2
+    lastFeedScrollTop = scrollTop
+    if (isProgrammaticScroll || !pendingQuestion) return
+    if (scrolledUp && distanceFromBottom > 120) {
+      if (pendingQuestionManualState !== 'expanded') {
+        isPendingQuestionMinimized = true
+      }
+    } else if (distanceFromBottom <= 24) {
+      if (pendingQuestionManualState !== 'minimized') {
+        isPendingQuestionMinimized = false
+      }
+      if (pendingQuestionManualState === 'expanded') {
+        pendingQuestionManualState = null
+      }
+    }
+  }
+
+  function minimizePendingQuestion() {
+    isPendingQuestionMinimized = true
+    pendingQuestionManualState = 'minimized'
+  }
+
+  function expandPendingQuestion() {
+    isPendingQuestionMinimized = false
+    pendingQuestionManualState = 'expanded'
+  }
 
   function getMasteryBadgeClass(mastery) {
     const m = String(mastery || '').toUpperCase()
@@ -445,9 +507,16 @@
   async function scrollToBottom(smooth = true) {
     await tick()
     if (chatScrollContainer) {
+      isProgrammaticScroll = true
       chatScrollContainer.scrollTo({
         top: chatScrollContainer.scrollHeight,
         behavior: smooth ? 'smooth' : 'auto'
+      })
+      requestAnimationFrame(() => {
+        if (chatScrollContainer) {
+          lastFeedScrollTop = chatScrollContainer.scrollTop
+        }
+        isProgrammaticScroll = false
       })
     }
   }
@@ -1319,36 +1388,39 @@
         <Plus class="w-3.5 h-3.5" />
       </button>
 
-      <button
-        type="button"
-        onclick={onToggleExpand}
-        title={isExpanded ? 'Perkecil ke Sidebar' : 'Perluas Panel Chat AI'}
-        aria-label={isExpanded ? 'Perkecil ke Sidebar' : 'Perluas Panel Chat AI'}
-        class="p-1 rounded text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
-      >
-        {#if isExpanded}
-          <Minimize2 class="w-3.5 h-3.5" />
-        {:else}
-          <Maximize2 class="w-3.5 h-3.5" />
-        {/if}
-      </button>
+      {#if !isTabMode}
+        <button
+          type="button"
+          onclick={onToggleExpand}
+          title={isExpanded ? 'Perkecil ke Sidebar' : 'Perluas Panel Chat AI'}
+          aria-label={isExpanded ? 'Perkecil ke Sidebar' : 'Perluas Panel Chat AI'}
+          class="p-1 rounded text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+        >
+          {#if isExpanded}
+            <Minimize2 class="w-3.5 h-3.5" />
+          {:else}
+            <Maximize2 class="w-3.5 h-3.5" />
+          {/if}
+        </button>
 
-      <button
-        type="button"
-        onclick={onClose}
-        title="Tutup Chat AI"
-        aria-label="Tutup Chat AI"
-        class="p-1 rounded text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
-      >
-        <X class="w-3.5 h-3.5" />
-      </button>
+        <button
+          type="button"
+          onclick={onClose}
+          title="Tutup Chat AI"
+          aria-label="Tutup Chat AI"
+          class="p-1 rounded text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+        >
+          <X class="w-3.5 h-3.5" />
+        </button>
+      {/if}
     </div>
   </div>
 
   <!-- Main Scrollable Conversation Feed -->
   <div
     bind:this={chatScrollContainer}
-    class="flex-1 overflow-y-auto {isSidebarMode ? 'px-4 py-4' : 'px-8 py-6'}"
+    onscroll={handleChatFeedScroll}
+    class="{isEmptyChat ? 'hidden' : 'flex-1 overflow-y-auto'} {isSidebarMode ? 'px-4 py-4' : 'px-8 py-6'}"
   >
     <div class="{isSidebarMode ? 'w-full gap-4' : 'w-full max-w-[1040px] mx-auto gap-5'} min-h-full flex flex-col">
       {#if isLoadingThread}
@@ -2010,11 +2082,15 @@
     </div>
   </div>
 
-  <!-- Bottom Interactive Area -->
+  <!-- Bottom / Centered Interactive Area -->
   <div
-    class="{isSidebarMode
-      ? 'w-full px-4 pb-4 pt-2'
-      : 'w-full max-w-[1040px] mx-auto px-8 pb-6 pt-2'} shrink-0 select-none flex flex-col gap-2.5"
+    class="{isEmptyChat
+      ? isSidebarMode
+        ? 'flex-1 w-full px-4 pb-8 flex flex-col justify-center gap-2.5'
+        : 'flex-1 w-full max-w-[760px] mx-auto px-8 pb-10 flex flex-col justify-center gap-2.5'
+      : isSidebarMode
+        ? 'w-full px-4 pb-4 pt-2 shrink-0 flex flex-col gap-2.5'
+        : 'w-full max-w-[1040px] mx-auto px-8 pb-6 pt-2 shrink-0 flex flex-col gap-2.5'} select-none"
   >
     <!-- Transparent Error Banner (Zero-Fallback Policy) -->
     {#if activeError}
@@ -2191,95 +2267,131 @@
 
     {#if pendingQuestion}
       <!-- Interactive Question / Probing Card -->
-      <div
-        class="rounded-xl bg-[var(--bg-secondary)] backdrop-blur-md p-4 shadow-2xl flex flex-col gap-3"
-      >
-        <div class="flex flex-col gap-1.5 mb-0.5">
-          {#if pendingQuestion.badge}
-            <div class="flex items-center justify-between gap-2">
-              <span
-                class="inline-flex items-center text-[11px] font-sans uppercase tracking-wider px-2.5 py-0.5 rounded bg-[var(--bg-surface)] text-[var(--accent-blue)]"
-              >
-                {pendingQuestion.badge}
-              </span>
-            </div>
-          {/if}
-          <div class="ai-markdown ai-markdown-compact w-full min-w-0 text-[15px] font-sans font-medium text-[var(--text-primary)] leading-relaxed break-words">
-            {@html renderMarkdown(pendingQuestion.prompt)}
-          </div>
-        </div>
-
-        {#if Array.isArray(pendingQuestion.options) && pendingQuestion.options.length > 0}
-          <div class="flex flex-col gap-1.5 max-h-[45vh] overflow-y-auto pr-0.5">
-            {#each pendingQuestion.options as opt (opt.key)}
-              <button
-                type="button"
-                onclick={() => handleSelectOption(opt)}
-                disabled={isBusy}
-                class="group w-full text-left rounded-lg bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] px-3.5 py-2.5 transition-all flex items-center gap-3 focus:outline-none disabled:opacity-50"
-              >
-                {#if pendingQuestion.kind === 'probing'}
-                  <span
-                    class="w-6 h-6 rounded text-xs font-sans font-semibold flex items-center justify-center bg-[var(--bg-secondary)] text-[var(--text-secondary)] group-hover:bg-[var(--accent-blue)] group-hover:text-[var(--on-accent)] transition-colors shrink-0"
-                  >
-                    {opt.key}
-                  </span>
-                {/if}
-                <div class="min-w-0 flex-1">
-                  <div class="ai-markdown-inline text-sm font-sans font-medium text-[var(--text-primary)] group-hover:text-[var(--accent-blue)] transition-colors leading-snug break-words">
-                    {@html renderInlineMarkdown(opt.title)}
-                  </div>
-                  {#if pendingQuestion.kind !== 'probing' && opt.description}
-                    <div class="ai-markdown-inline text-xs font-sans text-[var(--text-secondary)] mt-0.5 leading-snug break-words">
-                      {@html renderInlineMarkdown(opt.description)}
-                    </div>
-                  {/if}
-                </div>
-              </button>
-            {/each}
-
-            {#if pendingQuestion.showIDontKnow}
-              <button
-                type="button"
-                onclick={handleSelectIDontKnow}
-                disabled={isBusy}
-                class="w-full text-left rounded-lg bg-[var(--bg-primary)] hover:bg-[var(--bg-hover)] px-3.5 py-2.5 transition-colors flex items-center justify-between gap-2 text-sm font-sans text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-50"
-              >
-                <span>Saya belum tahu bagian ini</span>
-                {#if !isSidebarMode}
-                  <span class="text-xs font-sans text-[var(--text-muted)]">Identifikasi sebagai fokus dasar</span>
-                {/if}
-              </button>
-            {/if}
-          </div>
-        {/if}
-
-        {#if pendingQuestion.allowCustom}
-          <form onsubmit={handleCustomAnswerSubmit} class="mt-0.5">
-            <div
-              class="h-11 flex items-center rounded-lg bg-[var(--bg-primary)] transition-colors {customAnswerInput.trim() ? 'pr-2' : ''}"
+      {#if isPendingQuestionMinimized}
+        <button
+          type="button"
+          onclick={expandPendingQuestion}
+          aria-label="Tampilkan permintaan jawaban pilihan ganda"
+          class="w-full rounded-xl bg-[var(--bg-secondary)] hover:bg-[var(--bg-surface)] border border-[var(--border-color)]/70 backdrop-blur-md px-3.5 py-2.5 shadow-lg transition-colors flex items-center justify-between gap-3 text-left"
+        >
+          <div class="flex items-center gap-2.5 min-w-0">
+            <span
+              class="inline-flex items-center text-[11px] font-sans uppercase tracking-wider px-2 py-0.5 rounded bg-[var(--bg-surface)] text-[var(--accent-blue)] shrink-0"
             >
-              <input
-                type="text"
-                bind:value={customAnswerInput}
-                disabled={isBusy}
-                placeholder={pendingQuestion.customPlaceholder || 'Tulis pilihan custom..'}
-                class="flex-1 min-w-0 h-full bg-transparent pl-3.5 {customAnswerInput.trim() ? 'pr-2' : 'pr-3.5'} text-sm font-sans text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none"
-              />
-              {#if customAnswerInput.trim()}
-                <button
-                  type="submit"
-                  disabled={isBusy}
-                  class="inline-flex items-center gap-1 px-2.5 h-6 rounded text-[11px] font-sans font-medium bg-[var(--accent-blue)] text-[var(--on-accent)] hover:opacity-90 disabled:opacity-50 transition-opacity shrink-0"
+              {pendingQuestion.badge || 'Pertanyaan'}
+            </span>
+            <span class="text-xs font-sans text-[var(--text-secondary)] truncate">
+              {String(pendingQuestion.prompt || '').replace(/\s+/g, ' ').trim()}
+            </span>
+          </div>
+          <span class="inline-flex items-center gap-1 text-xs font-sans font-medium text-[var(--accent-blue)] shrink-0">
+            <span>Tampilkan</span>
+            <ChevronUp class="w-3.5 h-3.5" />
+          </span>
+        </button>
+      {:else}
+        <div
+          class="rounded-xl bg-[var(--bg-secondary)] backdrop-blur-md p-4 shadow-2xl flex flex-col gap-3"
+        >
+          <div class="flex flex-col gap-1.5 mb-0.5">
+            <div class="flex items-center justify-between gap-2">
+              {#if pendingQuestion.badge}
+                <span
+                  class="inline-flex items-center text-[11px] font-sans uppercase tracking-wider px-2.5 py-0.5 rounded bg-[var(--bg-surface)] text-[var(--accent-blue)]"
                 >
-                  <span>Kirim</span>
-                  <CornerDownLeft class="w-3 h-3" />
+                  {pendingQuestion.badge}
+                </span>
+              {:else}
+                <span></span>
+              {/if}
+              <button
+                type="button"
+                onclick={minimizePendingQuestion}
+                title="Perkecil kartu pertanyaan"
+                aria-label="Perkecil kartu pertanyaan"
+                class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-sans text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors shrink-0"
+              >
+                <span>Perkecil</span>
+                <ChevronDown class="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <div class="ai-markdown ai-markdown-compact w-full min-w-0 text-[15px] font-sans font-medium text-[var(--text-primary)] leading-relaxed break-words">
+              {@html renderMarkdown(pendingQuestion.prompt)}
+            </div>
+          </div>
+
+          {#if Array.isArray(pendingQuestion.options) && pendingQuestion.options.length > 0}
+            <div class="flex flex-col gap-1.5 max-h-[45vh] overflow-y-auto pr-0.5">
+              {#each pendingQuestion.options as opt (opt.key)}
+                <button
+                  type="button"
+                  onclick={() => handleSelectOption(opt)}
+                  disabled={isBusy}
+                  class="group w-full text-left rounded-lg bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] px-3.5 py-2.5 transition-all flex items-center gap-3 focus:outline-none disabled:opacity-50"
+                >
+                  {#if pendingQuestion.kind === 'probing'}
+                    <span
+                      class="w-6 h-6 rounded text-xs font-sans font-semibold flex items-center justify-center bg-[var(--bg-secondary)] text-[var(--text-secondary)] group-hover:bg-[var(--accent-blue)] group-hover:text-[var(--on-accent)] transition-colors shrink-0"
+                    >
+                      {opt.key}
+                    </span>
+                  {/if}
+                  <div class="min-w-0 flex-1">
+                    <div class="ai-markdown-inline text-sm font-sans font-medium text-[var(--text-primary)] group-hover:text-[var(--accent-blue)] transition-colors leading-snug break-words">
+                      {@html renderInlineMarkdown(opt.title)}
+                    </div>
+                    {#if pendingQuestion.kind !== 'probing' && opt.description}
+                      <div class="ai-markdown-inline text-xs font-sans text-[var(--text-secondary)] mt-0.5 leading-snug break-words">
+                        {@html renderInlineMarkdown(opt.description)}
+                      </div>
+                    {/if}
+                  </div>
+                </button>
+              {/each}
+
+              {#if pendingQuestion.showIDontKnow}
+                <button
+                  type="button"
+                  onclick={handleSelectIDontKnow}
+                  disabled={isBusy}
+                  class="w-full text-left rounded-lg bg-[var(--bg-primary)] hover:bg-[var(--bg-hover)] px-3.5 py-2.5 transition-colors flex items-center justify-between gap-2 text-sm font-sans text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-50"
+                >
+                  <span>Saya belum tahu bagian ini</span>
+                  {#if !isSidebarMode}
+                    <span class="text-xs font-sans text-[var(--text-muted)]">Identifikasi sebagai fokus dasar</span>
+                  {/if}
                 </button>
               {/if}
             </div>
-          </form>
-        {/if}
-      </div>
+          {/if}
+
+          {#if pendingQuestion.allowCustom}
+            <form onsubmit={handleCustomAnswerSubmit} class="mt-0.5">
+              <div
+                class="h-11 flex items-center rounded-lg bg-[var(--bg-primary)] transition-colors {customAnswerInput.trim() ? 'pr-2' : ''}"
+              >
+                <input
+                  type="text"
+                  bind:value={customAnswerInput}
+                  disabled={isBusy}
+                  placeholder={pendingQuestion.customPlaceholder || 'Tulis pilihan custom..'}
+                  class="flex-1 min-w-0 h-full bg-transparent pl-3.5 {customAnswerInput.trim() ? 'pr-2' : 'pr-3.5'} text-sm font-sans text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none"
+                />
+                {#if customAnswerInput.trim()}
+                  <button
+                    type="submit"
+                    disabled={isBusy}
+                    class="inline-flex items-center gap-1 px-2.5 h-6 rounded text-[11px] font-sans font-medium bg-[var(--accent-blue)] text-[var(--on-accent)] hover:opacity-90 disabled:opacity-50 transition-opacity shrink-0"
+                  >
+                    <span>Kirim</span>
+                    <CornerDownLeft class="w-3 h-3" />
+                  </button>
+                {/if}
+              </div>
+            </form>
+          {/if}
+        </div>
+      {/if}
     {/if}
 
     <AiChatComposer
@@ -2290,6 +2402,7 @@
       {roadmaps}
       {fileTree}
       {isSidebarMode}
+      isEmptyState={isEmptyChat}
       showInputBox={!pendingQuestion}
       {isBusy}
       {isThinking}

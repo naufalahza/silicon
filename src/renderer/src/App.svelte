@@ -187,6 +187,11 @@
     }
   }
 
+  async function handleWindowClose() {
+    await flushCurrentWorkspaceBeforeLeave()
+    window.api?.window?.close()
+  }
+
   async function returnToWorkspaceHome() {
     isAppMenuOpen = false
     isOtherWorkspacesMenuOpen = false
@@ -549,7 +554,7 @@
       <!-- Close (Flush right & top edge for cursor overshoot) -->
       <button
         type="button"
-        onclick={() => window.api?.window?.close()}
+        onclick={handleWindowClose}
         class="w-11 h-full flex items-center justify-center text-[var(--text-secondary)] hover:bg-[#E06C75] hover:text-white transition-colors"
         aria-label="Close"
       >

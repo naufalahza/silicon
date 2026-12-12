@@ -163,7 +163,8 @@ export function sanitizeWorkspaceSession(raw) {
     'practice',
     'practice-item',
     'skill',
-    'acp-registry'
+    'acp-registry',
+    'ai-chat'
   ])
   const activeMainPane = allowedPanes.has(raw.activeMainPane) ? raw.activeMainPane : 'graph'
 
@@ -225,6 +226,13 @@ export function sanitizeWorkspaceSession(raw) {
       if (seenTabIds.has('acp-registry')) continue
       seenTabIds.add('acp-registry')
       tabs.push({ kind: 'acp-registry' })
+    } else if (t.kind === 'ai-chat') {
+      if (seenTabIds.has('ai-chat')) continue
+      seenTabIds.add('ai-chat')
+      tabs.push({
+        kind: 'ai-chat',
+        title: String(t.title || 'Chat AI').slice(0, 120)
+      })
     }
   }
 

@@ -2623,33 +2623,13 @@
                     Umum
                   </h2>
                   <p class="text-xs text-[var(--text-muted)] mt-0.5">
-                    Atur posisi tombol akses Chat AI dan Thread pada bilah samping serta panel yang terbuka saat membuka workspace.
+                    Atur posisi tombol akses daftar Thread pada bilah samping serta tab dan panel yang terbuka saat membuka workspace.
                   </p>
                 </div>
 
                 <div
                   class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] divide-y divide-[var(--border-color)]/60"
                 >
-                  <!-- Posisi Tombol Akses Chat AI -->
-                  <div class="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div>
-                      <label for="ai-chat-pos-combobox" class="text-xs font-medium text-[var(--text-primary)]">
-                        Posisi Tombol Akses Chat AI
-                      </label>
-                      <div class="text-[11px] text-[var(--text-muted)] mt-0.5">
-                        Pilih bilah sisi kiri atau kanan untuk menampilkan tombol akses Chat AI.
-                      </div>
-                    </div>
-                    <select
-                      id="ai-chat-pos-combobox"
-                      bind:value={settings.ai.chatButtonPosition}
-                      class="px-3 py-1.5 text-xs rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)] shrink-0"
-                    >
-                      <option value="left">Kiri</option>
-                      <option value="right">Kanan</option>
-                    </select>
-                  </div>
-
                   <!-- Posisi Tombol Akses Thread -->
                   <div class="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div>
@@ -2677,7 +2657,7 @@
                         Buka Chat AI Secara Default
                       </div>
                       <div class="text-[11px] text-[var(--text-muted)] mt-0.5">
-                        Otomatis menampilkan panel Chat AI ketika membuka workspace.
+                        Otomatis membuka tab Chat AI ketika membuka workspace.
                       </div>
                     </div>
                     <button

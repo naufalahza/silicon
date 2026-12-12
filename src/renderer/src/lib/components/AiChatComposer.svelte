@@ -33,6 +33,7 @@
     fileTree = [],
     placeholder = 'Tanya AI, ketik / untuk skill, atau @ untuk referensi...',
     isSidebarMode = false,
+    isEmptyState = false,
     showInputBox = true,
     isBusy = false,
     isThinking = false,
@@ -1120,7 +1121,9 @@
             onfocus={syncInputCursorPos}
             onkeydown={handleKeydown}
             onwheel={(e) => e.stopPropagation()}
-            class="composer-ce w-full bg-transparent py-1 text-sm font-sans text-[var(--text-primary)] leading-relaxed focus:outline-none min-h-[30px] max-h-40 overflow-y-auto whitespace-pre-wrap break-words cursor-text {isBusy
+            class="composer-ce w-full bg-transparent py-1 text-sm font-sans text-[var(--text-primary)] leading-relaxed focus:outline-none {isEmptyState
+              ? 'min-h-[60px]'
+              : 'min-h-[30px]'} max-h-[min(460px,52vh)] overflow-y-auto whitespace-pre-wrap break-words cursor-text {isBusy
               ? 'opacity-60 pointer-events-none'
               : ''}"
           ></div>

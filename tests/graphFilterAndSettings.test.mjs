@@ -271,4 +271,24 @@ test('graphSettings & sessionSanitizer: clamps Graf Pemahaman settings and migra
   assert.equal(session.graphSettings.progressScaleStrength, 1.5)
   assert.equal(session.graphSettings.arrows, true)
   assert.equal(session.graphSettings.nodeSize, 1.5)
+
+  const aiChatSession = sanitizeWorkspaceSession({
+    activeMainPane: 'ai-chat',
+    tabs: [
+      { kind: 'ai-chat', title: 'Diskusi Algoritma' },
+      { kind: 'ai-chat', title: 'Duplikat' },
+      { kind: 'note', path: 'D:/ws/Catatan.md', relativePath: 'Catatan.md', fileName: 'Catatan.md', title: 'Catatan' }
+    ],
+    panels: {
+      isFileTreeOpen: true,
+      expandedTreeFolders: ['sources', 'sources/Part-I', '.silicon/secret', 'sources/Part-I']
+    }
+  })
+  assert.equal(aiChatSession.activeMainPane, 'ai-chat')
+  assert.deepEqual(
+    aiChatSession.tabs.map((t) => t.kind),
+    ['ai-chat', 'note']
+  )
+  assert.equal(aiChatSession.tabs[0].title, 'Diskusi Algoritma')
+  assert.deepEqual(aiChatSession.panels.expandedTreeFolders, ['sources', 'sources/Part-I'])
 })

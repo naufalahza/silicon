@@ -48,7 +48,6 @@
   } from 'lucide-svelte'
   import FileTreeItem from './FileTreeItem.svelte'
   import AiFieldCreationChat from './AiFieldCreationChat.svelte'
-  import AiChatComposer from './AiChatComposer.svelte'
   import FileTreeNewNoteRow from './FileTreeNewNoteRow.svelte'
   import AcpAgentIcon from './AcpAgentIcon.svelte'
   import GraphFilterPopover from './GraphFilterPopover.svelte'
@@ -403,16 +402,11 @@
 
   const THINKING_LEVELS = ['Low', 'Medium', 'High']
 
-  // AI Panel Placement & Default Visibility from Settings
-  let chatButtonPosition = $derived(
-    appSettings?.ai?.chatButtonPosition === 'left' ? 'left' : 'right'
-  )
+  // AI Thread Panel Placement from Settings
   let threadButtonPosition = $derived(
     appSettings?.ai?.threadButtonPosition === 'left' ? 'left' : 'right'
   )
-  let hasRightRailButtons = $derived(
-    chatButtonPosition === 'right' || threadButtonPosition === 'right'
-  )
+  let hasRightRailButtons = $derived(threadButtonPosition === 'right')
 
   // Activity Rail & Sidebar states
   const RAIL_WIDTH = 44
@@ -426,45 +420,23 @@
   let viewportWidth = $state(typeof window !== 'undefined' ? window.innerWidth : 1280)
   let isFileTreeOpen = $state(false)
   let fileTreeWidth = $state(230)
-  let isChatPanelOpen = $state(false)
   let isThreadsPanelOpen = $state(false)
-  let isAiChatExpanded = $state(false)
   let leftAiSidebarWidth = $state(460)
   let rightAiSidebarWidth = $state(480)
   let activeResizer = $state(null) // 'filetree' | 'leftai' | 'rightai' | null
   let hoveredRailId = $state(null)
 
   let leftActivePanel = $derived.by(() => {
-    if (isChatPanelOpen && chatButtonPosition === 'left') return 'chat'
     if (isThreadsPanelOpen && threadButtonPosition === 'left') return 'threads'
     if (isFileTreeOpen) return 'file-tree'
     return null
   })
   let rightActivePanel = $derived.by(() => {
-    if (isChatPanelOpen && chatButtonPosition === 'right') return 'chat'
     if (isThreadsPanelOpen && threadButtonPosition === 'right') return 'threads'
     return null
   })
-  let isLeftExpandedChat = $derived(
-    isAiChatExpanded && isChatPanelOpen && chatButtonPosition === 'left'
-  )
-  let isRightExpandedChat = $derived(
-    isAiChatExpanded && isChatPanelOpen && chatButtonPosition === 'right'
-  )
-  let shouldMountLeftChat = $derived(
-    chatButtonPosition === 'left' &&
-      (isChatPanelOpen || (isThreadsPanelOpen && threadButtonPosition === 'left'))
-  )
-  let shouldMountRightChat = $derived(
-    chatButtonPosition === 'right' &&
-      (isChatPanelOpen || (isThreadsPanelOpen && threadButtonPosition === 'right'))
-  )
-  let hasLeftDockedPanel = $derived(
-    leftActivePanel !== null && !isLeftExpandedChat && !isRightExpandedChat
-  )
-  let hasRightDockedPanel = $derived(
-    rightActivePanel !== null && !isRightExpandedChat && !isLeftExpandedChat
-  )
+  let hasLeftDockedPanel = $derived(leftActivePanel !== null)
+  let hasRightDockedPanel = $derived(rightActivePanel !== null)
   let sidebarBudgetInfo = $derived.by(() => {
     const fixedChrome =
       RAIL_WIDTH +
@@ -610,7 +582,7 @@
   let pendingRoadmapFocusNode = $state(null)
   let roadmapFocusSeq = 0
 
-  // Mode tampilan tengah: 'graph' | 'field-menu' | 'roadmap' | 'note' | 'practice' | 'practice-item' | 'acp-registry'
+  // Mode tampilan tengah: 'graph' | 'field-menu' | 'roadmap' | 'note' | 'practice' | 'practice-item' | 'skill' | 'acp-registry' | 'ai-chat'
   let activeMainPane = $state('graph')
   let aiChatRef = $state(null)
   let noteEditorRef = $state(null)
@@ -618,11 +590,19 @@
   let practiceHubRef = $state(null)
   let codingWorkspaceRefs = $state({})
 
-  // Tab Terpadu Workspace (Catatan, Roadmap Bidang, Skill, Latihan, & ACP Registry)
+  // Tab Terpadu Workspace (Catatan, Roadmap Bidang, Skill, Latihan, ACP Registry, & Chat AI)
   let workspaceTabs = $state([])
   let openNoteTabs = $derived(workspaceTabs.filter((t) => t.kind === 'note'))
   let openPracticeItemTabs = $derived(workspaceTabs.filter((t) => t.kind === 'practice-item'))
   let hasPracticeTab = $derived(workspaceTabs.some((t) => t.kind === 'practice'))
+  let hasAiChatTab = $derived(workspaceTabs.some((t) => t.kind === 'ai-chat'))
+  let activeAiTabTitle = $derived.by(() => {
+    if (isDraftingNewThread) return 'Thread Baru'
+    const matched = activeAiThreadId
+      ? workspaceThreads.find((t) => t.id === activeAiThreadId)
+      : null
+    return matched?.title || 'Chat AI'
+  })
   let practiceNavigatorPosition = $derived(
     appSettings?.appearance?.practiceNavigatorPosition === 'right' ? 'right' : 'left'
   )
@@ -650,8 +630,7 @@
   let rootFirstFileIdx = $derived(fileTree.findIndex((c) => c.type !== 'directory'))
   let nodeDragOrigin = { x: 0, y: 0, moved: false }
 
-  // Floating AI Prompt Composer State
-  let graphComposerRef = $state(null)
+  // AI Model Defaults State
   let selectedModel = $state('gemini-4-hydrogen')
   let selectedThinking = $state('Medium')
   let isCreatingNote = $state(false)
@@ -1003,6 +982,9 @@
       if (t.kind === 'acp-registry') {
         return { kind: 'acp-registry' }
       }
+      if (t.kind === 'ai-chat') {
+        return { kind: 'ai-chat', title: activeAiTabTitle || t.title || 'Chat AI' }
+      }
       return null
     }).filter(Boolean)
 
@@ -1025,9 +1007,7 @@
         fileTreeWidth,
         selectedTreePath,
         expandedTreeFolders: [...expandedTreeFolders],
-        isChatPanelOpen,
         isThreadsPanelOpen,
-        isAiChatExpanded,
         leftAiSidebarWidth,
         rightAiSidebarWidth
       },
@@ -1062,8 +1042,12 @@
         const snapshot = buildWorkspaceSessionSnapshot()
         const serialized = JSON.stringify(snapshot)
         if (serialized === lastSavedSessionJson) return
-        lastSavedSessionJson = serialized
-        await window.api?.workspace?.saveSession?.(workspace.path, snapshot)
+        // Konversi ke plain object agar tidak melempar DataCloneError akibat Svelte 5 $state Proxy pada Electron IPC
+        const plainSnapshot = JSON.parse(serialized)
+        const res = await window.api?.workspace?.saveSession?.(workspace.path, plainSnapshot)
+        if (res?.ok !== false) {
+          lastSavedSessionJson = serialized
+        }
       } catch {
         // Abaikan kegagalan penyimpanan sesi latar belakang
       }
@@ -1088,11 +1072,18 @@
     }
     try {
       const snapshot = buildWorkspaceSessionSnapshot()
-      lastSavedSessionJson = JSON.stringify(snapshot)
+      const serialized = JSON.stringify(snapshot)
+      const plainSnapshot = JSON.parse(serialized)
       if (sync && window.api?.workspace?.saveSessionSync) {
-        window.api.workspace.saveSessionSync(wsPath, snapshot)
+        const res = window.api.workspace.saveSessionSync(wsPath, plainSnapshot)
+        if (res?.ok !== false) {
+          lastSavedSessionJson = serialized
+        }
       } else {
-        await window.api?.workspace?.saveSession?.(wsPath, snapshot)
+        const res = await window.api?.workspace?.saveSession?.(wsPath, plainSnapshot)
+        if (res?.ok !== false) {
+          lastSavedSessionJson = serialized
+        }
       }
     } catch {
       // Abaikan kegagalan flush sesi
@@ -1120,9 +1111,7 @@
     noteViewModes = restoreNoteViewModesMap(session.noteViewModes)
     lastNoteViewMode = sanitizeClientNoteMode(session.lastNoteViewMode)
     isFileTreeOpen = Boolean(p.isFileTreeOpen)
-    isChatPanelOpen = Boolean(p.isChatPanelOpen)
     isThreadsPanelOpen = Boolean(p.isThreadsPanelOpen)
-    isAiChatExpanded = Boolean(p.isAiChatExpanded)
 
     if (session.graphFilter && typeof session.graphFilter === 'object') {
       graphFilter = sanitizeGraphFilterTree(session.graphFilter)
@@ -1241,6 +1230,9 @@
         if (t.kind === 'acp-registry') {
           return { id: 'acp-registry', kind: 'acp-registry' }
         }
+        if (t.kind === 'ai-chat') {
+          return { id: 'ai-chat', kind: 'ai-chat', title: t.title || 'Chat AI' }
+        }
         return null
       })
     )
@@ -1298,6 +1290,10 @@
       }
     } else if (resolvedPane === 'acp-registry') {
       if (!validTabs.some((t) => t.kind === 'acp-registry')) {
+        resolvedPane = 'graph'
+      }
+    } else if (resolvedPane === 'ai-chat') {
+      if (!validTabs.some((t) => t.kind === 'ai-chat')) {
         resolvedPane = 'graph'
       }
     } else if (resolvedPane !== 'field-menu') {
@@ -1421,7 +1417,6 @@
     await noteEditorRef?.flushSave?.()
     await fieldRoadmapRef?.flushPendingPersist?.()
     await flushActiveCodingPracticeSave()
-    isAiChatExpanded = false
     const cleanField = String(fieldName || '').trim()
     if (!cleanField) {
       pendingRoadmapFocusNode = null
@@ -1474,7 +1469,6 @@
     if (!workspace?.path || isCreatingNote) return
     closeTreeContextMenu()
     renamingTreePath = null
-    if (isLeftExpandedChat) isAiChatExpanded = false
     closeConflictingPanelsOnSide('left', 'file-tree')
     isFileTreeOpen = true
 
@@ -1547,7 +1541,6 @@
     }
     activeNotePath = noteObj.path
     activeMainPane = 'note'
-    isAiChatExpanded = false
   }
 
   function pinNoteTab(tabPath) {
@@ -1592,7 +1585,6 @@
       if (latestRequestedNotePath === targetNorm) {
         activeNotePath = existing.path
         activeMainPane = 'note'
-        isAiChatExpanded = false
         if (fragment) {
           queueNoteScrollFragment(existing.path, fragment)
         }
@@ -1715,7 +1707,6 @@
   } = {}) {
     await noteEditorRef?.flushSave?.()
     await flushActiveCodingPracticeSave()
-    isAiChatExpanded = false
     if (filePath) {
       await openPracticeItemTab(filePath)
     } else if (action === 'browse') {
@@ -1740,13 +1731,7 @@
         : mode === 'coding'
           ? '/create-soal latihan coding'
           : '/create-soal'
-      isAiChatExpanded = false
-      closeConflictingPanelsOnSide(chatButtonPosition, 'chat')
-      isChatPanelOpen = true
-      await tick()
-      if (!isDraftingNewThread) {
-        await ensureLastOpenedChatThreadLoaded()
-      }
+      await openAiChatTab({ mode: isDraftingNewThread ? 'draft' : 'last' })
       await aiChatRef?.dispatchPrompt?.(promptText)
     }
   }
@@ -2159,7 +2144,6 @@
     ) {
       await flushActiveCodingPracticeSave()
     }
-    isAiChatExpanded = false
     if (tab.kind === 'note') {
       activeNotePath = tab.path
       activeMainPane = 'note'
@@ -2176,6 +2160,8 @@
       activeMainPane = 'practice-item'
     } else if (tab.kind === 'acp-registry') {
       activeMainPane = 'acp-registry'
+    } else if (tab.kind === 'ai-chat') {
+      activeMainPane = 'ai-chat'
     }
   }
 
@@ -2199,6 +2185,8 @@
         activeMainPane = 'practice-item'
       } else if (fallback.kind === 'acp-registry') {
         activeMainPane = 'acp-registry'
+      } else if (fallback.kind === 'ai-chat') {
+        activeMainPane = 'ai-chat'
       }
     } else {
       activeNotePath = null
@@ -2215,7 +2203,6 @@
     await noteEditorRef?.flushSave?.()
     fieldRoadmapRef?.flushPendingPersist?.()
     await flushActiveCodingPracticeSave()
-    isAiChatExpanded = false
     try {
       const res = await window.api?.settings?.readSkillFile({
         workspacePath: workspace.path,
@@ -2347,7 +2334,6 @@
     await noteEditorRef?.flushSave?.()
     fieldRoadmapRef?.flushPendingPersist?.()
     await flushActiveCodingPracticeSave()
-    isAiChatExpanded = false
     practiceHubRef?.clearActiveItem?.()
     if (!workspaceTabs.some((t) => t.kind === 'practice')) {
       workspaceTabs = [
@@ -2379,7 +2365,6 @@
     await noteEditorRef?.flushSave?.()
     fieldRoadmapRef?.flushPendingPersist?.()
     await flushActiveCodingPracticeSave()
-    isAiChatExpanded = false
 
     const targetNorm = normalizeSlashes(targetPath).toLowerCase()
     const existingIdx = workspaceTabs.findIndex(
@@ -2534,7 +2519,6 @@
     await noteEditorRef?.flushSave?.()
     fieldRoadmapRef?.flushPendingPersist?.()
     await flushActiveCodingPracticeSave()
-    isAiChatExpanded = false
     if (!workspaceTabs.some((t) => t.kind === 'acp-registry')) {
       workspaceTabs = [...workspaceTabs, { id: 'acp-registry', kind: 'acp-registry' }]
     }
@@ -2548,6 +2532,50 @@
     const nextTabs = workspaceTabs.filter((t) => t.kind !== 'acp-registry')
     workspaceTabs = nextTabs
     if (activeMainPane === 'acp-registry') {
+      activateFallbackTabAfterClose(idx, nextTabs)
+    }
+  }
+
+  async function openAiChatTab({ mode = 'last', threadId = null } = {}) {
+    await noteEditorRef?.flushSave?.()
+    fieldRoadmapRef?.flushPendingPersist?.()
+    await flushActiveCodingPracticeSave()
+
+    if (mode === 'draft') {
+      isDraftingNewThread = true
+    } else {
+      isDraftingNewThread = false
+    }
+
+    if (!workspaceTabs.some((t) => t.kind === 'ai-chat')) {
+      workspaceTabs = [
+        ...workspaceTabs,
+        { id: 'ai-chat', kind: 'ai-chat', title: activeAiTabTitle || 'Chat AI' }
+      ]
+    }
+    activeMainPane = 'ai-chat'
+    await tick()
+
+    if (mode === 'draft') {
+      await aiChatRef?.startFreshIdleThread?.()
+    } else if (mode === 'thread' && threadId) {
+      await aiChatRef?.openThreadById?.(threadId)
+    } else if (!isDraftingNewThread) {
+      await ensureLastOpenedChatThreadLoaded()
+    }
+  }
+
+  function closeAiChatTab(e) {
+    e?.stopPropagation()
+    if (isDraftingNewThread && !aiChatRef?.getActiveThreadId?.()) {
+      isDraftingNewThread = false
+      aiChatRef?.cancelDraftThread?.()
+    }
+    const idx = workspaceTabs.findIndex((t) => t.kind === 'ai-chat')
+    if (idx === -1) return
+    const nextTabs = workspaceTabs.filter((t) => t.kind !== 'ai-chat')
+    workspaceTabs = nextTabs
+    if (activeMainPane === 'ai-chat') {
       activateFallbackTabAfterClose(idx, nextTabs)
     }
   }
@@ -2989,7 +3017,11 @@
     }
     if (shouldTriggerHotkeyOnEvent(e, resolvedHotkeys['toggle-ai-chat'])) {
       e.preventDefault()
-      handleAiChatRailClick()
+      if (activeMainPane === 'ai-chat') {
+        closeAiChatTab()
+      } else {
+        openAiChatTab({ mode: 'last' })
+      }
       return
     }
     if (shouldTriggerHotkeyOnEvent(e, resolvedHotkeys['toggle-threads'])) {
@@ -3026,7 +3058,6 @@
       await noteEditorRef?.flushSave?.()
       fieldRoadmapRef?.flushPendingPersist?.()
       await flushActiveCodingPracticeSave()
-      isAiChatExpanded = false
       activeMainPane = 'graph'
     } else if (actionId === 'file-tree') {
       handleToggleFileTree()
@@ -3034,7 +3065,6 @@
       await noteEditorRef?.flushSave?.()
       fieldRoadmapRef?.flushPendingPersist?.()
       await flushActiveCodingPracticeSave()
-      isAiChatExpanded = false
       if (activeMainPane === 'field-menu') {
         activeMainPane = 'graph'
       } else {
@@ -3042,7 +3072,6 @@
         refreshWorkspaceRoadmapsAndTree()
       }
     } else if (actionId === 'practice') {
-      isAiChatExpanded = false
       await openPracticeTab()
     }
   }
@@ -3088,22 +3117,11 @@
     }
   }
 
-  function closeAiChatPanel() {
-    isChatPanelOpen = false
-    isAiChatExpanded = false
-    if (isDraftingNewThread && !aiChatRef?.getActiveThreadId?.()) {
-      isDraftingNewThread = false
-      aiChatRef?.cancelDraftThread?.()
-    }
-  }
-
   function closeConflictingPanelsOnSide(side, keepPanel) {
     if (side === 'left') {
       if (keepPanel !== 'file-tree') isFileTreeOpen = false
-      if (keepPanel !== 'chat' && chatButtonPosition === 'left') closeAiChatPanel()
       if (keepPanel !== 'threads' && threadButtonPosition === 'left') isThreadsPanelOpen = false
     } else if (side === 'right') {
-      if (keepPanel !== 'chat' && chatButtonPosition === 'right') closeAiChatPanel()
       if (keepPanel !== 'threads' && threadButtonPosition === 'right') isThreadsPanelOpen = false
     }
   }
@@ -3113,7 +3131,6 @@
       isFileTreeOpen = false
       return
     }
-    if (isLeftExpandedChat) isAiChatExpanded = false
     closeConflictingPanelsOnSide('left', 'file-tree')
     isFileTreeOpen = true
   }
@@ -3136,25 +3153,9 @@
     return targetThreadId
   }
 
-  // Menekan tombol "Chat AI" membuka/menutup panel Chat AI pada chat terakhir yang dibuka
-  async function handleAiChatRailClick() {
-    if (isChatPanelOpen) {
-      closeAiChatPanel()
-      return
-    }
-    isDraftingNewThread = false
-    isAiChatExpanded = false
-    closeConflictingPanelsOnSide(chatButtonPosition, 'chat')
-    isChatPanelOpen = true
-    await tick()
-    if (!isDraftingNewThread) {
-      await ensureLastOpenedChatThreadLoaded()
-    }
-  }
-
   // Menekan tombol "Semua Thread" membuka/menutup panel daftar thread pada sisi sesuai setelan
   function handleThreadsRailClick() {
-    if (isThreadsPanelOpen && !isAiChatExpanded) {
+    if (isThreadsPanelOpen) {
       isThreadsPanelOpen = false
       return
     }
@@ -3162,7 +3163,6 @@
     threadMenuOpenId = null
     renamingThreadId = null
     renamingThreadTitle = ''
-    isAiChatExpanded = false
     closeConflictingPanelsOnSide(threadButtonPosition, 'threads')
     isThreadsPanelOpen = true
     loadWorkspaceThreads()
@@ -3174,12 +3174,7 @@
     threadMenuOpenId = null
     renamingThreadId = null
     renamingThreadTitle = ''
-    isDraftingNewThread = false
-    isAiChatExpanded = false
-    closeConflictingPanelsOnSide(chatButtonPosition, 'chat')
-    isChatPanelOpen = true
-    await tick()
-    await aiChatRef?.openThreadById?.(threadId)
+    await openAiChatTab({ mode: 'thread', threadId })
   }
 
   async function startFreshThreadFromSidebar() {
@@ -3187,12 +3182,7 @@
     threadMenuOpenId = null
     renamingThreadId = null
     renamingThreadTitle = ''
-    isDraftingNewThread = true
-    isAiChatExpanded = false
-    closeConflictingPanelsOnSide(chatButtonPosition, 'chat')
-    isChatPanelOpen = true
-    await tick()
-    await aiChatRef?.startFreshIdleThread?.()
+    await openAiChatTab({ mode: 'draft' })
   }
 
   async function startRenameThread(thread) {
@@ -3408,22 +3398,6 @@
     isPanning = false
   }
 
-  // Membuka sidebar Chat AI saat user mengirim prompt dari Floating Bar Graf Pemahaman
-  async function handleCreateFieldSubmit({ text = '', mentions = [] } = {}) {
-    const clean = String(text || '').trim()
-    if (!clean) return
-
-    isAiChatExpanded = false
-    closeConflictingPanelsOnSide(chatButtonPosition, 'chat')
-    isChatPanelOpen = true
-    await tick()
-    await ensureLastOpenedChatThreadLoaded()
-
-    const hasInlineSkill = /(?:^|\s)\/[a-z0-9][a-z0-9_-]*/i.test(clean)
-    const promptToSend = hasInlineSkill ? clean : `/create-field ${clean}`
-    await aiChatRef?.dispatchPrompt?.(promptToSend, mentions)
-  }
-
   // Membuat bidang kosong secara manual tanpa AI dari halaman Menu Bidang
   async function handleCreateEmptyFieldFromRoadmapMenu({ fieldName, description = '' } = {}) {
     const clean = String(fieldName || '').trim()
@@ -3632,10 +3606,8 @@
     if (!wsPath || appliedDefaultsForWorkspace === wsPath) return
     appliedDefaultsForWorkspace = wsPath
 
-    isAiChatExpanded = false
     isDraftingNewThread = false
     isFileTreeOpen = false
-    isChatPanelOpen = false
     isThreadsPanelOpen = false
 
     const wantTree = appSettings?.general?.defaultWorkspaceView === 'graph-with-tree'
@@ -3646,15 +3618,10 @@
       isThreadsPanelOpen = true
     }
     if (wantChat) {
-      if (chatButtonPosition === threadButtonPosition) {
-        isThreadsPanelOpen = false
-      }
-      isChatPanelOpen = true
+      openAiChatTab({ mode: 'last' })
     }
     if (wantTree) {
-      const leftOccupied =
-        (isChatPanelOpen && chatButtonPosition === 'left') ||
-        (isThreadsPanelOpen && threadButtonPosition === 'left')
+      const leftOccupied = isThreadsPanelOpen && threadButtonPosition === 'left'
       if (!leftOccupied) {
         isFileTreeOpen = true
       }
@@ -3726,9 +3693,7 @@
     void expandedTreeFolders
     void noteViewModes
     void lastNoteViewMode
-    void isChatPanelOpen
     void isThreadsPanelOpen
-    void isAiChatExpanded
     void leftAiSidebarWidth
     void rightAiSidebarWidth
     void activeAiThreadId
@@ -3745,15 +3710,8 @@
 
   // Selesaikan konflik panel pada sisi yang sama bila posisi tombol diubah langsung dari Setelan
   $effect(() => {
-    const cPos = chatButtonPosition
     const tPos = threadButtonPosition
-    if (isChatPanelOpen && isThreadsPanelOpen && cPos === tPos) {
-      isThreadsPanelOpen = false
-    }
-    if (
-      isFileTreeOpen &&
-      ((isChatPanelOpen && cPos === 'left') || (isThreadsPanelOpen && tPos === 'left'))
-    ) {
+    if (isFileTreeOpen && isThreadsPanelOpen && tPos === 'left') {
       isFileTreeOpen = false
     }
   })
@@ -3801,10 +3759,10 @@
       {#each ACTIVITY_ITEMS as item (item.id)}
         {@const IconComponent = item.icon}
         {@const isActive =
-          (item.id === 'graph-view' && activeMainPane === 'graph' && !(isChatPanelOpen && isAiChatExpanded)) ||
+          (item.id === 'graph-view' && activeMainPane === 'graph') ||
           (item.id === 'file-tree' && isFileTreeOpen) ||
-          (item.id === 'topic-menu' && activeMainPane === 'field-menu' && !(isChatPanelOpen && isAiChatExpanded)) ||
-          (item.id === 'practice' && activeMainPane === 'practice' && !(isChatPanelOpen && isAiChatExpanded))}
+          (item.id === 'topic-menu' && activeMainPane === 'field-menu') ||
+          (item.id === 'practice' && activeMainPane === 'practice')}
         <div class="relative w-full flex justify-center">
           {#if isActive}
             <span
@@ -3840,47 +3798,12 @@
         </div>
       {/each}
 
-      {#if chatButtonPosition === 'left' || threadButtonPosition === 'left'}
+      {#if threadButtonPosition === 'left'}
         <div class="w-5 h-[1px] bg-[var(--border-color)]/70 my-0.5" aria-hidden="true"></div>
       {/if}
 
-      {#if chatButtonPosition === 'left'}
-        {@const isLeftChatBtnActive = isChatPanelOpen}
-        <div class="relative w-full flex justify-center">
-          {#if isLeftChatBtnActive}
-            <span
-              class="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-r bg-[var(--accent-blue)]"
-              aria-hidden="true"
-            ></span>
-          {/if}
-          <button
-            type="button"
-            onclick={handleAiChatRailClick}
-            onmouseenter={() => (hoveredRailId = 'ai-assistant')}
-            onmouseleave={() => {
-              if (hoveredRailId === 'ai-assistant') hoveredRailId = null
-            }}
-            aria-label="Chat AI"
-            class="w-8 h-8 rounded-md flex items-center justify-center transition-colors focus:outline-none {isLeftChatBtnActive
-              ? 'bg-[var(--bg-hover)] text-[var(--accent-blue)]'
-              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
-          >
-            <Sparkles class="w-4 h-4 stroke-[1.85]" />
-          </button>
-
-          {#if hoveredRailId === 'ai-assistant'}
-            <div
-              role="tooltip"
-              class="pointer-events-none absolute left-full ml-2 top-1/2 -translate-y-1/2 px-2.5 py-1 rounded-md bg-[var(--bg-surface)] border border-[var(--border-color)] text-xs font-sans font-medium text-[var(--text-primary)] shadow-lg whitespace-nowrap z-50"
-            >
-              Chat AI
-            </div>
-          {/if}
-        </div>
-      {/if}
-
       {#if threadButtonPosition === 'left'}
-        {@const isLeftThreadsBtnActive = isThreadsPanelOpen && !isAiChatExpanded}
+        {@const isLeftThreadsBtnActive = isThreadsPanelOpen}
         <div class="relative w-full flex justify-center">
           {#if isLeftThreadsBtnActive}
             <span
@@ -3943,26 +3866,18 @@
     </div>
   </aside>
 
-  <!-- 2. Collapsible & Resizable Left Docked Sidebar (Pohon Folder / Chat AI / Semua Thread) -->
-  {#if (leftActivePanel !== null || shouldMountLeftChat) && !isRightExpandedChat}
+  <!-- 2. Collapsible & Resizable Left Docked Sidebar (Pohon Folder / Semua Thread) -->
+  {#if leftActivePanel !== null}
     <section
-      aria-label={leftActivePanel === 'chat' || isLeftExpandedChat
-        ? 'Sidebar Chat AI'
-        : leftActivePanel === 'threads'
-          ? 'Sidebar Semua Thread'
-          : 'Pohon File Workspace'}
-      style={isLeftExpandedChat
-        ? ''
-        : `width: ${sidebarBudgetInfo.left}px`}
-      class="{isLeftExpandedChat
-        ? 'flex-1 min-w-0'
-        : leftActivePanel === null
-          ? 'hidden'
-          : 'shrink-0 border-r border-[var(--border-color)]'} h-full min-w-0 overflow-hidden {leftActivePanel === 'file-tree'
+      aria-label={leftActivePanel === 'threads'
+        ? 'Sidebar Semua Thread'
+        : 'Pohon File Workspace'}
+      style="width: {sidebarBudgetInfo.left}px"
+      class="shrink-0 border-r border-[var(--border-color)] h-full min-w-0 overflow-hidden {leftActivePanel === 'file-tree'
         ? 'bg-[var(--bg-secondary)] select-none'
         : 'bg-[var(--bg-primary)]'} flex flex-col z-20"
     >
-      {#if leftActivePanel === 'file-tree' && !isLeftExpandedChat}
+      {#if leftActivePanel === 'file-tree'}
       <div class="h-9 px-3 border-b border-[var(--border-color)] flex items-center justify-between shrink-0">
         <span class="text-[11px] font-sans font-semibold uppercase tracking-wider text-[var(--text-secondary)] truncate">
           Pohon Folder
@@ -3988,7 +3903,7 @@
           </button>
           <button
             type="button"
-            onclick={loadWorkspaceGraph}
+            onclick={refreshWorkspaceRoadmapsAndTree}
             title="Muat ulang pohon folder"
             class="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
           >
@@ -4083,35 +3998,24 @@
       </div>
       {/if}
 
-      {#if shouldMountLeftChat}
-        <div class={leftActivePanel === 'chat' || isLeftExpandedChat ? 'flex-1 min-w-0 min-h-0 flex flex-col' : 'hidden'}>
-          {@render aiChatSidebarContent()}
-        </div>
-      {/if}
-
-      {#if leftActivePanel === 'threads' && !isLeftExpandedChat}
+      {#if leftActivePanel === 'threads'}
         {@render threadsSidebarContent()}
       {/if}
     </section>
 
-    {#if leftActivePanel !== null && !isLeftExpandedChat}
-      <!-- Resize Sash Left Sidebar -->
-      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-      <div
-        role="separator"
-        aria-orientation="vertical"
-        onmousedown={() => (activeResizer = leftActivePanel === 'file-tree' ? 'filetree' : 'leftai')}
-        class="w-1 h-full cursor-col-resize bg-transparent hover:bg-[var(--accent-blue)]/60 active:bg-[var(--accent-blue)] transition-colors shrink-0 z-20"
-      ></div>
-    {/if}
+    <!-- Resize Sash Left Sidebar -->
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <div
+      role="separator"
+      aria-orientation="vertical"
+      onmousedown={() => (activeResizer = leftActivePanel === 'file-tree' ? 'filetree' : 'leftai')}
+      class="w-1 h-full cursor-col-resize bg-transparent hover:bg-[var(--accent-blue)]/60 active:bg-[var(--accent-blue)] transition-colors shrink-0 z-20"
+    ></div>
   {/if}
 
-  <!-- 3. Area Utama Tengah: Workspace Tab Bar + Editor Catatan / Menu Bidang / Graf Pemahaman -->
+  <!-- 3. Area Utama Tengah: Workspace Tab Bar + Editor Catatan / Menu Bidang / Graf Pemahaman / Chat AI -->
   <div
-    class="flex-1 h-full flex flex-col min-w-0 min-h-0 overflow-hidden bg-[var(--bg-primary)] {isAiChatExpanded &&
-    isChatPanelOpen
-      ? 'hidden'
-      : ''}"
+    class="flex-1 h-full flex flex-col min-w-0 min-h-0 overflow-hidden bg-[var(--bg-primary)]"
   >
     {#if workspaceTabs.length > 0}
       <div
@@ -4366,6 +4270,42 @@
                 <X class="w-3 h-3" />
               </button>
             </div>
+          {:else if tab.kind === 'ai-chat'}
+            {@const isAiChatActive = activeMainPane === 'ai-chat'}
+            <div
+              role="tab"
+              tabindex="0"
+              aria-selected={isAiChatActive}
+              onclick={() => activateWorkspaceTab(tab)}
+              onkeydown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault()
+                  activateWorkspaceTab(tab)
+                }
+              }}
+              onauxclick={(e) => {
+                if (e.button === 1) closeAiChatTab(e)
+              }}
+              class="group inline-flex items-center gap-2 pl-3 pr-2 border-r border-[var(--border-color)] text-xs font-sans cursor-pointer transition-colors shrink-0 max-w-[240px] {isAiChatActive
+                ? 'bg-[var(--bg-primary)] text-[var(--text-primary)] font-medium border-t-2 border-t-[var(--accent-blue)]'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/60 border-t-2 border-t-transparent'}"
+            >
+              <Sparkles
+                class="w-3.5 h-3.5 shrink-0 {isAiChatActive
+                  ? 'text-[var(--accent-blue)]'
+                  : 'text-[var(--text-muted)]'}"
+              />
+              <span class="truncate" title={activeAiTabTitle}>{activeAiTabTitle}</span>
+              <button
+                type="button"
+                onclick={(e) => closeAiChatTab(e)}
+                title="Tutup tab Chat AI"
+                aria-label="Tutup tab Chat AI"
+                class="p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors shrink-0"
+              >
+                <X class="w-3 h-3" />
+              </button>
+            </div>
           {/if}
         {/each}
 
@@ -4593,6 +4533,16 @@
           {/if}
         </div>
       {/each}
+
+      {#if hasAiChatTab}
+        <div
+          class="flex-1 h-full min-h-0 min-w-0 {activeMainPane === 'ai-chat'
+            ? 'flex'
+            : 'hidden'}"
+        >
+          {@render aiChatTabContent()}
+        </div>
+      {/if}
 
       <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
       <div
@@ -4875,7 +4825,7 @@
           Workspace masih kosong
         </p>
         <p class="mt-1 text-xs font-sans text-[var(--text-muted)]">
-          Mulai dengan membuat Bidang yang ingin dipelajari di bawah.
+          Mulai dengan membuat Bidang di Perpustakaan atau melalui Semua Thread.
         </p>
       </div>
     {:else if !isLoading && simNodes.length === 0 && (fields.length > 0 || activeFilterCount > 0)}
@@ -5024,52 +4974,12 @@
         </button>
       </div>
     </div>
-
-    <!-- 7. Floating AI Prompt Bar (Seragam dengan Chat AI, default skill /create-field) -->
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div
-      data-graph-overlay
-      onmousedown={(e) => e.stopPropagation()}
-      onwheel={(e) => e.stopPropagation()}
-      class="absolute bottom-5 left-1/2 -translate-x-1/2 z-30 w-full max-w-[650px] px-4 cursor-default"
-    >
-      <AiChatComposer
-        bind:this={graphComposerRef}
-        workspacePath={workspace?.path || ''}
-        {fields}
-        allNotes={rawNodes}
-        {roadmaps}
-        {fileTree}
-        isSidebarMode={false}
-        placeholder="Buat bidang (/create-field), ketik / untuk skill, atau @ untuk referensi..."
-        bind:selectedModel
-        bind:selectedThinking
-        bind:selectedExternalAgentId
-        aiModels={availableModels}
-        {acpAgents}
-        thinkingLevels={THINKING_LEVELS}
-        externalAgentModelsState={activeExternalModelState}
-        selectedExternalModel={activeExternalModelValue}
-        selectedExternalThinking={activeExternalThinkingValue}
-        onSubmit={handleCreateFieldSubmit}
-        onRefreshModels={refreshAvailableModels}
-        onFetchExternalAgentModels={(agentId, force = false) =>
-          fetchExternalAgentModels(agentId, { forceRefresh: force })}
-        onSelectExternalModel={(agentId, modelId) => selectExternalAgentModel(agentId, modelId)}
-        onSelectExternalThinking={(agentId, lvl) => selectExternalAgentThinking(agentId, lvl)}
-        onSelectExternalAgent={(agentId) => selectExternalAgent(agentId)}
-        onAiDefaultsChanged={(nextModel, nextThinking) =>
-          persistWorkspaceAiDefaults(nextModel, nextThinking)}
-        onOpenAiSettings={(tab = 'ai') => onOpenSettings(tab)}
-        onOpenAcpRegistry={() => openAcpRegistryTab()}
-      />
-    </div>
   </div>
 
     </div>
   </div>
 
-{#snippet aiChatSidebarContent()}
+{#snippet aiChatTabContent()}
   <AiFieldCreationChat
     bind:this={aiChatRef}
     workspacePath={workspace?.path || ''}
@@ -5078,8 +4988,9 @@
     allNotes={rawNodes}
     {roadmaps}
     {fileTree}
-    isSidebarMode={!isAiChatExpanded}
-    isExpanded={isAiChatExpanded}
+    isSidebarMode={false}
+    isExpanded={true}
+    isTabMode={true}
     bind:selectedModel
     bind:selectedThinking
     bind:selectedExternalAgentId
@@ -5096,8 +5007,7 @@
     onSelectExternalModel={(agentId, modelId) => selectExternalAgentModel(agentId, modelId)}
     onSelectExternalThinking={(agentId, lvl) => selectExternalAgentThinking(agentId, lvl)}
     onRefreshModels={refreshAvailableModels}
-    onToggleExpand={() => (isAiChatExpanded = !isAiChatExpanded)}
-    onClose={closeAiChatPanel}
+    onClose={closeAiChatTab}
     onOpenAiSettings={(tab = 'ai') => onOpenSettings(tab)}
     onOpenAcpRegistry={() => openAcpRegistryTab()}
     onWorkspaceDataUpdated={handleAiWorkspaceDataUpdated}
@@ -5393,84 +5303,37 @@
   </div>
 {/snippet}
 
-  <!-- 8. Docked / Expandable Right AI Sidebar (Chat AI / Semua Thread) -->
-  {#if (rightActivePanel !== null || shouldMountRightChat) && !isLeftExpandedChat}
-    {#if rightActivePanel !== null && !isRightExpandedChat}
-      <!-- Resize Sash Right Sidebar -->
-      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-      <div
-        role="separator"
-        aria-orientation="vertical"
-        onmousedown={() => (activeResizer = 'rightai')}
-        class="w-1 h-full cursor-col-resize bg-transparent hover:bg-[var(--accent-blue)]/60 active:bg-[var(--accent-blue)] transition-colors shrink-0 z-20"
-      ></div>
-    {/if}
+  <!-- 8. Docked Right AI Sidebar (Semua Thread) -->
+  {#if rightActivePanel !== null}
+    <!-- Resize Sash Right Sidebar -->
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <div
+      role="separator"
+      aria-orientation="vertical"
+      onmousedown={() => (activeResizer = 'rightai')}
+      class="w-1 h-full cursor-col-resize bg-transparent hover:bg-[var(--accent-blue)]/60 active:bg-[var(--accent-blue)] transition-colors shrink-0 z-20"
+    ></div>
 
     <section
-      aria-label={rightActivePanel === 'threads' && !isRightExpandedChat ? 'Sidebar Semua Thread' : 'Sidebar Chat AI'}
-      style={isRightExpandedChat ? '' : `width: ${sidebarBudgetInfo.right}px`}
-      class="{isRightExpandedChat
-        ? 'flex-1 min-w-0'
-        : rightActivePanel === null
-          ? 'hidden'
-          : 'shrink-0 border-l border-[var(--border-color)]'} h-full min-w-0 overflow-hidden flex flex-col z-20 bg-[var(--bg-primary)]"
+      aria-label="Sidebar Semua Thread"
+      style="width: {sidebarBudgetInfo.right}px"
+      class="shrink-0 border-l border-[var(--border-color)] h-full min-w-0 overflow-hidden flex flex-col z-20 bg-[var(--bg-primary)]"
     >
-      {#if shouldMountRightChat}
-        <div class={rightActivePanel === 'chat' || isRightExpandedChat ? 'flex-1 min-w-0 min-h-0 flex flex-col' : 'hidden'}>
-          {@render aiChatSidebarContent()}
-        </div>
-      {/if}
-
-      {#if rightActivePanel === 'threads' && !isRightExpandedChat}
+      {#if rightActivePanel === 'threads'}
         {@render threadsSidebarContent()}
       {/if}
     </section>
   {/if}
 
-  <!-- 9. Right Activity Rail (Ditampilkan bila ada tombol Chat AI / Thread di kanan) -->
+  <!-- 9. Right Activity Rail (Ditampilkan bila tombol Semua Thread di kanan) -->
   {#if hasRightRailButtons}
     <aside
       aria-label="Panel Asisten AI"
       class="w-11 shrink-0 h-full bg-[var(--bg-secondary)] border-l border-[var(--border-color)] flex flex-col items-center justify-between py-2.5 z-30 select-none"
     >
       <div class="flex flex-col items-center gap-1.5 w-full">
-        {#if chatButtonPosition === 'right'}
-          {@const isRightChatBtnActive = isChatPanelOpen}
-          <div class="relative w-full flex justify-center">
-            {#if isRightChatBtnActive}
-              <span
-                class="absolute right-0 top-1.5 bottom-1.5 w-[2px] rounded-l bg-[var(--accent-blue)]"
-                aria-hidden="true"
-              ></span>
-            {/if}
-            <button
-              type="button"
-              onclick={handleAiChatRailClick}
-              onmouseenter={() => (hoveredRailId = 'ai-assistant')}
-              onmouseleave={() => {
-                if (hoveredRailId === 'ai-assistant') hoveredRailId = null
-              }}
-              aria-label="Chat AI"
-              class="w-8 h-8 rounded-md flex items-center justify-center transition-colors focus:outline-none {isRightChatBtnActive
-                ? 'bg-[var(--bg-hover)] text-[var(--accent-blue)]'
-                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
-            >
-              <Sparkles class="w-4 h-4 stroke-[1.85]" />
-            </button>
-
-            {#if hoveredRailId === 'ai-assistant'}
-              <div
-                role="tooltip"
-                class="pointer-events-none absolute right-full mr-2 top-1/2 -translate-y-1/2 px-2.5 py-1 rounded-md bg-[var(--bg-surface)] border border-[var(--border-color)] text-xs font-sans font-medium text-[var(--text-primary)] shadow-lg whitespace-nowrap z-50"
-              >
-                Chat AI
-              </div>
-            {/if}
-          </div>
-        {/if}
-
         {#if threadButtonPosition === 'right'}
-          {@const isRightThreadsBtnActive = isThreadsPanelOpen && !isAiChatExpanded}
+          {@const isRightThreadsBtnActive = isThreadsPanelOpen}
           <div class="relative w-full flex justify-center">
             {#if isRightThreadsBtnActive}
               <span
