@@ -123,13 +123,19 @@
     const ans = target.answer
     if (!ans || (ans.status && ans.status !== 'unanswered')) return null
 
+    const cleanProcess =
+      ans.type !== 'markdown_text'
+        ? String(draft?.working_process ?? ans.working_process ?? '').trim()
+        : ''
+
     if (ans.type === 'multiple_choice') {
       const sel = draft?.selected ?? ans.selected ?? null
       if (!sel) return null
       return {
         targetId: target.targetId,
         type: 'multiple_choice',
-        selected: sel
+        selected: sel,
+        ...(cleanProcess ? { working_process: cleanProcess } : {})
       }
     }
 
@@ -145,7 +151,8 @@
       return {
         targetId: target.targetId,
         type: 'numeric',
-        value: rawVal.trim()
+        value: rawVal.trim(),
+        ...(cleanProcess ? { working_process: cleanProcess } : {})
       }
     }
 
@@ -153,7 +160,8 @@
     return {
       targetId: target.targetId,
       type: ans.type,
-      value: ans.type === 'markdown_text' ? rawVal : rawVal.trim()
+      value: ans.type === 'markdown_text' ? rawVal : rawVal.trim(),
+      ...(cleanProcess ? { working_process: cleanProcess } : {})
     }
   }
 

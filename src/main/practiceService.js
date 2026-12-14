@@ -1765,13 +1765,19 @@ export async function evaluateQuestionAnswer({
         .map((c) => ({ label: c.label, prompt: c.prompt }))
     }
 
+    const cleanWorkingProcess = String(sub.working_process ?? sub.workingProcess ?? '')
+      .replace(/\r\n/g, '\n')
+      .trim()
+      .slice(0, 1500)
+
     if (t.answer.type === 'multiple_choice') {
       const sel = String(sub.selected || '').trim().toUpperCase()
       return {
         ...base,
         options: t.answer.options || {},
         studentSelected: sel,
-        studentSelectedText: sel && t.answer.options?.[sel] ? t.answer.options[sel] : ''
+        studentSelectedText: sel && t.answer.options?.[sel] ? t.answer.options[sel] : '',
+        ...(cleanWorkingProcess ? { studentWorkingProcess: cleanWorkingProcess } : {})
       }
     }
 
@@ -1781,7 +1787,8 @@ export async function evaluateQuestionAnswer({
         ...base,
         hint: t.answer.hint || '',
         studentRawInput: parsedNum.displayValue,
-        studentNumericValue: parsedNum.numericValue
+        studentNumericValue: parsedNum.numericValue,
+        ...(cleanWorkingProcess ? { studentWorkingProcess: cleanWorkingProcess } : {})
       }
     }
 
@@ -1789,7 +1796,8 @@ export async function evaluateQuestionAnswer({
       return {
         ...base,
         hint: t.answer.hint || '',
-        studentText: String(sub.value ?? '').trim()
+        studentText: String(sub.value ?? '').trim(),
+        ...(cleanWorkingProcess ? { studentWorkingProcess: cleanWorkingProcess } : {})
       }
     }
 
@@ -1810,7 +1818,7 @@ Tugasmu:
    - "numeric": periksa ketepatan nilai matematis/teknis. WAJIB sertakan field "computationJs" berisi ekspresi atau blok kode JavaScript murni yang singkat (hanya menggunakan operasi matematika/Math) yang menghitung nilai eksak yang diharapkan agar sistem dapat memverifikasi komputasi secara deterministik, serta "expectedValue" (angka) dan "tolerance" (misal 1e-6 untuk hasil eksak/bulat atau 0.01 jika ada pembulatan desimal wajar).
    - "short_text": evaluasi kesetaraan makna/notasi teknis secara semantik (toleransi perbedaan kapitalisasi, spasi, atau notasi setara seperti $\\Theta(\\lg n)$ / Theta(log n) bila secara matematis setara dan sesuai konteks soal).
    - "markdown_text": evaluasi ketepatan substansi, alur logika, pembuktian matematis, atau analisis desain pada jawaban Markdown pelajar. Tetapkan "correct" bila argumen/langkah utama benar dan memadai; tetapkan "incorrect" bila keliru secara konsep atau melewatkan inti pembuktian, lalu berikan umpan balik konstruktif dan solusi idealnya.
-4. Berikan "explanation" dalam Bahasa Indonesia yang jelas, mendalam, mendukung Markdown dan rumus LaTeX ($...$ inline / $$...$$ blok). DILARANG membungkus $...$ di dalam inline code backtick maupun blok kode; tulis rumus langsung di teks biasa.
+4. Berikan "explanation" dalam Bahasa Indonesia yang jelas, mendalam, mendukung Markdown dan rumus LaTeX ($...$ inline / $$...$$ blok). Jika pelajar menyertakan "studentWorkingProcess" (diketahui, ditanya, penyelesaian), evaluasi juga alur penalarannya di dalam "explanation" (koreksi miskonsepsi meski jawaban akhir benar, atau apresiasi langkah yang sudah tepat meski ada kesalahan hitung kecil). DILARANG membungkus $...$ di dalam inline code backtick maupun blok kode; tulis rumus langsung di teks biasa.
 5. Jangan pernah menyebut metadata internal aplikasi.
 6. Kembalikan HANYA satu objek JSON valid.`
 
@@ -1883,12 +1891,18 @@ Kembalikan HANYA JSON valid dengan format berikut:
     let finalStatus = rawStatus === 'correct' ? 'correct' : 'incorrect'
     const explanation = String(evalRes?.explanation || '').trim()
 
+    const storedWorkingProcess = String(sub.working_process ?? sub.workingProcess ?? '')
+      .replace(/\r\n/g, '\n')
+      .trim()
+      .slice(0, 2000)
+
     if (ans.type === 'multiple_choice') {
       const sel = String(sub.selected || '').trim().toUpperCase() || null
       return {
         ...ans,
         status: sel ? finalStatus : 'incorrect',
         selected: sel,
+        ...(storedWorkingProcess ? { working_process: storedWorkingProcess } : {}),
         explanation
       }
     }
@@ -1932,6 +1946,7 @@ Kembalikan HANYA JSON valid dengan format berikut:
         ...ans,
         status: finalStatus,
         value: storedVal,
+        ...(storedWorkingProcess ? { working_process: storedWorkingProcess } : {}),
         explanation
       }
     }
@@ -1941,6 +1956,7 @@ Kembalikan HANYA JSON valid dengan format berikut:
         ...ans,
         status: finalStatus,
         value: String(sub.value ?? '').trim(),
+        ...(storedWorkingProcess ? { working_process: storedWorkingProcess } : {}),
         explanation
       }
     }
@@ -1991,12 +2007,12 @@ export async function resetQuestionAnswer({ workspacePath, filePath, targetId = 
       if (!shouldReset) return ans
 
       if (ans.type === 'multiple_choice') {
-        return { ...ans, status: 'unanswered', selected: null, explanation: '' }
+        return { ...ans, status: 'unanswered', selected: null, working_process: '', explanation: '' }
       }
       if (ans.type === 'numeric') {
-        return { ...ans, status: 'unanswered', value: null, explanation: '' }
+        return { ...ans, status: 'unanswered', value: null, working_process: '', explanation: '' }
       }
-      return { ...ans, status: 'unanswered', value: '', explanation: '' }
+      return { ...ans, status: 'unanswered', value: '', working_process: '', explanation: '' }
     })
 
     const updatedJson = serializeQuestionPracticeJson({

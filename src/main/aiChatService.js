@@ -4188,6 +4188,7 @@ export async function answerPendingQuestion({
   toolCallId,
   answerText,
   answerKey = 'custom',
+  workingProcess = '',
   model,
   thinkingLevel,
   externalAgentId,
@@ -4197,6 +4198,7 @@ export async function answerPendingQuestion({
   onAuthProgress
 }) {
   const cleanAnswer = String(answerText || '').trim()
+  const cleanWorkingProcess = String(workingProcess || '').replace(/\r\n/g, '\n').trim().slice(0, 2000)
   if (!workspacePath || !threadId || !cleanAnswer) {
     throw new Error('Jawaban pertanyaan tidak valid.')
   }
@@ -4230,6 +4232,7 @@ export async function answerPendingQuestion({
         showIDontKnow: Boolean(pendingQ.showIDontKnow),
         selectedKey: probingEval.selectedKey,
         selectedText: cleanAnswer,
+        ...(cleanWorkingProcess ? { workingProcess: cleanWorkingProcess } : {}),
         correctKey: probingEval.correctKey,
         outcome: probingEval.outcome,
         explanation: pendingQ.explanation || ''
@@ -4292,6 +4295,7 @@ export async function answerPendingQuestion({
         kind: pendingQ?.kind || 'preference',
         selected_key: probingEval ? probingEval.selectedKey : answerKey,
         answer: cleanAnswer,
+        ...(cleanWorkingProcess ? { working_process: cleanWorkingProcess.slice(0, 1200) } : {}),
         is_idontknow: answerKey === 'idontknow',
         ...(probingEval
           ? {
@@ -4305,7 +4309,9 @@ export async function answerPendingQuestion({
   } else {
     thread.llmHistory.push({
       role: 'user',
-      content: cleanAnswer
+      content: cleanWorkingProcess
+        ? `${cleanAnswer}\n\n[Proses Berpikir Pelajar]\n${cleanWorkingProcess.slice(0, 1200)}`
+        : cleanAnswer
     })
   }
 

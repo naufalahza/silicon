@@ -140,6 +140,7 @@
   let chatScrollContainer = $state(null)
   let composerRef = $state(null)
   let customAnswerInput = $state('')
+  let probingWorkingProcessInput = $state('')
   let composerSkills = $state([])
 
   let allMentionCandidates = $derived.by(() =>
@@ -203,7 +204,7 @@
   let optimisticPermissionResults = $state([])
   let activeError = $state(null)
 
-  function buildOptimisticQuestionResult(q, answerText, answerKey) {
+  function buildOptimisticQuestionResult(q, answerText, answerKey, workingProcess = '') {
     if (!q) return null
     const isProbing = q.kind === 'probing'
     const options = Array.isArray(q.options) ? q.options : []
@@ -250,6 +251,7 @@
       showIDontKnow: Boolean(q.showIDontKnow),
       selectedKey,
       selectedText: answerText,
+      ...(String(workingProcess || '').trim() ? { workingProcess: String(workingProcess).trim() } : {}),
       correctKey,
       outcome,
       explanation: isProbing ? q.explanation || '' : ''
@@ -464,6 +466,7 @@
     void qKey
     isPendingQuestionMinimized = false
     pendingQuestionManualState = null
+    probingWorkingProcessInput = ''
   })
 
   function handleChatFeedScroll() {
@@ -990,12 +993,19 @@
     }
   }
 
-  async function submitQuestionResponse(answerText, answerKey, toolCallIdOverride = null) {
+  async function submitQuestionResponse(answerText, answerKey, toolCallIdOverride = null, workingProcessOverride = null) {
     const currentQ = activeThread?.pendingQuestion
     const targetToolCallId = toolCallIdOverride || currentQ?.toolCallId
     const targetWs = workspacePath
     const targetThreadId = activeThread?.id || null
     if (!targetThreadId || !targetWs || !answerText || isBusy) return
+    const workingProcess =
+      workingProcessOverride !== null
+        ? String(workingProcessOverride || '').trim()
+        : currentQ?.kind === 'probing'
+          ? probingWorkingProcessInput.trim()
+          : ''
+    probingWorkingProcessInput = ''
     const opSeq = ++threadOpSeq
 
     activeError = null
@@ -1008,7 +1018,7 @@
     isThinking = true
     if (currentQ) {
       optimisticUserMsg = null
-      optimisticProbingResult = buildOptimisticQuestionResult(currentQ, answerText, answerKey)
+      optimisticProbingResult = buildOptimisticQuestionResult(currentQ, answerText, answerKey, workingProcess)
     } else {
       optimisticProbingResult = null
       optimisticUserMsg = {
@@ -1027,6 +1037,7 @@
         toolCallId: targetToolCallId,
         answerText,
         answerKey,
+        ...(workingProcess ? { workingProcess } : {}),
         model: effectiveModelForRequest,
         thinkingLevel: effectiveThinkingForRequest,
         externalAgentId: selectedExternalAgentId || null
@@ -1569,6 +1580,17 @@
                     <span>Dijawab</span>
                   </span>
                 {/if}
+              </div>
+            {/if}
+
+            {#if res.workingProcess}
+              <div class="rounded-lg bg-[var(--bg-primary)]/75 border border-[var(--border-color)]/60 px-3 py-2 space-y-1">
+                <div class="text-[10px] font-sans uppercase tracking-wider text-[var(--text-muted)]">
+                  Proses Berpikir Pelajar
+                </div>
+                <div class="text-xs font-sans text-[var(--text-secondary)] whitespace-pre-wrap break-words leading-relaxed">
+                  {res.workingProcess}
+                </div>
               </div>
             {/if}
 
@@ -2363,6 +2385,25 @@
                   {/if}
                 </button>
               {/if}
+            </div>
+          {/if}
+
+          {#if pendingQuestion.kind === 'probing'}
+            <div class="space-y-1">
+              <label
+                for="probing-working-process"
+                class="block text-[11px] font-sans text-[var(--text-secondary)]"
+              >
+                Proses Berpikir (Opsional)
+              </label>
+              <textarea
+                id="probing-working-process"
+                rows="2"
+                bind:value={probingWorkingProcessInput}
+                disabled={isBusy}
+                placeholder="Tuliskan diketahui, ditanya, dan langkah penyelesaianmu sebelum memilih jawaban (opsional)..."
+                class="w-full min-h-[56px] max-h-[160px] resize-y rounded-lg bg-[var(--bg-primary)] border border-[var(--border-color)]/70 px-3 py-2 text-xs font-sans text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)] transition-colors disabled:opacity-50"
+              ></textarea>
             </div>
           {/if}
 

@@ -1853,6 +1853,7 @@ app.whenReady().then(() => {
       toolCallId,
       answerText,
       answerKey,
+      workingProcess,
       model,
       thinkingLevel,
       externalAgentId
@@ -1864,6 +1865,7 @@ app.whenReady().then(() => {
       toolCallId,
       answerText,
       answerKey,
+      workingProcess,
       model,
       thinkingLevel,
       externalAgentId,

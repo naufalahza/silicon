@@ -336,3 +336,57 @@ test('practiceJson: coding JSON round-trip preserves problem spec, bugIdentifica
   const autoParsed = parseCodingPracticeAuto(serialized, 'Fallback', 'problem.json')
   assert.equal(autoParsed.spec.testCases[1].isHidden, true)
 })
+
+test('practiceJson: preserves optional working_process on non-essay answered questions and omits on unanswered/markdown_text', () => {
+  const doc = {
+    meta: { title: 'Uji Proses Berpikir', field: 'Struktur Data', difficulty: 3 },
+    question: {
+      style: 'long_form',
+      prompt: 'Analisis pohon biner.',
+      sub_questions: [
+        {
+          id: 'a',
+          label: 'a',
+          prompt: 'Tinggi minimum pohon dengan 7 node?',
+          answer: {
+            type: 'numeric',
+            status: 'correct',
+            value: 2,
+            working_process: 'Diketahui n = 7. Ditanya tinggi minimum. Penyelesaian: floor(log2(7)) = 2.',
+            explanation: 'Tepat.'
+          }
+        },
+        {
+          id: 'b',
+          label: 'b',
+          prompt: 'Pilih traversal terurut untuk BST.',
+          answer: {
+            type: 'multiple_choice',
+            status: 'correct',
+            selected: 'B',
+            options: { A: 'Preorder', B: 'Inorder', C: 'Postorder', D: 'Level', E: 'Reverse' },
+            working_process: 'BST kiri < root < kanan sehingga inorder menghasilkan urutan menaik.',
+            explanation: 'Benar.'
+          }
+        },
+        {
+          id: 'c',
+          label: 'c',
+          prompt: 'Belum dijawab.',
+          answer: {
+            type: 'short_text',
+            status: 'unanswered',
+            value: '',
+            working_process: 'Harus tidak tersimpan jika belum dijawab.'
+          }
+        }
+      ]
+    }
+  }
+
+  const serialized = serializeQuestionPracticeJson(doc)
+  const parsed = parseQuestionPracticeJson(serialized)
+  assert.match(parsed.question.sub_questions[0].answer.working_process, /Diketahui n = 7/)
+  assert.match(parsed.question.sub_questions[1].answer.working_process, /inorder/)
+  assert.equal(parsed.question.sub_questions[2].answer.working_process, undefined)
+})

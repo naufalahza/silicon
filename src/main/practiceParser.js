@@ -131,6 +131,9 @@ export function normalizeAnswer(rawAns) {
   const type = normalizeAnswerType(rawAns.type)
   const status = normalizeAnswerStatus(rawAns.status)
   const explanation = String(rawAns.explanation ?? '').trim()
+  const workingProcess = String(rawAns.working_process ?? rawAns.workingProcess ?? '')
+    .replace(/\r\n/g, '\n')
+    .trim()
 
   if (type === 'multiple_choice') {
     const options = normalizeMultipleChoiceOptionsMap(rawAns.options)
@@ -144,6 +147,7 @@ export function normalizeAnswer(rawAns) {
       status: cleanSelected ? status : 'unanswered',
       selected: cleanSelected,
       options,
+      ...(cleanSelected && workingProcess ? { working_process: workingProcess } : {}),
       explanation: cleanSelected ? explanation : ''
     }
   }
@@ -161,6 +165,7 @@ export function normalizeAnswer(rawAns) {
       status: cleanVal !== null ? status : 'unanswered',
       hint: String(rawAns.hint ?? '').trim(),
       value: cleanVal,
+      ...(cleanVal !== null && workingProcess ? { working_process: workingProcess } : {}),
       explanation: cleanVal !== null ? explanation : ''
     }
   }
@@ -172,6 +177,7 @@ export function normalizeAnswer(rawAns) {
       status: cleanVal ? status : 'unanswered',
       hint: String(rawAns.hint ?? '').trim(),
       value: cleanVal,
+      ...(cleanVal && workingProcess ? { working_process: workingProcess } : {}),
       explanation: cleanVal ? explanation : ''
     }
   }

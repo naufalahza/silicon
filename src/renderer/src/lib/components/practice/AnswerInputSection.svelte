@@ -75,6 +75,16 @@
           : ''
   )
 
+  const currentWorkingProcess = $derived(
+    answerType === 'markdown_text'
+      ? ''
+      : isEvaluated
+        ? String(answer?.working_process ?? answer?.workingProcess ?? '')
+        : draft?.working_process !== undefined
+          ? String(draft.working_process)
+          : String(answer?.working_process ?? answer?.workingProcess ?? '')
+  )
+
   const markdownPreviewHtml = $derived(
     answerType === 'markdown_text' && (isEvaluated || mdTab === 'preview') && currentValue.trim()
       ? renderPracticeMarkdown(currentValue)
@@ -102,6 +112,7 @@
   function handleSelectOption(optKey) {
     if (isEvaluated || isEvaluating) return
     onDraftChange(targetId, {
+      ...(draft && typeof draft === 'object' ? draft : {}),
       type: 'multiple_choice',
       selected: optKey
     })
@@ -110,8 +121,19 @@
   function handleTextChange(rawVal) {
     if (isEvaluated || isEvaluating) return
     onDraftChange(targetId, {
+      ...(draft && typeof draft === 'object' ? draft : {}),
       type: answerType,
       value: rawVal
+    })
+  }
+
+  function handleWorkingProcessChange(rawVal) {
+    if (isEvaluated || isEvaluating || answerType === 'markdown_text') return
+    onDraftChange(targetId, {
+      ...(draft && typeof draft === 'object' ? draft : {}),
+      type: answerType,
+      ...(answerType === 'multiple_choice' ? { selected: currentSelected } : { value: currentValue }),
+      working_process: rawVal
     })
   }
 
@@ -140,18 +162,21 @@
 
   function handleSubmit() {
     if (!canSubmit) return
+    const cleanProcess = answerType !== 'markdown_text' ? currentWorkingProcess.trim() : ''
     if (answerType === 'multiple_choice') {
       onSubmit(targetId, {
         targetId,
         type: 'multiple_choice',
-        selected: currentSelected
+        selected: currentSelected,
+        ...(cleanProcess ? { working_process: cleanProcess } : {})
       })
       return
     }
     onSubmit(targetId, {
       targetId,
       type: answerType,
-      value: answerType === 'markdown_text' ? currentValue : currentValue.trim()
+      value: answerType === 'markdown_text' ? currentValue : currentValue.trim(),
+      ...(cleanProcess ? { working_process: cleanProcess } : {})
     })
   }
 </script>
@@ -447,6 +472,27 @@
     </div>
   {/if}
 
+  <!-- RUANG PROSES BERPIKIR OPSIONAL (UNTUK SOAL NON-TEKS PANJANG) -->
+  {#if answerType !== 'markdown_text' && !isEvaluated}
+    <div class="space-y-1.5 pt-1">
+      <label
+        for={`ans-proc-${targetId}`}
+        class="block text-xs font-medium text-[var(--text-secondary)]"
+      >
+        Proses Berpikir / Langkah Penyelesaian (Opsional)
+      </label>
+      <textarea
+        id={`ans-proc-${targetId}`}
+        rows="3"
+        disabled={isEvaluating}
+        value={currentWorkingProcess}
+        oninput={(e) => handleWorkingProcessChange(e.currentTarget.value)}
+        placeholder="Tuliskan diketahui, ditanya, dan langkah penyelesaianmu agar evaluator AI dapat menilai alur berpikirmu (opsional)..."
+        class="w-full min-h-[76px] max-h-[220px] resize-y px-3.5 py-2 rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-[13px] font-sans leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)] transition-colors disabled:opacity-70"
+      ></textarea>
+    </div>
+  {/if}
+
   <!-- PANEL HASIL EVALUASI & PEMBAHASAN (HANYA BENAR / KURANG TEPAT) -->
   {#if isEvaluated}
     {@const accentVar = isCorrect ? 'var(--accent-green)' : 'var(--accent-red)'}
@@ -476,6 +522,17 @@
           </div>
         {/if}
       </div>
+
+      {#if answerType !== 'markdown_text' && currentWorkingProcess.trim()}
+        <div class="pt-2 border-t border-[var(--border-subtle)]/70">
+          <div class="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)] mb-1">
+            Proses Berpikir Pelajar
+          </div>
+          <div class="text-xs font-sans text-[var(--text-secondary)] whitespace-pre-wrap break-words leading-relaxed">
+            {currentWorkingProcess}
+          </div>
+        </div>
+      {/if}
 
       {#if explanationHtml}
         <div class="pt-2 border-t border-[var(--border-subtle)]/70">
