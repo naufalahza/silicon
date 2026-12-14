@@ -172,8 +172,14 @@ export function inferReferenceType(rawType = '', title = '', url = '') {
   if (t === 'course' || t === 'kursus' || t === 'ocw') return 'Course'
   if (t === 'blog') return 'Blog'
   if (t === 'paper' || t === 'jurnal' || t === 'journal') return 'Paper'
+  if (t === 'slide' || t === 'slides' || t === 'ppt' || t === 'pptx') return 'Slide'
+  if (t === 'file' || t === 'workspace' || t === 'pdf' || t === 'epub' || t === 'local') return 'File'
+  if (t === 'note' || t === 'catatan') return 'Note'
 
   const combined = `${title} ${url}`.toLowerCase()
+  if (/\.(?:pptx?|key)\b|\bslide\b/.test(combined)) return 'Slide'
+  if (/\.(?:pdf|epub|docx?)\b/.test(combined)) return 'File'
+  if (/\.md\b/.test(combined)) return 'Note'
   if (/youtube\.com|youtu\.be|\bvideo\b|essence of|lecture/.test(combined)) return 'Video'
   if (/ocw\.mit\.edu|khanacademy|coursera|\bcourse\b|cs61c/.test(combined)) return 'Course'
   if (/cppreference|docs\.python|developer\.mozilla|\bdocs\b|guidelines|postgresql\.org\/docs/.test(combined)) return 'Docs'
@@ -183,27 +189,56 @@ export function inferReferenceType(rawType = '', title = '', url = '') {
   return 'Article'
 }
 
+function normalizeWorkspaceRefPath(rawPath = '') {
+  return String(rawPath || '')
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/^\.\/+/, '')
+    .replace(/^\/+/, '')
+}
+
 export function normalizeReferenceItem(raw = {}, idx = 0) {
   if (!raw || typeof raw !== 'object') return null
-  let title = String(raw.title || raw.label || raw.name || raw.url || '').trim()
-  let url = String(raw.url || raw.href || raw.link || '').trim()
-  if (!title && !url) return null
-  if (url && !/^https?:\/\//i.test(url)) {
-    url = `https://${url}`
+  const workspacePath = normalizeWorkspaceRefPath(
+    raw.workspacePath || raw.workspace_path || raw.filePath || raw.file_path || ''
+  )
+  const rawKind = String(raw.sourceKind || raw.source_kind || '').trim().toLowerCase()
+  const rawUrl = String(raw.url || raw.href || raw.link || '').trim()
+  const isWorkspace =
+    rawKind === 'workspace' ||
+    rawKind === 'local' ||
+    (Boolean(workspacePath) && !/^https?:\/\//i.test(rawUrl))
+  const locator = String(raw.locator || raw.section || raw.chapter || '').trim()
+
+  let title = String(raw.title || raw.label || raw.name || (isWorkspace ? workspacePath.split('/').pop() : rawUrl) || '').trim()
+  let url = isWorkspace ? '' : rawUrl
+  if (!title && !url && !workspacePath) return null
+
+  if (!isWorkspace) {
+    if (url && !/^https?:\/\//i.test(url)) {
+      url = `https://${url}`
+    }
+    if (!url) {
+      const q = encodeURIComponent(title)
+      url = /youtube|video|essence of/i.test(title)
+        ? `https://www.youtube.com/results?search_query=${q}`
+        : `https://duckduckgo.com/?q=${q}`
+    }
+    if (!title) {
+      title = url.replace(/^https?:\/\//i, '').slice(0, 64)
+    }
+  } else if (!title) {
+    title = workspacePath.split('/').pop() || 'Berkas Workspace'
   }
-  if (!url) {
-    const q = encodeURIComponent(title)
-    url = /youtube|video|essence of/i.test(title)
-      ? `https://www.youtube.com/results?search_query=${q}`
-      : `https://duckduckgo.com/?q=${q}`
-  }
-  if (!title) {
-    title = url.replace(/^https?:\/\//i, '').slice(0, 64)
-  }
+
   const rawTagLower = String(raw.type || raw.tag || '').trim().toLowerCase()
   const optional = Boolean(raw.optional || rawTagLower === 'opsional' || rawTagLower === 'optional')
   const paid = Boolean(raw.paid || rawTagLower === 'berbayar' || rawTagLower === 'paid')
-  const type = inferReferenceType(raw.type || raw.tag || '', title, url)
+  const type = inferReferenceType(
+    raw.type || raw.tag || (isWorkspace ? 'File' : ''),
+    title,
+    isWorkspace ? workspacePath : url
+  )
   const id =
     String(raw.id || '').trim() ||
     `ref_${idx}_${title.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 24) || 'item'}`
@@ -212,6 +247,9 @@ export function normalizeReferenceItem(raw = {}, idx = 0) {
     id,
     title,
     url,
+    sourceKind: isWorkspace ? 'workspace' : 'external',
+    ...(isWorkspace ? { workspacePath } : {}),
+    ...(locator ? { locator } : {}),
     type,
     optional,
     paid,
@@ -339,7 +377,12 @@ export function resolveNodeDescriptionAndReferences(node, activeField = '', opti
   const appendRef = (rawItem, idx) => {
     const norm = normalizeReferenceItem(rawItem, idx)
     if (!norm) return
-    const key = norm.url ? norm.url.toLowerCase() : norm.title.toLowerCase()
+    const key =
+      norm.sourceKind === 'workspace' && norm.workspacePath
+        ? `ws:${norm.workspacePath.toLowerCase()}`
+        : norm.url
+          ? norm.url.toLowerCase()
+          : norm.title.toLowerCase()
     if (seen.has(key)) return
     seen.add(key)
     merged.push(norm)

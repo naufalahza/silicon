@@ -1,11 +1,11 @@
 /**
- * Utilitas normalisasi, penggabungan bertahap (batching), validasi struktur DAG >= 50 node,
+ * Utilitas normalisasi, penggabungan bertahap, validasi struktur roadmap inkremental,
  * serta parsing argumen JSON tool-call yang tahan terhadap kesalahan minor / pemotongan output LLM.
  */
 
-export const MIN_ROADMAP_NODES = 50
-export const MIN_ROADMAP_GROUPS = 3
-export const MIN_ROADMAP_GROUP_COVERAGE = 0.7
+export const MIN_ROADMAP_NODES = 1
+export const MIN_ROADMAP_GROUPS = 1
+export const MIN_ROADMAP_GROUP_COVERAGE = 0.5
 
 export function getFieldDraftKey(fieldName = '') {
   return String(fieldName || '')
@@ -197,6 +197,14 @@ function normalizeStringList(val) {
   return []
 }
 
+function normalizeWorkspaceRefPath(rawPath = '') {
+  return String(rawPath || '')
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/^\.\/+/, '')
+    .replace(/^\/+/, '')
+}
+
 function normalizeReferencesList(rawRefs) {
   let list = rawRefs
   if (typeof rawRefs === 'string' && rawRefs.trim().startsWith('[')) {
@@ -207,25 +215,43 @@ function normalizeReferencesList(rawRefs) {
   }
   if (!Array.isArray(list)) return []
   return list
-    .filter((r) => r && (typeof r === 'string' || r.title || r.url))
+    .filter((r) => r && (typeof r === 'string' || r.title || r.url || r.workspace_path || r.workspacePath))
     .map((r, rIdx) => {
       if (typeof r === 'string') {
         const clean = r.trim()
+        const isExternal = /^https?:\/\//i.test(clean)
         return {
           id: `ref_${rIdx}`,
           title: clean,
-          url: /^https?:\/\//i.test(clean) ? clean : '',
-          type: 'Article',
+          url: isExternal ? clean : '',
+          sourceKind: isExternal ? 'external' : 'workspace',
+          workspacePath: isExternal ? '' : normalizeWorkspaceRefPath(clean),
+          locator: '',
+          type: isExternal ? 'Article' : 'File',
           optional: false,
           paid: false,
           completed: false
         }
       }
+      const rawWsPath = normalizeWorkspaceRefPath(r.workspace_path || r.workspacePath || r.file_path || r.filePath || '')
+      const rawUrl = String(r.url || '').trim()
+      const rawKind = String(r.source_kind || r.sourceKind || '').trim().toLowerCase()
+      const isWorkspace =
+        rawKind === 'workspace' ||
+        rawKind === 'local' ||
+        (Boolean(rawWsPath) && !/^https?:\/\//i.test(rawUrl))
+      const locator = String(r.locator || r.section || r.chapter || '').trim()
+      const fallbackTitle = isWorkspace
+        ? (rawWsPath.split('/').pop() || 'Berkas Workspace')
+        : (rawUrl || 'Sumber Belajar')
       return {
         id: String(r.id || `ref_${rIdx}`),
-        title: String(r.title || r.url || 'Sumber Belajar').trim(),
-        url: String(r.url || '').trim(),
-        type: String(r.type || r.tag || 'Article').trim() || 'Article',
+        title: String(r.title || fallbackTitle).trim(),
+        url: isWorkspace ? '' : rawUrl,
+        sourceKind: isWorkspace ? 'workspace' : 'external',
+        workspacePath: isWorkspace ? rawWsPath : '',
+        locator,
+        type: String(r.type || r.tag || (isWorkspace ? 'File' : 'Article')).trim() || (isWorkspace ? 'File' : 'Article'),
         optional: Boolean(r.optional),
         paid: Boolean(r.paid),
         completed: Boolean(r.completed)
@@ -394,13 +420,11 @@ export function validateRoadmapPlan(plan, { minNodes = MIN_ROADMAP_NODES } = {})
   )
   const groupedCount = modules.filter((m) => String(m?.group || '').trim().length > 0).length
 
-  const needsMoreNodes = moduleCount < minNodes
-  const needsBranchingDag =
-    moduleCount >= 20 && (explicitEdgeCount === 0 || fanOutCount < 2)
+  const needsMoreNodes = moduleCount < Math.max(1, Number(minNodes) || MIN_ROADMAP_NODES)
+  const needsBranchingDag = false
   const needsGrouping =
-    moduleCount >= 15 &&
-    (groupNames.size < MIN_ROADMAP_GROUPS ||
-      groupedCount < Math.floor(moduleCount * MIN_ROADMAP_GROUP_COVERAGE))
+    moduleCount >= 3 &&
+    groupedCount < Math.floor(moduleCount * MIN_ROADMAP_GROUP_COVERAGE)
 
   return {
     valid: !needsMoreNodes && !needsBranchingDag && !needsGrouping,

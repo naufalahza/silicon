@@ -726,15 +726,15 @@
       .replace(/(?:^|\s)\/([a-z0-9][a-z0-9_-]*)/gi, ' ')
       .replace(/\s+/g, ' ')
       .trim()
-    const hasFieldSkill = /(?:^|\s)\/create-field\b/i.test(cleanPrompt)
+    const hasFieldSkill = /(?:^|\s)\/(?:learn|create-field)\b/i.test(cleanPrompt)
     const hasSoalSkill = /(?:^|\s)\/create-soal\b/i.test(cleanPrompt)
 
     let initialTitle = ''
     if (hasFieldSkill && hasSoalSkill) {
-      initialTitle = strippedPrompt ? strippedPrompt.slice(0, 56) : 'Bidang & Latihan Baru'
+      initialTitle = strippedPrompt ? strippedPrompt.slice(0, 56) : 'Belajar & Latihan Baru'
     } else if (hasSoalSkill) {
       initialTitle = strippedPrompt ? `Latihan: ${strippedPrompt.slice(0, 52)}` : 'Buat Latihan Soal'
-    } else if (matchedSkill && matchedSkill.id !== 'create-field') {
+    } else if (matchedSkill && matchedSkill.id !== 'learn' && matchedSkill.id !== 'create-field') {
       initialTitle = strippedPrompt
         ? `${matchedSkill.name}: ${strippedPrompt.slice(0, 48)}`
         : matchedSkill.name
@@ -803,7 +803,7 @@
   export async function startNewFieldThread(promptText, mentions = []) {
     const clean = String(promptText || '').trim()
     if (!clean) return
-    const formatted = clean.startsWith('/') ? clean : `/create-field ${clean}`
+    const formatted = clean.startsWith('/') ? clean : `/learn ${clean}`
     await dispatchPrompt(formatted, mentions)
   }
 

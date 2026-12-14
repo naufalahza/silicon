@@ -7,18 +7,19 @@ import path from 'node:path'
 
 import {
   BUILT_IN_SKILL_IDS,
-  CREATE_FIELD_SKILL_MARKDOWN,
+  LEARN_SKILL_MARKDOWN,
   CREATE_SOAL_SKILL_MARKDOWN,
   syncWorkspaceBuiltInSkills
 } from '../src/main/ai/builtInSkills.js'
 import { parseSkillDocumentClient } from '../src/renderer/src/lib/markdown/sourceHighlight.js'
 
-test('builtInSkills: contains only pseudocode, create-field, and create-soal without legacy agents metadata', () => {
-  assert.deepEqual([...BUILT_IN_SKILL_IDS].sort(), ['create-field', 'create-soal', 'pseudocode'])
+test('builtInSkills: contains only pseudocode, learn, and create-soal without legacy agents metadata', () => {
+  assert.deepEqual([...BUILT_IN_SKILL_IDS].sort(), ['create-soal', 'learn', 'pseudocode'])
   assert.equal(BUILT_IN_SKILL_IDS.has('interactive-design'), false)
+  assert.equal(BUILT_IN_SKILL_IDS.has('create-field'), false)
 
   for (const [id, content] of [
-    ['create-field', CREATE_FIELD_SKILL_MARKDOWN],
+    ['learn', LEARN_SKILL_MARKDOWN],
     ['create-soal', CREATE_SOAL_SKILL_MARKDOWN]
   ]) {
     const parsed = parseSkillDocumentClient(id, content)
@@ -35,20 +36,23 @@ test('builtInSkills: contains only pseudocode, create-field, and create-soal wit
     assert.doesNotMatch(content, /^agents:/m)
   }
 
-  // Prasyarat sumber belajar wajib pada create-field beserta kategorisasi rekomendasi
-  assert.match(CREATE_FIELD_SKILL_MARKDOWN, /Prasyarat Mutlak Sumber Belajar/i)
-  assert.match(CREATE_FIELD_SKILL_MARKDOWN, /Gratis.*Freemium.*Berbayar/i)
-  assert.match(CREATE_FIELD_SKILL_MARKDOWN, /buku fisik/i)
+  // Prasyarat sumber belajar, roadmap inkremental, dan Prerequisite Gate pada learn
+  assert.match(LEARN_SKILL_MARKDOWN, /Prasyarat Mutlak Sumber Belajar/i)
+  assert.match(LEARN_SKILL_MARKDOWN, /Gratis.*Freemium.*Berbayar/i)
+  assert.match(LEARN_SKILL_MARKDOWN, /buku fisik/i)
+  assert.match(LEARN_SKILL_MARKDOWN, /Prerequisite Gate/i)
+  assert.match(LEARN_SKILL_MARKDOWN, /source_kind:\s*"workspace"/i)
 })
 
-test('builtInSkills: syncWorkspaceBuiltInSkills scaffolds clean workspace without interactive-design or agents/', async () => {
+test('builtInSkills: syncWorkspaceBuiltInSkills scaffolds clean workspace with learn without create-field, interactive-design or agents/', async () => {
   const wsDir = await fs.mkdtemp(path.join(os.tmpdir(), 'silicon-skills-fresh-'))
   try {
     await syncWorkspaceBuiltInSkills(wsDir)
 
     assert.equal(existsSync(path.join(wsDir, '.silicon', 'ai', 'skills', 'pseudocode', 'SKILL.md')), true)
-    assert.equal(existsSync(path.join(wsDir, '.silicon', 'ai', 'skills', 'create-field', 'SKILL.md')), true)
+    assert.equal(existsSync(path.join(wsDir, '.silicon', 'ai', 'skills', 'learn', 'SKILL.md')), true)
     assert.equal(existsSync(path.join(wsDir, '.silicon', 'ai', 'skills', 'create-soal', 'SKILL.md')), true)
+    assert.equal(existsSync(path.join(wsDir, '.silicon', 'ai', 'skills', 'create-field')), false)
     assert.equal(existsSync(path.join(wsDir, '.silicon', 'ai', 'skills', 'interactive-design')), false)
     assert.equal(existsSync(path.join(wsDir, '.silicon', 'ai', 'agents')), false)
   } finally {
@@ -91,9 +95,10 @@ test('builtInSkills: upgrades legacy defaults and cleans untouched legacy direct
 
     await syncWorkspaceBuiltInSkills(wsDir)
 
-    const upgradedField = await fs.readFile(path.join(skillsRoot, 'create-field', 'SKILL.md'), 'utf-8')
-    assert.match(upgradedField, /# Pembuatan Bidang & Roadmap Pembelajaran/)
-    assert.doesNotMatch(upgradedField, /TEACHING_AGENT/)
+    assert.equal(existsSync(path.join(skillsRoot, 'create-field')), false)
+    const learnContent = await fs.readFile(path.join(skillsRoot, 'learn', 'SKILL.md'), 'utf-8')
+    assert.match(learnContent, /# Pembelajaran Terstruktur & Roadmap Inkremental/)
+    assert.doesNotMatch(learnContent, /TEACHING_AGENT/)
 
     const keptCustomSoal = await fs.readFile(path.join(skillsRoot, 'create-soal', 'SKILL.md'), 'utf-8')
     assert.equal(keptCustomSoal, customSoal)

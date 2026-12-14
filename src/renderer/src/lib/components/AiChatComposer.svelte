@@ -81,7 +81,7 @@
   let hasLoadedWorkspaceSkills = $state(false)
 
   function formatSkillUsage(skillId) {
-    if (skillId === 'create-field') return '/create-field <nama bidang>'
+    if (skillId === 'learn') return '/learn <topik atau bidang>'
     if (skillId === 'create-soal') return '/create-soal <topik materi>'
     return `/${skillId} [instruksi]`
   }

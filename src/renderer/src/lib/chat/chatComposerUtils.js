@@ -1,9 +1,9 @@
 export const CORE_FALLBACK_SKILLS = [
   {
-    id: 'create-field',
-    name: 'create-field',
+    id: 'learn',
+    name: 'learn',
     enabled: true,
-    description: 'Buat bidang belajar baru lengkap dengan probing acak & roadmap kurikulum'
+    description: 'Pelajari topik/bidang secara inkremental dengan probing & roadmap per kelompok node'
   },
   {
     id: 'create-soal',

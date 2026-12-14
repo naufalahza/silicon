@@ -625,6 +625,7 @@
     if (t === 'book') return 'roadmap-ref-tag-book'
     if (t === 'paper') return 'roadmap-ref-tag-paper'
     if (t === 'blog') return 'roadmap-ref-tag-blog'
+    if (t === 'file' || t === 'slide' || t === 'note') return 'roadmap-ref-tag-docs'
     return 'roadmap-ref-tag-article'
   }
 
@@ -1796,6 +1797,24 @@
     window.api?.workspace?.openExternalUrl?.(url)
   }
 
+  function handleOpenReference(ref) {
+    if (!ref) return
+    if (ref.sourceKind === 'workspace' && ref.workspacePath) {
+      if (/\.(?:md|markdown)$/i.test(ref.workspacePath) && typeof onOpenNote === 'function') {
+        onOpenNote({ relativePath: ref.workspacePath, path: ref.workspacePath, title: ref.title })
+        return
+      }
+      window.api?.workspace?.openInDefaultApp?.({
+        workspacePath,
+        filePath: ref.workspacePath
+      })
+      return
+    }
+    if (ref.url) {
+      handleOpenWebSource(ref.url)
+    }
+  }
+
 
   async function openEmptyFieldModal() {
     emptyFieldNameInput = ''
@@ -2727,12 +2746,12 @@
                           <div class="min-w-0">
                             <button
                               type="button"
-                              onclick={() => handleOpenWebSource(ref.url)}
-                              title={ref.url}
+                              onclick={() => handleOpenReference(ref)}
+                              title={ref.sourceKind === 'workspace' ? `Berkas workspace: ${ref.workspacePath}${ref.locator ? ` (${ref.locator})` : ''}` : ref.url}
                               class="inline-flex items-baseline gap-1 text-left max-w-full text-xs font-sans text-[var(--text-primary)] hover:text-[var(--accent-blue)] transition-colors group"
                             >
                               <span class="underline decoration-[var(--text-muted)] group-hover:decoration-[var(--accent-blue)] underline-offset-2 break-words">
-                                {ref.title}
+                                {ref.title}{ref.locator ? ` (${ref.locator})` : ''}
                               </span>
                             </button>
                             {#if !countsForProgress}

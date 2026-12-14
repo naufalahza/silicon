@@ -4,6 +4,7 @@
  */
 
 import { normalizeThinkingLevelString, resolveGeminiThinkingBudget } from './modelCatalog.js'
+import { SYSTEM_PROMPT_DYNAMIC_MARKER } from './systemPromptBuilder.js'
 import { safeParseToolArguments } from './roadmapPlanUtils.js'
 
 export class AiServiceError extends Error {
@@ -309,22 +310,43 @@ export async function callAnthropic({
     }
   }
 
+  const systemBlocks = (() => {
+    const rawSys = String(systemPrompt || '')
+    const markerIdx = rawSys.indexOf(SYSTEM_PROMPT_DYNAMIC_MARKER)
+    if (markerIdx > 0) {
+      const staticPart = rawSys.slice(0, markerIdx).trim()
+      const dynamicPart = rawSys.slice(markerIdx + SYSTEM_PROMPT_DYNAMIC_MARKER.length).trim()
+      const blocks = []
+      if (staticPart) {
+        blocks.push({ type: 'text', text: staticPart, cache_control: { type: 'ephemeral' } })
+      }
+      if (dynamicPart) {
+        blocks.push({ type: 'text', text: dynamicPart })
+      }
+      return blocks.length > 0 ? blocks : rawSys
+    }
+    return rawSys
+      ? [{ type: 'text', text: rawSys, cache_control: { type: 'ephemeral' } }]
+      : ''
+  })()
+
+  const anthropicTools = Array.isArray(tools) && tools.length > 0
+    ? tools.map((t, idx) => ({
+        name: t.name,
+        description: t.description,
+        input_schema: t.parameters,
+        ...(idx === tools.length - 1 ? { cache_control: { type: 'ephemeral' } } : {})
+      }))
+    : null
+
   const body = {
     model: apiModel,
     max_tokens: 16384,
     ...(Number.isFinite(Number(temperature))
       ? { temperature: Math.min(1, Math.max(0, Number(temperature))) }
       : {}),
-    system: systemPrompt,
-    ...(Array.isArray(tools) && tools.length > 0
-      ? {
-          tools: tools.map((t) => ({
-            name: t.name,
-            description: t.description,
-            input_schema: t.parameters
-          }))
-        }
-      : {}),
+    system: systemBlocks,
+    ...(anthropicTools ? { tools: anthropicTools } : {}),
     messages,
     ...(supportsAdaptiveEffort
       ? { output_config: { effort: normalizeThinkingLevelString(thinkingLevel) } }

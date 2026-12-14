@@ -230,8 +230,14 @@ function normalizeReferenceType(rawType = '', title = '', url = '') {
   if (t === 'course' || t === 'kursus' || t === 'ocw') return 'Course'
   if (t === 'blog') return 'Blog'
   if (t === 'paper' || t === 'jurnal' || t === 'journal') return 'Paper'
+  if (t === 'slide' || t === 'slides' || t === 'ppt' || t === 'pptx') return 'Slide'
+  if (t === 'file' || t === 'workspace' || t === 'pdf' || t === 'epub' || t === 'local') return 'File'
+  if (t === 'note' || t === 'catatan') return 'Note'
 
   const combined = `${title} ${url}`.toLowerCase()
+  if (/\.(?:pptx?|key)\b|\bslide\b/.test(combined)) return 'Slide'
+  if (/\.(?:pdf|epub|docx?)\b/.test(combined)) return 'File'
+  if (/\.md\b/.test(combined)) return 'Note'
   if (/youtube\.com|youtu\.be|\bvideo\b|essence of|lecture/.test(combined)) return 'Video'
   if (/ocw\.mit\.edu|khanacademy|coursera|\bcourse\b|cs61c/.test(combined)) return 'Course'
   if (/cppreference|docs\.python|developer\.mozilla|\bdocs\b|guidelines|postgresql\.org\/docs/.test(combined)) return 'Docs'
@@ -241,30 +247,59 @@ function normalizeReferenceType(rawType = '', title = '', url = '') {
   return 'Article'
 }
 
+function normalizeWorkspaceReferencePath(rawPath = '') {
+  return String(rawPath || '')
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/^\.\/+/, '')
+    .replace(/^\/+/, '')
+}
+
 function normalizeReferenceItem(raw = {}, idx = 0) {
   if (!raw || typeof raw !== 'object') return null
-  let title = String(raw.title || raw.label || raw.name || raw.url || '').trim()
-  let url = String(raw.url || raw.href || raw.link || '').trim()
-  if (!title && !url) return null
-  if (url && !/^https?:\/\//i.test(url)) {
-    url = `https://${url}`
+  const workspacePath = normalizeWorkspaceReferencePath(
+    raw.workspacePath || raw.workspace_path || raw.filePath || raw.file_path || ''
+  )
+  const rawKind = String(raw.sourceKind || raw.source_kind || '').trim().toLowerCase()
+  const rawUrl = String(raw.url || raw.href || raw.link || '').trim()
+  const isWorkspace =
+    rawKind === 'workspace' ||
+    rawKind === 'local' ||
+    (Boolean(workspacePath) && !/^https?:\/\//i.test(rawUrl))
+  const locator = String(raw.locator || raw.section || raw.chapter || '').trim()
+
+  let title = String(raw.title || raw.label || raw.name || (isWorkspace ? workspacePath.split('/').pop() : rawUrl) || '').trim()
+  let url = isWorkspace ? '' : rawUrl
+  if (!title && !url && !workspacePath) return null
+
+  if (!isWorkspace) {
+    if (url && !/^https?:\/\//i.test(url)) {
+      url = `https://${url}`
+    }
+    if (!url) {
+      const searchQuery = encodeURIComponent(title)
+      const lowerTitle = title.toLowerCase()
+      url = /youtube|video|essence of/.test(lowerTitle)
+        ? `https://www.youtube.com/results?search_query=${searchQuery}`
+        : `https://duckduckgo.com/?q=${searchQuery}`
+    }
+    if (!title) {
+      title = url.replace(/^https?:\/\//i, '').slice(0, 64)
+    }
+  } else if (!title) {
+    title = workspacePath.split('/').pop() || 'Berkas Workspace'
   }
-  if (!url) {
-    const searchQuery = encodeURIComponent(title)
-    const lowerTitle = title.toLowerCase()
-    url = /youtube|video|essence of/.test(lowerTitle)
-      ? `https://www.youtube.com/results?search_query=${searchQuery}`
-      : `https://duckduckgo.com/?q=${searchQuery}`
-  }
-  if (!title) {
-    title = url.replace(/^https?:\/\//i, '').slice(0, 64)
-  }
+
   const rawTagLower = String(raw.type || raw.tag || '')
     .trim()
     .toLowerCase()
   const optional = Boolean(raw.optional || rawTagLower === 'opsional' || rawTagLower === 'optional')
   const paid = Boolean(raw.paid || rawTagLower === 'berbayar' || rawTagLower === 'paid')
-  const type = normalizeReferenceType(raw.type || raw.tag || '', title, url)
+  const type = normalizeReferenceType(
+    raw.type || raw.tag || (isWorkspace ? 'File' : ''),
+    title,
+    isWorkspace ? workspacePath : url
+  )
   const id =
     String(raw.id || '').trim() ||
     `ref_${idx}_${title.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 24) || 'item'}`
@@ -273,6 +308,9 @@ function normalizeReferenceItem(raw = {}, idx = 0) {
     id,
     title,
     url,
+    sourceKind: isWorkspace ? 'workspace' : 'external',
+    ...(isWorkspace ? { workspacePath } : {}),
+    ...(locator ? { locator } : {}),
     type,
     optional,
     paid,
@@ -2748,49 +2786,113 @@ export async function saveFieldRoadmapFromPlan(workspacePath, fieldName, plan = 
   let roadmapObj = null
 
   if (modules.length > 0) {
-    const rawItems = modules.map((m, idx) => {
-      const cleanTitle = String(m.title).trim()
+    const shouldMergeExisting =
+      options?.mergeExisting !== false &&
+      existing &&
+      Array.isArray(existing.nodes) &&
+      existing.nodes.length > 0
 
-      const rawRefs = Array.isArray(m.references) ? m.references : []
-      const normalizedRefs = rawRefs
-        .map((r, rIdx) => normalizeReferenceItem(r, rIdx))
-        .filter(Boolean)
-
-      return {
-        id: `${slug}_node_${idx}`,
-        title: cleanTitle,
-        group: String(m.group || m.category || m.cluster || '').trim(),
-        level: String(m.level || 'Inti').trim(),
-        description: String(m.description || '').trim(),
-        completed: false,
-        references: normalizedRefs,
-        notes: [],
-        questions: [],
-        coding: []
+    const existingNodes = shouldMergeExisting
+      ? existing.nodes.map((n) => ({
+          ...n,
+          references: Array.isArray(n.references) ? n.references.map((r, rIdx) => normalizeReferenceItem(r, rIdx)).filter(Boolean) : [],
+          notes: Array.isArray(n.notes) ? [...n.notes] : [],
+          questions: Array.isArray(n.questions) ? [...n.questions] : [],
+          coding: Array.isArray(n.coding) ? [...n.coding] : []
+        }))
+      : []
+    const existingGroupTitleById = new Map(
+      (Array.isArray(existing?.groups) ? existing.groups : []).map((g) => [g.id, String(g.title || '').trim()])
+    )
+    for (const n of existingNodes) {
+      if (!n.group && n.groupId && existingGroupTitleById.has(n.groupId)) {
+        n.group = existingGroupTitleById.get(n.groupId)
       }
-    })
+    }
 
     const normalizeLookupKey = (val) =>
       String(val || '')
         .trim()
         .replace(/^\d+[.)\s-]+/, '')
         .toLowerCase()
+
     const nodeByTitle = new Map()
-    for (const n of rawItems) {
+    const rawItems = []
+    for (const n of existingNodes) {
+      rawItems.push(n)
       const exactKey = String(n.title || '').trim().toLowerCase()
       const cleanKey = normalizeLookupKey(n.title)
       if (exactKey) nodeByTitle.set(exactKey, n)
       if (cleanKey && !nodeByTitle.has(cleanKey)) nodeByTitle.set(cleanKey, n)
     }
+
+    let nextNodeSeq = existingNodes.length
+    const incomingNodeRefs = []
+
+    for (const m of modules) {
+      const cleanTitle = String(m.title).trim()
+      const exactKey = cleanTitle.toLowerCase()
+      const cleanKey = normalizeLookupKey(cleanTitle)
+      const rawRefs = Array.isArray(m.references) ? m.references : []
+      const normalizedRefs = rawRefs
+        .map((r, rIdx) => normalizeReferenceItem(r, rIdx))
+        .filter(Boolean)
+
+      const matchedExisting = nodeByTitle.get(exactKey) || nodeByTitle.get(cleanKey) || null
+      if (matchedExisting) {
+        if (!matchedExisting.group && (m.group || m.category || m.cluster)) {
+          matchedExisting.group = String(m.group || m.category || m.cluster || '').trim()
+        }
+        if (!matchedExisting.description && m.description) {
+          matchedExisting.description = String(m.description).trim()
+        }
+        if (normalizedRefs.length > 0) {
+          const existingRefKeys = new Set(
+            matchedExisting.references.map((r) =>
+              String(r.sourceKind === 'workspace' ? r.workspacePath : r.url || r.title).toLowerCase()
+            )
+          )
+          for (const ref of normalizedRefs) {
+            const rk = String(ref.sourceKind === 'workspace' ? ref.workspacePath : ref.url || ref.title).toLowerCase()
+            if (rk && !existingRefKeys.has(rk)) {
+              matchedExisting.references.push(ref)
+              existingRefKeys.add(rk)
+            }
+          }
+        }
+        incomingNodeRefs.push({ mod: m, node: matchedExisting })
+      } else {
+        const createdNode = {
+          id: `${slug}_node_${nextNodeSeq++}_${Math.random().toString(36).slice(2, 6)}`,
+          title: cleanTitle,
+          group: String(m.group || m.category || m.cluster || '').trim(),
+          level: String(m.level || 'Inti').trim(),
+          description: String(m.description || '').trim(),
+          completed: false,
+          references: normalizedRefs,
+          notes: [],
+          questions: [],
+          coding: []
+        }
+        rawItems.push(createdNode)
+        if (exactKey) nodeByTitle.set(exactKey, createdNode)
+        if (cleanKey && !nodeByTitle.has(cleanKey)) nodeByTitle.set(cleanKey, createdNode)
+        incomingNodeRefs.push({ mod: m, node: createdNode })
+      }
+    }
+
     const resolveNodeRef = (refTitle) => {
       const exact = String(refTitle || '').trim().toLowerCase()
       if (!exact) return null
       return nodeByTitle.get(exact) || nodeByTitle.get(normalizeLookupKey(refTitle)) || null
     }
-    const explicitEdges = []
+    const explicitEdges = shouldMergeExisting && Array.isArray(existing?.edges)
+      ? existing.edges
+          .filter((e) => e && e.source && e.target && e.source !== e.target)
+          .map((e) => ({ id: e.id || `e_${e.source}_${e.target}`, source: e.source, target: e.target }))
+      : []
 
-    modules.forEach((m, idx) => {
-      const currentNode = rawItems[idx]
+    incomingNodeRefs.forEach(({ mod: m, node: currentNode }) => {
       if (!currentNode) return
 
       if (Array.isArray(m.links)) {

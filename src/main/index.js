@@ -441,7 +441,7 @@ async function scaffoldWorkspaceStructure(workspacePath, options = {}) {
     })
   }
 
-  // .silicon/ai/skills/ (built-in: pseudocode, create-field, create-soal)
+  // .silicon/ai/skills/ (built-in: pseudocode, learn, create-soal)
   await syncWorkspaceBuiltInSkills(workspacePath)
 
   await migrateLegacyPracticeDirectory(workspacePath)
@@ -1526,6 +1526,7 @@ app.whenReady().then(() => {
     thinkingLevel = 'Medium',
     roadmapPlan = null,
     requireMinimumNodes = 0,
+    mergeExisting = true,
     isEmpty = false,
     description = ''
   }) {
@@ -1555,7 +1556,8 @@ app.whenReady().then(() => {
       await createEmptyFieldRoadmap(workspacePath, cleanField, description)
     } else {
       await saveFieldRoadmapFromPlan(workspacePath, cleanField, roadmapPlan, {
-        requireMinimumNodes
+        requireMinimumNodes,
+        mergeExisting
       })
     }
 

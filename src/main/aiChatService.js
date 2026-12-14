@@ -460,13 +460,17 @@ export function buildProbingRandomizationDirective(thread) {
 export function resolveEffectiveTemperature(thread) {
   const skillIds = Array.isArray(thread?.activeSkills) ? thread.activeSkills : []
   const hasCreateSoal = thread?.activeSkill === 'create-soal' || skillIds.includes('create-soal')
-  const hasCreateField = thread?.activeSkill === 'create-field' || skillIds.includes('create-field')
+  const hasLearn =
+    thread?.activeSkill === 'learn' ||
+    thread?.activeSkill === 'create-field' ||
+    skillIds.includes('learn') ||
+    skillIds.includes('create-field')
   const hasDraftOrPlan =
     Boolean(thread?.proposedPlan) ||
     (thread?.roadmapDrafts && Object.keys(thread.roadmapDrafts).length > 0)
 
-  if (hasCreateField && hasCreateSoal) return 0.72
-  if (hasCreateField && !hasDraftOrPlan) return 0.85
+  if (hasLearn && hasCreateSoal) return 0.72
+  if (hasLearn && !hasDraftOrPlan) return 0.85
   if (hasCreateSoal) return 0.72
   return 0.45
 }
@@ -517,12 +521,12 @@ export function detectFieldCreationTrigger(text = '', availableSkills = []) {
     return { triggered: false, fieldHint: '' }
   }
   const inlineSkills = extractInlineSkillsFromText(clean, availableSkills)
-  if (inlineSkills.some((s) => s.id === 'create-field')) {
+  if (inlineSkills.some((s) => s.id === 'learn' || s.id === 'create-field')) {
     const stripped = clean.replace(/(?:^|\s)\/([a-z0-9][a-z0-9_-]*)\b/gi, ' ').replace(/\s+/g, ' ').trim()
     return { triggered: true, fieldHint: cleanExtractedFieldHint(stripped) }
   }
   const slash = parseSlashCommand(clean)
-  if (slash.command === 'create-field') {
+  if (slash.command === 'learn' || slash.command === 'create-field') {
     return { triggered: true, fieldHint: cleanExtractedFieldHint(slash.argsText || '') }
   }
   if (slash.command && inlineSkills.length === 0) {
@@ -548,7 +552,10 @@ export function detectFieldCreationTrigger(text = '', availableSkills = []) {
   const explicitPatterns = [
     /(?:^|(?:dan|serta|sekaligus|,)\s+)(?:tolong\s+|coba\s+|bantu\s+|mohon\s+|silakan\s+)?(?:buat(?:kan)?|bikin(?:kan)?|tambah(?:kan)?|bentuk(?:kan)?|mulai|inisiasi)\s+(?:bidang|topik|field|topic|roadmap(?:\s+belajar)?)(?:\s+baru)?(?:\s+(?:tentang|mengenai|soal|belajar|ilmu))?\s*[:\-]?\s*([^,.\n]+)$/i,
     /^(?:saya|aku|gue|gw|kita)\s+(?:mau|ingin|pengen|hendak)\s+(?:buat|bikin|menambah(?:kan)?|membuat)\s+(?:bidang|topik|field|topic|roadmap(?:\s+belajar)?)(?:\s+baru)?(?:\s+(?:tentang|mengenai|soal|belajar|ilmu))?\s*[:\-]?\s*(.*)$/i,
-    /(?:^|(?:and|plus|,)\s+)(?:create|make|add|start|build)\s+(?:a\s+)?(?:new\s+)?(?:field|topic|roadmap)(?:\s+(?:on|about|for))?\s*[:\-]?\s*([^,.\n]+)$/i
+    /^(?:(?:halo|hai|hi|tolong|bantu\s+(?:saya|aku))\s*,?\s*)?(?:saya|aku|gue|gw|kita)?\s*(?:mau|ingin|pengen|hendak|mulai)\s+(?:belajar|mempelajari|mendalami|menguasai)\s+(?:ilmu\s+|bidang\s+|topik\s+|materi\s+)?([^?!\n]+)$/i,
+    /^(?:tolong\s+|bantu\s+)?(?:ajari|ajarkan|bimbing\s+(?:saya|aku))\s+(?:belajar\s+|mempelajari\s+)?(?:ilmu\s+|bidang\s+|topik\s+|materi\s+)?([^?!\n]+)$/i,
+    /(?:^|(?:and|plus|,)\s+)(?:create|make|add|start|build)\s+(?:a\s+)?(?:new\s+)?(?:field|topic|roadmap)(?:\s+(?:on|about|for))?\s*[:\-]?\s*([^,.\n]+)$/i,
+    /^(?:i\s+(?:want|would\s+like)\s+to\s+learn|help\s+me\s+learn|teach\s+me)\s+(?:about\s+)?([^?!\n]+)$/i
   ]
 
   for (const re of explicitPatterns) {
@@ -834,105 +841,76 @@ const AI_TOOLS = [
   {
     name: 'propose_topic_plan',
     description:
-      'Menyusun dan menampilkan kartu rancangan kurikulum/silabus beserta roadmap pembelajaran lengkap (WAJIB minimal 50 node materi spesifik, disarankan 50-70 node, terkelompok 8-14 group dengan struktur DAG bercabang). SANGAT DISARANKAN menyusun roadmap secara bertahap dalam 2-3 batch panggilan (25-30 node per panggilan) dengan parameter append=true agar JSON selalu valid dan tidak terpotong batas token — terutama saat juga membuat latihan soal di giliran yang sama. Fungsi ini TIDAK membuat file catatan.',
+      'Menyusun dan menampilkan rancangan roadmap inkremental (umumnya 1 kelompok berisi 5–12 node materi spesifik) untuk bidang baru maupun tambahan topik pada bidang eksisting. Tidak membuat file catatan .md.',
     parameters: {
       type: 'object',
       properties: {
         field_name: {
           type: 'string',
-          description: 'Nama bidang/topik yang rapi dan jelas (gunakan nama yang sama persis di setiap batch append=true).'
+          description: 'Nama bidang/topik (gunakan nama bidang eksisting jika menambah kelompok topik baru).'
         },
         append: {
           type: 'boolean',
-          description: 'Set false (default) untuk memulai draf roadmap baru, atau set true untuk menambahkan batch modul berikutnya (20-30 node) ke draf roadmap bidang yang sama hingga mencapai minimal 50 node. Node dengan title sama akan otomatis digabungkan links/group-nya.'
+          description: 'Set true untuk menggabungkan ke draf sebelumnya pada thread ini.'
         },
         se_connection: {
           type: 'string',
-          description: 'Penjelasan 1-2 kalimat bagaimana bidang ini berkaitan erat dengan Software Engineering (wajib pada batch pertama).'
+          description: 'Penjelasan 1-2 kalimat kaitan bidang dengan Software Engineering.'
         },
         focus_summary: {
           type: 'string',
-          description: 'Ringkasan preferensi fokus/bahasa pemrograman pelajar.'
+          description: 'Ringkasan topik fokus dan preferensi pelajar.'
         },
         baseline_summary: {
           type: 'string',
-          description: 'Ringkasan tingkat pemahaman awal pelajar dan celah pemahaman dari hasil probing.'
+          description: 'Ringkasan pemahaman awal pelajar dari hasil probing.'
         },
         modules: {
           type: 'array',
-          description:
-            'Daftar LENGKAP minimal 50 node materi spesifik untuk roadmap bidang (disarankan 50-70 node) yang tersusun progresif dari fondasi hingga lanjutan sesuai silabus perguruan tinggi. Setiap item WAJIB merepresentasikan SATU materi/konsep spesifik yang granular (bukan bab besar yang terlalu umum), tanpa membuat file catatan otomatis.',
+          description: 'Daftar node materi spesifik dalam kelompok topik (disarankan 5–12 node per kelompok).',
           items: {
             type: 'object',
             properties: {
-              title: {
-                type: 'string',
-                description:
-                  'Judul SATU materi spesifik pada roadmap (ringkas 3-7 kata, mis. "Stack vs Heap Allocation" atau "Move Constructor & std::move", bukan bab besar).'
-              },
-              group: {
-                type: 'string',
-                description:
-                  'WAJIB diisi: nama kelompok/tema subtopik yang menaungi node ini (ringkas 2-4 kata, mis. "Bit Manipulation", "Manajemen Memori", "Asinkron & Event Loop"). Kelompokkan 50-70 node menjadi 8-14 kelompok tematik (3-7 node per kelompok) sehingga node saling berdekatan tertata rapi dalam kotak kelompok.'
-              },
-              level: {
-                type: 'string',
-                description: 'Tahap kurikulum, mis. Fondasi, Inti, Terapan, Lanjutan'
-              },
-              mastery: {
-                type: 'string',
-                enum: ['PEMULA', 'MENENGAH', 'MAHIR', 'BELUM DIUJI'],
-                description: 'Perkiraan status penguasaan awal berdasarkan hasil probing'
-              },
-              description: {
-                type: 'string',
-                description: 'Ringkasan 1 kalimat padat tentang cakupan konsep inti materi ini saja (JANGAN campurkan daftar rujukan/sumber belajar di sini; letakkan sumber belajar di field references).'
-              },
+              title: { type: 'string', description: 'Judul ringkas 3–7 kata untuk satu konsep spesifik.' },
+              group: { type: 'string', description: 'Nama kelompok topik (2–4 kata).' },
+              level: { type: 'string', description: 'Tahap: Fondasi | Inti | Terapan | Lanjutan.' },
+              mastery: { type: 'string', enum: ['PEMULA', 'MENENGAH', 'MAHIR', 'BELUM DIUJI'] },
+              description: { type: 'string', description: '1 kalimat padat konsep inti (tanpa daftar referensi).' },
               references: {
                 type: 'array',
-                description:
-                  'Daftar 1-3 rujukan sumber belajar terpercaya (artikel, dokumentasi resmi, video YouTube, buku, kuliah terbuka) untuk subtopik ini.',
+                description: '1–3 rujukan belajar (prioritaskan berkas workspace atau URL dari prompt pelajar).',
                 items: {
                   type: 'object',
                   properties: {
-                    title: {
+                    title: { type: 'string' },
+                    source_kind: {
                       type: 'string',
-                      description: 'Judul ringkas sumber rujukan (mis. "MIT 18.01 - Definite Integrals" atau "3Blue1Brown - Essence of Calculus").'
+                      enum: ['workspace', 'external'],
+                      description: 'Gunakan "workspace" untuk berkas lokal workspace atau "external" untuk URL situs.'
                     },
-                    url: {
+                    workspace_path: {
                       type: 'string',
-                      description: 'URL lengkap sumber rujukan (https://...).'
+                      description: 'Path relatif berkas di workspace (wajib jika source_kind="workspace").'
                     },
-                    type: {
+                    locator: {
                       type: 'string',
-                      description: 'Jenis sumber: Article | Video | Docs | Book | Course | Blog | Paper.'
+                      description: 'Opsional: bagian spesifik sumber, mis. "Bab 12" atau "Slide 5-14".'
                     },
-                    optional: {
-                      type: 'boolean',
-                      description: 'True jika bacaan bersifat opsional atau pendalaman tambahan.'
-                    },
-                    paid: {
-                      type: 'boolean',
-                      description: 'True jika sumber berbayar.'
-                    }
+                    url: { type: 'string', description: 'URL https://... (untuk source_kind="external").' },
+                    type: { type: 'string', description: 'File | Slide | Note | Article | Video | Docs | Book | Course | Blog | Paper.' },
+                    optional: { type: 'boolean' },
+                    paid: { type: 'boolean' }
                   },
-                  required: ['title', 'url', 'type']
+                  required: ['title']
                 }
               },
               links: {
                 type: 'array',
                 items: { type: 'string' },
-                description:
-                  'WAJIB diisi untuk membentuk struktur pohon/DAG bercabang yang rapi: daftar judul node LANJUTAN yang langsung bergantung pada node ini (prasyarat -> lanjutan, tanpa siklus). Pecah tahap Inti dan Terapan menjadi 2-4 cabang jalur paralel (node fondasi/penghubung memiliki >1 target di links) lalu konvergen pada node integratif/lanjutan; HINDARI membuat rantai 1 jalur linear lurus ke bawah.'
-              },
-              prerequisites: {
-                type: 'array',
-                items: { type: 'string' },
-                description:
-                  'Opsional: daftar judul subtopik prasyarat yang harus diselesaikan sebelum subtopik ini.'
+                description: 'Daftar judul node lanjutan yang bergantung pada node ini (asiklik).'
               }
             },
-            required: ['title', 'level', 'mastery', 'description']
+            required: ['title', 'group', 'level', 'mastery', 'description']
           }
         }
       },
@@ -942,92 +920,17 @@ const AI_TOOLS = [
   {
     name: 'create_topic_field',
     description:
-      'Membuat bidang/topik baru beserta struktur roadmap pembelajaran lengkap (WAJIB minimal 50 node materi spesifik) di workspace tanpa membuat folder/file catatan .md otomatis. Jika draf lengkap >= 50 node sudah disusun lewat propose_topic_plan untuk field_name yang sama, cukup kirim field_name saja tanpa mengulang array modules. Dapat dipanggil bebas di thread mana saja dan dikombinasikan dengan create_practice_soal pada giliran yang sama.',
+      'Menyimpan draf roadmap yang sudah disusun lewat propose_topic_plan ke workspace (membuat bidang baru atau menambahkan kelompok node secara inkremental ke bidang yang sudah ada) tanpa membuat file catatan .md.',
     parameters: {
       type: 'object',
       properties: {
         field_name: {
           type: 'string',
-          description: 'Nama resmi bidang/topik yang akan dibuat.'
-        },
-        append: {
-          type: 'boolean',
-          description: 'Opsional: set true jika ingin menggabungkan modules tambahan ini ke draf roadmap sebelumnya sebelum menyimpan bidang.'
+          description: 'Nama bidang yang sama dengan draf di propose_topic_plan.'
         },
         se_connection: {
           type: 'string',
-          description: 'Kaitan bidang dengan Software Engineering.'
-        },
-        modules: {
-          type: 'array',
-          description:
-            'Daftar opsional minimal 50 node materi spesifik (disarankan 50-70 node) untuk menyusun roadmap awal bidang (TIDAK membuat file catatan .md). Setiap node merepresentasikan SATU materi/konsep spesifik. Jika propose_topic_plan sudah dipanggil, daftar node dari rancangan tersebut akan digunakan otomatis.',
-          items: {
-            type: 'object',
-            properties: {
-              title: {
-                type: 'string',
-                description: 'Judul SATU materi spesifik pada roadmap (ringkas 3-7 kata & fokus pada satu konsep).'
-              },
-              group: {
-                type: 'string',
-                description: 'Nama kelompok/tema subtopik yang menaungi node ini (ringkas 2-4 kata, 3-7 node per kelompok).'
-              },
-              level: { type: 'string', description: 'Tahap kurikulum, mis. Fondasi, Inti, Terapan, Lanjutan' },
-              mastery: {
-                type: 'string',
-                enum: ['PEMULA', 'MENENGAH', 'MAHIR', 'BELUM DIUJI']
-              },
-              description: {
-                type: 'string',
-                description: 'Ringkasan 1 kalimat padat tentang cakupan konsep inti materi ini saja (letakkan sumber belajar pada field references).'
-              },
-              references: {
-                type: 'array',
-                description:
-                  'Daftar 1-3 rujukan sumber belajar terpercaya (artikel, dokumentasi resmi, video YouTube, buku, kuliah terbuka) untuk subtopik ini.',
-                items: {
-                  type: 'object',
-                  properties: {
-                    title: {
-                      type: 'string',
-                      description: 'Judul ringkas sumber rujukan (mis. "MIT 18.01 - Definite Integrals" atau "3Blue1Brown - Essence of Calculus").'
-                    },
-                    url: {
-                      type: 'string',
-                      description: 'URL lengkap sumber rujukan (https://...).'
-                    },
-                    type: {
-                      type: 'string',
-                      description: 'Jenis sumber: Article | Video | Docs | Book | Course | Blog | Paper.'
-                    },
-                    optional: {
-                      type: 'boolean',
-                      description: 'True jika bacaan bersifat opsional atau pendalaman tambahan.'
-                    },
-                    paid: {
-                      type: 'boolean',
-                      description: 'True jika sumber berbayar.'
-                    }
-                  },
-                  required: ['title', 'url', 'type']
-                }
-              },
-              links: {
-                type: 'array',
-                items: { type: 'string' },
-                description:
-                  'Daftar judul node lanjutan yang bergantung pada node ini (prasyarat -> lanjutan) agar roadmap tersusun sebagai graf pohon/DAG bercabang paralel yang rapi dan tidak 1 jalur linear.'
-              },
-              prerequisites: {
-                type: 'array',
-                items: { type: 'string' },
-                description:
-                  'Opsional: daftar judul subtopik prasyarat untuk subtopik ini.'
-              }
-            },
-            required: ['title']
-          }
+          description: 'Opsional: kaitan bidang dengan Software Engineering.'
         }
       },
       required: ['field_name']
@@ -1309,10 +1212,34 @@ const AI_TOOLS = [
 ]
 
 /**
- * Semua thread AI chat adalah sama dan bebas menggunakan kombinasi seluruh alat secara bersamaan
- * (tidak ada lagi penguncian thread khusus untuk membuat bidang ataupun latihan soal).
+ * Memilih subset AI_TOOLS yang relevan dengan skill aktif untuk menghemat token skema tool,
+ * sambil tetap mendukung kombinasi /learn + /create-soal maupun thread umum bebas.
  */
-export function getActiveToolsForThread(_thread = null, _activeSkillMetaOrList = null) {
+export function getActiveToolsForThread(thread = null, activeSkillMetaOrList = null) {
+  const skillList = Array.isArray(activeSkillMetaOrList)
+    ? activeSkillMetaOrList
+    : activeSkillMetaOrList
+      ? [activeSkillMetaOrList]
+      : []
+  const skillIds = new Set([
+    ...skillList.map((s) => String(s?.id || s || '').trim().toLowerCase()),
+    ...(Array.isArray(thread?.activeSkills)
+      ? thread.activeSkills.map((id) => String(id || '').trim().toLowerCase())
+      : []),
+    ...(thread?.activeSkill ? [String(thread.activeSkill).trim().toLowerCase()] : [])
+  ])
+  const hasLearn = skillIds.has('learn') || skillIds.has('create-field')
+  const hasCreateSoal = skillIds.has('create-soal')
+  const hasDraft =
+    Boolean(thread?.proposedPlan) ||
+    (thread?.roadmapDrafts && Object.keys(thread.roadmapDrafts).length > 0)
+
+  if ((hasLearn || hasDraft) && !hasCreateSoal) {
+    return AI_TOOLS.filter((t) => t.name !== 'create_practice_soal')
+  }
+  if (hasCreateSoal && !hasLearn && !hasDraft) {
+    return AI_TOOLS.filter((t) => t.name !== 'propose_topic_plan' && t.name !== 'create_topic_field')
+  }
   return [...AI_TOOLS]
 }
 
@@ -2749,7 +2676,23 @@ export function optimizeLlmHistoryForRequest(llmHistory = [], { maxCharsBudget =
           copy.thinkingBlocks = msg.thinkingBlocks
         }
         if (Array.isArray(msg.toolCalls) && msg.toolCalls.length > 0) {
-          copy.toolCalls = msg.toolCalls
+          // Ringkas argumen propose_topic_plan yang sudah selesai dieksekusi agar payload node tidak terkirim berulang
+          const isCompletedAssistantTurn = idx < len - 1
+          copy.toolCalls = msg.toolCalls.map((tc) => {
+            if (isCompletedAssistantTurn && (tc.name === 'propose_topic_plan' || tc.name === 'create_topic_field')) {
+              const mods = Array.isArray(tc.args?.modules) ? tc.args.modules : []
+              return {
+                id: tc.id,
+                name: tc.name,
+                args: {
+                  field_name: tc.args?.field_name || tc.args?.topic_name || '',
+                  module_count: mods.length,
+                  titles: mods.slice(0, 16).map((m) => m?.title).filter(Boolean)
+                }
+              }
+            }
+            return tc
+          })
         }
       } else if (Array.isArray(msg.toolCalls) && msg.toolCalls.length > 0) {
         copy.toolCalls = msg.toolCalls.map((tc) => ({
@@ -2764,7 +2707,8 @@ export function optimizeLlmHistoryForRequest(llmHistory = [], { maxCharsBudget =
     }
 
     if (msg.role === 'tool') {
-      if (isRecent) {
+      const isVeryRecent = idx >= len - 2
+      if (isVeryRecent) {
         return msg
       }
       const res = msg.result
@@ -2962,7 +2906,7 @@ async function executeInteractiveToolCall({
   updateStep = () => {}
 }) {
   if (args && args.__jsonParseError) {
-    const errMsg = `Argumen JSON untuk alat "${toolName}" tidak valid atau terpotong (${args.__errorMessage || 'syntax error'}). Kemungkinan respons melebihi batas token. Kirim ulang argumen dalam format JSON valid yang lebih ringkas — untuk roadmap, susun secara bertahap 20-30 node per panggilan menggunakan propose_topic_plan dengan append=true hingga mencapai minimal ${MIN_ROADMAP_NODES} node.`
+    const errMsg = `Argumen JSON untuk alat "${toolName}" tidak valid atau terpotong (${args.__errorMessage || 'syntax error'}). Kirim ulang argumen dalam format JSON valid yang lebih ringkas.`
     pushStep(getFriendlyStepLabel(toolName, {}), 'error', 'Format JSON argumen terpotong — meminta ulang...', {
       type: 'tool',
       toolName,
@@ -3060,45 +3004,23 @@ async function executeInteractiveToolCall({
         const validation = validateRoadmapPlan(plan, { minNodes: MIN_ROADMAP_NODES })
 
         if (validation.needsMoreNodes) {
-          const rem = validation.stats.remainingNodes
-          toolResult = {
-            ok: true,
-            status: 'draft_in_progress',
-            field_name: plan.fieldName,
-            current_count: validation.stats.moduleCount,
-            minimum_required: MIN_ROADMAP_NODES,
-            remaining_minimum: rem,
-            message: `Draf roadmap "${plan.fieldName}" saat ini menyimpan ${validation.stats.moduleCount} node unik (masih kurang minimal ${rem} node dari syarat wajib ${MIN_ROADMAP_NODES} node). Panggil propose_topic_plan lagi dengan field_name="${plan.fieldName}", append=true, dan kirim 20-30 node materi spesifik baru yang melengkapi kelompok serta cabang DAG tanpa mengulang judul node sebelumnya.`
-          }
-          updateStep(
-            step,
-            'done',
-            `Draf ${validation.stats.moduleCount}/${MIN_ROADMAP_NODES} node disimpan — melengkapi batch berikutnya...`,
-            { outputSummary: formatToolOutputSummary(toolName, toolResult, args) }
-          )
-        } else if (validation.needsBranchingDag && (turnState.dagNudgeCount || 0) < 2) {
-          turnState.dagNudgeCount = (turnState.dagNudgeCount || 0) + 1
-          const errMsg = `Struktur roadmap "${plan.fieldName}" (${validation.stats.moduleCount} node) masih linear 1 jalur (${validation.stats.explicitEdgeCount} sisi eksplisit, ${validation.stats.fanOutCount} percabangan). WAJIB susun sebagai graf pohon/DAG bercabang: minimal 2 node memiliki >=2 target di 'links' sehingga membentuk 2-4 cabang jalur paralel lalu konvergen di tahap lanjutan. Kamu TIDAK perlu mengirim ulang semua ${validation.stats.moduleCount} node — cukup panggil propose_topic_plan dengan field_name="${plan.fieldName}", append=true, dan kirim subset node yang sudah dilengkapi properti 'links'/'prerequisites' (judul sama persis akan otomatis digabung).`
           toolResult = {
             ok: false,
-            explicit_edges: validation.stats.explicitEdgeCount,
-            branching_nodes: validation.stats.fanOutCount,
-            current_count: validation.stats.moduleCount,
-            error: errMsg
+            error: `Daftar modul untuk "${plan.fieldName}" masih kosong. Kirim minimal 1 kelompok node materi spesifik (disarankan 5–12 node).`
           }
-          updateStep(step, 'error', 'Rancangan masih 1 jalur linear — menyusun percabangan DAG...', {
+          updateStep(step, 'error', 'Daftar modul roadmap kosong', {
             outputSummary: formatToolOutputSummary(toolName, toolResult, args)
           })
-        } else if (validation.needsGrouping && (turnState.groupNudgeCount || 0) < 2) {
+        } else if (validation.needsGrouping && (turnState.groupNudgeCount || 0) < 1) {
           turnState.groupNudgeCount = (turnState.groupNudgeCount || 0) + 1
-          const errMsg = `Node roadmap "${plan.fieldName}" perlu pengelompokan tematik agar mudah dibaca (saat ini ${validation.stats.uniqueGroupCount} kelompok, ${validation.stats.groupedCount}/${validation.stats.moduleCount} node terkelompok). WAJIB isi properti 'group' (2-4 kata) menjadi 8-14 kelompok logis. Kamu dapat memanggil propose_topic_plan dengan field_name="${plan.fieldName}", append=true, berisi node dengan 'group' yang sudah terisi (judul sama akan otomatis diperbarui).`
+          const errMsg = `Node roadmap "${plan.fieldName}" perlu properti 'group' (nama kelompok topik) agar tersusun rapi.`
           toolResult = {
             ok: false,
             unique_groups: validation.stats.uniqueGroupCount,
             grouped_count: validation.stats.groupedCount,
             error: errMsg
           }
-          updateStep(step, 'error', 'Menyusun pengelompokan node roadmap...', {
+          updateStep(step, 'error', 'Melengkapi pengelompokan node roadmap...', {
             outputSummary: formatToolOutputSummary(toolName, toolResult, args)
           })
         } else {
@@ -3123,7 +3045,7 @@ async function executeInteractiveToolCall({
             field_name: plan.fieldName,
             module_count: plan.modules.length,
             message:
-              'Rancangan roadmap lengkap (>= 50 node) berhasil disimpan dan ditampilkan. Kamu dapat melanjutkan tugas lain di giliran yang sama (misalnya membuat latihan soal atau langsung menyimpan bidang bila pelajar sudah memintanya) atau meminta konfirmasi pelajar.'
+              'Rancangan roadmap inkremental berhasil disimpan dan ditampilkan. Kamu dapat meminta konfirmasi pelajar atau langsung memanggil create_topic_field bila pelajar sudah memintanya.'
           }
           updateStep(step, 'done', `${plan.modules.length} node materi roadmap dirancang`, {
             outputSummary: formatToolOutputSummary(toolName, toolResult, args)
@@ -3188,24 +3110,15 @@ async function executeInteractiveToolCall({
             outputSummary: formatToolOutputSummary(toolName, toolResult, args)
           })
         } else if (nodeCount < MIN_ROADMAP_NODES) {
-          if (nodeCount > 0 && fieldKey) {
-            thread.roadmapDrafts[fieldKey] = roadmapPlan
-          }
-          const rem = MIN_ROADMAP_NODES - nodeCount
-          const errMsg = `Bidang "${fieldName}" belum dapat dibuat karena rancangan roadmap baru memiliki ${nodeCount} node (WAJIB minimal ${MIN_ROADMAP_NODES} node materi spesifik, masih kurang ${rem} node). Panggil propose_topic_plan dengan field_name="${fieldName}" dan append=true dalam batch 20-30 node hingga mencapai minimal ${MIN_ROADMAP_NODES} node, lalu panggil create_topic_field cukup dengan field_name="${fieldName}" tanpa mengulang array modules.`
+          const errMsg = `Bidang "${fieldName}" belum memiliki rancangan node. Panggil propose_topic_plan terlebih dahulu dengan 1 kelompok node (5–12 node), lalu panggil create_topic_field({ field_name: "${fieldName}" }).`
           toolResult = {
             ok: false,
             current_count: nodeCount,
-            minimum_required: MIN_ROADMAP_NODES,
-            remaining_minimum: rem,
             error: errMsg
           }
-          updateStep(
-            step,
-            'error',
-            `Baru ${nodeCount}/${MIN_ROADMAP_NODES} node — melengkapi draf roadmap terlebih dahulu...`,
-            { outputSummary: formatToolOutputSummary(toolName, toolResult, args) }
-          )
+          updateStep(step, 'error', 'Belum ada draf roadmap', {
+            outputSummary: formatToolOutputSummary(toolName, toolResult, args)
+          })
         } else {
           const createdRes = await workspaceCallbacks.createFieldWithNotes({
             workspacePath,
@@ -3214,7 +3127,8 @@ async function executeInteractiveToolCall({
             thinkingLevel: thread.thinkingLevel,
             notes: [],
             roadmapPlan,
-            requireMinimumNodes: MIN_ROADMAP_NODES
+            requireMinimumNodes: 0,
+            mergeExisting: true
           })
           const prevTopicName = thread.topicName
           turnState.createdTopicName = createdRes.createdField
@@ -3241,9 +3155,9 @@ async function executeInteractiveToolCall({
             thread.proposedPlan = null
           }
           if (Array.isArray(thread.activeSkills)) {
-            thread.activeSkills = thread.activeSkills.filter((id) => id !== 'create-field')
+            thread.activeSkills = thread.activeSkills.filter((id) => id !== 'learn' && id !== 'create-field')
           }
-          if (thread.activeSkill === 'create-field') {
+          if (thread.activeSkill === 'learn' || thread.activeSkill === 'create-field') {
             thread.activeSkill = thread.activeSkills?.[0] || null
           }
           turnState.refreshSystemPrompt = true
@@ -3256,12 +3170,12 @@ async function executeInteractiveToolCall({
             note_count: 0,
             roadmap_subtopics: roadmapPlan?.modules?.length || 0,
             message:
-              'Bidang dan struktur roadmap lengkap (>= 50 node) berhasil dibuat tanpa membuat folder maupun file catatan otomatis. Kamu dapat langsung melanjutkan tugas lain di giliran ini (seperti membuat latihan soal untuk bidang ini) atau mengarahkan pelajar membuka Roadmap.'
+              'Bidang dan kelompok roadmap berhasil disimpan secara inkremental tanpa membuat file catatan otomatis. Kamu dapat mengarahkan pelajar membuka Roadmap atau melanjutkan tugas lain.'
           }
           updateStep(
             step,
             'done',
-            `Bidang "${createdRes.createdField}" & ${roadmapPlan?.modules?.length || 0} node roadmap dibuat`,
+            `Bidang "${createdRes.createdField}" & ${roadmapPlan?.modules?.length || 0} node roadmap disimpan`,
             { outputSummary: formatToolOutputSummary(toolName, toolResult, args) }
           )
         }
@@ -3396,9 +3310,9 @@ async function executeInteractiveToolCall({
       const fieldName = String(args?.field_name || '').trim() || 'Bidang Baru'
       thread.mode = 'general'
       thread.activeSkills = Array.from(
-        new Set([...(Array.isArray(thread.activeSkills) ? thread.activeSkills : []), 'create-field'])
+        new Set([...(Array.isArray(thread.activeSkills) ? thread.activeSkills : []), 'learn'])
       )
-      if (!thread.activeSkill) thread.activeSkill = 'create-field'
+      if (!thread.activeSkill) thread.activeSkill = 'learn'
       if (!thread.topicName && (isDefaultEmptyThreadTitle(thread.title) || thread.title.length > 48)) {
         thread.title = fieldName
       }
@@ -3996,23 +3910,23 @@ export async function sendChatMessage({
   const fieldTrigger = detectFieldCreationTrigger(cleanText, enabledWorkspaceSkills)
   const combinedSkillIds = Array.from(
     new Set([
-      ...inlineSkillIds,
-      ...(fieldTrigger.triggered ? ['create-field'] : [])
+      ...inlineSkillIds.map((id) => (id === 'create-field' ? 'learn' : id)),
+      ...(fieldTrigger.triggered ? ['learn'] : [])
     ])
   )
 
   const buildAutoTitleForFirstPrompt = () => {
-    if (combinedSkillIds.includes('create-field') && combinedSkillIds.includes('create-soal')) {
+    if (combinedSkillIds.includes('learn') && combinedSkillIds.includes('create-soal')) {
       return cleanTextWithoutSkills
         ? cleanTextWithoutSkills.slice(0, 56)
-        : 'Bidang & Latihan Baru'
+        : 'Belajar & Latihan Baru'
     }
     if (combinedSkillIds.includes('create-soal')) {
       return cleanTextWithoutSkills
         ? `Latihan: ${cleanTextWithoutSkills.slice(0, 52)}`
         : 'Buat Latihan Soal'
     }
-    if (combinedSkillIds.includes('create-field')) {
+    if (combinedSkillIds.includes('learn')) {
       return (
         fieldTrigger.fieldHint ||
         cleanExtractedFieldHint(cleanTextWithoutSkills) ||
@@ -4062,14 +3976,14 @@ export async function sendChatMessage({
 
     if (combinedSkillIds.length > 0) {
       const nextSkills = [...combinedSkillIds]
-      if (hasActiveRoadmapDraft && !nextSkills.includes('create-field')) {
-        nextSkills.push('create-field')
+      if (hasActiveRoadmapDraft && !nextSkills.includes('learn')) {
+        nextSkills.push('learn')
       }
       thread.activeSkills = nextSkills
       thread.activeSkill = nextSkills[0] || null
     } else {
-      // Giliran chat tanpa /skill: pertahankan create-field bila ada draf roadmap yang sedang berjalan
-      thread.activeSkills = hasActiveRoadmapDraft ? ['create-field'] : []
+      // Giliran chat tanpa /skill: pertahankan learn bila ada draf roadmap yang sedang berjalan
+      thread.activeSkills = hasActiveRoadmapDraft ? ['learn'] : []
       thread.activeSkill = thread.activeSkills[0] || null
     }
 
@@ -4601,7 +4515,8 @@ export async function confirmAndLinkTopicFromThread({
     thinkingLevel: thinkingLevel || thread.thinkingLevel || 'Medium',
     notes: [],
     roadmapPlan: plan || null,
-    requireMinimumNodes: MIN_ROADMAP_NODES
+    requireMinimumNodes: 0,
+    mergeExisting: true
   })
 
   const targetKey = getFieldDraftKey(createdRes.createdField)
