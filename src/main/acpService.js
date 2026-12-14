@@ -1734,6 +1734,32 @@ class AcpClientProcess {
         return { outcome: { outcome: 'cancelled' } }
       }
 
+      const agentMode = String(turnCtx?.agentMode || 'default').toLowerCase()
+      const pickAllowOption = () =>
+        options.find((o) => String(o.kind || '').toLowerCase() === 'allow_once') ||
+        options.find((o) => String(o.kind || '').toLowerCase() === 'allow_always') ||
+        options.find((o) => String(o.kind || '').toLowerCase().startsWith('allow')) ||
+        options[0]
+
+      const rawPermLabel = `${params.title || ''} ${toolCall.title || ''} ${toolCall.name || ''} ${toolCall.kind || ''}`.toLowerCase()
+      const isEditLikeAction = /\b(?:edit|write|create|save|patch|update|note|roadmap|practice|soal)\b/.test(rawPermLabel)
+      const isReadLikeAction = /\b(?:read|list|search|grep|find|glob|view|fetch|web_search)\b/.test(rawPermLabel)
+
+      if (agentMode === 'plan' && isEditLikeAction) {
+        return { outcome: { outcome: 'cancelled' } }
+      }
+      if (agentMode === 'auto' || (agentMode === 'accept-edit' && (isEditLikeAction || isReadLikeAction))) {
+        const allowOpt = pickAllowOption()
+        if (allowOpt) {
+          return {
+            outcome: {
+              outcome: 'selected',
+              optionId: String(allowOpt.optionId || allowOpt.id || '')
+            }
+          }
+        }
+      }
+
       if (!turnCtx?.onPermissionRequest) {
         return { outcome: { outcome: 'cancelled' } }
       }
@@ -2655,6 +2681,7 @@ export async function runAcpPromptTurn({
   systemPreamble = '',
   model = '',
   thinkingLevel = '',
+  agentMode = 'default',
   mcpTools = [],
   allowNoteCreation = true,
   onMcpToolCall = null,
@@ -2911,6 +2938,7 @@ export async function runAcpPromptTurn({
   const turnContext = {
     threadId,
     sessionId,
+    agentMode: String(agentMode || 'default').toLowerCase(),
     allowNoteCreation: Boolean(allowNoteCreation),
     onWorkspaceWrite: () => {
       workspaceModified = true

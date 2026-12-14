@@ -44,6 +44,7 @@
     selectedModel = $bindable('gemini-4-hydrogen'),
     selectedThinking = $bindable('Medium'),
     selectedExternalAgentId = $bindable(null),
+    selectedAgentMode = $bindable('default'),
     aiModels = [],
     acpAgents = [],
     thinkingLevels = ['Low', 'Medium', 'High'],
@@ -76,6 +77,17 @@
   let isExternalAgentDropdownOpen = $state(false)
   let isModelDropdownOpen = $state(false)
   let isThinkingDropdownOpen = $state(false)
+  let isAgentModeDropdownOpen = $state(false)
+
+  const AGENT_MODE_OPTIONS = [
+    { id: 'default', label: 'Default', desc: 'Konfirmasi izin sesuai standar' },
+    { id: 'accept-edit', label: 'Accept-edit', desc: 'Izinkan otomatis edit & roadmap' },
+    { id: 'auto', label: 'Auto', desc: 'Jalankan alat & izin otomatis' },
+    { id: 'plan', label: 'Plan', desc: 'Rencana saja tanpa menulis berkas' }
+  ]
+  let activeAgentModeMeta = $derived(
+    AGENT_MODE_OPTIONS.find((m) => m.id === selectedAgentMode) || AGENT_MODE_OPTIONS[0]
+  )
 
   let workspaceSkills = $state([])
   let hasLoadedWorkspaceSkills = $state(false)
@@ -971,6 +983,7 @@
       isExternalAgentDropdownOpen = false
       isModelDropdownOpen = false
       isThinkingDropdownOpen = false
+      isAgentModeDropdownOpen = false
     }
   }}
 />
@@ -1077,7 +1090,7 @@
 
     <form onsubmit={handleFormSubmit}>
       <div
-        class="flex items-end gap-2 rounded-xl bg-[var(--bg-secondary)] backdrop-blur-md shadow-lg transition-colors pl-3.5 pr-2 py-2"
+        class="flex items-end gap-2 rounded-xl bg-[color-mix(in_srgb,var(--bg-secondary)_82%,transparent)] backdrop-blur-md shadow-lg transition-colors pl-3.5 pr-2 py-2"
       >
         <div class="relative flex-1 min-w-0">
           {#if !inputText}
@@ -1449,6 +1462,7 @@
               isThinkingDropdownOpen = !isThinkingDropdownOpen
               isModelDropdownOpen = false
               isExternalAgentDropdownOpen = false
+              isAgentModeDropdownOpen = false
             }}
             class="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors focus:outline-none"
           >
@@ -1491,6 +1505,56 @@
           {/if}
         </div>
       {/if}
+
+      <div class="relative ml-1.5" data-ai-composer-dropdown>
+        <button
+          type="button"
+          onclick={() => {
+            isAgentModeDropdownOpen = !isAgentModeDropdownOpen
+            isModelDropdownOpen = false
+            isThinkingDropdownOpen = false
+            isExternalAgentDropdownOpen = false
+          }}
+          title={`Mode Agent: ${activeAgentModeMeta.label} — ${activeAgentModeMeta.desc}`}
+          class="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors focus:outline-none"
+        >
+          <span>{activeAgentModeMeta.label}</span>
+        </button>
+
+        {#if isAgentModeDropdownOpen}
+          <div
+            onwheel={(e) => e.stopPropagation()}
+            class="absolute right-0 bottom-full mb-2 w-56 rounded-xl bg-[color-mix(in_srgb,var(--bg-surface)_94%,transparent)] backdrop-blur-md py-1.5 shadow-2xl z-50 cursor-default"
+          >
+            <div class="px-3 py-1 text-[10px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+              Mode Agent
+            </div>
+            {#each AGENT_MODE_OPTIONS as modeOpt (modeOpt.id)}
+              {@const isSel = selectedAgentMode === modeOpt.id}
+              <button
+                type="button"
+                onclick={() => {
+                  selectedAgentMode = modeOpt.id
+                  isAgentModeDropdownOpen = false
+                }}
+                class="w-full px-3 py-1.5 text-left text-xs font-sans flex items-start justify-between gap-2 hover:bg-[var(--bg-hover)] transition-colors {isSel
+                  ? 'text-[var(--accent-blue)] font-medium'
+                  : 'text-[var(--text-primary)]'}"
+              >
+                <div class="min-w-0">
+                  <div class="leading-tight">{modeOpt.label}</div>
+                  <div class="text-[10px] font-normal text-[var(--text-muted)] leading-snug mt-0.5">
+                    {modeOpt.desc}
+                  </div>
+                </div>
+                {#if isSel}
+                  <Check class="w-3.5 h-3.5 text-[var(--accent-blue)] shrink-0 mt-0.5" />
+                {/if}
+              </button>
+            {/each}
+          </div>
+        {/if}
+      </div>
     </div>
   </div>
 </div>

@@ -141,6 +141,10 @@
   let composerRef = $state(null)
   let customAnswerInput = $state('')
   let probingWorkingProcessInput = $state('')
+  let bottomDockHeight = $state(0)
+  let maxBottomSpacerHeight = $state(0)
+  let lastSpacerThreadKey = ''
+  let selectedAgentMode = $state('default')
   let composerSkills = $state([])
 
   let allMentionCandidates = $derived.by(() =>
@@ -460,6 +464,17 @@
   let threadOpSeq = 0
 
   $effect(() => {
+    const key = isEmptyChat ? '__empty__' : String(activeThread?.id || '__active__')
+    if (key !== lastSpacerThreadKey) {
+      lastSpacerThreadKey = key
+      maxBottomSpacerHeight = 0
+    }
+    if (!isEmptyChat && bottomDockHeight > maxBottomSpacerHeight) {
+      maxBottomSpacerHeight = bottomDockHeight
+    }
+  })
+
+  $effect(() => {
     const qKey = pendingQuestion
       ? `${activeThread?.id || ''}:${pendingQuestion.id || ''}:${pendingQuestion.badge || ''}:${pendingQuestion.prompt || ''}`
       : ''
@@ -467,6 +482,14 @@
     isPendingQuestionMinimized = false
     pendingQuestionManualState = null
     probingWorkingProcessInput = ''
+    if (pendingQuestion) {
+      requestAnimationFrame(() => {
+        if (bottomDockHeight > maxBottomSpacerHeight) {
+          maxBottomSpacerHeight = bottomDockHeight
+        }
+        scrollToBottom(false)
+      })
+    }
   })
 
   function handleChatFeedScroll() {
@@ -764,6 +787,7 @@
         workspacePath,
         model: effectiveModelForRequest,
         thinkingLevel: effectiveThinkingForRequest,
+        agentMode: selectedAgentMode,
         externalAgentId: selectedExternalAgentId || null,
         initialTitle,
         mode: 'general'
@@ -842,6 +866,7 @@
         topicName: cleanName,
         model: effectiveModelForRequest,
         thinkingLevel: effectiveThinkingForRequest,
+        agentMode: selectedAgentMode,
         externalAgentId: selectedExternalAgentId || null,
         fieldNodes
       })
@@ -959,6 +984,7 @@
         mentions: cleanMentions,
         model: effectiveModelForRequest,
         thinkingLevel: effectiveThinkingForRequest,
+        agentMode: selectedAgentMode,
         externalAgentId: selectedExternalAgentId || null
       })
       if (
@@ -1040,6 +1066,7 @@
         ...(workingProcess ? { workingProcess } : {}),
         model: effectiveModelForRequest,
         thinkingLevel: effectiveThinkingForRequest,
+        agentMode: selectedAgentMode,
         externalAgentId: selectedExternalAgentId || null
       })
       if (opSeq !== threadOpSeq || workspacePath !== targetWs || activeThread?.id !== targetThreadId) {
@@ -1168,7 +1195,6 @@
         outcome: outcome === 'cancelled' ? 'cancelled' : 'selected'
       }
     ]
-    await scrollToBottom()
 
     try {
       await window.api?.acp?.respondPermission({
@@ -1323,7 +1349,6 @@
         if (typeof payload.streamingText === 'string') {
           streamingText = payload.streamingText
         }
-        scrollToBottom()
       }
     })
 
@@ -1331,7 +1356,6 @@
       if (!payload) return
       if (!activeThread?.id || !payload.threadId || payload.threadId === activeThread.id) {
         pendingPermission = payload
-        scrollToBottom()
       }
     })
 
@@ -1428,13 +1452,18 @@
     </div>
   </div>
 
-  <!-- Main Scrollable Conversation Feed -->
+  <!-- Area Percakapan & Overlay Dock Bawah -->
+  <div class="relative flex-1 min-h-0 flex flex-col overflow-hidden">
+  <!-- Main Scrollable Conversation Feed (scrollbar penuh setinggi halaman chat) -->
   <div
     bind:this={chatScrollContainer}
     onscroll={handleChatFeedScroll}
-    class="{isEmptyChat ? 'hidden' : 'flex-1 overflow-y-auto'} {isSidebarMode ? 'px-4 py-4' : 'px-8 py-6'}"
+    class="{isEmptyChat ? 'hidden' : 'flex-1 min-h-0 overflow-y-auto'} {isSidebarMode ? 'px-4 pt-4' : 'px-8 pt-6'}"
   >
-    <div class="{isSidebarMode ? 'w-full gap-4' : 'w-full max-w-[1040px] mx-auto gap-5'} min-h-full flex flex-col">
+    <div
+      class="{isSidebarMode ? 'w-full gap-4' : 'w-full max-w-[1040px] mx-auto gap-5'} min-h-full flex flex-col"
+      style={!isEmptyChat ? `padding-bottom: ${Math.max(24, maxBottomSpacerHeight + 24)}px;` : ''}
+    >
       {#if isLoadingThread}
         <div class="py-12 flex items-center justify-center gap-2.5 text-sm font-sans text-[var(--text-secondary)]">
           <Loader2 class="w-4 h-4 text-[var(--accent-blue)] animate-spin" />
@@ -1965,11 +1994,6 @@
           {@render probingResultCard(optimisticProbingResult)}
         {/if}
 
-        <!-- Optimistic Permission Decision Cards -->
-        {#each optimisticPermissionResults as perm (perm.id)}
-          {@render permissionResultCard(perm)}
-        {/each}
-
         <!-- Optimistic User Message dengan referensi @ inline -->
         {#if optimisticUserMsg}
           <div class="flex flex-col items-end">
@@ -1983,6 +2007,11 @@
             >{@render inlineUserText(optimisticUserMsg.text, optimisticUserMsg.mentions)}</div>
           </div>
         {/if}
+
+        <!-- Optimistic Permission Decision Cards (selalu tampil di bawah pesan user) -->
+        {#each optimisticPermissionResults as perm (perm.id)}
+          {@render permissionResultCard(perm)}
+        {/each}
 
         <!-- Live Proses Berpikir (Alat + Penalaran) & Streaming Indicator -->
         {#if isThinking}
@@ -2105,15 +2134,21 @@
     </div>
   </div>
 
-  <!-- Bottom / Centered Interactive Area -->
+  <!-- Bottom / Centered Interactive Area (Overlay di depan chat dengan backdrop blur, tanpa menutupi scrollbar 6px di kanan) -->
   <div
     class="{isEmptyChat
+      ? 'flex-1 w-full flex flex-col justify-center'
+      : 'pointer-events-none absolute left-0 right-2 bottom-0 z-20 bg-gradient-to-t from-[color-mix(in_srgb,var(--bg-primary)_82%,transparent)] via-[color-mix(in_srgb,var(--bg-primary)_58%,transparent)] to-transparent backdrop-blur-md'}"
+  >
+  <div
+    bind:clientHeight={bottomDockHeight}
+    class="{isEmptyChat
       ? isSidebarMode
-        ? 'flex-1 w-full px-4 pb-8 flex flex-col justify-center gap-2.5'
-        : 'flex-1 w-full max-w-[760px] mx-auto px-8 pb-10 flex flex-col justify-center gap-2.5'
+        ? 'w-full px-4 pb-8 flex flex-col gap-2.5'
+        : 'w-full max-w-[760px] mx-auto px-8 pb-10 flex flex-col gap-2.5'
       : isSidebarMode
-        ? 'w-full px-4 pb-4 pt-2 shrink-0 flex flex-col gap-2.5'
-        : 'w-full max-w-[1040px] mx-auto px-8 pb-6 pt-2 shrink-0 flex flex-col gap-2.5'} select-none"
+        ? 'pointer-events-auto w-full px-4 pb-4 pt-2 flex flex-col gap-2.5'
+        : 'pointer-events-auto w-full max-w-[1040px] mx-auto px-8 pb-6 pt-2 flex flex-col gap-2.5'} select-none"
   >
     <!-- Transparent Error Banner (Zero-Fallback Policy) -->
     {#if activeError}
@@ -2295,7 +2330,7 @@
           type="button"
           onclick={expandPendingQuestion}
           aria-label="Tampilkan permintaan jawaban pilihan ganda"
-          class="w-full rounded-xl bg-[var(--bg-secondary)] hover:bg-[var(--bg-surface)] border border-[var(--border-color)]/70 backdrop-blur-md px-3.5 py-2.5 shadow-lg transition-colors flex items-center justify-between gap-3 text-left"
+          class="w-full rounded-xl bg-[color-mix(in_srgb,var(--bg-secondary)_82%,transparent)] hover:bg-[color-mix(in_srgb,var(--bg-surface)_90%,transparent)] border border-[var(--border-color)]/70 backdrop-blur-md px-3.5 py-2.5 shadow-lg transition-colors flex items-center justify-between gap-3 text-left"
         >
           <div class="flex items-center gap-2.5 min-w-0">
             <span
@@ -2314,37 +2349,36 @@
         </button>
       {:else}
         <div
-          class="rounded-xl bg-[var(--bg-secondary)] backdrop-blur-md p-4 shadow-2xl flex flex-col gap-3"
+          class="rounded-xl bg-[color-mix(in_srgb,var(--bg-secondary)_84%,transparent)] backdrop-blur-md p-4 shadow-2xl flex flex-col gap-3 max-h-[70vh] overflow-hidden"
         >
-          <div class="flex flex-col gap-1.5 mb-0.5">
-            <div class="flex items-center justify-between gap-2">
-              {#if pendingQuestion.badge}
-                <span
-                  class="inline-flex items-center text-[11px] font-sans uppercase tracking-wider px-2.5 py-0.5 rounded bg-[var(--bg-surface)] text-[var(--accent-blue)]"
-                >
-                  {pendingQuestion.badge}
-                </span>
-              {:else}
-                <span></span>
-              {/if}
-              <button
-                type="button"
-                onclick={minimizePendingQuestion}
-                title="Perkecil kartu pertanyaan"
-                aria-label="Perkecil kartu pertanyaan"
-                class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-sans text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors shrink-0"
+          <div class="flex items-center justify-between gap-2 shrink-0">
+            {#if pendingQuestion.badge}
+              <span
+                class="inline-flex items-center text-[11px] font-sans uppercase tracking-wider px-2.5 py-0.5 rounded bg-[var(--bg-surface)] text-[var(--accent-blue)]"
               >
-                <span>Perkecil</span>
-                <ChevronDown class="w-3.5 h-3.5" />
-              </button>
-            </div>
+                {pendingQuestion.badge}
+              </span>
+            {:else}
+              <span></span>
+            {/if}
+            <button
+              type="button"
+              onclick={minimizePendingQuestion}
+              title="Perkecil kartu pertanyaan"
+              aria-label="Perkecil kartu pertanyaan"
+              class="inline-flex items-center justify-center p-1 rounded text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors shrink-0"
+            >
+              <ChevronDown class="w-4 h-4" />
+            </button>
+          </div>
+
+          <div class="flex-1 min-h-0 overflow-y-auto flex flex-col gap-3 pr-0.5">
             <div class="ai-markdown ai-markdown-compact w-full min-w-0 text-[15px] font-sans font-medium text-[var(--text-primary)] leading-relaxed break-words">
               {@html renderMarkdown(pendingQuestion.prompt)}
             </div>
-          </div>
 
           {#if Array.isArray(pendingQuestion.options) && pendingQuestion.options.length > 0}
-            <div class="flex flex-col gap-1.5 max-h-[45vh] overflow-y-auto pr-0.5">
+            <div class="flex flex-col gap-1.5">
               {#each pendingQuestion.options as opt (opt.key)}
                 <button
                   type="button"
@@ -2402,7 +2436,7 @@
                 bind:value={probingWorkingProcessInput}
                 disabled={isBusy}
                 placeholder="Tuliskan diketahui, ditanya, dan langkah penyelesaianmu sebelum memilih jawaban (opsional)..."
-                class="w-full min-h-[56px] max-h-[160px] resize-y rounded-lg bg-[var(--bg-primary)] border border-[var(--border-color)]/70 px-3 py-2 text-xs font-sans text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)] transition-colors disabled:opacity-50"
+                class="w-full min-h-[56px] max-h-[160px] resize-none border-0 rounded-lg bg-[var(--bg-primary)] px-3 py-2 text-xs font-sans text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none transition-colors disabled:opacity-50"
               ></textarea>
             </div>
           {/if}
@@ -2432,6 +2466,7 @@
               </div>
             </form>
           {/if}
+          </div>
         </div>
       {/if}
     {/if}
@@ -2454,6 +2489,7 @@
       bind:selectedModel
       bind:selectedThinking
       bind:selectedExternalAgentId
+      bind:selectedAgentMode
       {aiModels}
       {acpAgents}
       {thinkingLevels}
@@ -2478,6 +2514,8 @@
       {onOpenAcpRegistry}
       onSkillsChanged={(skills) => (composerSkills = skills)}
     />
+  </div>
+  </div>
   </div>
 </div>
 

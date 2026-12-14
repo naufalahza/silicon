@@ -488,7 +488,7 @@
         value={currentWorkingProcess}
         oninput={(e) => handleWorkingProcessChange(e.currentTarget.value)}
         placeholder="Tuliskan diketahui, ditanya, dan langkah penyelesaianmu agar evaluator AI dapat menilai alur berpikirmu (opsional)..."
-        class="w-full min-h-[76px] max-h-[220px] resize-y px-3.5 py-2 rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-[13px] font-sans leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)] transition-colors disabled:opacity-70"
+        class="w-full min-h-[76px] max-h-[220px] resize-none border-0 px-3.5 py-2 rounded-lg bg-[var(--bg-primary)] text-[13px] font-sans leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none transition-colors disabled:opacity-70"
       ></textarea>
     </div>
   {/if}

@@ -4009,7 +4009,7 @@
       role="separator"
       aria-orientation="vertical"
       onmousedown={() => (activeResizer = leftActivePanel === 'file-tree' ? 'filetree' : 'leftai')}
-      class="w-1 h-full cursor-col-resize bg-transparent hover:bg-[var(--accent-blue)]/60 active:bg-[var(--accent-blue)] transition-colors shrink-0 z-20"
+      class="w-1 -mx-[2px] h-full cursor-col-resize bg-transparent hover:bg-[var(--accent-blue)]/60 active:bg-[var(--accent-blue)] transition-colors shrink-0 z-20"
     ></div>
   {/if}
 
@@ -5311,7 +5311,7 @@
       role="separator"
       aria-orientation="vertical"
       onmousedown={() => (activeResizer = 'rightai')}
-      class="w-1 h-full cursor-col-resize bg-transparent hover:bg-[var(--accent-blue)]/60 active:bg-[var(--accent-blue)] transition-colors shrink-0 z-20"
+      class="w-1 -mx-[2px] h-full cursor-col-resize bg-transparent hover:bg-[var(--accent-blue)]/60 active:bg-[var(--accent-blue)] transition-colors shrink-0 z-20"
     ></div>
 
     <section

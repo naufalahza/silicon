@@ -1812,6 +1812,7 @@ app.whenReady().then(() => {
       mentions,
       model,
       thinkingLevel,
+      agentMode,
       externalAgentId
     } = payload || {}
     const workspacePath = assertAuthorizedWorkspacePath(rawWs)
@@ -1823,6 +1824,7 @@ app.whenReady().then(() => {
       mentions,
       model,
       thinkingLevel,
+      agentMode,
       externalAgentId,
       workspaceCallbacks: aiWorkspaceCallbacks,
       onProgress: (progressPayload) => {
@@ -1854,6 +1856,7 @@ app.whenReady().then(() => {
       answerText,
       answerKey,
       workingProcess,
+      agentMode,
       model,
       thinkingLevel,
       externalAgentId
@@ -1866,6 +1869,7 @@ app.whenReady().then(() => {
       answerText,
       answerKey,
       workingProcess,
+      agentMode,
       model,
       thinkingLevel,
       externalAgentId,

@@ -3746,8 +3746,9 @@ async function executeExternalAcpTurn({
     systemPreamble: acpSystemPrompt,
     model: thread.model,
     thinkingLevel: thread.thinkingLevel,
+    agentMode: thread.agentMode || 'default',
     mcpTools: getActiveToolsForThread(thread, activeSkillsList),
-    allowNoteCreation: true,
+    allowNoteCreation: (thread.agentMode || 'default') !== 'plan',
     onMcpToolCall: async (toolName, toolArgs, { pushStep, updateStep }) => {
       return await executeInteractiveToolCall({
         toolName,
@@ -3873,6 +3874,7 @@ export async function sendChatMessage({
   mentions = [],
   model,
   thinkingLevel,
+  agentMode = 'default',
   externalAgentId,
   workspaceCallbacks,
   onProgress,
@@ -3961,6 +3963,11 @@ export async function sendChatMessage({
       })
     }
   }
+
+  const normalizedAgentMode = ['default', 'accept-edit', 'auto', 'plan'].includes(String(agentMode || '').toLowerCase())
+    ? String(agentMode).toLowerCase()
+    : 'default'
+  thread.agentMode = normalizedAgentMode
 
   if (!thread.pendingQuestion) {
     const hasNoMessagesYet = !Array.isArray(thread.uiMessages) || thread.uiMessages.length === 0
@@ -4189,6 +4196,7 @@ export async function answerPendingQuestion({
   answerText,
   answerKey = 'custom',
   workingProcess = '',
+  agentMode = 'default',
   model,
   thinkingLevel,
   externalAgentId,
@@ -4207,6 +4215,10 @@ export async function answerPendingQuestion({
   if (!thread) {
     throw new Error('Thread percakapan tidak ditemukan.')
   }
+  const normalizedAgentMode = ['default', 'accept-edit', 'auto', 'plan'].includes(String(agentMode || '').toLowerCase())
+    ? String(agentMode).toLowerCase()
+    : thread.agentMode || 'default'
+  thread.agentMode = normalizedAgentMode
 
   const pendingQ = thread.pendingQuestion
   const resolvedToolCallId = toolCallId || pendingQ?.toolCallId
@@ -4498,6 +4510,10 @@ export async function confirmAndLinkTopicFromThread({
   if (!thread) {
     throw new Error('Thread percakapan tidak ditemukan.')
   }
+  const normalizedAgentMode = ['default', 'accept-edit', 'auto', 'plan'].includes(String(agentMode || '').toLowerCase())
+    ? String(agentMode).toLowerCase()
+    : thread.agentMode || 'default'
+  thread.agentMode = normalizedAgentMode
 
   const overrideKey = fieldNameOverride ? getFieldDraftKey(fieldNameOverride) : ''
   const plan =

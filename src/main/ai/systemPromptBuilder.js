@@ -121,6 +121,12 @@ Gunakan Bahasa Indonesia yang jelas, natural, profesional, dan akademis.
 4. Panggil \`create_practice_soal\` dengan \`difficulty\` bilangan bulat **1–5** tanpa membocorkan kunci jawaban.`)
   }
 
+  if (thread?.agentMode === 'plan') {
+    dynamicBlocks.push(
+      '**MODE AGENT: PLAN (PERENCANAAN SAJA):** Fokus pada analisis, diskusi, probing, dan penyusunan rencana/draf (`propose_topic_plan`). JANGAN memanggil `write_topic_note` atau menyimpan perubahan berkas tanpa permintaan eksplisit di luar mode Plan.'
+    )
+  }
+
   if (thread?.topicName) {
     dynamicBlocks.push(`- Konteks Bidang Terakhir: **${thread.topicName}** (opsional).`)
   }
