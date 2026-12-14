@@ -11,6 +11,7 @@
     FileText,
     Folder,
     MapPin,
+    ScrollText,
     AtSign,
     Square,
     SendHorizontal
@@ -483,11 +484,12 @@
     }
 
     if (kind === 'skill') {
+      addPath('M15 12h-5')
+      addPath('M15 8h-5')
+      addPath('M19 17V5a2 2 0 0 0-2-2H4')
       addPath(
-        'M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z'
+        'M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3'
       )
-      addPath('M20 3v4')
-      addPath('M22 5h-4')
     } else if (mentionType === 'field') {
       addPath('m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z')
       addPath('m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65')
@@ -1066,26 +1068,7 @@
               ? 'bg-[var(--bg-hover)]'
               : 'hover:bg-[var(--bg-hover)]/70'}"
           >
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-              data-icon="file-text-sparkles"
-              class="lucide lucide-file-text-sparkles w-3.5 h-3.5 text-[var(--inline-skill-color)] shrink-0"
-            >
-              <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h6" />
-              <path d="M14 2v4a2 2 0 0 0 2 2h4" />
-              <path d="M15 2l5 5v4" />
-              <path d="M10 9H8" />
-              <path d="M14 13H8" />
-              <path d="M11 17H8" />
-              <path d="M18 14c.2 1.8.7 2.8 3 3-2.3.2-2.8 1.2-3 3-.2-1.8-.7-2.8-3-3 2.3-.2 2.8-1.2 3-3Z" />
-            </svg>
+            <ScrollText class="w-3.5 h-3.5 text-[var(--inline-skill-color)] shrink-0" />
             <span class="text-xs font-sans font-medium text-[var(--text-primary)] truncate">{item.label}</span>
           </button>
         {/each}

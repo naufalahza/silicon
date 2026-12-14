@@ -150,5 +150,5 @@ Selalu sajikan hasil review dalam struktur berikut:
 - **Jangan anggap `MarkdownIt({ html: false })` otomatis bebas XSS/attribute breakout:** Periksa `safeLink.js`, substitusi placeholder pasca-render (`applyMathPlaceholders`), dan mutasi `innerHTML` di `NoteWysiwygEditor.svelte`.
 - **Jangan anggap fungsi `load*`/`list*`/`get*` aman tanpa efek samping:** Selalu cek apakah jalur baca diam-diam memanggil `scaffold*`, `migrate*`, `write*`, `invalidate*`, atau memutasi objek argumen in-place.
 - **Jangan anggap flag boolean guard aman tanpa `try/finally`:** Setiap `suppressChangeEvent = true` atau `isApplyingSessionState = true` tanpa `finally` dapat mematikan fitur selamanya saat terjadi error.
-- **Jangan gunakan `notebook-app/software-requirement-specification.md` (deprecated) atau wireframe lama sebagai kebenaran mutlak:** Cek `app-spec.md`, `ui.md`, `modelCatalog.js`, dan source code terbaru.
+- **Jangan gunakan wireframe lama (`notebook-app/_assets/wireframe/`) sebagai kebenaran mutlak:** Cek `app-spec.md`, `software-requirement-specification.md`, `ui.md`, `modelCatalog.js`, dan source code terbaru.
 - **Jangan mengulang perbaikan di satu tempat saja:** Proyek ini masih memiliki beberapa duplikasi historis—selalu audit seluruh salinannya!

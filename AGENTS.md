@@ -3,9 +3,9 @@
 > [!IMPORTANT]
 > **Sumber Kebenaran Proyek:**
 > - Identitas aplikasi: **Silicon** — ikon resmi di [`resources/silicon.svg`](./resources/silicon.svg) (sumber asli: [`notebook-app/silicon.svg`](./notebook-app/silicon.svg); aset window icon di `resources/icon.ico` & `resources/icon.png`; komponen UI di [`SiliconIcon.svelte`](./src/renderer/src/lib/components/SiliconIcon.svelte)).
-> - Spesifikasi fungsional & domain: [`notebook-app/app-spec.md`](./notebook-app/app-spec.md), [`notebook-app/syntax.md`](./notebook-app/syntax.md), dan [`notebook-app/ui.md`](./notebook-app/ui.md).
+> - Spesifikasi fungsional & domain: [`notebook-app/app-spec.md`](./notebook-app/app-spec.md), [`notebook-app/software-requirement-specification.md`](./notebook-app/software-requirement-specification.md), [`notebook-app/syntax.md`](./notebook-app/syntax.md), dan [`notebook-app/ui.md`](./notebook-app/ui.md).
 > - Dokumentasi teknis arsitektur & fitur utama: [`notebook-app/docs/README.md`](./notebook-app/docs/README.md) (diperbarui secara inkremental mengikuti fitur utama).
-> - **Catatan Status Dokumen:** [`notebook-app/software-requirement-specification.md`](./notebook-app/software-requirement-specification.md) berstatus **`deprecated`** (arsip historis saja). Gambar di `notebook-app/_assets/wireframe/` sudah **tua** — gunakan **source code terbaru** di `src/` beserta aturan di [`.rules/`](./.rules/) sebagai acuan desain UI terkini.
+> - **Catatan Status Aset Visual:** Gambar di `notebook-app/_assets/wireframe/` sudah **tua** — gunakan **source code terbaru** di `src/` beserta aturan di [`.rules/`](./.rules/) sebagai acuan desain UI terkini.
 > - **Skill Code Review Proyek:** Untuk setiap audit kode, PR review, atau refactoring besar, ikuti panduan iteratif di [`.agents/skills/code-review/SKILL.md`](./.agents/skills/code-review/SKILL.md).
 
 > [!CAUTION]

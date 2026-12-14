@@ -31,7 +31,7 @@ Terapkan perubahan berikut secara konsisten pada setiap pseudocode yang dihasilk
 
 ### 1. Kerangka Utama Program
 
-\`\`\`text
+\`\`\`pseudocode
 program NamaProgram
 { Penjelasan singkat mengenai spesifikasi dan tujuan program }
 
@@ -54,7 +54,7 @@ algoritma
 - **Konstanta**: \`const NAMA_KONSTANTA = nilai\` (contoh: \`const PHI = 3.14\`).
 - **Tipe bentukan (record)**:
 
-\`\`\`text
+\`\`\`pseudocode
 type Mahasiswa : < nim : string,
                    nama : string,
                    ipk : real >
@@ -76,7 +76,7 @@ type Mahasiswa : < nim : string,
 
 - **If-Then-Else**:
 
-\`\`\`text
+\`\`\`pseudocode
 if <kondisi> then
     <aksi_1>
 else
@@ -86,7 +86,7 @@ endif
 
 - **Depend On (Case)**:
 
-\`\`\`text
+\`\`\`pseudocode
 depend on (<ekspresi>)
     <nilai_1> : <aksi_1>
     <nilai_2> : <aksi_2>
@@ -98,7 +98,7 @@ enddepend
 
 - **For**:
 
-\`\`\`text
+\`\`\`pseudocode
 for i ← 1 to N do
     <aksi>
 endfor
@@ -108,7 +108,7 @@ endfor
 
 - **While**:
 
-\`\`\`text
+\`\`\`pseudocode
 while <kondisi> do
     <aksi>
 endwhile
@@ -116,7 +116,7 @@ endwhile
 
 - **Repeat-Until**:
 
-\`\`\`text
+\`\`\`pseudocode
 repeat
     <aksi>
 until <kondisi>
@@ -126,7 +126,7 @@ until <kondisi>
 
 - **Prosedur** (sertakan mode parameter \`input\`, \`output\`, atau \`input/output\`):
 
-\`\`\`text
+\`\`\`pseudocode
 procedure NamaProsedur(input a : integer, output hasil : integer)
 { Spesifikasi prosedur }
 
@@ -139,7 +139,7 @@ algoritma
 
 - **Fungsi** (sertakan tipe nilai balik dengan \`->\`):
 
-\`\`\`text
+\`\`\`pseudocode
 function NamaFungsi(input a : integer) -> integer
 { Spesifikasi fungsi }
 

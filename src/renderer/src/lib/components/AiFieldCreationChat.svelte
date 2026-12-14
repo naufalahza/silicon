@@ -34,7 +34,8 @@
     ClipboardCheck,
     FileText,
     Folder,
-    MapPin
+    MapPin,
+    ScrollText
   } from 'lucide-svelte'
   import AcpAgentIcon from './AcpAgentIcon.svelte'
   import AiChatComposer from './AiChatComposer.svelte'
@@ -1631,7 +1632,7 @@
               >{#if seg.mention.type === 'field'}<Layers class="w-3 h-3 shrink-0" />{:else if seg.mention.type === 'folder'}<Folder class="w-3 h-3 shrink-0" />{:else if seg.mention.type === 'roadmap-node'}<MapPin class="w-3 h-3 shrink-0" />{:else}<FileText class="w-3 h-3 shrink-0" />{/if}<span>{seg.value}</span></span>{:else if seg.kind === 'skill'}<span
                 class="inline-chat-token inline-chat-token-skill text-[12px]"
                 title={seg.skill?.description || seg.skill?.name || seg.value}
-              ><Sparkles class="w-3 h-3 shrink-0" /><span>{seg.value}</span></span>{:else}{seg.value}{/if}{/each}
+              ><ScrollText class="w-3 h-3 shrink-0" /><span>{seg.value}</span></span>{:else}{seg.value}{/if}{/each}
         {/snippet}
 
         {#each messages as msg (msg.id)}
