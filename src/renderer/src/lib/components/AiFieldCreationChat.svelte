@@ -2134,11 +2134,14 @@
     </div>
   </div>
 
-  <!-- Bottom / Centered Interactive Area (Overlay di depan chat dengan backdrop blur, tanpa menutupi scrollbar 6px di kanan) -->
+  <!-- Bottom / Centered Interactive Area (Overlay dengan gradasi transparan linear ala Gemini, tanpa menutupi scrollbar kanan) -->
   <div
     class="{isEmptyChat
       ? 'flex-1 w-full flex flex-col justify-center'
-      : 'pointer-events-none absolute left-0 right-2 bottom-0 z-20 bg-gradient-to-t from-[color-mix(in_srgb,var(--bg-primary)_82%,transparent)] via-[color-mix(in_srgb,var(--bg-primary)_58%,transparent)] to-transparent backdrop-blur-md'}"
+      : 'pointer-events-none absolute left-0 right-2 bottom-0 z-20 pt-8'}"
+    style={!isEmptyChat
+      ? 'background: linear-gradient(to top, var(--bg-primary) 0%, color-mix(in srgb, var(--bg-primary) 92%, transparent) 48%, color-mix(in srgb, var(--bg-primary) 55%, transparent) 78%, transparent 100%);'
+      : ''}
   >
   <div
     bind:clientHeight={bottomDockHeight}
@@ -2240,7 +2243,7 @@
             <button
               type="button"
               disabled={isAuthenticatingAcp}
-              onclick={() => onOpenAiSettings(activeError?.agentId ? 'external-agents' : 'llm-providers')}
+              onclick={() => onOpenAiSettings('external-agents')}
               class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-sans font-medium {canUseOAuthPersonal(activeError)
                 ? ' bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
                 : 'bg-[var(--accent-blue)] text-[var(--on-accent)] hover:opacity-90'} disabled:opacity-50 transition-colors"
@@ -2330,7 +2333,7 @@
           type="button"
           onclick={expandPendingQuestion}
           aria-label="Tampilkan permintaan jawaban pilihan ganda"
-          class="w-full rounded-xl bg-[color-mix(in_srgb,var(--bg-secondary)_82%,transparent)] hover:bg-[color-mix(in_srgb,var(--bg-surface)_90%,transparent)] border border-[var(--border-color)]/70 backdrop-blur-md px-3.5 py-2.5 shadow-lg transition-colors flex items-center justify-between gap-3 text-left"
+          class="w-full rounded-xl bg-[var(--bg-secondary)] hover:bg-[var(--bg-surface)] border border-[var(--border-color)]/70 px-3.5 py-2.5 shadow-lg transition-colors flex items-center justify-between gap-3 text-left"
         >
           <div class="flex items-center gap-2.5 min-w-0">
             <span
@@ -2349,7 +2352,7 @@
         </button>
       {:else}
         <div
-          class="rounded-xl bg-[color-mix(in_srgb,var(--bg-secondary)_84%,transparent)] backdrop-blur-md p-4 shadow-2xl flex flex-col gap-3 max-h-[70vh] overflow-hidden"
+          class="rounded-xl bg-[var(--bg-secondary)] p-4 shadow-2xl flex flex-col gap-3 max-h-[70vh] overflow-hidden"
         >
           <div class="flex items-center justify-between gap-2 shrink-0">
             {#if pendingQuestion.badge}

@@ -288,9 +288,9 @@
     return saved
   })
 
-  function getModelTriggerLabel(val) {
+  function getModelTriggerLabel() {
     if (activeExternalAgent) return effectiveExternalModelLabel
-    return val
+    return 'Belum ada agen'
   }
 
   // --- ContentEditable Inline Token Editor Helpers ---
@@ -1090,7 +1090,7 @@
 
     <form onsubmit={handleFormSubmit}>
       <div
-        class="flex items-end gap-2 rounded-xl bg-[color-mix(in_srgb,var(--bg-secondary)_82%,transparent)] backdrop-blur-md shadow-lg transition-colors pl-3.5 pr-2 py-2"
+        class="flex items-end gap-2 rounded-xl bg-[var(--bg-secondary)] shadow-lg transition-colors pl-3.5 pr-2 py-2"
       >
         <div class="relative flex-1 min-w-0">
           {#if !inputText}
@@ -1188,8 +1188,8 @@
             ? 'text-[var(--text-primary)] font-medium'
             : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
           title={activeExternalAgent
-            ? `Menggunakan agen eksternal: ${activeExternalAgent.name}`
-            : 'Menggunakan agen bawaan aplikasi'}
+            ? `Menggunakan agen ACP: ${activeExternalAgent.name}`
+            : 'Belum ada agen ACP aktif'}
         >
           {#if activeExternalAgent}
             <AcpAgentIcon agent={activeExternalAgent} sizeClass="w-3.5 h-3.5" fallbackClass="text-[var(--text-primary)]" />
@@ -1197,7 +1197,7 @@
             <Plug class="w-3 h-3 shrink-0" />
           {/if}
           <span class="truncate">
-            {activeExternalAgent ? activeExternalAgent.name : 'Agen Bawaan'}
+            {activeExternalAgent ? activeExternalAgent.name : 'Pilih Agen ACP'}
           </span>
         </button>
 
@@ -1207,25 +1207,9 @@
             class="absolute left-0 bottom-full mb-2 w-60 max-h-72 overflow-y-auto rounded-xl bg-[var(--bg-surface)] py-1.5 shadow-2xl z-50 cursor-default"
           >
             <div class="px-3 py-1 text-[10px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              Agen Eksekutor
+              Agen ACP
             </div>
-            <button
-              type="button"
-              onclick={() => chooseExternalAgent(null)}
-              class="w-full px-3 py-1.5 text-left text-xs font-sans flex items-center justify-between hover:bg-[var(--bg-hover)] transition-colors {!selectedExternalAgentId
-                ? 'text-[var(--accent-blue)] font-medium'
-                : 'text-[var(--text-primary)]'}"
-            >
-              <span class="truncate pr-2">Agen Bawaan (Internal)</span>
-              {#if !selectedExternalAgentId}
-                <Check class="w-3.5 h-3.5 text-[var(--accent-blue)] shrink-0" />
-              {/if}
-            </button>
             {#if acpAgents.length > 0}
-              <div class="my-1.5"></div>
-              <div class="px-3 py-1 text-[10px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                Agen Eksternal (ACP)
-              </div>
               {#each acpAgents as agent (agent.id)}
                 <button
                   type="button"
@@ -1244,6 +1228,10 @@
                   {/if}
                 </button>
               {/each}
+            {:else}
+              <div class="px-3 py-2 text-[11px] font-sans text-[var(--text-muted)] leading-relaxed">
+                Belum ada agen ACP terpasang atau aktif.
+              </div>
             {/if}
             <div class="my-1.5"></div>
             <button
@@ -1266,7 +1254,7 @@
               class="w-full px-3 py-1.5 text-left text-[11px] font-sans text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors flex items-center gap-1.5"
             >
               <Settings class="w-3 h-3 shrink-0" />
-              <span>Kelola Agen Eksternal...</span>
+              <span>Kelola Agen ACP...</span>
             </button>
           </div>
         {/if}
@@ -1414,41 +1402,24 @@
                 {/each}
               {/if}
             {:else}
-              <div class="px-3 py-1 flex items-center justify-between gap-2">
-                <span class="text-[10px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                  Pilih Model AI
-                </span>
+              <div class="px-3 py-2.5 space-y-2">
+                <div class="text-[10px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                  Model Agen ACP
+                </div>
+                <p class="text-[11px] font-sans text-[var(--text-muted)] leading-relaxed">
+                  Pasang dan aktifkan agen ACP terlebih dahulu untuk memilih model AI.
+                </p>
                 <button
                   type="button"
                   onclick={() => {
                     isModelDropdownOpen = false
-                    onOpenAiSettings('llm-providers')
+                    onOpenAiSettings('external-agents')
                   }}
-                  title="Atur nama model & daftar model valid di Setelan"
-                  class="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors shrink-0"
+                  class="w-full px-2.5 py-1.5 rounded-lg text-[11px] font-sans font-medium bg-[var(--accent-blue)] text-[var(--on-accent)] hover:opacity-90 transition-opacity"
                 >
-                  <Settings class="w-3 h-3" />
+                  Kelola Agen ACP
                 </button>
               </div>
-              {#each aiModels as modelName (modelName)}
-                <button
-                  type="button"
-                  onclick={() => {
-                    selectedModel = modelName
-                    isModelDropdownOpen = false
-                    onAiDefaultsChanged(modelName, selectedThinking)
-                  }}
-                  class="w-full px-3 py-1.5 text-left text-xs font-sans flex items-center justify-between hover:bg-[var(--bg-hover)] transition-colors {selectedModel ===
-                  modelName
-                    ? 'text-[var(--accent-blue)] font-medium'
-                    : 'text-[var(--text-primary)]'}"
-                >
-                  <span class="truncate pr-2" title={modelName}>{modelName}</span>
-                  {#if selectedModel === modelName}
-                    <Check class="w-3.5 h-3.5 text-[var(--accent-blue)] shrink-0" />
-                  {/if}
-                </button>
-              {/each}
             {/if}
           </div>
         {/if}
@@ -1524,7 +1495,7 @@
         {#if isAgentModeDropdownOpen}
           <div
             onwheel={(e) => e.stopPropagation()}
-            class="absolute right-0 bottom-full mb-2 w-56 rounded-xl bg-[color-mix(in_srgb,var(--bg-surface)_94%,transparent)] backdrop-blur-md py-1.5 shadow-2xl z-50 cursor-default"
+            class="absolute right-0 bottom-full mb-2 w-56 rounded-xl bg-[var(--bg-surface)] py-1.5 shadow-2xl z-50 cursor-default"
           >
             <div class="px-3 py-1 text-[10px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)]">
               Mode Agent

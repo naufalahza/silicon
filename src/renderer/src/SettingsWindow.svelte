@@ -9,9 +9,6 @@
     Square,
     Copy,
     X,
-    Eye,
-    EyeOff,
-    KeyRound,
     Plus,
     Pencil,
     Trash2,
@@ -19,14 +16,12 @@
     RotateCcw,
     AlertCircle,
     CheckCircle2,
-    ShieldCheck,
     Plug,
     Layers,
     ChevronDown,
     Code2,
     FileText,
-    Keyboard,
-    ExternalLink
+    Keyboard
   } from 'lucide-svelte'
   import SiliconIcon from './lib/components/SiliconIcon.svelte'
   import ExternalAgentsSettingsSection from './lib/components/ExternalAgentsSettingsSection.svelte'
@@ -50,8 +45,7 @@
       icon: Sparkles,
       subtitle: 'Posisi & Tampilan Chat AI',
       children: [
-        { id: 'llm-providers', label: 'Provider LLM', icon: KeyRound, subtitle: 'API Key Cloud & AI Lokal' },
-        { id: 'external-agents', label: 'Agen Eksternal', icon: Plug, subtitle: 'Agen ACP Terinstal & Auth' },
+        { id: 'external-agents', label: 'Agen ACP', icon: Plug, subtitle: 'Agen ACP Terinstal & Auth' },
         { id: 'skills', label: 'Skills', icon: Layers, subtitle: 'Pedoman & Skill Asisten AI' }
       ]
     }
@@ -113,49 +107,15 @@
     }
   ]
 
-  const CLOUD_PROVIDERS = [
-    {
-      id: 'google',
-      name: 'Google',
-      subtitle: 'gemini-4-hydrogen, Gemini 2.5 Pro/Flash, dan seri Gemini lainnya',
-      placeholder: 'AIza...',
-      modelPlaceholder: 'contoh: gemini-4-hydrogen',
-      modelsUrl: 'https://ai.google.dev/gemini-api/docs/models',
-      modelsLinkLabel: 'Daftar model Google Gemini'
-    },
-    {
-      id: 'anthropic',
-      name: 'Anthropic',
-      subtitle: 'claude-sonnet-5-5, Claude Opus, Sonnet, dan Haiku',
-      placeholder: 'sk-ant-...',
-      modelPlaceholder: 'contoh: claude-sonnet-5-5',
-      modelsUrl: 'https://docs.anthropic.com/en/docs/about-claude/models/overview',
-      modelsLinkLabel: 'Daftar model Anthropic Claude'
-    },
-    {
-      id: 'openai',
-      name: 'OpenAI',
-      subtitle: 'gpt-6.2-sol, GPT-4.1, GPT-4o, dan seri penalaran o-series',
-      placeholder: 'sk-...',
-      modelPlaceholder: 'contoh: gpt-6.2-sol',
-      modelsUrl: 'https://platform.openai.com/docs/models',
-      modelsLinkLabel: 'Daftar model OpenAI'
-    }
-  ]
-
-  function openExternalUrl(url) {
-    if (!url) return
-    window.api?.workspace?.openExternalUrl?.(url)
-  }
-
   const initialParams =
     typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : new URLSearchParams()
-  const requestedTab = initialParams.get('tab')
+  const rawRequestedTab = initialParams.get('tab')
+  const requestedTab = rawRequestedTab === 'llm-providers' ? 'external-agents' : rawRequestedTab
   const startTab = ALLOWED_TABS.includes(requestedTab) ? requestedTab : 'general'
 
   // Active tab tetap dipertahankan selama interaksi; tidak pernah di-reset ke 'general' saat Apply/ubah nilai
   let activeTab = $state(startTab)
-  let expandedMenus = $state({ ai: ['llm-providers', 'external-agents', 'skills'].includes(startTab) })
+  let expandedMenus = $state({ ai: ['external-agents', 'skills'].includes(startTab) })
   let searchQuery = $state('')
   let isMaximized = $state(false)
   let isLoading = $state(false)
@@ -204,13 +164,6 @@
         threadButtonPosition: 'right',
         openChatByDefault: false,
         openThreadByDefault: false,
-        providers: {
-          google: { enabled: true, defaultModel: 'gemini-4-hydrogen' },
-          anthropic: { enabled: false, defaultModel: 'claude-sonnet-5-5' },
-          openai: { enabled: false, defaultModel: 'gpt-6.2-sol' },
-          ollama: { enabled: false, baseUrl: 'http://localhost:11434', defaultModel: 'llama3.3' },
-          llamaCpp: { enabled: false, baseUrl: 'http://localhost:8080', defaultModel: 'local-model' }
-        },
         acp: {
           registryUrl: 'https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json',
           activeAgentId: null
@@ -231,20 +184,6 @@
   let sansFontFilter = $state('')
   let monoFontFilter = $state('')
 
-  // Provider credentials & local connection testing
-  let credentials = $state({
-    google: { configured: false, masked: '' },
-    anthropic: { configured: false, masked: '' },
-    openai: { configured: false, masked: '' }
-  })
-  let apiKeyInputs = $state({ google: '', anthropic: '', openai: '' })
-  let showApiKey = $state({ google: false, anthropic: false, openai: false })
-  let savingKeyProvider = $state(null)
-
-  let localTestStatus = $state({
-    ollama: { testing: false, result: null },
-    llamaCpp: { testing: false, result: null }
-  })
   let acpInstalledAgents = $state([])
   let hasLoadedAiMetadata = $state(false)
   let isLoadingAiMetadata = $state(false)
@@ -431,29 +370,11 @@
         'workspace',
         'panel'
       ),
-      aiProviders: match(
-        'ai',
-        'llm',
-        'provider',
-        'google',
-        'gemini',
-        'anthropic',
-        'claude',
-        'openai',
-        'gpt',
-        'api key',
-        'ollama',
-        'llama',
-        'lokal',
-        'local',
-        'model',
-        'nama model'
-      ),
       hotkeys:
         match('pintasan', 'hotkey', 'hotkeys', 'shortcut', 'shortcuts', 'keybind', 'keyboard', 'ctrl') ||
         HOTKEY_ACTIONS.some((a) => match(a.label, a.category, settings.hotkeys?.[a.id] || a.defaultCombo)),
       aiAcp:
-        match('ai', 'acp', 'registry', 'agent', 'agen', 'eksternal', 'protocol', 'client', 'oauth', 'env', 'koneksi') ||
+        match('ai', 'acp', 'registry', 'agent', 'agen', 'eksternal', 'protocol', 'client', 'oauth', 'env', 'koneksi', 'model') ||
         acpInstalledAgents.some((a) => match(a.name, a.id, a.description)),
       aiSkills:
         match('ai', 'skill', 'skills', 'pseudocode', 'learn', 'create-soal') ||
@@ -543,9 +464,6 @@
         window.api?.acp?.listInstalled()
       ])
       if (aiDetailsRes.status === 'fulfilled' && aiDetailsRes.value) {
-        if (aiDetailsRes.value.credentials) {
-          credentials = aiDetailsRes.value.credentials
-        }
         if (Array.isArray(aiDetailsRes.value.skills)) {
           skills = aiDetailsRes.value.skills
         }
@@ -587,30 +505,6 @@
         ai: {
           ...createDefaultSettings().ai,
           ...(res.appSettings.ai || {}),
-          providers: {
-            ...createDefaultSettings().ai.providers,
-            ...(res.appSettings.ai?.providers || {}),
-            google: {
-              ...createDefaultSettings().ai.providers.google,
-              ...(res.appSettings.ai?.providers?.google || {})
-            },
-            anthropic: {
-              ...createDefaultSettings().ai.providers.anthropic,
-              ...(res.appSettings.ai?.providers?.anthropic || {})
-            },
-            openai: {
-              ...createDefaultSettings().ai.providers.openai,
-              ...(res.appSettings.ai?.providers?.openai || {})
-            },
-            ollama: {
-              ...createDefaultSettings().ai.providers.ollama,
-              ...(res.appSettings.ai?.providers?.ollama || {})
-            },
-            llamaCpp: {
-              ...createDefaultSettings().ai.providers.llamaCpp,
-              ...(res.appSettings.ai?.providers?.llamaCpp || {})
-            }
-          },
           acp: {
             registryUrl: 'https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json',
             activeAgentId: null,
@@ -619,9 +513,6 @@
         }
       }
       applyVisualSettings(settings.appearance)
-    }
-    if (res?.credentials) {
-      credentials = res.credentials
     }
     if (Array.isArray(res?.skills)) {
       skills = res.skills
@@ -826,69 +717,6 @@
     settings.editor.smoothScrolling = def.smoothScrolling
   }
 
-  async function handleSaveProviderKey(providerId) {
-    const rawKey = (apiKeyInputs[providerId] || '').trim()
-    if (!rawKey) return
-    savingKeyProvider = providerId
-    try {
-      const updated = await window.api?.settings?.saveProviderKey({
-        providerId,
-        apiKey: rawKey
-      })
-      if (updated) {
-        credentials = updated
-      }
-      apiKeyInputs[providerId] = ''
-      settings.ai.providers[providerId].enabled = true
-      showApplyFeedback('success', `Kunci API ${providerId.toUpperCase()} disimpan terenkripsi.`)
-    } catch (err) {
-      showApplyFeedback('error', err?.message || 'Gagal menyimpan kunci API.')
-    } finally {
-      savingKeyProvider = null
-    }
-  }
-
-  async function handleClearProviderKey(providerId) {
-    savingKeyProvider = providerId
-    try {
-      const updated = await window.api?.settings?.saveProviderKey({
-        providerId,
-        apiKey: ''
-      })
-      if (updated) {
-        credentials = updated
-      }
-      apiKeyInputs[providerId] = ''
-      showApplyFeedback('success', `Kunci API ${providerId.toUpperCase()} telah dihapus.`)
-    } catch (err) {
-      showApplyFeedback('error', err?.message || 'Gagal menghapus kunci API.')
-    } finally {
-      savingKeyProvider = null
-    }
-  }
-
-  async function handleTestLocalProvider(providerId) {
-    const baseUrl = settings.ai.providers[providerId]?.baseUrl || ''
-    localTestStatus[providerId] = { testing: true, result: null }
-    try {
-      const res = await window.api?.settings?.testLocalProvider({
-        providerId,
-        baseUrl
-      })
-      localTestStatus[providerId] = { testing: false, result: res }
-      if (res?.ok && res.models?.length > 0) {
-        if (!settings.ai.providers[providerId].defaultModel) {
-          settings.ai.providers[providerId].defaultModel = res.models[0]
-        }
-      }
-    } catch (err) {
-      localTestStatus[providerId] = {
-        testing: false,
-        result: { ok: false, models: [], message: err?.message || 'Gagal menguji koneksi lokal.' }
-      }
-    }
-  }
-
   async function startCreateSkill() {
     if (!workspacePath) return
     try {
@@ -1079,7 +907,7 @@
       loadSystemFonts()
     }
     if (
-      (['ai', 'llm-providers', 'external-agents', 'skills'].includes(activeTab) || isSearching) &&
+      (['ai', 'external-agents', 'skills'].includes(activeTab) || isSearching) &&
       !hasLoadedAiMetadata
     ) {
       loadAiMetadata()
@@ -1139,10 +967,11 @@
         const nextPath = ctx?.workspacePath || ''
         const nextName = ctx?.workspaceName || ''
         const pathChanged = nextPath !== workspacePath
-        if (ctx?.tab && ALLOWED_TABS.includes(ctx.tab)) {
-          activeTab = ctx.tab
+        const normalizedTab = ctx?.tab === 'llm-providers' ? 'external-agents' : ctx?.tab
+        if (normalizedTab && ALLOWED_TABS.includes(normalizedTab)) {
+          activeTab = normalizedTab
           expandedMenus = {
-            ai: ['llm-providers', 'external-agents', 'skills'].includes(ctx.tab)
+            ai: ['external-agents', 'skills'].includes(normalizedTab)
           }
         }
         if (pathChanged) {
@@ -2707,301 +2536,6 @@
                       ></span>
                     </button>
                   </div>
-                </div>
-              </div>
-          {/if}
-
-          <!-- =========================================================
-               SECTION: PROVIDER LLM
-          ========================================================== -->
-          {#if (!searchQuery.trim() && activeTab === 'llm-providers') || searchMatches?.aiProviders}
-              <div class="space-y-3">
-                <div class="flex items-start justify-between gap-2">
-                  <div>
-                    <h2 class="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                      Provider LLM
-                    </h2>
-                    <p class="text-xs text-[var(--text-muted)] mt-0.5">
-                      Konfigurasi model provider cloud maupun mesin inferensi lokal.
-                    </p>
-                  </div>
-                  <span
-                    class="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-md bg-[var(--accent-green)]/10 text-[var(--accent-green)] border border-[var(--accent-green)]/25 shrink-0"
-                  >
-                    <ShieldCheck class="w-3 h-3" />
-                    Terenkripsi Lokal
-                  </span>
-                </div>
-
-                <!-- Cloud Providers -->
-                <div class="space-y-2.5">
-                  {#each CLOUD_PROVIDERS as provider (provider.id)}
-                    {@const provCfg = settings.ai.providers[provider.id]}
-                    {@const cred = credentials[provider.id]}
-                    <div
-                      class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-4 space-y-3"
-                    >
-                      <div class="flex items-center justify-between gap-3">
-                        <div class="min-w-0">
-                          <div class="flex items-center gap-2">
-                            <span class="text-xs font-semibold text-[var(--text-primary)]">
-                              {provider.name}
-                            </span>
-                            {#if cred?.configured}
-                              <span
-                                class="text-[10px] px-1.5 py-0.5 rounded bg-[var(--accent-green)]/15 text-[var(--accent-green)] font-medium"
-                              >
-                                Terkonfigurasi
-                              </span>
-                            {:else}
-                              <span
-                                class="text-[10px] px-1.5 py-0.5 rounded bg-[var(--bg-primary)] text-[var(--text-muted)]"
-                              >
-                                Belum ada kunci
-                              </span>
-                            {/if}
-                          </div>
-                          <div class="text-[11px] text-[var(--text-muted)]">
-                            {provider.subtitle}
-                          </div>
-                        </div>
-
-                        <div class="flex items-center gap-2.5 shrink-0">
-                          <button
-                            type="button"
-                            role="switch"
-                            aria-checked={provCfg.enabled}
-                            aria-label={`Aktifkan ${provider.name}`}
-                            onclick={() =>
-                              (settings.ai.providers[provider.id].enabled = !provCfg.enabled)}
-                            class="w-9 h-5 rounded-full transition-colors p-0.5 {provCfg.enabled
-                              ? 'bg-[var(--accent-blue)]'
-                              : 'bg-[var(--border-color)]'}"
-                          >
-                            <span
-                              class="block w-4 h-4 rounded-full bg-white shadow transition-transform {provCfg.enabled
-                                ? 'translate-x-4'
-                                : 'translate-x-0'}"
-                            ></span>
-                          </button>
-                        </div>
-                      </div>
-
-                      <!-- Model Name Text Input & Valid Model Reference Link -->
-                      <div class="space-y-1">
-                        <div class="flex items-center justify-between gap-2">
-                          <label
-                            for={`model-${provider.id}`}
-                            class="text-[10px] font-medium text-[var(--text-muted)]"
-                          >
-                            Nama Model
-                          </label>
-                          <button
-                            type="button"
-                            onclick={() => openExternalUrl(provider.modelsUrl)}
-                            title={`${provider.modelsLinkLabel} (${provider.modelsUrl})`}
-                            class="inline-flex items-center gap-1 text-[10px] text-[var(--accent-blue)] hover:underline focus:outline-none"
-                          >
-                            <span>Lihat daftar model valid</span>
-                            <ExternalLink class="w-2.5 h-2.5" />
-                          </button>
-                        </div>
-                        <input
-                          id={`model-${provider.id}`}
-                          type="text"
-                          bind:value={settings.ai.providers[provider.id].defaultModel}
-                          placeholder={provider.modelPlaceholder}
-                          aria-label={`Nama model ${provider.name}`}
-                          class="w-full px-3 py-1.5 text-xs font-sans rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] placeholder:font-sans placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)]"
-                        />
-                      </div>
-
-                      <!-- API Key Input Row -->
-                      <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-1">
-                        <div class="relative flex-1">
-                          <input
-                            type={showApiKey[provider.id] ? 'text' : 'password'}
-                            bind:value={apiKeyInputs[provider.id]}
-                            placeholder={cred?.configured
-                              ? `Tersimpan (${cred.masked}) — masukkan kunci baru untuk mengganti`
-                              : `Masukkan API Key ${provider.name} (${provider.placeholder})`}
-                            class="w-full pl-3 pr-8 py-1.5 text-xs font-sans rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] placeholder:font-sans placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)]"
-                          />
-                          <button
-                            type="button"
-                            onclick={() => (showApiKey[provider.id] = !showApiKey[provider.id])}
-                            aria-label="Tampilkan atau sembunyikan API key"
-                            class="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                          >
-                            {#if showApiKey[provider.id]}
-                              <EyeOff class="w-3.5 h-3.5" />
-                            {:else}
-                              <Eye class="w-3.5 h-3.5" />
-                            {/if}
-                          </button>
-                        </div>
-
-                        <div class="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            disabled={!apiKeyInputs[provider.id]?.trim() || savingKeyProvider === provider.id}
-                            onclick={() => handleSaveProviderKey(provider.id)}
-                            class="px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--bg-primary)] border border-[var(--border-color)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-40 transition-colors"
-                          >
-                            {savingKeyProvider === provider.id ? 'Menyimpan...' : 'Simpan Kunci'}
-                          </button>
-                          {#if cred?.configured}
-                            <button
-                              type="button"
-                              disabled={savingKeyProvider === provider.id}
-                              onclick={() => handleClearProviderKey(provider.id)}
-                              title="Hapus kunci tersimpan"
-                              class="px-2.5 py-1.5 rounded-lg text-xs border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--accent-red)] hover:bg-[var(--accent-red)]/10 transition-colors"
-                            >
-                              Hapus
-                            </button>
-                          {/if}
-                        </div>
-                      </div>
-                    </div>
-                  {/each}
-                </div>
-
-                <!-- Local AI Providers (Ollama & llama.cpp) -->
-                <div class="space-y-2.5 pt-1">
-                  {#each [
-                    {
-                      id: 'ollama',
-                      title: 'Ollama (AI Lokal)',
-                      subtitle: 'Jalankan model open-weights secara luring melalui layanan Ollama lokal'
-                    },
-                    {
-                      id: 'llamaCpp',
-                      title: 'llama.cpp / llama.app',
-                      subtitle: 'Server inferensi lokal berkinerja tinggi dengan endpoint kompatibel OpenAI'
-                    }
-                  ] as localProv (localProv.id)}
-                    {@const cfg = settings.ai.providers[localProv.id]}
-                    {@const testInfo = localTestStatus[localProv.id]}
-                    <div
-                      class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-4 space-y-3"
-                    >
-                      <div class="flex items-center justify-between gap-3">
-                        <div class="min-w-0">
-                          <div class="text-xs font-semibold text-[var(--text-primary)]">
-                            {localProv.title}
-                          </div>
-                          <div class="text-[11px] text-[var(--text-muted)]">
-                            {localProv.subtitle}
-                          </div>
-                        </div>
-
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-checked={cfg.enabled}
-                          aria-label={`Aktifkan ${localProv.title}`}
-                          onclick={() =>
-                            (settings.ai.providers[localProv.id].enabled = !cfg.enabled)}
-                          class="w-9 h-5 rounded-full transition-colors p-0.5 shrink-0 {cfg.enabled
-                            ? 'bg-[var(--accent-blue)]'
-                            : 'bg-[var(--border-color)]'}"
-                        >
-                          <span
-                            class="block w-4 h-4 rounded-full bg-white shadow transition-transform {cfg.enabled
-                              ? 'translate-x-4'
-                              : 'translate-x-0'}"
-                          ></span>
-                        </button>
-                      </div>
-
-                      <div class="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
-                        <div class="sm:col-span-6">
-                          <label
-                            for={`url-${localProv.id}`}
-                            class="block text-[10px] font-medium text-[var(--text-muted)] mb-1"
-                          >
-                            Endpoint URL
-                          </label>
-                          <input
-                            id={`url-${localProv.id}`}
-                            type="text"
-                            bind:value={settings.ai.providers[localProv.id].baseUrl}
-                            class="w-full px-2.5 py-1.5 text-xs font-sans rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)]"
-                          />
-                        </div>
-                        <div class="sm:col-span-4">
-                          <div class="flex items-center justify-between gap-1.5 mb-1">
-                            <label
-                              for={`model-${localProv.id}`}
-                              class="text-[10px] font-medium text-[var(--text-muted)]"
-                            >
-                              Nama Model
-                            </label>
-                            {#if localProv.id === 'ollama'}
-                              <button
-                                type="button"
-                                onclick={() => openExternalUrl('https://ollama.com/library')}
-                                title="Daftar model Ollama (https://ollama.com/library)"
-                                class="inline-flex items-center gap-1 text-[10px] text-[var(--accent-blue)] hover:underline focus:outline-none shrink-0"
-                              >
-                                <span>Daftar model</span>
-                                <ExternalLink class="w-2.5 h-2.5" />
-                              </button>
-                            {/if}
-                          </div>
-                          <input
-                            id={`model-${localProv.id}`}
-                            type="text"
-                            bind:value={settings.ai.providers[localProv.id].defaultModel}
-                            class="w-full px-2.5 py-1.5 text-xs font-sans rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)]"
-                          />
-                        </div>
-                        <div class="sm:col-span-2 sm:self-end">
-                          <button
-                            type="button"
-                            disabled={testInfo.testing}
-                            onclick={() => handleTestLocalProvider(localProv.id)}
-                            class="w-full px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50 transition-colors"
-                          >
-                            {testInfo.testing ? 'Menguji...' : 'Uji'}
-                          </button>
-                        </div>
-                      </div>
-
-                      {#if testInfo.result}
-                        <div
-                          class="rounded-lg px-3 py-2 text-[11px] flex flex-col gap-1.5 border {testInfo.result.ok
-                            ? 'bg-[var(--accent-green)]/10 border-[var(--accent-green)]/30 text-[var(--accent-green)]'
-                            : 'bg-[var(--accent-red)]/10 border-[var(--accent-red)]/30 text-[var(--accent-red)]'}"
-                        >
-                          <div class="flex items-center gap-1.5">
-                            {#if testInfo.result.ok}
-                              <CheckCircle2 class="w-3.5 h-3.5 shrink-0" />
-                            {:else}
-                              <AlertCircle class="w-3.5 h-3.5 shrink-0" />
-                            {/if}
-                            <span>{testInfo.result.message}</span>
-                          </div>
-                          {#if testInfo.result.models?.length > 0}
-                            <div class="flex flex-wrap gap-1.5 pl-5">
-                              {#each testInfo.result.models.slice(0, 6) as detectedModel}
-                                <button
-                                  type="button"
-                                  onclick={() => {
-                                    settings.ai.providers[localProv.id].defaultModel = detectedModel
-                                  }}
-                                  class="px-2 py-0.5 rounded font-sans text-[10px] bg-[var(--bg-primary)] border border-[var(--border-color)] text-[var(--text-primary)] hover:border-[var(--accent-blue)]"
-                                >
-                                  {detectedModel}
-                                </button>
-                              {/each}
-                            </div>
-                          {/if}
-                        </div>
-                      {/if}
-                    </div>
-                  {/each}
                 </div>
               </div>
           {/if}

@@ -1,5 +1,4 @@
-import { app, safeStorage } from 'electron'
-import { DEFAULT_CLOUD_MODEL, normalizeCloudModelName } from './ai/modelCatalog.js'
+import { app } from 'electron'
 import { join } from 'path'
 import fs from 'fs/promises'
 import { existsSync } from 'fs'
@@ -163,13 +162,6 @@ export const DEFAULT_APP_SETTINGS = {
     threadButtonPosition: 'right',
     openChatByDefault: false,
     openThreadByDefault: true,
-    providers: {
-      google: { enabled: true, defaultModel: 'gemini-4-hydrogen' },
-      anthropic: { enabled: false, defaultModel: 'claude-sonnet-5-5' },
-      openai: { enabled: false, defaultModel: 'gpt-6.2-sol' },
-      ollama: { enabled: false, baseUrl: 'http://localhost:11434', defaultModel: 'llama3.3' },
-      llamaCpp: { enabled: false, baseUrl: 'http://localhost:8080', defaultModel: 'local-model' }
-    },
     acp: {
       registryUrl: 'https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json',
       activeAgentId: null
@@ -182,20 +174,11 @@ function getAppSettingsPath() {
   return join(app.getPath('userData'), 'app-settings.json')
 }
 
-function getCredentialsPath() {
-  return join(app.getPath('userData'), 'ai-credentials.json')
-}
-
-export function migrateLegacyModelName(modelName, fallback = DEFAULT_CLOUD_MODEL) {
-  return normalizeCloudModelName(modelName, fallback)
-}
-
 function mergeAppSettings(raw = {}) {
   const rawGeneral = raw.general || {}
   const rawAppearance = raw.appearance || {}
   const rawEditor = raw.editor || {}
   const rawAi = raw.ai || {}
-  const rawProviders = rawAi.providers || {}
   const rawAcp = rawAi.acp || {}
 
   // Migrasi bersih jika setelan lama menyimpan 'acp:<id>' di dalam defaultModel
@@ -275,40 +258,6 @@ function mergeAppSettings(raw = {}) {
         typeof rawAi.openThreadByDefault === 'boolean'
           ? rawAi.openThreadByDefault
           : DEFAULT_APP_SETTINGS.ai.openThreadByDefault,
-      providers: {
-        google: {
-          ...DEFAULT_APP_SETTINGS.ai.providers.google,
-          ...(rawProviders.google || {}),
-          defaultModel: migrateLegacyModelName(
-            rawProviders.google?.defaultModel,
-            DEFAULT_APP_SETTINGS.ai.providers.google.defaultModel
-          )
-        },
-        anthropic: {
-          ...DEFAULT_APP_SETTINGS.ai.providers.anthropic,
-          ...(rawProviders.anthropic || {}),
-          defaultModel: migrateLegacyModelName(
-            rawProviders.anthropic?.defaultModel,
-            DEFAULT_APP_SETTINGS.ai.providers.anthropic.defaultModel
-          )
-        },
-        openai: {
-          ...DEFAULT_APP_SETTINGS.ai.providers.openai,
-          ...(rawProviders.openai || {}),
-          defaultModel: migrateLegacyModelName(
-            rawProviders.openai?.defaultModel,
-            DEFAULT_APP_SETTINGS.ai.providers.openai.defaultModel
-          )
-        },
-        ollama: {
-          ...DEFAULT_APP_SETTINGS.ai.providers.ollama,
-          ...(rawProviders.ollama || {})
-        },
-        llamaCpp: {
-          ...DEFAULT_APP_SETTINGS.ai.providers.llamaCpp,
-          ...(rawProviders.llamaCpp || {})
-        }
-      },
       acp: {
         ...DEFAULT_APP_SETTINGS.ai.acp,
         ...rawAcp,
@@ -320,8 +269,6 @@ function mergeAppSettings(raw = {}) {
 }
 
 let cachedAppSettings = null
-let cachedCredentialStatuses = null
-let cachedDecryptedApiKeys = new Map()
 const cachedWorkspaceSettingsMap = new Map()
 const cachedWorkspaceSkillsMap = new Map()
 
@@ -365,107 +312,6 @@ export async function setActiveAcpAgentId(agentId = null) {
       }
     }
   })
-}
-
-function maskSecret(secret) {
-  if (!secret || typeof secret !== 'string') return ''
-  const trimmed = secret.trim()
-  if (trimmed.length <= 8) {
-    return '•'.repeat(Math.max(4, trimmed.length))
-  }
-  return `${trimmed.slice(0, 4)}••••${trimmed.slice(-4)}`
-}
-
-async function readRawCredentialsStore() {
-  const filePath = getCredentialsPath()
-  if (!existsSync(filePath)) return {}
-  try {
-    const parsed = JSON.parse(await fs.readFile(filePath, 'utf-8'))
-    return parsed && typeof parsed === 'object' ? parsed : {}
-  } catch {
-    return {}
-  }
-}
-
-function decryptStoredEntry(entry) {
-  if (!entry || !entry.value) return ''
-  try {
-    if (entry.encrypted && safeStorage.isEncryptionAvailable()) {
-      const buf = Buffer.from(entry.value, 'base64')
-      return safeStorage.decryptString(buf)
-    }
-    if (!entry.encrypted) {
-      return Buffer.from(entry.value, 'base64').toString('utf-8')
-    }
-    return ''
-  } catch {
-    return ''
-  }
-}
-
-export async function getProviderApiKey(providerId) {
-  const allowed = ['google', 'anthropic', 'openai']
-  if (!allowed.includes(providerId)) return ''
-  if (cachedDecryptedApiKeys.has(providerId)) {
-    return cachedDecryptedApiKeys.get(providerId)
-  }
-  const store = await readRawCredentialsStore()
-  const plain = decryptStoredEntry(store[providerId]).trim()
-  cachedDecryptedApiKeys.set(providerId, plain)
-  return plain
-}
-
-export async function getProviderCredentialStatuses(forceRefresh = false) {
-  if (!forceRefresh && cachedCredentialStatuses) {
-    return cachedCredentialStatuses
-  }
-  const store = await readRawCredentialsStore()
-  const providers = ['google', 'anthropic', 'openai']
-  const result = {}
-  for (const id of providers) {
-    const plain = decryptStoredEntry(store[id]).trim()
-    result[id] = {
-      configured: Boolean(plain.length > 0),
-      masked: plain ? maskSecret(plain) : ''
-    }
-  }
-  cachedCredentialStatuses = result
-  return result
-}
-
-export async function saveProviderCredential(providerId, apiKey) {
-  const allowed = ['google', 'anthropic', 'openai']
-  if (!allowed.includes(providerId)) {
-    throw new Error('Provider tidak dikenali.')
-  }
-
-  const credPath = getCredentialsPath()
-  const cleanKey = typeof apiKey === 'string' ? apiKey.trim() : ''
-
-  await withFileLock(credPath, async () => {
-    const store = await readRawCredentialsStore()
-
-    if (!cleanKey) {
-      delete store[providerId]
-    } else if (safeStorage.isEncryptionAvailable()) {
-      const encryptedBuf = safeStorage.encryptString(cleanKey)
-      store[providerId] = {
-        encrypted: true,
-        value: encryptedBuf.toString('base64'),
-        updatedAt: new Date().toISOString()
-      }
-    } else {
-      throw new Error(
-        'Enkripsi kredensial sistem operasi tidak tersedia. API key tidak disimpan dalam teks biasa demi keamanan.'
-      )
-    }
-
-    await writeJsonAtomic(credPath, store, { mode: 0o600, lock: false })
-    cachedCredentialStatuses = null
-    cachedDecryptedApiKeys.delete(providerId)
-  })
-
-  return await getProviderCredentialStatuses(true)
 }
 
 let cachedSystemFontsResult = null
@@ -687,9 +533,6 @@ export async function readWorkspaceSettingsCached(workspacePath, forceRefresh = 
   }
   try {
     const parsed = JSON.parse(await fs.readFile(wsSettingsPath, 'utf-8'))
-    if (parsed?.aiDefaults?.model && !String(parsed.aiDefaults.model).toLowerCase().startsWith('acp:')) {
-      parsed.aiDefaults.model = migrateLegacyModelName(parsed.aiDefaults.model, DEFAULT_CLOUD_MODEL)
-    }
     cachedWorkspaceSettingsMap.set(key, parsed)
     return parsed
   } catch {
@@ -924,12 +767,8 @@ export async function deleteWorkspaceSkill(workspacePath, skillId) {
 }
 
 export async function loadSettingsAiDetails(workspacePath = null) {
-  const [credentials, skills] = await Promise.all([
-    getProviderCredentialStatuses(),
-    workspacePath ? listWorkspaceSkills(workspacePath) : Promise.resolve([])
-  ])
+  const skills = workspacePath ? await listWorkspaceSkills(workspacePath) : []
   return {
-    credentials,
     skills
   }
 }
@@ -947,7 +786,6 @@ export async function loadAllSettings(workspacePath = null, options = {}) {
     workspaceSettings,
     ...(aiDetails
       ? {
-          credentials: aiDetails.credentials,
           skills: aiDetails.skills
         }
       : {})
@@ -970,12 +808,10 @@ export async function saveWorkspaceAiDefaults(workspacePath, { model, thinkingLe
 
     const prevDefaults = existing.aiDefaults || {}
     const cleanModel = String(model || '').trim()
-    const nextModel = migrateLegacyModelName(
+    const nextModel =
       cleanModel && !cleanModel.toLowerCase().startsWith('acp:')
         ? cleanModel
-        : prevDefaults.model || DEFAULT_CLOUD_MODEL,
-      DEFAULT_CLOUD_MODEL
-    )
+        : prevDefaults.model || ''
     const cleanThinking = String(thinkingLevel || '').trim()
     const nextThinking = cleanThinking || prevDefaults.thinkingLevel || 'Medium'
 
@@ -1036,90 +872,5 @@ export async function saveAllSettings({ workspacePath = null, appSettings, works
   return {
     appSettings: savedApp,
     workspaceSettings: savedWorkspace
-  }
-}
-
-export async function testLocalProviderConnection(providerId, baseUrl) {
-  const cleanUrl = String(baseUrl || '')
-    .trim()
-    .replace(/\/+$/, '')
-
-  if (!cleanUrl || (!cleanUrl.startsWith('http://') && !cleanUrl.startsWith('https://'))) {
-    return {
-      ok: false,
-      models: [],
-      message: 'Alamat URL harus diawali http:// atau https://'
-    }
-  }
-
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 3500)
-
-  try {
-    if (providerId === 'ollama') {
-      const res = await fetch(`${cleanUrl}/api/tags`, { signal: controller.signal })
-      if (!res.ok) {
-        return {
-          ok: false,
-          models: [],
-          message: `Server merespons dengan status ${res.status}. Pastikan layanan Ollama aktif.`
-        }
-      }
-      const data = await res.json()
-      const models = Array.isArray(data?.models)
-        ? data.models.map((m) => m.name).filter(Boolean)
-        : []
-      return {
-        ok: true,
-        models,
-        message:
-          models.length > 0
-            ? `Terhubung ke Ollama (${models.length} model tersedia).`
-            : 'Terhubung ke Ollama, tetapi belum ada model yang terpasang.'
-      }
-    }
-
-    // llama.cpp / llama.app OpenAI-compatible endpoint
-    const res = await fetch(`${cleanUrl}/v1/models`, { signal: controller.signal })
-    if (res.ok) {
-      const data = await res.json()
-      const models = Array.isArray(data?.data)
-        ? data.data.map((m) => m.id).filter(Boolean)
-        : []
-      return {
-        ok: true,
-        models,
-        message:
-          models.length > 0
-            ? `Terhubung ke server lokal (${models.length} model aktif).`
-            : 'Terhubung ke server lokal llama.cpp.'
-      }
-    }
-
-    const healthRes = await fetch(`${cleanUrl}/health`, { signal: controller.signal })
-    if (healthRes.ok) {
-      return {
-        ok: true,
-        models: [],
-        message: 'Server lokal aktif dan siap menerima permintaan.'
-      }
-    }
-
-    return {
-      ok: false,
-      models: [],
-      message: `Server merespons dengan status ${res.status}. Periksa endpoint atau port server.`
-    }
-  } catch (err) {
-    const isTimeout = err?.name === 'AbortError'
-    return {
-      ok: false,
-      models: [],
-      message: isTimeout
-        ? 'Koneksi habis waktu (timeout). Pastikan server AI lokal sedang berjalan.'
-        : 'Tidak dapat menjangkau server AI lokal pada alamat tersebut.'
-    }
-  } finally {
-    clearTimeout(timer)
   }
 }

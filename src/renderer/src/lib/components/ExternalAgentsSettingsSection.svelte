@@ -183,20 +183,18 @@
 
   async function handleToggleActiveInChat(agent) {
     if (!agent?.id || settingActiveAgentId || agent.enabled === false) return
+    if (activeAgentId === agent.id) {
+      onFeedback('success', `Agen ACP "${agent.name}" sudah aktif sebagai agen utama di Chat AI.`)
+      return
+    }
     settingActiveAgentId = agent.id
     try {
-      const nextId = activeAgentId === agent.id ? null : agent.id
-      const res = await window.api?.acp?.setActiveAgent(nextId)
-      const resolvedId = res?.activeAgentId ?? nextId
+      const res = await window.api?.acp?.setActiveAgent(agent.id)
+      const resolvedId = res?.activeAgentId ?? agent.id
       onActiveAgentChange(resolvedId)
-      onFeedback(
-        'success',
-        resolvedId
-          ? `Agen eksternal "${agent.name}" sekarang aktif digunakan di Chat AI.`
-          : 'Kembali menggunakan Agen Bawaan aplikasi untuk Chat AI.'
-      )
+      onFeedback('success', `Agen ACP "${agent.name}" sekarang aktif digunakan di Chat AI.`)
     } catch (err) {
-      onFeedback('error', err?.message || 'Gagal mengatur agen eksternal aktif.')
+      onFeedback('error', err?.message || 'Gagal mengatur agen ACP aktif.')
     } finally {
       settingActiveAgentId = null
     }

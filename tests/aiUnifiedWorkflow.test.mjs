@@ -222,9 +222,8 @@ test('systemPromptBuilder: unified prompt supports /learn + /create-soal, prompt
   assert.match(acpAppendix, /create_practice_soal/)
 })
 
-test('unified AI architecture invariants: token optimizations, incremental roadmap, prompt caching, safe JSON parsing', () => {
+test('unified AI architecture invariants: ACP-only execution, tool filtering, incremental roadmap', () => {
   const aiChatSrc = readFileSync(resolve(ROOT_DIR, 'src/main/aiChatService.js'), 'utf8')
-  const llmAdaptersSrc = readFileSync(resolve(ROOT_DIR, 'src/main/ai/llmAdapters.js'), 'utf8')
   const roadmapSvcSrc = readFileSync(resolve(ROOT_DIR, 'src/main/roadmapService.js'), 'utf8')
 
   // Tool filtering aktif untuk hemat token skema
@@ -235,8 +234,7 @@ test('unified AI architecture invariants: token optimizations, incremental roadm
   // Incremental merge saat menyimpan roadmap ke bidang eksisting
   assert.match(aiChatSrc, /mergeExisting:\s*true/)
   assert.match(roadmapSvcSrc, /shouldMergeExisting/)
-  // Anthropic prompt caching & safeParseToolArguments
-  assert.match(llmAdaptersSrc, /cache_control:\s*\{\s*type:\s*'ephemeral'\s*\}/)
-  assert.match(llmAdaptersSrc, /safeParseToolArguments/)
-  assert.match(llmAdaptersSrc, /maxOutputTokens:\s*32768/)
+  // Eksekusi AI murni melalui ACP (tanpa Direct LLM / provider lokal)
+  assert.match(aiChatSrc, /ACP_AGENT_REQUIRED/)
+  assert.doesNotMatch(aiChatSrc, /invokeProviderModel|runAgentLoop|probeOllamaModels|probeLlamaCppModels/)
 })

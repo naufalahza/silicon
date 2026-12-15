@@ -139,22 +139,7 @@
 
   let resolvedHotkeys = $derived(resolveHotkeyMap(appSettings))
 
-  const DEFAULT_CLOUD_MODELS = [
-    'gemini-4-hydrogen',
-    'Gemini 2.5 Pro',
-    'Gemini 2.5 Flash',
-    'Gemini 2.5 Flash-Lite',
-    'claude-sonnet-5-5',
-    'Claude Opus 4.1',
-    'Claude Sonnet 4.5',
-    'Claude Haiku 4.5',
-    'gpt-6.2-sol',
-    'GPT-4.1',
-    'GPT-4o',
-    'o4-mini'
-  ]
-
-  let availableModels = $state([...DEFAULT_CLOUD_MODELS])
+  let availableModels = $state([])
   let acpAgents = $state([])
   let selectedExternalAgentId = $state(null)
   let activeExternalAgent = $derived(acpAgents.find((a) => a.id === selectedExternalAgentId) || null)
@@ -873,28 +858,21 @@
   async function refreshAvailableModels() {
     try {
       const res = await window.api?.ai?.listModels()
-      if (Array.isArray(res?.models) && res.models.length > 0) {
-        availableModels = res.models
-      }
       if (Array.isArray(res?.acpAgents)) {
         acpAgents = res.acpAgents
         seedExternalModelsFromAgents(res.acpAgents)
       }
-      if (res && 'activeExternalAgentId' in res) {
-        const nextId = res.activeExternalAgentId || null
-        if (nextId && acpAgents.some((a) => a.id === nextId)) {
-          selectedExternalAgentId = nextId
-        } else if (!nextId) {
-          selectedExternalAgentId = null
-        } else if (selectedExternalAgentId && !acpAgents.some((a) => a.id === selectedExternalAgentId)) {
-          selectedExternalAgentId = null
-        }
+      const nextId = res?.activeExternalAgentId || null
+      if (nextId && acpAgents.some((a) => a.id === nextId)) {
+        selectedExternalAgentId = nextId
+      } else if (!selectedExternalAgentId || !acpAgents.some((a) => a.id === selectedExternalAgentId)) {
+        selectedExternalAgentId = acpAgents[0]?.id || null
       }
       if (selectedExternalAgentId && !externalModelsByAgent[selectedExternalAgentId]?.models?.length) {
         fetchExternalAgentModels(selectedExternalAgentId, { forceRefresh: false })
       }
     } catch {
-      // Pertahankan daftar default bila di luar Electron
+      // Pertahankan state saat ini bila di luar Electron
     }
   }
 

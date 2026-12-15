@@ -25,6 +25,11 @@ import {
   disposeAcpMcpServer
 } from './acpMcpBridge.js'
 import { withFileLock, writeFileAtomic, writeJsonAtomic } from './utils/atomicFile.js'
+import {
+  canonicalizeAcpThinkingKey,
+  extractAcpSessionCatalog,
+  findAcpConfigOptionMatch
+} from './utils/acpCatalog.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -1071,198 +1076,6 @@ async function isPathInsideWorkspace(workspacePath, requestedPath) {
   }
 }
 
-function flattenAcpConfigOptions(opts) {
-  const out = []
-  if (!Array.isArray(opts)) return out
-  for (const item of opts) {
-    if (!item) continue
-    if (Array.isArray(item.options)) {
-      out.push(...flattenAcpConfigOptions(item.options))
-    } else if (item.value !== undefined) {
-      out.push(item)
-    }
-  }
-  return out
-}
-
-function formatAcpThinkingLabel(raw) {
-  const s = String(raw || '').trim()
-  if (!s) return ''
-  const lower = s.toLowerCase()
-  if (lower === 'xhigh') return 'XHigh'
-  if (lower === 'low') return 'Low'
-  if (lower === 'medium') return 'Medium'
-  if (lower === 'high') return 'High'
-  if (lower === 'minimal') return 'Minimal'
-  if (lower === 'none' || lower === 'off') return 'Off'
-  return s.charAt(0).toUpperCase() + s.slice(1)
-}
-
-function extractAcpSessionCatalog(sessionRes) {
-  if (!sessionRes || typeof sessionRes !== 'object') return null
-
-  const configOptions = Array.isArray(sessionRes.configOptions) ? sessionRes.configOptions : []
-  const modelConfig =
-    configOptions.find((c) => String(c?.category || '').toLowerCase() === 'model') ||
-    configOptions.find((c) => ['model', 'model_id'].includes(String(c?.id || '').toLowerCase())) ||
-    null
-
-  const thinkingConfig =
-    configOptions.find((c) => String(c?.category || '').toLowerCase() === 'thought_level') ||
-    configOptions.find((c) =>
-      ['thinking_level', 'thinkinglevel', 'thinking', 'reasoning_effort'].includes(
-        String(c?.id || '').toLowerCase()
-      )
-    ) ||
-    null
-
-  const rawModelsObj = sessionRes.models && typeof sessionRes.models === 'object' ? sessionRes.models : null
-  const rawAvailableModels = Array.isArray(rawModelsObj?.availableModels)
-    ? rawModelsObj.availableModels
-        .map((m) => ({
-          modelId: String(m?.modelId || m?.id || '').trim(),
-          name: String(m?.name || m?.label || m?.modelId || m?.id || '').trim(),
-          description: String(m?.description || '').trim()
-        }))
-        .filter((m) => m.modelId)
-    : []
-
-  const baseThinkingOptions = thinkingConfig ? flattenAcpConfigOptions(thinkingConfig.options) : []
-  const baseThinkingLevels = baseThinkingOptions
-    .map((o) => formatAcpThinkingLabel(o.name || o.value))
-    .filter(Boolean)
-
-  const modelEntries = []
-  const seenModelIds = new Set()
-
-  if (modelConfig) {
-    const flatModels = flattenAcpConfigOptions(modelConfig.options)
-    for (const opt of flatModels) {
-      const id = String(opt.value || '').trim()
-      if (!id || seenModelIds.has(id.toLowerCase())) continue
-      seenModelIds.add(id.toLowerCase())
-
-      const idLower = id.toLowerCase()
-      const variantIds = {}
-      const perModelThinkingSet = new Set(baseThinkingLevels)
-
-      for (const rawM of rawAvailableModels) {
-        const rawLower = rawM.modelId.toLowerCase()
-        if (rawLower.startsWith(idLower + '-')) {
-          const suffix = rawLower.slice(idLower.length + 1)
-          if (['low', 'medium', 'high', 'xhigh', 'minimal'].includes(suffix)) {
-            variantIds[suffix] = rawM.modelId
-            perModelThinkingSet.add(formatAcpThinkingLabel(suffix))
-          }
-        }
-      }
-
-      modelEntries.push({
-        id,
-        name: String(opt.name || id).trim(),
-        description: String(opt.description || '').trim(),
-        thinkingLevels: Array.from(perModelThinkingSet),
-        variantIds,
-        source: 'configOptions'
-      })
-    }
-
-    // Jika availableModels memiliki model tambahan di luar grup varian configOptions
-    for (const rawM of rawAvailableModels) {
-      const rawLower = rawM.modelId.toLowerCase()
-      const belongsToExisting = modelEntries.some(
-        (m) =>
-          m.id.toLowerCase() === rawLower ||
-          Object.values(m.variantIds || {}).some((v) => String(v).toLowerCase() === rawLower)
-      )
-      if (!belongsToExisting && !seenModelIds.has(rawLower)) {
-        seenModelIds.add(rawLower)
-        modelEntries.push({
-          id: rawM.modelId,
-          name: rawM.name || rawM.modelId,
-          description: rawM.description || '',
-          thinkingLevels: [...baseThinkingLevels],
-          variantIds: {},
-          source: 'availableModels'
-        })
-      }
-    }
-  } else if (rawAvailableModels.length > 0) {
-    for (const rawM of rawAvailableModels) {
-      const lowerId = rawM.modelId.toLowerCase()
-      if (seenModelIds.has(lowerId)) continue
-      seenModelIds.add(lowerId)
-      modelEntries.push({
-        id: rawM.modelId,
-        name: rawM.name || rawM.modelId,
-        description: rawM.description || '',
-        thinkingLevels: [...baseThinkingLevels],
-        variantIds: {},
-        source: 'availableModels'
-      })
-    }
-  }
-
-  let currentModelId = ''
-  let currentModelName = ''
-  if (modelConfig?.currentValue) {
-    const valLower = String(modelConfig.currentValue).trim().toLowerCase()
-    const match = modelEntries.find((m) => m.id.toLowerCase() === valLower)
-    currentModelId = match ? match.id : String(modelConfig.currentValue).trim()
-    currentModelName = match ? match.name : currentModelId
-  } else if (rawModelsObj?.currentModelId) {
-    const curLower = String(rawModelsObj.currentModelId).trim().toLowerCase()
-    const match = modelEntries.find(
-      (m) =>
-        m.id.toLowerCase() === curLower ||
-        Object.values(m.variantIds || {}).some((v) => String(v).toLowerCase() === curLower)
-    )
-    currentModelId = match ? match.id : String(rawModelsObj.currentModelId).trim()
-    currentModelName = match ? match.name : currentModelId
-  } else if (modelEntries.length > 0) {
-    currentModelId = modelEntries[0].id
-    currentModelName = modelEntries[0].name
-  }
-
-  const allThinkingSet = new Set(baseThinkingLevels)
-  for (const m of modelEntries) {
-    for (const lvl of m.thinkingLevels || []) {
-      allThinkingSet.add(lvl)
-    }
-  }
-  const thinkingOrder = { Off: 0, Minimal: 1, Low: 2, Medium: 3, High: 4, XHigh: 5 }
-  const thinkingLevels = Array.from(allThinkingSet).sort(
-    (a, b) => (thinkingOrder[a] ?? 99) - (thinkingOrder[b] ?? 99)
-  )
-
-  let currentThinkingLevel = thinkingConfig?.currentValue
-    ? formatAcpThinkingLabel(thinkingConfig.currentValue)
-    : thinkingLevels[0] || ''
-
-  const agyTier = sessionRes?._meta?.antigravity?.tier || null
-  const tier =
-    agyTier && (agyTier.name || agyTier.id)
-      ? {
-          id: String(agyTier.id || ''),
-          name: String(agyTier.name || agyTier.id || ''),
-          upgradeUri: String(agyTier.upgradeUri || '')
-        }
-      : null
-
-  return {
-    models: modelEntries,
-    rawAvailableModels,
-    currentModelId,
-    currentModelName,
-    thinkingLevels,
-    currentThinkingLevel,
-    supportsModelSelection: modelEntries.length > 0,
-    supportsThinkingSelection: thinkingLevels.length > 0,
-    tier,
-    fetchedAt: new Date().toISOString()
-  }
-}
-
 async function persistAgentModelsCatalog(agentId, catalog, { markAuthenticated = false } = {}) {
   if (!agentId || !catalog) return null
   const store = await readInstalledStore()
@@ -1924,24 +1737,6 @@ class AcpClientProcess {
     const sessionModels = this.sessionModels.get(sessionId) || null
     const catalog = this.lastSessionCatalog
 
-    const findMatch = (cfg, desired) => {
-      if (!cfg || !desired) return null
-      const target = String(desired).trim().toLowerCase()
-      const targetSlug = target.replace(/[^a-z0-9]+/g, '')
-      const flat = flattenAcpConfigOptions(cfg.options)
-      return (
-        flat.find((o) => String(o.value || '').toLowerCase() === target) ||
-        flat.find((o) => String(o.name || '').toLowerCase() === target) ||
-        flat.find(
-          (o) => String(o.name || '').toLowerCase().replace(/[^a-z0-9]+/g, '') === targetSlug
-        ) ||
-        flat.find(
-          (o) => String(o.value || '').toLowerCase().replace(/[^a-z0-9]+/g, '') === targetSlug
-        ) ||
-        null
-      )
-    }
-
     const modelCfg =
       configOptions.find((c) => String(c?.category || '').toLowerCase() === 'model') ||
       configOptions.find((c) => ['model', 'model_id'].includes(String(c?.id || '').toLowerCase())) ||
@@ -1959,9 +1754,10 @@ class AcpClientProcess {
     // Cek apakah kombinasi model + thinkingLevel mengarah ke varian eksplisit pada session/set_model (mis. XHigh)
     const desiredModelStr = String(model || '').trim()
     const desiredThinkingStr = String(thinkingLevel || '').trim()
-    const thinkingLower = desiredThinkingStr.toLowerCase()
+    const thinkingKey = canonicalizeAcpThinkingKey(desiredThinkingStr)
     const thinkingMissingInConfig =
-      Boolean(thinkingLower) && (!thinkingCfg || !findMatch(thinkingCfg, desiredThinkingStr))
+      Boolean(thinkingKey) &&
+      (!thinkingCfg || !findAcpConfigOptionMatch(thinkingCfg, desiredThinkingStr, { isThinking: true }))
 
     let handledViaSetModel = false
     const availableModelsList = Array.isArray(sessionModels?.availableModels)
@@ -1974,10 +1770,9 @@ class AcpClientProcess {
           m.id.toLowerCase() === desiredModelStr.toLowerCase() ||
           m.name.toLowerCase() === desiredModelStr.toLowerCase()
       )
-      const baseId = catalogEntry?.id || desiredModelStr
       const variantCandidateId =
-        thinkingLower && catalogEntry?.variantIds?.[thinkingLower]
-          ? catalogEntry.variantIds[thinkingLower]
+        thinkingKey && catalogEntry?.variantIds?.[thinkingKey]
+          ? catalogEntry.variantIds[thinkingKey]
           : ''
 
       const exactModelMatch = availableModelsList.find((m) => {
@@ -2015,9 +1810,9 @@ class AcpClientProcess {
       return
     }
 
-    const applyConfig = async (cfg, desiredValue) => {
+    const applyConfig = async (cfg, desiredValue, isThinking = false) => {
       if (!cfg || !desiredValue) return
-      const matched = findMatch(cfg, desiredValue)
+      const matched = findAcpConfigOptionMatch(cfg, desiredValue, { isThinking })
       if (!matched || matched.value === cfg.currentValue) return
       try {
         const updated = await this.sendRequest(
@@ -2039,8 +1834,8 @@ class AcpClientProcess {
       }
     }
 
-    await applyConfig(modelCfg, desiredModelStr)
-    await applyConfig(thinkingCfg, desiredThinkingStr)
+    await applyConfig(modelCfg, desiredModelStr, false)
+    await applyConfig(thinkingCfg, desiredThinkingStr, true)
   }
 
   async authenticate(methodId = 'oauth-personal', { forceRelogin = false, onAuthProgress = () => {}, timeoutMs = 300000 } = {}) {

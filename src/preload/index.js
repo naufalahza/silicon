@@ -22,8 +22,6 @@ const api = {
     loadAiDetails: (workspacePath = null) =>
       ipcRenderer.invoke('settings:load-ai-details', workspacePath),
     save: (payload) => ipcRenderer.invoke('settings:save', payload),
-    saveProviderKey: (payload) => ipcRenderer.invoke('settings:save-provider-key', payload),
-    testLocalProvider: (payload) => ipcRenderer.invoke('settings:test-local-provider', payload),
     saveSkill: (payload) => ipcRenderer.invoke('settings:save-skill', payload),
     toggleSkill: (payload) => ipcRenderer.invoke('settings:toggle-skill', payload),
     deleteSkill: (payload) => ipcRenderer.invoke('settings:delete-skill', payload),

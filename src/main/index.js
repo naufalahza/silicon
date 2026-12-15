@@ -28,8 +28,6 @@ import {
   saveAllSettings,
   saveWorkspaceAiDefaults,
   setActiveAcpAgentId,
-  saveProviderCredential,
-  testLocalProviderConnection,
   saveWorkspaceSkill,
   toggleWorkspaceSkill,
   deleteWorkspaceSkill,
@@ -50,8 +48,7 @@ import {
   answerPendingQuestion,
   confirmAndLinkTopicFromThread,
   recordPermissionDecision,
-  detectAvailableModels,
-  DEFAULT_CLOUD_MODEL
+  detectAvailableModels
 } from './aiChatService.js'
 import {
   fetchAcpRegistry,
@@ -431,7 +428,7 @@ async function scaffoldWorkspaceStructure(workspacePath, options = {}) {
         fontMono: 'Consolas'
       },
       aiDefaults: {
-        model: DEFAULT_CLOUD_MODEL,
+        model: '',
         thinkingLevel: 'Medium'
       },
       fields: []
@@ -1249,16 +1246,6 @@ app.whenReady().then(() => {
     return result
   })
 
-  ipcMain.handle('settings:save-provider-key', async (_event, payload) => {
-    const { providerId, apiKey = '' } = payload || {}
-    return await saveProviderCredential(providerId, apiKey)
-  })
-
-  ipcMain.handle('settings:test-local-provider', async (_event, payload) => {
-    const { providerId, baseUrl } = payload || {}
-    return await testLocalProviderConnection(providerId, baseUrl)
-  })
-
   const broadcastSkillsUpdated = (workspacePath, skills) => {
     if (!workspacePath || !Array.isArray(skills)) return
     const payload = { workspacePath, skills }
@@ -1522,7 +1509,7 @@ app.whenReady().then(() => {
   async function createFieldWithNotesInWorkspace({
     workspacePath,
     fieldName,
-    model = DEFAULT_CLOUD_MODEL,
+    model = '',
     thinkingLevel = 'Medium',
     roadmapPlan = null,
     requireMinimumNodes = 0,

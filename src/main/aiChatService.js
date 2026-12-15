@@ -5,7 +5,6 @@ import crypto from 'crypto'
 import {
   readAppSettings,
   readWorkspaceSettingsCached,
-  getProviderApiKey,
   listWorkspaceSkills
 } from './settingsService.js'
 import {
@@ -20,19 +19,6 @@ import { loadAllWorkspaceRoadmaps } from './roadmapService.js'
 import { resolveSafeWorkspacePath, isHiddenAppEntryName } from './utils/pathGuard.js'
 import { withFileLock, writeJsonAtomic } from './utils/atomicFile.js'
 import {
-  DEFAULT_CLOUD_MODEL,
-  CLOUD_MODEL_CATALOG,
-  CLOUD_MODEL_CONFIGS,
-  normalizeCloudModelName
-} from './ai/modelCatalog.js'
-import {
-  AiServiceError,
-  callGoogleGemini,
-  callAnthropic,
-  callOpenAICompatible,
-  callOllama
-} from './ai/llmAdapters.js'
-import {
   MIN_ROADMAP_NODES,
   getFieldDraftKey,
   normalizeProposedPlan,
@@ -44,19 +30,21 @@ import {
   buildUnifiedAcpAppendix
 } from './ai/systemPromptBuilder.js'
 
-export { AiServiceError, DEFAULT_CLOUD_MODEL, CLOUD_MODEL_CATALOG, normalizeCloudModelName }
-
-const MAX_TOOL_ITERATIONS = 20
-const ACTIVE_CHAT_TURNS = new Map()
-
-function createTurnCancelledError() {
-  return new AiServiceError('Respons AI dihentikan oleh pengguna.', {
-    code: 'TURN_CANCELLED',
-    provider: '',
-    isRateLimit: false,
-    needsSettings: false
-  })
+export class AiServiceError extends Error {
+  constructor(
+    message,
+    { code = 'AI_ERROR', provider = '', isRateLimit = false, needsSettings = false } = {}
+  ) {
+    super(message)
+    this.name = 'AiServiceError'
+    this.code = code
+    this.provider = provider
+    this.isRateLimit = isRateLimit
+    this.needsSettings = needsSettings
+  }
 }
+
+const ACTIVE_CHAT_TURNS = new Map()
 
 function registerChatTurnToken(threadId) {
   const cleanThreadId = String(threadId || '').trim()
@@ -99,8 +87,6 @@ export function cancelActiveChatTurn(workspacePath, threadId) {
   }
   return { ok: true, cancelled: true, threadId: cleanThreadId }
 }
-
-// AiServiceError diekspor ulang dari ./ai/llmAdapters.js
 
 function generateId(prefix = 'id') {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
@@ -616,12 +602,15 @@ export async function createTopicCreationThread(
   const now = new Date().toISOString()
   const cleanModel =
     typeof model === 'string' && !model.toLowerCase().startsWith('acp:') && model.trim()
-      ? normalizeCloudModelName(model.trim())
-      : DEFAULT_CLOUD_MODEL
-  const agentEntry = externalAgentId
-    ? await getInstalledAcpAgentById(externalAgentId).catch(() => null)
-    : null
-  const defaultTitle = getDefaultThreadTitle(agentEntry?.name || null)
+      ? model.trim()
+      : ''
+  const resolvedAgent =
+    (externalAgentId
+      ? await getInstalledAcpAgentById(externalAgentId).catch(() => null)
+      : null) ||
+    (await resolveActiveAcpAgent({ externalAgentId, model }).catch(() => null))
+  const resolvedAgentId = resolvedAgent?.id || externalAgentId || null
+  const defaultTitle = getDefaultThreadTitle(resolvedAgent?.name || null)
   const resolvedActiveSkills = Array.isArray(activeSkills)
     ? Array.from(new Set(activeSkills.filter(Boolean)))
     : activeSkill
@@ -635,9 +624,9 @@ export async function createTopicCreationThread(
     mode: 'general',
     activeSkill: resolvedActiveSkills[0] || null,
     activeSkills: resolvedActiveSkills,
-    model: cleanModel,
-    thinkingLevel: thinkingLevel || 'Medium',
-    acpAgentId: externalAgentId || null,
+    model: cleanModel || resolvedAgent?.preferredModel || resolvedAgent?.modelsCatalog?.currentModelId || '',
+    thinkingLevel: thinkingLevel || resolvedAgent?.preferredThinkingLevel || 'Medium',
+    acpAgentId: resolvedAgentId,
     acpSessionId: null,
     createdAt: now,
     updatedAt: now,
@@ -691,8 +680,13 @@ export async function getOrCreateTopicThread(
   const noteCount = Array.isArray(fieldNodes) ? fieldNodes.length : 0
   const cleanModel =
     typeof model === 'string' && !model.toLowerCase().startsWith('acp:') && model.trim()
-      ? normalizeCloudModelName(model.trim())
-      : DEFAULT_CLOUD_MODEL
+      ? model.trim()
+      : ''
+  const resolvedAgent =
+    (externalAgentId
+      ? await getInstalledAcpAgentById(externalAgentId).catch(() => null)
+      : null) ||
+    (await resolveActiveAcpAgent({ externalAgentId, model }).catch(() => null))
   const thread = {
     id: generateId('thread'),
     topicName,
@@ -700,9 +694,9 @@ export async function getOrCreateTopicThread(
     mode: 'general',
     activeSkill: null,
     activeSkills: [],
-    model: cleanModel,
-    thinkingLevel: thinkingLevel || 'Medium',
-    acpAgentId: externalAgentId || null,
+    model: cleanModel || resolvedAgent?.preferredModel || resolvedAgent?.modelsCatalog?.currentModelId || '',
+    thinkingLevel: thinkingLevel || resolvedAgent?.preferredThinkingLevel || 'Medium',
+    acpAgentId: resolvedAgent?.id || externalAgentId || null,
     acpSessionId: null,
     createdAt: now,
     updatedAt: now,
@@ -2289,125 +2283,18 @@ export async function buildSystemPrompt(workspacePath, thread) {
 }
 
 // =============================================================================
-// 4. RESOLUSI MODEL & MULTI-PROVIDER LLM ADAPTER
+// 4. DETEKSI AGEN ACP AKTIF
 // =============================================================================
 
-// Katalog model cloud & konfigurasi diekstrak ke ./ai/modelCatalog.js
-
-// Cache lokal hasil deteksi Ollama & llama.cpp agar pemilihan model lokal langsung mengarah ke server yang tepat
-let detectedLocalModelMap = new Map()
-
-async function probeOllamaModels(baseUrl, timeoutMs = 600) {
-  const cleanUrl = String(baseUrl || 'http://localhost:11434').trim().replace(/\/+$/, '')
-  if (!cleanUrl.startsWith('http://') && !cleanUrl.startsWith('https://')) return []
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), timeoutMs)
-  try {
-    const res = await fetch(`${cleanUrl}/api/tags`, { signal: controller.signal })
-    if (!res.ok) return []
-    const data = await res.json()
-    if (!Array.isArray(data?.models)) return []
-    return data.models
-      .map((m) => String(m?.name || '').trim())
-      .filter(Boolean)
-      .map((name) => ({
-        name,
-        providerId: 'ollama',
-        providerLabel: 'Ollama (Lokal)',
-        baseUrl: cleanUrl,
-        apiModel: name
-      }))
-  } catch {
-    return []
-  } finally {
-    clearTimeout(timer)
-  }
-}
-
-async function probeLlamaCppModels(baseUrl, timeoutMs = 600) {
-  const cleanUrl = String(baseUrl || 'http://localhost:8080').trim().replace(/\/+$/, '')
-  if (!cleanUrl.startsWith('http://') && !cleanUrl.startsWith('https://')) return []
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), timeoutMs)
-  try {
-    const res = await fetch(`${cleanUrl}/v1/models`, { signal: controller.signal })
-    if (!res.ok) return []
-    const data = await res.json()
-    if (!Array.isArray(data?.data)) return []
-    return data.data
-      .map((m) => String(m?.id || '').trim())
-      .filter(Boolean)
-      .map((id) => ({
-        name: id,
-        providerId: 'llamaCpp',
-        providerLabel: 'llama.cpp (Lokal)',
-        baseUrl: cleanUrl,
-        apiModel: id
-      }))
-  } catch {
-    return []
-  } finally {
-    clearTimeout(timer)
-  }
-}
-
-export async function detectAvailableModels(options = {}) {
-  const { includeDisabledLocal = false } = options || {}
+export async function detectAvailableModels() {
   const appSettings = await readAppSettings()
-  const providers = appSettings?.ai?.providers || {}
-  const ollamaEnabled = Boolean(providers.ollama?.enabled)
-  const llamaCppEnabled = Boolean(providers.llamaCpp?.enabled)
-  const ollamaUrl = providers.ollama?.baseUrl || 'http://localhost:11434'
-  const llamaCppUrl = providers.llamaCpp?.baseUrl || 'http://localhost:8080'
-
-  const [ollamaModels, llamaCppModels] = await Promise.all([
-    ollamaEnabled || includeDisabledLocal ? probeOllamaModels(ollamaUrl) : Promise.resolve([]),
-    llamaCppEnabled || includeDisabledLocal ? probeLlamaCppModels(llamaCppUrl) : Promise.resolve([])
-  ])
-
-  const nextMap = new Map()
-  const localModels = []
-  const configuredCloudModels = []
-  const configuredSeen = new Set()
-
-  for (const pid of ['google', 'anthropic', 'openai']) {
-    const cfg = providers[pid]
-    if (!cfg?.enabled) continue
-    const rawName = String(cfg.defaultModel || '').trim()
-    if (rawName && !configuredSeen.has(rawName.toLowerCase())) {
-      configuredSeen.add(rawName.toLowerCase())
-      configuredCloudModels.push(rawName)
-    }
-  }
-
-  const cloudModels = [...configuredCloudModels]
-  for (const catalogModel of CLOUD_MODEL_CATALOG) {
-    if (!configuredSeen.has(catalogModel.toLowerCase())) {
-      configuredSeen.add(catalogModel.toLowerCase())
-      cloudModels.push(catalogModel)
-    }
-  }
-
-  const seen = new Set(cloudModels.map((m) => m.toLowerCase()))
-
-  for (const entry of [...ollamaModels, ...llamaCppModels]) {
-    const key = entry.name.toLowerCase()
-    if (!nextMap.has(key)) {
-      nextMap.set(key, entry)
-    }
-    if (!seen.has(key)) {
-      seen.add(key)
-      localModels.push(entry)
-    }
-  }
-
-  detectedLocalModelMap = nextMap
-
   const acpAgents = (await listEnabledAcpAgents()).map((a) => ({
     id: a.id,
     name: a.name,
     version: a.version,
-    icon: a.icon || `https://cdn.agentclientprotocol.com/registry/v1/latest/${encodeURIComponent(a.id)}.svg`,
+    icon:
+      a.icon ||
+      `https://cdn.agentclientprotocol.com/registry/v1/latest/${encodeURIComponent(a.id)}.svg`,
     distributionType: a.distributionType,
     authenticated: Boolean(a.auth?.authenticated),
     preferredModel: a.preferredModel || '',
@@ -2417,192 +2304,17 @@ export async function detectAvailableModels(options = {}) {
     displayName: a.name
   }))
 
+  const savedAgentId = appSettings?.ai?.acp?.activeAgentId || null
+  const activeExternalAgentId =
+    savedAgentId && acpAgents.some((a) => a.id === savedAgentId)
+      ? savedAgentId
+      : acpAgents[0]?.id || null
+
   return {
-    cloudModels,
-    localModels,
     acpAgents,
-    activeExternalAgentId: appSettings?.ai?.acp?.activeAgentId || null,
-    models: [...cloudModels, ...localModels.map((m) => m.name)]
+    activeExternalAgentId
   }
 }
-
-async function resolveProviderConfig(modelDisplayName, appSettings) {
-  const name = normalizeCloudModelName(modelDisplayName || DEFAULT_CLOUD_MODEL)
-  const lower = name.toLowerCase()
-  const providers = appSettings?.ai?.providers || {}
-
-  // 1. Cocokkan katalog model cloud produksi resmi
-  if (CLOUD_MODEL_CONFIGS[lower]) {
-    return { ...CLOUD_MODEL_CONFIGS[lower] }
-  }
-
-  // 2. Cocokkan persis dengan nama model yang dikonfigurasi user pada tiap provider
-  const configuredGoogle = String(providers.google?.defaultModel || '').trim()
-  if (configuredGoogle && configuredGoogle.toLowerCase() === lower) {
-    const cleanApiModel = name.replace(/^models\//i, '')
-    return {
-      providerId: 'google',
-      providerLabel: 'Google Gemini',
-      apiModel: cleanApiModel,
-      supportsThinkingBudget: /^gemini-(?:2\.5|3|4)/i.test(cleanApiModel),
-      omitTemperature: false
-    }
-  }
-
-  const configuredAnthropic = String(providers.anthropic?.defaultModel || '').trim()
-  if (configuredAnthropic && configuredAnthropic.toLowerCase() === lower) {
-    return {
-      providerId: 'anthropic',
-      providerLabel: 'Anthropic Claude',
-      apiModel: name,
-      supportsAdaptiveEffort: false
-    }
-  }
-
-  const configuredOpenAi = String(providers.openai?.defaultModel || '').trim()
-  if (configuredOpenAi && configuredOpenAi.toLowerCase() === lower) {
-    return {
-      providerId: 'openai',
-      providerLabel: 'OpenAI',
-      apiModel: name
-    }
-  }
-
-  const configuredOllama = String(providers.ollama?.defaultModel || '').trim()
-  if (configuredOllama && configuredOllama.toLowerCase() === lower) {
-    return {
-      providerId: 'ollama',
-      providerLabel: 'Ollama (Lokal)',
-      baseUrl: String(providers.ollama?.baseUrl || 'http://localhost:11434').replace(/\/+$/, ''),
-      apiModel: name
-    }
-  }
-
-  const configuredLlamaCpp = String(providers.llamaCpp?.defaultModel || '').trim()
-  if (configuredLlamaCpp && configuredLlamaCpp.toLowerCase() === lower) {
-    return {
-      providerId: 'llamaCpp',
-      providerLabel: 'llama.cpp (Lokal)',
-      baseUrl: String(providers.llamaCpp?.baseUrl || 'http://localhost:8080').replace(/\/+$/, ''),
-      apiModel: name
-    }
-  }
-
-  // 3. Cek apakah merupakan model lokal yang terdeteksi di Ollama atau llama.cpp
-  if (detectedLocalModelMap.has(lower)) {
-    return { ...detectedLocalModelMap.get(lower) }
-  }
-
-  // 4. Resolusi nama model cloud yang diketik langsung (utamakan ID API persis tanpa menimpa varian)
-  if (!name.includes(' ') && /^(?:models\/)?(?:gemini|gemma|learnlm)-/i.test(name)) {
-    const cleanApiModel = name.replace(/^models\//i, '')
-    return {
-      providerId: 'google',
-      providerLabel: 'Google Gemini',
-      apiModel: cleanApiModel,
-      supportsThinkingBudget: /^gemini-(?:2\.5|3|4)/i.test(cleanApiModel),
-      omitTemperature: false
-    }
-  }
-
-  if (lower.includes('gemini')) {
-    let apiModel = 'gemini-2.5-flash'
-    if (lower.includes('flash-lite') || lower.includes('flash lite')) {
-      apiModel = 'gemini-2.5-flash-lite'
-    } else if (lower.includes('2.5 pro') || lower.includes('pro')) {
-      apiModel = 'gemini-2.5-pro'
-    } else if (lower.includes('2.5 flash') || lower.includes('flash')) {
-      apiModel = 'gemini-2.5-flash'
-    }
-
-    return {
-      providerId: 'google',
-      providerLabel: 'Google Gemini',
-      apiModel,
-      supportsThinkingBudget: /^gemini-(?:2\.5|3|4)/i.test(apiModel),
-      omitTemperature: false
-    }
-  }
-
-  if (!name.includes(' ') && /^claude-/i.test(name)) {
-    return {
-      providerId: 'anthropic',
-      providerLabel: 'Anthropic Claude',
-      apiModel: name,
-      supportsAdaptiveEffort: false
-    }
-  }
-
-  if (lower.includes('claude')) {
-    let apiModel = 'claude-sonnet-4-5'
-    if (lower.includes('opus')) apiModel = 'claude-opus-4-1'
-    else if (lower.includes('haiku')) apiModel = 'claude-haiku-4-5'
-    else if (lower.includes('sonnet')) apiModel = 'claude-sonnet-4-5'
-
-    return {
-      providerId: 'anthropic',
-      providerLabel: 'Anthropic Claude',
-      apiModel,
-      supportsAdaptiveEffort: false
-    }
-  }
-
-  if (!name.includes(' ') && (/^(?:gpt-|chatgpt-)/i.test(name) || /^o[134](?:-|$)/i.test(name))) {
-    return {
-      providerId: 'openai',
-      providerLabel: 'OpenAI',
-      apiModel: name
-    }
-  }
-
-  if (lower.includes('gpt') || lower.startsWith('o1') || lower.startsWith('o3') || lower.startsWith('o4')) {
-    let apiModel = name
-    if (lower.includes('4.1')) apiModel = 'gpt-4.1'
-    else if (lower.includes('o4-mini')) apiModel = 'o4-mini'
-    else if (lower.includes('o3-mini')) apiModel = 'o3-mini'
-    else if (lower.includes('4o-mini')) apiModel = 'gpt-4o-mini'
-    else if (lower.includes('4o')) apiModel = 'gpt-4o'
-
-    return {
-      providerId: 'openai',
-      providerLabel: 'OpenAI',
-      apiModel
-    }
-  }
-
-  if (lower.includes('ollama')) {
-    const cfg = providers.ollama || {}
-    return {
-      providerId: 'ollama',
-      providerLabel: 'Ollama (Lokal)',
-      baseUrl: String(cfg.baseUrl || 'http://localhost:11434').replace(/\/+$/, ''),
-      apiModel: String(cfg.defaultModel || 'llama3.3').trim()
-    }
-  }
-
-  if (lower.includes('llama.cpp')) {
-    const cfg = providers.llamaCpp || {}
-    return {
-      providerId: 'llamaCpp',
-      providerLabel: 'llama.cpp (Lokal)',
-      baseUrl: String(cfg.baseUrl || 'http://localhost:8080').replace(/\/+$/, ''),
-      apiModel: String(cfg.defaultModel || 'local-model').trim()
-    }
-  }
-
-  // 5. Jika belum terdeteksi di cache (mis. server lokal baru dinyalakan), lakukan probe lokal singkat
-  await detectAvailableModels({ includeDisabledLocal: true })
-  if (detectedLocalModelMap.has(lower)) {
-    return { ...detectedLocalModelMap.get(lower) }
-  }
-
-  throw new AiServiceError(
-    `Model "${name}" tidak dikenali atau belum terhubung ke provider mana pun. Periksa nama model di Setelan → AI → Provider LLM.`,
-    { code: 'UNKNOWN_MODEL', provider: '', needsSettings: true }
-  )
-}
-
-// Multi-provider LLM adapters (Gemini, Anthropic, OpenAI-Compatible, Ollama) diekstrak ke ./ai/llmAdapters.js
 
 function truncateHistoryText(value, maxLen = 600) {
   const s = String(value || '')
@@ -2783,111 +2495,6 @@ export function optimizeLlmHistoryForRequest(llmHistory = [], { maxCharsBudget =
     }
   }
   return groups.length > 0 ? groups[groups.length - 1].items : []
-}
-
-async function invokeProviderModel({ modelDisplayName, thinkingLevel, temperature = 0.45, systemPrompt, llmHistory, tools = AI_TOOLS, signal }) {
-  if (signal?.aborted) throw createTurnCancelledError()
-  const appSettings = await readAppSettings()
-  const resolved = await resolveProviderConfig(modelDisplayName, appSettings)
-
-  if (resolved.providerId === 'google' || resolved.providerId === 'anthropic' || resolved.providerId === 'openai') {
-    const apiKey = await getProviderApiKey(resolved.providerId)
-    if (!apiKey) {
-      throw new AiServiceError(
-        `Kunci API untuk ${resolved.providerLabel} belum dikonfigurasi. Silakan masukkan API Key di Setelan → AI → LLM Provider.`,
-        {
-          code: 'MISSING_API_KEY',
-          provider: resolved.providerLabel,
-          needsSettings: true
-        }
-      )
-    }
-
-    try {
-      if (resolved.providerId === 'google') {
-        return await callGoogleGemini({
-          apiKey,
-          apiModel: resolved.apiModel,
-          supportsThinkingBudget: resolved.supportsThinkingBudget !== false,
-          omitTemperature: Boolean(resolved.omitTemperature),
-          thinkingLevel,
-          temperature,
-          systemPrompt,
-          llmHistory,
-          tools,
-          signal
-        })
-      }
-      if (resolved.providerId === 'anthropic') {
-        return await callAnthropic({
-          apiKey,
-          apiModel: resolved.apiModel,
-          supportsAdaptiveEffort: Boolean(resolved.supportsAdaptiveEffort),
-          thinkingLevel,
-          temperature,
-          systemPrompt,
-          llmHistory,
-          tools,
-          signal
-        })
-      }
-      return await callOpenAICompatible({
-        endpoint: 'https://api.openai.com/v1/chat/completions',
-        apiKey,
-        apiModel: resolved.apiModel,
-        providerLabel: resolved.providerLabel,
-        temperature,
-        systemPrompt,
-        llmHistory,
-        tools,
-        signal
-      })
-    } catch (err) {
-      if (signal?.aborted || err?.name === 'AbortError' || err?.code === 'ABORT_ERR') {
-        throw createTurnCancelledError()
-      }
-      if (err instanceof AiServiceError) throw err
-      throw new AiServiceError(
-        `Tidak dapat terhubung ke layanan ${resolved.providerLabel}. Periksa koneksi internet Anda lalu coba kembali.`,
-        { code: 'NETWORK_ERROR', provider: resolved.providerLabel }
-      )
-    }
-  }
-
-  // Local AI Providers (Ollama / llama.cpp)
-  try {
-    if (resolved.providerId === 'ollama') {
-      return await callOllama({
-        baseUrl: resolved.baseUrl,
-        apiModel: resolved.apiModel,
-        temperature,
-        systemPrompt,
-        llmHistory,
-        tools,
-        signal
-      })
-    }
-    return await callOpenAICompatible({
-      endpoint: `${resolved.baseUrl}/v1/chat/completions`,
-      apiKey: '',
-      apiModel: resolved.apiModel,
-      providerLabel: resolved.providerLabel,
-      temperature,
-      systemPrompt,
-      llmHistory,
-      tools,
-      signal
-    })
-  } catch (err) {
-    if (signal?.aborted || err?.name === 'AbortError' || err?.code === 'ABORT_ERR') {
-      throw createTurnCancelledError()
-    }
-    if (err instanceof AiServiceError) throw err
-    throw new AiServiceError(
-      `Tidak dapat menjangkau server lokal ${resolved.providerLabel} di ${resolved.baseUrl}. Pastikan server lokal berjalan dan alamat endpoint sudah benar di Setelan AI.`,
-      { code: 'LOCAL_UNREACHABLE', provider: resolved.providerLabel, needsSettings: true }
-    )
-  }
 }
 
 // =============================================================================
@@ -3336,315 +2943,6 @@ async function executeInteractiveToolCall({
   return toolResult
 }
 
-async function runAgentLoop({
-  workspacePath,
-  thread,
-  model,
-  thinkingLevel,
-  workspaceCallbacks,
-  onProgress = () => {},
-  turnToken: externalTurnToken = null
-}) {
-  if (model && !String(model).toLowerCase().startsWith('acp:')) {
-    thread.model = normalizeCloudModelName(model)
-  }
-  thread.model = normalizeCloudModelName(thread.model || DEFAULT_CLOUD_MODEL)
-  thread.thinkingLevel = thinkingLevel || thread.thinkingLevel || 'Medium'
-
-  const ownsToken = !externalTurnToken
-  const turnToken = externalTurnToken || registerChatTurnToken(thread.id)
-  const abortController = turnToken.controller
-  if (abortController.signal.aborted) {
-    if (ownsToken) releaseChatTurnToken(turnToken)
-    throw createTurnCancelledError()
-  }
-  let lastUsage = null
-  const turnSteps = []
-  const turnState = {
-    isExternalAcp: false,
-    refreshSystemPrompt: false,
-    workspaceUpdated: false,
-    latestWorkspaceData: null,
-    createdTopicName: null,
-    createdTopicNames: [],
-    createdPractice: null,
-    createdPractices: [],
-    turnSyllabus: null,
-    turnSyllabuses: [],
-    pendingQuestion: null,
-    questionStepId: null,
-    askCount: 0,
-    planNudgeCount: 0,
-    dagNudgeCount: 0,
-    groupNudgeCount: 0
-  }
-  let finalAssistantText = ''
-  const thinkingChunks = []
-
-  const emitProgress = () => {
-    onProgress({
-      threadId: thread.id,
-      steps: [...turnSteps],
-      streamingText: finalAssistantText,
-      streamingThinking: thinkingChunks.join('\n\n')
-    })
-  }
-
-  const pushStep = (label, status = 'loading', detail = '', meta = {}) => {
-    const step = {
-      id: generateId('step'),
-      label,
-      status,
-      detail,
-      ...(meta && typeof meta === 'object' ? meta : {})
-    }
-    turnSteps.push(step)
-    emitProgress()
-    return step
-  }
-
-  const updateStep = (step, status, detail = '', meta = {}) => {
-    if (!step) return
-    step.status = status
-    if (detail !== undefined && detail !== '') step.detail = detail
-    if (meta && typeof meta === 'object') {
-      if (meta.label) step.label = meta.label
-      if (meta.type) step.type = meta.type
-      if (meta.toolName) step.toolName = meta.toolName
-      if (meta.inputSummary) step.inputSummary = meta.inputSummary
-      if (meta.outputSummary) step.outputSummary = meta.outputSummary
-    }
-    emitProgress()
-  }
-
-  try {
-    let activeSkillsList = await resolveActiveSkillsList(workspacePath, thread)
-    let systemPrompt = await buildSystemPrompt(workspacePath, thread)
-    if (abortController.signal.aborted) {
-      throw createTurnCancelledError()
-    }
-  for (let iter = 0; iter < MAX_TOOL_ITERATIONS; iter++) {
-    if (abortController.signal.aborted) {
-      throw createTurnCancelledError()
-    }
-    if (turnState.refreshSystemPrompt) {
-      turnState.refreshSystemPrompt = false
-      activeSkillsList = await resolveActiveSkillsList(workspacePath, thread)
-      systemPrompt = await buildSystemPrompt(workspacePath, thread)
-    }
-    const thinkStep = pushStep(
-      iter === 0 ? 'Sedang berpikir & menganalisis...' : 'Melanjutkan penalaran...',
-      'loading',
-      '',
-      { type: 'thinking-status' }
-    )
-
-    const response = await invokeProviderModel({
-      modelDisplayName: thread.model,
-      thinkingLevel: thread.thinkingLevel,
-      temperature: resolveEffectiveTemperature(thread),
-      systemPrompt,
-      llmHistory: optimizeLlmHistoryForRequest(thread.llmHistory),
-      tools: getActiveToolsForThread(thread, activeSkillsList),
-      signal: abortController.signal
-    })
-    if (abortController.signal.aborted) {
-      throw createTurnCancelledError()
-    }
-
-    if (response.usage) {
-      lastUsage = response.usage
-    }
-
-    if (response.thoughtText) {
-      thinkingChunks.push(response.thoughtText)
-    }
-    const thinkIdx = turnSteps.indexOf(thinkStep)
-    if (thinkIdx !== -1) {
-      turnSteps.splice(thinkIdx, 1)
-    }
-    emitProgress()
-
-    const assistantEntry = {
-      role: 'assistant',
-      content: response.content || '',
-      ...(response.toolCalls.length > 0 ? { toolCalls: response.toolCalls } : {}),
-      ...(response.textThoughtSignature ? { textThoughtSignature: response.textThoughtSignature } : {}),
-      ...(response.thinkingBlocks?.length > 0 ? { thinkingBlocks: response.thinkingBlocks } : {})
-    }
-    thread.llmHistory.push(assistantEntry)
-
-    if (response.content) {
-      finalAssistantText = finalAssistantText
-        ? `${finalAssistantText}\n\n${response.content}`
-        : response.content
-      emitProgress()
-    }
-
-    if (!response.toolCalls || response.toolCalls.length === 0) {
-      break
-    }
-
-    const askCalls = response.toolCalls.filter((tc) => tc.name === 'ask_user_question')
-    const askCall = askCalls[0] || null
-    const extraAskCalls = askCalls.slice(1)
-    const immediateCalls = response.toolCalls.filter((tc) => tc.name !== 'ask_user_question')
-
-    for (const tc of immediateCalls) {
-      if (abortController.signal.aborted) {
-        throw createTurnCancelledError()
-      }
-      const toolResult = await executeInteractiveToolCall({
-        toolName: tc.name,
-        toolCallId: tc.id,
-        args: tc.args || {},
-        workspacePath,
-        thread,
-        workspaceCallbacks,
-        turnState,
-        pushStep,
-        updateStep
-      })
-
-      if (turnState.workspaceUpdated && turnToken) {
-        turnToken.workspaceUpdated = true
-      }
-      thread.llmHistory.push({
-        role: 'tool',
-        toolCallId: tc.id,
-        name: tc.name,
-        result: toolResult
-      })
-    }
-
-    for (const extraAsk of extraAskCalls) {
-      thread.llmHistory.push({
-        role: 'tool',
-        toolCallId: extraAsk.id,
-        name: extraAsk.name,
-        result: { ok: false, skipped: true, reason: 'Ajukan satu pertanyaan per giliran.' }
-      })
-    }
-
-    if (askCall) {
-      await executeInteractiveToolCall({
-        toolName: 'ask_user_question',
-        toolCallId: askCall.id,
-        args: askCall.args || {},
-        workspacePath,
-        thread,
-        workspaceCallbacks,
-        turnState,
-        pushStep,
-        updateStep
-      })
-
-      const combinedThinking = thinkingChunks.join('\n\n').trim()
-      const persistedSteps = turnSteps.filter(
-        (s) => (s.type !== 'status' && s.type !== 'thinking-status') || s.status === 'error'
-      )
-      if (
-        finalAssistantText ||
-        persistedSteps.length > 0 ||
-        turnState.turnSyllabus ||
-        turnState.createdTopicNames.length > 0 ||
-        turnState.createdPractices.length > 0 ||
-        combinedThinking
-      ) {
-        thread.uiMessages.push({
-          id: generateId('msg'),
-          role: 'assistant',
-          steps: persistedSteps,
-          text: finalAssistantText || '',
-          ...(combinedThinking ? { thinking: combinedThinking } : {}),
-          ...(turnState.turnSyllabus ? { syllabus: turnState.turnSyllabus } : {}),
-          ...(turnState.turnSyllabuses.length > 0 ? { syllabuses: turnState.turnSyllabuses } : {}),
-          ...(turnState.createdTopicName ? { createdTopicName: turnState.createdTopicName } : {}),
-          ...(turnState.createdTopicNames.length > 0 ? { createdTopicNames: turnState.createdTopicNames } : {}),
-          ...(turnState.createdPractice ? { createdPractice: turnState.createdPractice } : {}),
-          ...(turnState.createdPractices.length > 0 ? { createdPractices: turnState.createdPractices } : {})
-        })
-      }
-
-      updateThreadContextUsage(thread, { systemPrompt, lastUsage })
-      await writeThread(workspacePath, thread)
-      return {
-        ok: true,
-        thread,
-        workspaceUpdated: turnState.workspaceUpdated,
-        workspaceData: turnState.latestWorkspaceData,
-        linkedTopic: turnState.createdTopicName || thread.topicName || null,
-        createdTopics: turnState.createdTopicNames,
-        practiceUpdated: turnState.createdPractices.length > 0,
-        createdPractice: turnState.createdPractice || null,
-        createdPractices: turnState.createdPractices
-      }
-    }
-  }
-
-  const combinedThinking = thinkingChunks.join('\n\n').trim()
-  const persistedSteps = turnSteps.filter(
-    (s) => (s.type !== 'status' && s.type !== 'thinking-status') || s.status === 'error'
-  )
-  if (
-    finalAssistantText ||
-    persistedSteps.length > 0 ||
-    turnState.turnSyllabus ||
-    turnState.createdTopicNames.length > 0 ||
-    turnState.createdPractices.length > 0 ||
-    combinedThinking
-  ) {
-    const autoFallbackText = (() => {
-      if (finalAssistantText) return finalAssistantText
-      const parts = []
-      if (turnState.createdTopicNames.length > 0) {
-        parts.push(`Bidang ${turnState.createdTopicNames.map((n) => `**${n}**`).join(', ')} beserta roadmap lengkapnya berhasil dibuat.`)
-      } else if (turnState.turnSyllabuses.length > 0) {
-        parts.push('Berikut rancangan rencana pembelajaran yang telah disusun:')
-      }
-      if (turnState.createdPractices.length === 1) {
-        parts.push(`Latihan "${turnState.createdPractices[0].title}" berhasil dibuat.`)
-      } else if (turnState.createdPractices.length > 1) {
-        parts.push(`${turnState.createdPractices.length} latihan soal berhasil dibuat.`)
-      }
-      return parts.join(' ')
-    })()
-
-    thread.uiMessages.push({
-      id: generateId('msg'),
-      role: 'assistant',
-      steps: persistedSteps,
-      text: autoFallbackText,
-      ...(combinedThinking ? { thinking: combinedThinking } : {}),
-      ...(turnState.turnSyllabus ? { syllabus: turnState.turnSyllabus } : {}),
-      ...(turnState.turnSyllabuses.length > 0 ? { syllabuses: turnState.turnSyllabuses } : {}),
-      ...(turnState.createdTopicName ? { createdTopicName: turnState.createdTopicName } : {}),
-      ...(turnState.createdTopicNames.length > 0 ? { createdTopicNames: turnState.createdTopicNames } : {}),
-      ...(turnState.createdPractice ? { createdPractice: turnState.createdPractice } : {}),
-      ...(turnState.createdPractices.length > 0 ? { createdPractices: turnState.createdPractices } : {})
-    })
-  }
-
-  updateThreadContextUsage(thread, { systemPrompt, lastUsage })
-  await writeThread(workspacePath, thread)
-  return {
-    ok: true,
-    thread,
-    workspaceUpdated: turnState.workspaceUpdated,
-    workspaceData: turnState.latestWorkspaceData,
-    linkedTopic: turnState.createdTopicName || thread.topicName || null,
-    createdTopics: turnState.createdTopicNames,
-    practiceUpdated: turnState.createdPractices.length > 0,
-    createdPractice: turnState.createdPractice || null,
-    createdPractices: turnState.createdPractices
-  }
-  } finally {
-    if (ownsToken) {
-      releaseChatTurnToken(turnToken)
-    }
-  }
-}
-
 // =============================================================================
 // 6. PUBLIC API UNTUK IPC HANDLERS
 // =============================================================================
@@ -3657,26 +2955,37 @@ async function buildAcpSystemPrompt(workspacePath, thread) {
 }
 
 async function resolveActiveAcpAgent({ externalAgentId, model, thread } = {}) {
-  if (externalAgentId !== undefined) {
-    if (!externalAgentId) return null
+  if (externalAgentId) {
     const byId = await getInstalledAcpAgentById(externalAgentId)
-    return byId && byId.enabled !== false ? byId : null
+    if (byId && byId.enabled !== false) return byId
   }
   if (typeof model === 'string' && model.toLowerCase().startsWith('acp:')) {
     const bySel = await getInstalledAcpAgentBySelection(model)
-    return bySel && bySel.enabled !== false ? bySel : null
+    if (bySel && bySel.enabled !== false) return bySel
   }
   if (thread?.acpAgentId) {
     const byThread = await getInstalledAcpAgentById(thread.acpAgentId)
-    return byThread && byThread.enabled !== false ? byThread : null
+    if (byThread && byThread.enabled !== false) return byThread
   }
   const appSettings = await readAppSettings()
   const settingAgentId = appSettings?.ai?.acp?.activeAgentId
   if (settingAgentId) {
     const bySetting = await getInstalledAcpAgentById(settingAgentId)
-    return bySetting && bySetting.enabled !== false ? bySetting : null
+    if (bySetting && bySetting.enabled !== false) return bySetting
   }
-  return null
+  const enabledAgents = await listEnabledAcpAgents()
+  return enabledAgents[0] || null
+}
+
+function createNoAcpAgentError() {
+  return new AiServiceError(
+    'Belum ada agen AI ACP yang terpasang atau aktif. Pasang dan aktifkan agen ACP di Setelan AI terlebih dahulu.',
+    {
+      code: 'ACP_AGENT_REQUIRED',
+      provider: '',
+      needsSettings: true
+    }
+  )
 }
 
 async function executeExternalAcpTurn({
@@ -3692,10 +3001,14 @@ async function executeExternalAcpTurn({
   onAuthProgress = () => {}
 }) {
   if (model && !String(model).toLowerCase().startsWith('acp:')) {
-    thread.model = normalizeCloudModelName(model)
+    thread.model = String(model).trim()
   }
-  thread.model = normalizeCloudModelName(thread.model || DEFAULT_CLOUD_MODEL)
-  thread.thinkingLevel = thinkingLevel || thread.thinkingLevel || 'Medium'
+  thread.model =
+    String(thread.model || '').trim() ||
+    acpAgent?.preferredModel ||
+    acpAgent?.modelsCatalog?.currentModelId ||
+    ''
+  thread.thinkingLevel = thinkingLevel || thread.thinkingLevel || acpAgent?.preferredThinkingLevel || 'Medium'
 
   const beforeSnapshot = workspaceCallbacks?.reloadWorkspaceData
     ? await workspaceCallbacks.reloadWorkspaceData(workspacePath)
@@ -4046,113 +3359,61 @@ export async function sendChatMessage({
   await writeThread(workspacePath, thread)
 
   const acpAgent = await resolveActiveAcpAgent({ externalAgentId, model, thread })
+  if (!acpAgent) {
+    const noAgentErr = createNoAcpAgentError()
+    thread.llmHistory = thread.llmHistory.slice(0, prevLlmLen)
+    const targetUiLen = isRetrySameUserMsg ? prevUiLen : prevUiLen + 1
+    if (thread.uiMessages.length > targetUiLen) {
+      thread.uiMessages = thread.uiMessages.slice(0, targetUiLen)
+    }
+    await writeThread(workspacePath, thread)
+    return {
+      ok: false,
+      thread,
+      error: {
+        code: noAgentErr.code,
+        provider: '',
+        message: noAgentErr.message,
+        isRateLimit: false,
+        needsSettings: true,
+        retryPayload: {
+          type: 'message',
+          text: cleanText,
+          ...(cleanMentions.length > 0 ? { mentions: cleanMentions } : {})
+        }
+      }
+    }
+  }
+
   const turnToken = registerChatTurnToken(thread.id)
-  if (acpAgent) {
-    const onAbortAcp = () => {
-      cancelActiveAcpTurn(acpAgent.id, workspacePath, thread.id).catch(() => {})
-    }
-    turnToken.controller.signal.addEventListener('abort', onAbortAcp, { once: true })
-    try {
-      return await executeExternalAcpTurn({
-        acpAgent,
-        workspacePath,
-        thread,
-        promptText: llmUserContent,
-        model,
-        thinkingLevel,
-        workspaceCallbacks,
-        onProgress,
-        onPermissionRequest,
-        onAuthProgress
-      })
-    } catch (err) {
-      const isAcpErr = err instanceof AcpError
-      const wasCancelled = turnToken.controller.signal.aborted
-      if (!err?.workspaceUpdated) {
-        thread.llmHistory = thread.llmHistory.slice(0, prevLlmLen)
-        const targetUiLen = isRetrySameUserMsg ? prevUiLen : prevUiLen + 1
-        if (thread.uiMessages.length > targetUiLen) {
-          thread.uiMessages = thread.uiMessages.slice(0, targetUiLen)
-        }
-      }
-      if (wasCancelled) {
-        thread.uiMessages.push({
-          id: generateId('msg'),
-          role: 'assistant',
-          steps: [],
-          text: 'Respons AI dihentikan oleh pengguna.'
-        })
-        await writeThread(workspacePath, thread)
-        return {
-          ok: true,
-          cancelled: true,
-          thread
-        }
-      }
-      await writeThread(workspacePath, thread)
-
-      return {
-        ok: false,
-        thread,
-        error: {
-          code: isAcpErr ? err.code : 'ACP_ERROR',
-          agentId: isAcpErr ? err.agentId || acpAgent.id : acpAgent.id,
-          provider: isAcpErr ? err.agentName || acpAgent.name : acpAgent.name,
-          authMethods: isAcpErr && Array.isArray(err.authMethods) ? err.authMethods : [],
-          message: err?.message || `Gagal menjalankan agen eksternal ${acpAgent.name}.`,
-          isRateLimit: false,
-          needsSettings: isAcpErr ? err.needsSettings : true,
-          retryPayload: {
-            type: 'message',
-            text: cleanText,
-            ...(cleanMentions.length > 0 ? { mentions: cleanMentions } : {})
-          }
-        }
-      }
-    } finally {
-      turnToken.controller.signal.removeEventListener('abort', onAbortAcp)
-      releaseChatTurnToken(turnToken)
-    }
+  const onAbortAcp = () => {
+    cancelActiveAcpTurn(acpAgent.id, workspacePath, thread.id).catch(() => {})
   }
-
-  if (externalAgentId === null || externalAgentId === '') {
-    thread.acpAgentId = null
-  }
-
+  turnToken.controller.signal.addEventListener('abort', onAbortAcp, { once: true })
   try {
-    return await runAgentLoop({
+    return await executeExternalAcpTurn({
+      acpAgent,
       workspacePath,
       thread,
+      promptText: llmUserContent,
       model,
       thinkingLevel,
       workspaceCallbacks,
       onProgress,
-      turnToken
+      onPermissionRequest,
+      onAuthProgress
     })
   } catch (err) {
-    const aiErr =
-      err instanceof AiServiceError
-        ? err
-        : new AiServiceError(err?.message || 'Terjadi kesalahan saat memproses permintaan AI.')
-
-    if (!turnToken.workspaceUpdated) {
+    const isAcpErr = err instanceof AcpError
+    const wasCancelled = turnToken.controller.signal.aborted
+    if (!err?.workspaceUpdated) {
       thread.llmHistory = thread.llmHistory.slice(0, prevLlmLen)
       const targetUiLen = isRetrySameUserMsg ? prevUiLen : prevUiLen + 1
       if (thread.uiMessages.length > targetUiLen) {
         thread.uiMessages = thread.uiMessages.slice(0, targetUiLen)
       }
-    } else {
-      // Pertahankan histori alat yang sudah mengubah workspace, namun pangkas assistant toolCalls menggantung tanpa respons tool
-      while (
-        thread.llmHistory.length > prevLlmLen &&
-        thread.llmHistory[thread.llmHistory.length - 1]?.role === 'assistant' &&
-        Array.isArray(thread.llmHistory[thread.llmHistory.length - 1]?.toolCalls) &&
-        thread.llmHistory[thread.llmHistory.length - 1].toolCalls.length > 0
-      ) {
-        thread.llmHistory.pop()
-      }
     }
-    if (aiErr.code === 'TURN_CANCELLED') {
+    if (wasCancelled) {
       thread.uiMessages.push({
         id: generateId('msg'),
         role: 'assistant',
@@ -4172,11 +3433,13 @@ export async function sendChatMessage({
       ok: false,
       thread,
       error: {
-        code: aiErr.code,
-        provider: aiErr.provider,
-        message: aiErr.message,
-        isRateLimit: aiErr.isRateLimit,
-        needsSettings: aiErr.needsSettings,
+        code: isAcpErr ? err.code : 'ACP_ERROR',
+        agentId: isAcpErr ? err.agentId || acpAgent.id : acpAgent.id,
+        provider: isAcpErr ? err.agentName || acpAgent.name : acpAgent.name,
+        authMethods: isAcpErr && Array.isArray(err.authMethods) ? err.authMethods : [],
+        message: err?.message || `Gagal menjalankan agen eksternal ${acpAgent.name}.`,
+        isRateLimit: false,
+        needsSettings: isAcpErr ? err.needsSettings : true,
         retryPayload: {
           type: 'message',
           text: cleanText,
@@ -4185,6 +3448,7 @@ export async function sendChatMessage({
       }
     }
   } finally {
+    turnToken.controller.signal.removeEventListener('abort', onAbortAcp)
     releaseChatTurnToken(turnToken)
   }
 }
@@ -4331,103 +3595,71 @@ export async function answerPendingQuestion({
   await writeThread(workspacePath, thread)
 
   const acpAgent = await resolveActiveAcpAgent({ externalAgentId, model, thread })
-  const turnToken = registerChatTurnToken(thread.id)
-  if (acpAgent) {
-    const acpEvalNote =
-      probingEval?.outcome === 'correct'
-        ? ' (Evaluasi sistem: BENAR — sudah ditampilkan di kartu hasil UI)'
-        : probingEval?.outcome === 'incorrect'
-          ? ` (Evaluasi sistem: KURANG TEPAT, kunci benar: ${probingEval.correctKey} — sudah ditampilkan di kartu hasil UI)`
-          : probingEval?.outcome === 'idontknow'
-            ? probingEval.correctKey
-              ? ` (Pelajar memilih "Saya belum tahu bagian ini", kunci benar: ${probingEval.correctKey} — sudah ditampilkan di kartu hasil UI)`
-              : ' (Pelajar memilih "Saya belum tahu bagian ini")'
-            : ''
-    const acpAnswerPrompt = pendingQ?.prompt
-      ? `Jawaban pelajar atas pertanyaan "${pendingQ.prompt}":\n${cleanAnswer}${acpEvalNote}`
-      : `Jawaban pelajar: ${cleanAnswer}${acpEvalNote}`
-
-    const onAbortAcp = () => {
-      cancelActiveAcpTurn(acpAgent.id, workspacePath, thread.id).catch(() => {})
-    }
-    turnToken.controller.signal.addEventListener('abort', onAbortAcp, { once: true })
-    try {
-      return await executeExternalAcpTurn({
-        acpAgent,
-        workspacePath,
-        thread,
-        promptText: acpAnswerPrompt,
-        model,
-        thinkingLevel,
-        workspaceCallbacks,
-        onProgress,
-        onPermissionRequest,
-        onAuthProgress
-      })
-    } catch (err) {
-      const isAcpErr = err instanceof AcpError
-      const wasCancelled = turnToken.controller.signal.aborted
-      thread.pendingQuestion = pendingQ || null
-      thread.llmHistory = thread.llmHistory.slice(0, prevLlmLen)
-      thread.uiMessages = thread.uiMessages.slice(0, prevUiLen)
-      await writeThread(workspacePath, thread)
-      if (wasCancelled) {
-        return {
-          ok: true,
-          cancelled: true,
-          thread
-        }
-      }
-
-      return {
-        ok: false,
-        thread,
-        error: {
-          code: isAcpErr ? err.code : 'ACP_ERROR',
-          agentId: isAcpErr ? err.agentId || acpAgent.id : acpAgent.id,
-          provider: isAcpErr ? err.agentName || acpAgent.name : acpAgent.name,
-          authMethods: isAcpErr && Array.isArray(err.authMethods) ? err.authMethods : [],
-          message: err?.message || `Gagal memproses jawaban melalui ${acpAgent.name}.`,
-          isRateLimit: false,
-          needsSettings: isAcpErr ? err.needsSettings : true,
-          retryPayload: {
-            type: 'answer',
-            toolCallId: resolvedToolCallId,
-            answerText: cleanAnswer,
-            answerKey
-          }
-        }
-      }
-    } finally {
-      turnToken.controller.signal.removeEventListener('abort', onAbortAcp)
-      releaseChatTurnToken(turnToken)
-    }
-  }
-
-  if (externalAgentId === null || externalAgentId === '') {
-    thread.acpAgentId = null
-  }
-  try {
-    return await runAgentLoop({
-      workspacePath,
-      thread,
-      model,
-      thinkingLevel,
-      workspaceCallbacks,
-      onProgress,
-      turnToken
-    })
-  } catch (err) {
-    const aiErr =
-      err instanceof AiServiceError
-        ? err
-        : new AiServiceError(err?.message || 'Terjadi kesalahan saat memproses jawaban.')
-
+  if (!acpAgent) {
+    const noAgentErr = createNoAcpAgentError()
     thread.pendingQuestion = pendingQ || null
     thread.llmHistory = thread.llmHistory.slice(0, prevLlmLen)
     thread.uiMessages = thread.uiMessages.slice(0, prevUiLen)
     await writeThread(workspacePath, thread)
-    if (aiErr.code === 'TURN_CANCELLED') {
+    return {
+      ok: false,
+      thread,
+      error: {
+        code: noAgentErr.code,
+        provider: '',
+        message: noAgentErr.message,
+        isRateLimit: false,
+        needsSettings: true,
+        retryPayload: {
+          type: 'answer',
+          toolCallId: resolvedToolCallId,
+          answerText: cleanAnswer,
+          answerKey
+        }
+      }
+    }
+  }
+
+  const turnToken = registerChatTurnToken(thread.id)
+  const acpEvalNote =
+    probingEval?.outcome === 'correct'
+      ? ' (Evaluasi sistem: BENAR — sudah ditampilkan di kartu hasil UI)'
+      : probingEval?.outcome === 'incorrect'
+        ? ` (Evaluasi sistem: KURANG TEPAT, kunci benar: ${probingEval.correctKey} — sudah ditampilkan di kartu hasil UI)`
+        : probingEval?.outcome === 'idontknow'
+          ? probingEval.correctKey
+            ? ` (Pelajar memilih "Saya belum tahu bagian ini", kunci benar: ${probingEval.correctKey} — sudah ditampilkan di kartu hasil UI)`
+            : ' (Pelajar memilih "Saya belum tahu bagian ini")'
+          : ''
+  const acpAnswerPrompt = pendingQ?.prompt
+    ? `Jawaban pelajar atas pertanyaan "${pendingQ.prompt}":\n${cleanAnswer}${acpEvalNote}`
+    : `Jawaban pelajar: ${cleanAnswer}${acpEvalNote}`
+
+  const onAbortAcp = () => {
+    cancelActiveAcpTurn(acpAgent.id, workspacePath, thread.id).catch(() => {})
+  }
+  turnToken.controller.signal.addEventListener('abort', onAbortAcp, { once: true })
+  try {
+    return await executeExternalAcpTurn({
+      acpAgent,
+      workspacePath,
+      thread,
+      promptText: acpAnswerPrompt,
+      model,
+      thinkingLevel,
+      workspaceCallbacks,
+      onProgress,
+      onPermissionRequest,
+      onAuthProgress
+    })
+  } catch (err) {
+    const isAcpErr = err instanceof AcpError
+    const wasCancelled = turnToken.controller.signal.aborted
+    thread.pendingQuestion = pendingQ || null
+    thread.llmHistory = thread.llmHistory.slice(0, prevLlmLen)
+    thread.uiMessages = thread.uiMessages.slice(0, prevUiLen)
+    await writeThread(workspacePath, thread)
+    if (wasCancelled) {
       return {
         ok: true,
         cancelled: true,
@@ -4439,11 +3671,13 @@ export async function answerPendingQuestion({
       ok: false,
       thread,
       error: {
-        code: aiErr.code,
-        provider: aiErr.provider,
-        message: aiErr.message,
-        isRateLimit: aiErr.isRateLimit,
-        needsSettings: aiErr.needsSettings,
+        code: isAcpErr ? err.code : 'ACP_ERROR',
+        agentId: isAcpErr ? err.agentId || acpAgent.id : acpAgent.id,
+        provider: isAcpErr ? err.agentName || acpAgent.name : acpAgent.name,
+        authMethods: isAcpErr && Array.isArray(err.authMethods) ? err.authMethods : [],
+        message: err?.message || `Gagal memproses jawaban melalui ${acpAgent.name}.`,
+        isRateLimit: false,
+        needsSettings: isAcpErr ? err.needsSettings : true,
         retryPayload: {
           type: 'answer',
           toolCallId: resolvedToolCallId,
@@ -4453,6 +3687,7 @@ export async function answerPendingQuestion({
       }
     }
   } finally {
+    turnToken.controller.signal.removeEventListener('abort', onAbortAcp)
     releaseChatTurnToken(turnToken)
   }
 }
@@ -4529,11 +3764,10 @@ export async function confirmAndLinkTopicFromThread({
   const createdRes = await workspaceCallbacks.createFieldWithNotes({
     workspacePath,
     fieldName: targetName,
-    model: normalizeCloudModelName(
-      (typeof model === 'string' && !model.toLowerCase().startsWith('acp:') && model) ||
-        thread.model ||
-        DEFAULT_CLOUD_MODEL
-    ),
+    model:
+      (typeof model === 'string' && !model.toLowerCase().startsWith('acp:') && model.trim()) ||
+      thread.model ||
+      '',
     thinkingLevel: thinkingLevel || thread.thinkingLevel || 'Medium',
     notes: [],
     roadmapPlan: plan || null,
@@ -4618,10 +3852,9 @@ export async function confirmAndLinkTopicFromThread({
 }
 
 /**
- * Menjalankan satu putaran inferensi AI terstruktur (tanpa chat tools) untuk
+ * Menjalankan satu putaran inferensi AI terstruktur (tanpa chat tools) melalui External ACP Agent untuk
  * pembuatan soal latihan, evaluasi jawaban, pembuatan latihan coding, dan review kode.
- * Mendukung Cloud Providers (Google/Anthropic/OpenAI), Local AI (Ollama/llama.cpp), dan External ACP Agent.
- * Mematuhi kebijakan Zero-Fallback: jika gagal, selalu melempar AiServiceError yang transparan.
+ * Mematuhi kebijakan Zero-Fallback: jika agen ACP belum aktif atau gagal, selalu melempar AiServiceError yang transparan.
  */
 export async function runStructuredAiCompletion({
   workspacePath = null,
@@ -4638,13 +3871,14 @@ export async function runStructuredAiCompletion({
     })
   }
 
-  const wsSettings = workspacePath ? await readWorkspaceSettingsCached(workspacePath) : null
+  if (!workspacePath) {
+    throw new AiServiceError('Workspace aktif diperlukan untuk menjalankan agen ACP.', {
+      code: 'WORKSPACE_REQUIRED'
+    })
+  }
+
+  const wsSettings = await readWorkspaceSettingsCached(workspacePath)
   const wsDefaults = wsSettings?.aiDefaults || {}
-  const resolvedModel = normalizeCloudModelName(
-    (typeof model === 'string' && !model.toLowerCase().startsWith('acp:') && model.trim()) ||
-      wsDefaults.model ||
-      DEFAULT_CLOUD_MODEL
-  )
   const resolvedThinking = thinkingLevel || wsDefaults.thinkingLevel || 'Medium'
 
   const acpAgent = await resolveActiveAcpAgent({
@@ -4653,76 +3887,56 @@ export async function runStructuredAiCompletion({
     thread: null
   })
 
-  if (acpAgent && workspacePath) {
-    const acpEffectiveModel =
-      acpAgent?.preferredModel ||
-      (typeof model === 'string' && !model.toLowerCase().startsWith('acp:') && model.trim()) ||
-      acpAgent?.modelsCatalog?.currentModelId ||
-      resolvedModel
-    const acpEffectiveThinking =
-      acpAgent?.preferredThinkingLevel || resolvedThinking
-    try {
-      const acpRes = await runAcpPromptTurn({
-        agentEntry: acpAgent,
-        workspacePath,
-        threadId: generateId('practice_acp'),
-        existingSessionId: null,
-        promptText: cleanUserPrompt,
-        systemPreamble:
-          String(systemPrompt || '') +
-          '\n\nINSTRUKSI LINGKUNGAN: Jawab langsung sesuai format yang diminta dalam respons teks tanpa menjalankan perintah shell atau memodifikasi file workspace.',
-        model: acpEffectiveModel,
-        thinkingLevel: acpEffectiveThinking,
-        mcpTools: [],
-        allowNoteCreation: false
-      })
-      const text = String(acpRes?.text || '').trim()
-      if (!text) {
-        throw new AiServiceError(
-          `Agen eksternal ${acpAgent.name} tidak mengembalikan respons yang dapat diproses.`,
-          { code: 'EMPTY_RESPONSE', provider: acpAgent.name }
-        )
-      }
-      return {
-        text,
-        provider: acpAgent.name,
-        model: resolvedModel,
-        usedExternalAgent: true
-      }
-    } catch (err) {
-      if (err instanceof AiServiceError) throw err
-      const isAcpErr = err instanceof AcpError || err?.name === 'AcpError'
+  if (!acpAgent) {
+    throw createNoAcpAgentError()
+  }
+
+  const acpEffectiveModel =
+    acpAgent?.preferredModel ||
+    (typeof model === 'string' && !model.toLowerCase().startsWith('acp:') && model.trim()) ||
+    acpAgent?.modelsCatalog?.currentModelId ||
+    wsDefaults.model ||
+    ''
+  const acpEffectiveThinking = acpAgent?.preferredThinkingLevel || resolvedThinking
+
+  try {
+    const acpRes = await runAcpPromptTurn({
+      agentEntry: acpAgent,
+      workspacePath,
+      threadId: generateId('practice_acp'),
+      existingSessionId: null,
+      promptText: cleanUserPrompt,
+      systemPreamble:
+        String(systemPrompt || '') +
+        '\n\nINSTRUKSI LINGKUNGAN: Jawab langsung sesuai format yang diminta dalam respons teks tanpa menjalankan perintah shell atau memodifikasi file workspace.',
+      model: acpEffectiveModel,
+      thinkingLevel: acpEffectiveThinking,
+      mcpTools: [],
+      allowNoteCreation: false
+    })
+    const text = String(acpRes?.text || '').trim()
+    if (!text) {
       throw new AiServiceError(
-        err?.message || `Gagal berkomunikasi dengan agen eksternal ${acpAgent.name}.`,
-        {
-          code: isAcpErr ? err.code || 'ACP_ERROR' : 'ACP_ERROR',
-          provider: acpAgent.name,
-          needsSettings: Boolean(err?.needsSettings)
-        }
+        `Agen eksternal ${acpAgent.name} tidak mengembalikan respons yang dapat diproses.`,
+        { code: 'EMPTY_RESPONSE', provider: acpAgent.name }
       )
     }
-  }
-
-  const response = await invokeProviderModel({
-    modelDisplayName: resolvedModel,
-    thinkingLevel: resolvedThinking,
-    systemPrompt: String(systemPrompt || ''),
-    llmHistory: [{ role: 'user', content: cleanUserPrompt }],
-    tools: []
-  })
-
-  const text = String(response?.content || '').trim()
-  if (!text) {
+    return {
+      text,
+      provider: acpAgent.name,
+      model: acpEffectiveModel,
+      usedExternalAgent: true
+    }
+  } catch (err) {
+    if (err instanceof AiServiceError) throw err
+    const isAcpErr = err instanceof AcpError || err?.name === 'AcpError'
     throw new AiServiceError(
-      'Model AI tidak mengembalikan konten jawaban. Silakan coba kembali atau periksa konfigurasi AI di Setelan.',
-      { code: 'EMPTY_RESPONSE', needsSettings: true }
+      err?.message || `Gagal berkomunikasi dengan agen eksternal ${acpAgent.name}.`,
+      {
+        code: isAcpErr ? err.code || 'ACP_ERROR' : 'ACP_ERROR',
+        provider: acpAgent.name,
+        needsSettings: Boolean(err?.needsSettings)
+      }
     )
-  }
-
-  return {
-    text,
-    provider: resolvedModel,
-    model: resolvedModel,
-    usedExternalAgent: false
   }
 }
