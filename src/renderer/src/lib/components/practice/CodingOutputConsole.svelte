@@ -5,7 +5,8 @@
     ChevronUp,
     Loader2,
     Settings,
-    Lock
+    Lock,
+    AlertTriangle
   } from 'lucide-svelte'
 
   let {
@@ -133,6 +134,36 @@
         <div class="text-[var(--text-muted)]">(tidak ada output eksekusi)</div>
       {:else}
         <div class="space-y-3">
+          {#if runResult.hasEnvironmentError && runResult.environmentError}
+            <div
+              class="rounded-lg border p-3 font-sans text-xs space-y-1.5"
+              style="background-color: color-mix(in srgb, var(--accent-yellow) 10%, var(--bg-secondary)); border-color: color-mix(in srgb, var(--accent-yellow) 35%, transparent);"
+            >
+              <div class="flex items-center gap-1.5 font-semibold text-[var(--accent-yellow)]">
+                <AlertTriangle class="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  Error Lingkungan Eksekusi ({runResult.environmentError.codeHex || `Exit ${runResult.environmentError.exitCode}`}): {runResult.environmentError.title}
+                </span>
+              </div>
+              <p class="text-[var(--text-primary)] leading-relaxed">
+                {runResult.environmentError.message}
+              </p>
+              <p class="text-[var(--text-secondary)] leading-relaxed">
+                {runResult.environmentError.suggestion}
+              </p>
+              <div class="pt-0.5">
+                <button
+                  type="button"
+                  onclick={() => onOpenSettings('cli-tools')}
+                  class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-[var(--bg-surface)] border border-[var(--border-color)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+                >
+                  <Settings class="w-3.5 h-3.5" />
+                  <span>Buka Setelan Bahasa &amp; CLI</span>
+                </button>
+              </div>
+            </div>
+          {/if}
+
           {#each results as resCase, idx (resCase.id || idx)}
             {@const status = getCaseStatus(resCase)}
             {@const hasStdout = String(resCase.actualOutput ?? '') !== ''}

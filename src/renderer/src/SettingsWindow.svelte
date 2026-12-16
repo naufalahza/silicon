@@ -541,7 +541,14 @@
         },
         hotkeys: resolveHotkeyMap(res.appSettings),
         cliTools: {
-          overrides: { ...(res.appSettings.cliTools?.overrides || {}) },
+          overrides: Object.fromEntries(
+            Object.entries(res.appSettings.cliTools?.overrides || {}).map(([k, v]) => [
+              k,
+              v && typeof v === 'object'
+                ? { ...v, ...(v.execution ? { execution: { ...v.execution } } : {}) }
+                : v
+            ])
+          ),
           customTools: Array.isArray(res.appSettings.cliTools?.customTools)
             ? res.appSettings.cliTools.customTools.map((t) => ({ ...t }))
             : []

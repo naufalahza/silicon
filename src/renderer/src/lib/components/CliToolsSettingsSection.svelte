@@ -19,6 +19,9 @@
     Box
   } from 'lucide-svelte'
   import ProgrammingLanguageIcon from './ProgrammingLanguageIcon.svelte'
+  import LanguageExecutionSettings, {
+    formatLanguageExecutionBadge
+  } from './LanguageExecutionSettings.svelte'
 
   let {
     cliTools = $bindable({ overrides: {}, customTools: [] }),
@@ -26,6 +29,7 @@
   } = $props()
 
   let detectedTools = $state([])
+  let detectedPlatform = $state('win32')
   let isScanning = $state(false)
   let scanError = $state('')
   let activeCategory = $state('all')
@@ -71,18 +75,23 @@
   }
 
   function getOverride(toolId) {
-    return cliTools?.overrides?.[toolId] || { enabled: true, command: '' }
+    return cliTools?.overrides?.[toolId] || { enabled: true, command: '', execution: null }
   }
 
   function updateOverride(toolId, patch) {
     ensureCliToolsShape()
     const prev = getOverride(toolId)
-    const nextEntry = {
-      enabled: patch.enabled !== undefined ? Boolean(patch.enabled) : prev.enabled !== false,
-      command: patch.command !== undefined ? String(patch.command) : prev.command || ''
-    }
+    const nextEnabled = patch.enabled !== undefined ? Boolean(patch.enabled) : prev.enabled !== false
+    const nextCommand = patch.command !== undefined ? String(patch.command) : prev.command || ''
+    const nextExecution =
+      patch.execution !== undefined ? patch.execution : prev.execution || null
+
+    const nextEntry = nextExecution
+      ? { enabled: nextEnabled, command: nextCommand, execution: nextExecution }
+      : { enabled: nextEnabled, command: nextCommand }
+
     const nextOverrides = { ...(cliTools.overrides || {}) }
-    if (nextEntry.enabled && !nextEntry.command.trim()) {
+    if (nextEntry.enabled && !nextEntry.command.trim() && !nextExecution) {
       delete nextOverrides[toolId]
     } else {
       nextOverrides[toolId] = nextEntry
@@ -140,6 +149,7 @@
       })
       if (reqId !== detectSeq) return
       detectedTools = Array.isArray(res?.tools) ? res.tools : []
+      if (res?.platform) detectedPlatform = res.platform
       if (showToast) {
         onFeedback('success', 'Pemindaian bahasa pemrograman dan tool CLI selesai.')
       }
@@ -417,6 +427,7 @@
             {@const override = getOverride(tool.id)}
             {@const isExpanded = Boolean(expandedToolIds[tool.id])}
             {@const probeFeedback = probeResults[tool.id]}
+            {@const execBadge = formatLanguageExecutionBadge(tool.id, override.execution, detectedPlatform)}
             <div
               class="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-secondary)] transition-colors"
             >
@@ -443,6 +454,13 @@
                           class="px-1.5 py-0.5 rounded text-[10.5px] font-medium bg-[var(--bg-surface)] text-[var(--accent-blue)] border border-[var(--border-subtle)]"
                         >
                           Manual
+                        </span>
+                      {/if}
+                      {#if execBadge}
+                        <span
+                          class="px-1.5 py-0.5 rounded text-[10.5px] font-mono bg-[var(--bg-primary)] text-[var(--text-secondary)] border border-[var(--border-subtle)]"
+                        >
+                          {execBadge}
                         </span>
                       {/if}
                     </div>
@@ -588,6 +606,14 @@
                       {/if}
                     </div>
                   {/if}
+
+                  <LanguageExecutionSettings
+                    toolId={tool.id}
+                    activeCommand={override.command.trim() || tool.activeCommand || ''}
+                    platform={detectedPlatform}
+                    execution={override.execution || null}
+                    onChange={(nextExec) => updateOverride(tool.id, { execution: nextExec })}
+                  />
                 </div>
               {/if}
             </div>

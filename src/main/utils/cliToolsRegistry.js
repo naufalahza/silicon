@@ -1,3 +1,5 @@
+import { sanitizeLanguageExecution } from './codingRunnerConfig.js'
+
 const SHELL_METACHAR_RE = /[;&|`$<>()\r\n\0]/
 const CUSTOM_TOOL_ID_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/
 
@@ -235,8 +237,10 @@ export function sanitizeCliToolsSettings(raw = {}) {
     if (!entry || typeof entry !== 'object') continue
     const enabled = entry.enabled !== false
     const command = sanitizeCliCommand(entry.command || '')
-    if (!enabled || command) {
-      overrides[tool.id] = { enabled, command }
+    const execution =
+      tool.category === 'language' ? sanitizeLanguageExecution(tool.id, entry.execution) : null
+    if (!enabled || command || execution) {
+      overrides[tool.id] = execution ? { enabled, command, execution } : { enabled, command }
     }
   }
 

@@ -31,6 +31,10 @@ import {
 } from './utils/practiceJson.js'
 import { listWorkspaceSkills, readAppSettings } from './settingsService.js'
 import { resolveLanguageToolchain } from './cliToolService.js'
+import {
+  buildLanguageExecutionPlan,
+  diagnoseExecutionEnvironmentError
+} from './utils/codingRunnerConfig.js'
 import { runStructuredAiCompletion, AiServiceError } from './aiChatService.js'
 import {
   parsePracticeFrontmatter,
@@ -2550,64 +2554,30 @@ async function prepareExecutionCommand(language, solutionAbs, solutionDir) {
     }
   }
 
-  if (key === 'python' || key === 'javascript' || key === 'typescript') {
+  const plan = buildLanguageExecutionPlan({
+    toolId: toolchain.toolId,
+    command: toolchain.command,
+    prefixArgs: toolchain.prefixArgs || [],
+    javaRunCommand:
+      toolchain.toolId === 'java'
+        ? resolveSiblingJavaBinary(toolchain.resolvedPath || toolchain.command)
+        : 'java',
+    solutionAbs,
+    solutionDir,
+    outBin,
+    execution: toolchain.execution
+  })
+
+  if (!plan) {
     return {
-      ok: true,
-      runCmd: toolchain.command,
-      runArgs: [...(toolchain.prefixArgs || []), solutionAbs]
+      ok: false,
+      runtimeMissing: true,
+      error: `Eksekusi lokal untuk bahasa "${language}" belum didukung.`
     }
   }
 
-  if (key === 'go') {
-    const buildRes = await spawnSandboxedCommand(
-      toolchain.command,
-      ['build', '-o', outBin, solutionAbs],
-      { cwd: solutionDir, timeoutMs: COMPILE_TIMEOUT_MS }
-    )
-    if (buildRes.exitCode !== 0) {
-      return {
-        ok: false,
-        compileError: true,
-        error: buildRes.stderr || buildRes.stdout || 'Kompilasi Go gagal.'
-      }
-    }
-    return { ok: true, runCmd: outBin, runArgs: [] }
-  }
-
-  if (key === 'c++' || key === 'cpp') {
-    const buildRes = await spawnSandboxedCommand(
-      toolchain.command,
-      ['-std=c++17', '-O2', solutionAbs, '-o', outBin],
-      { cwd: solutionDir, timeoutMs: COMPILE_TIMEOUT_MS }
-    )
-    if (buildRes.exitCode !== 0) {
-      return {
-        ok: false,
-        compileError: true,
-        error: buildRes.stderr || buildRes.stdout || 'Kompilasi C++ gagal.'
-      }
-    }
-    return { ok: true, runCmd: outBin, runArgs: [] }
-  }
-
-  if (key === 'c') {
-    const buildRes = await spawnSandboxedCommand(
-      toolchain.command,
-      ['-O2', solutionAbs, '-o', outBin],
-      { cwd: solutionDir, timeoutMs: COMPILE_TIMEOUT_MS }
-    )
-    if (buildRes.exitCode !== 0) {
-      return {
-        ok: false,
-        compileError: true,
-        error: buildRes.stderr || buildRes.stdout || 'Kompilasi C gagal.'
-      }
-    }
-    return { ok: true, runCmd: outBin, runArgs: [] }
-  }
-
-  if (key === 'java') {
-    const buildRes = await spawnSandboxedCommand(toolchain.command, [solutionAbs], {
+  if (plan.compileCmd) {
+    const buildRes = await spawnSandboxedCommand(plan.compileCmd, plan.compileArgs, {
       cwd: solutionDir,
       timeoutMs: COMPILE_TIMEOUT_MS
     })
@@ -2615,35 +2585,15 @@ async function prepareExecutionCommand(language, solutionAbs, solutionDir) {
       return {
         ok: false,
         compileError: true,
-        error: buildRes.stderr || buildRes.stdout || 'Kompilasi Java gagal.'
+        error: buildRes.stderr || buildRes.stdout || `Kompilasi ${language} gagal.`
       }
     }
-    return {
-      ok: true,
-      runCmd: resolveSiblingJavaBinary(toolchain.resolvedPath || toolchain.command),
-      runArgs: ['-cp', solutionDir, 'Main']
-    }
-  }
-
-  if (key === 'rust') {
-    const buildRes = await spawnSandboxedCommand(toolchain.command, [solutionAbs, '-o', outBin], {
-      cwd: solutionDir,
-      timeoutMs: COMPILE_TIMEOUT_MS
-    })
-    if (buildRes.exitCode !== 0) {
-      return {
-        ok: false,
-        compileError: true,
-        error: buildRes.stderr || buildRes.stdout || 'Kompilasi Rust gagal.'
-      }
-    }
-    return { ok: true, runCmd: outBin, runArgs: [] }
   }
 
   return {
-    ok: false,
-    runtimeMissing: true,
-    error: `Eksekusi lokal untuk bahasa "${language}" belum didukung.`
+    ok: true,
+    runCmd: plan.runCmd,
+    runArgs: plan.runArgs
   }
 }
 
@@ -2708,6 +2658,7 @@ export async function runCodingTests({
 
   const results = []
   let passedCount = 0
+  let firstEnvironmentError = null
 
   for (const tc of effectiveCases) {
     const execRes = await spawnSandboxedCommand(prepared.runCmd, prepared.runArgs, {
@@ -2720,6 +2671,18 @@ export async function runCodingTests({
     const expectedNorm = normalizeOutputForCompare(tc.expectedOutput)
     const passed = !execRes.timedOut && execRes.exitCode === 0 && actualNorm === expectedNorm
     const isHiddenCase = Boolean(tc.isHidden)
+    const environmentError = passed
+      ? null
+      : diagnoseExecutionEnvironmentError({
+          exitCode: execRes.exitCode,
+          stdout: execRes.stdout,
+          stderr: execRes.stderr,
+          timedOut: execRes.timedOut
+        })
+
+    if (environmentError && !firstEnvironmentError) {
+      firstEnvironmentError = environmentError
+    }
 
     if (passed) passedCount += 1
 
@@ -2738,6 +2701,7 @@ export async function runCodingTests({
       exitCode: execRes.exitCode,
       timedOut: execRes.timedOut,
       durationMs: execRes.durationMs,
+      environmentError,
       passed
     })
   }
@@ -2749,6 +2713,8 @@ export async function runCodingTests({
     passedCount,
     totalCount: effectiveCases.length,
     allPassed: effectiveCases.length > 0 && passedCount === effectiveCases.length,
+    hasEnvironmentError: Boolean(firstEnvironmentError),
+    environmentError: firstEnvironmentError,
     results
   }
 }
@@ -2787,23 +2753,32 @@ export async function submitCodingSolution({
 Tugasmu:
 1. Tinjau kode perbaikan pelajar dibandingkan kode bermasalah awal, hasil eksekusi test case (termasuk kasus tersembunyi), kompleksitas waktu & ruang, serta kebersihan perbaikan bug.
 2. Pastikan akar penyebab bug benar-benar diperbaiki dengan bersih (bukan hardcode atau tambal sulam rapuh).
-3. Jika solusi belum lulus semua test case atau masih ada celah, JANGAN langsung menuliskan kode solusi lengkap — berikan panduan terarah agar pelajar bisa memperbaikinya sendiri.
-4. Gunakan Bahasa Indonesia yang jelas dan konstruktif.
-5. Kembalikan HANYA satu objek JSON valid.`
+3. PENTING — Deteksi False Negative Lingkungan Eksekusi: Jika hasil test case gagal karena error loader/lingkungan OS atau konfigurasi compiler/runtime (misalnya kode exit Windows 3221225785 / 0xC0000139 Entry Point Not Found DLL, 3221225781 / 0xC0000135 DLL Not Found, shared library missing, atau stdout kosong dengan exit code NTSTATUS) yang BUKAN disebabkan oleh kode pelajar, JANGAN salahkan kode pelajar. Evaluasi kebenaran logika kode pelajar secara langsung (beri verdict "accepted" jika logika & implementasi kode sudah benar) dan jelaskan secara transparan bahwa kegagalan test runner disebabkan masalah lingkungan eksekusi beserta saran perbaikannya (mis. mengaktifkan flag -static di Setelan Bahasa & CLI).
+4. Jika solusi memang belum benar secara logika atau masih ada celah, JANGAN langsung menuliskan kode solusi lengkap — berikan panduan terarah agar pelajar bisa memperbaikinya sendiri.
+5. Gunakan Bahasa Indonesia yang jelas dan konstruktif.
+6. Kembalikan HANYA satu objek JSON valid.`
     : `Kamu adalah Mentor Coding & Reviewer Kode Software Engineering.
 Tugasmu:
 1. Tinjau solusi kode pelajar berdasarkan deskripsi masalah, hasil eksekusi test case (termasuk kasus tersembunyi), kompleksitas waktu & ruang, serta kualitas rekayasa kode.
-2. Jika solusi belum lulus semua test case atau memiliki celah logika, JANGAN langsung menuliskan kode solusi lengkap — berikan analisis bug dan panduan perbaikan agar pelajar dapat menyelesaikannya sendiri.
-3. Gunakan Bahasa Indonesia yang jelas dan konstruktif.
-4. Kembalikan HANYA satu objek JSON valid.`
+2. PENTING — Deteksi False Negative Lingkungan Eksekusi: Jika hasil test case gagal karena error loader/lingkungan OS atau konfigurasi compiler/runtime (misalnya kode exit Windows 3221225785 / 0xC0000139 Entry Point Not Found DLL, 3221225781 / 0xC0000135 DLL Not Found, shared library missing, atau stdout kosong dengan exit code NTSTATUS) yang BUKAN disebabkan oleh kode pelajar, JANGAN salahkan kode pelajar. Evaluasi kebenaran logika kode pelajar secara langsung (beri verdict "accepted" jika logika & implementasi kode sudah benar) dan jelaskan secara transparan bahwa kegagalan test runner disebabkan masalah lingkungan eksekusi beserta saran perbaikannya (mis. mengaktifkan flag -static di Setelan Bahasa & CLI).
+3. Jika solusi memang belum benar secara logika atau memiliki celah, JANGAN langsung menuliskan kode solusi lengkap — berikan analisis bug dan panduan perbaikan agar pelajar dapat menyelesaikannya sendiri.
+4. Gunakan Bahasa Indonesia yang jelas dan konstruktif.
+5. Kembalikan HANYA satu objek JSON valid.`
+
+  const envNotice = runResult.hasEnvironmentError && runResult.environmentError
+    ? `\nPERINGATAN FALSE NEGATIVE LINGKUNGAN EKSEKUSI: Sistem mendeteksi kegagalan loader/lingkungan OS (${runResult.environmentError.codeHex || runResult.environmentError.exitCode} — ${runResult.environmentError.title}). ${runResult.environmentError.message} Saran: ${runResult.environmentError.suggestion}\n`
+    : ''
 
   const testSummaryText = runResult.ok
-    ? `Lulus ${runResult.passedCount}/${runResult.totalCount} test case.\nDetail:\n${JSON.stringify(
+    ? `Lulus ${runResult.passedCount}/${runResult.totalCount} test case.${envNotice}\nDetail:\n${JSON.stringify(
         runResult.results.map((r) => ({
           description: r.description,
           passed: r.passed,
           exitCode: r.exitCode,
           timedOut: r.timedOut,
+          environmentError: r.environmentError
+            ? `${r.environmentError.codeHex || r.environmentError.exitCode}: ${r.environmentError.title}`
+            : null,
           expected: r.isHidden ? '(hidden)' : r.expectedOutput,
           actual: r.isHidden ? (r.passed ? '(sesuai)' : '(tidak sesuai)') : r.actualOutput,
           stderr: r.stderr ? r.stderr.slice(0, 400) : ''
@@ -2889,9 +2864,10 @@ Kembalikan HANYA JSON valid dengan struktur berikut:
     }
   }
 
-  const isSolved = runResult.ok
-    ? Boolean(runResult.allPassed)
-    : Boolean(review && review.verdict === 'accepted')
+  const isSolved =
+    runResult.ok && !runResult.hasEnvironmentError
+      ? Boolean(runResult.allPassed)
+      : Boolean(review && review.verdict === 'accepted')
 
   const score =
     runResult.ok && runResult.totalCount > 0

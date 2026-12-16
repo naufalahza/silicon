@@ -13,6 +13,7 @@ import {
   sanitizeCliToolsSettings,
   sanitizeProbeArgs
 } from './utils/cliToolsRegistry.js'
+import { resolveEffectiveLanguageExecution } from './utils/codingRunnerConfig.js'
 
 const PROBE_TIMEOUT_MS = 3000
 const MAX_PROBE_OUTPUT_BYTES = 16 * 1024
@@ -513,7 +514,8 @@ export async function resolveLanguageToolchain(language, cliToolsSettings = null
         displayCommand: probe.command,
         prefixArgs: probe.args || [],
         resolvedPath: probe.resolvedPath,
-        version: probe.version
+        version: probe.version,
+        execution: resolveEffectiveLanguageExecution(toolDef.id, override?.execution)
       }
     }
   }
