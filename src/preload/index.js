@@ -66,6 +66,7 @@ const api = {
     removeRecent: (targetPath) => ipcRenderer.invoke('workspace:remove-recent', targetPath),
     loadData: (workspacePath) => ipcRenderer.invoke('workspace:load-data', workspacePath),
     createField: (payload) => ipcRenderer.invoke('workspace:create-field', payload),
+    renameField: (payload) => ipcRenderer.invoke('workspace:rename-field', payload),
     deleteField: (payload) => ipcRenderer.invoke('workspace:delete-field', payload),
     createNote: (payload) => ipcRenderer.invoke('workspace:create-note', payload),
     openOrCreateNote: (payload) => ipcRenderer.invoke('workspace:open-or-create-note', payload),

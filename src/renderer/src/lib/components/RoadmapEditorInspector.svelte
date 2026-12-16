@@ -48,6 +48,7 @@
     liveDragPos = null,
     liveGroupResize = null,
     defaultGraphColor = '#61AFEF',
+    onRenameField = async () => null,
     onUpdateFieldDescription = () => {},
     onUpdateFieldColor = () => {},
     onAddNode = () => {},
@@ -117,13 +118,61 @@
   let effectiveGraphColor = $derived(draggingColor || resolvedGraphColor)
 
   let lastActiveFieldForColor = ''
+  let fieldTitleDraft = $state('')
+  let fieldTitleError = $state('')
+  let isRenamingField = $state(false)
+  let fieldTitleInputEl = $state(null)
+  let isFieldTitleDirty = $derived(
+    fieldTitleDraft.trim() !== String(activeField || '').trim()
+  )
+
   $effect(() => {
     if (activeField !== lastActiveFieldForColor) {
       lastActiveFieldForColor = activeField
       draggingColor = ''
       draggingColorField = ''
+      fieldTitleDraft = activeField || ''
+      fieldTitleError = ''
     }
   })
+
+  function formatRenameError(err) {
+    const raw = String(err?.message || err || '').trim()
+    const cleaned = raw.replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/i, '').trim()
+    return cleaned || 'Gagal mengganti judul bidang.'
+  }
+
+  function cancelFieldRename() {
+    fieldTitleDraft = activeField || ''
+    fieldTitleError = ''
+  }
+
+  async function commitFieldRename() {
+    if (isRenamingField) return
+    const currentName = String(activeField || '').trim()
+    const cleanNext = fieldTitleDraft.trim()
+    if (!cleanNext) {
+      fieldTitleError = 'Judul bidang tidak boleh kosong.'
+      return
+    }
+    if (cleanNext === currentName) {
+      fieldTitleDraft = currentName
+      fieldTitleError = ''
+      return
+    }
+    isRenamingField = true
+    fieldTitleError = ''
+    try {
+      const res = await onRenameField(cleanNext)
+      if (res?.newFieldName) {
+        fieldTitleDraft = res.newFieldName
+      }
+    } catch (err) {
+      fieldTitleError = formatRenameError(err)
+    } finally {
+      isRenamingField = false
+    }
+  }
 
   $effect(() => {
     if (!draggingColor) {
@@ -633,13 +682,80 @@
       <!-- TAB 1: INFORMASI BIDANG                                       -->
       <!-- ============================================================= -->
       <section class="space-y-3">
-        <div class="min-w-0">
+        <div class="min-w-0 space-y-2">
           <div class="text-[10px] font-sans uppercase tracking-wider text-[var(--text-muted)]">
             Informasi Bidang
           </div>
-          <h2 class="mt-0.5 text-sm font-sans font-bold text-[var(--text-primary)] break-words">
-            {activeField}
-          </h2>
+
+          <!-- Judul Bidang -->
+          <div>
+            <label
+              for="editor-field-title"
+              class="block text-[11px] font-sans text-[var(--text-secondary)] mb-1.5"
+            >
+              Judul Bidang
+            </label>
+            <div class="flex items-center gap-1.5">
+              <input
+                bind:this={fieldTitleInputEl}
+                id="editor-field-title"
+                type="text"
+                bind:value={fieldTitleDraft}
+                disabled={isRenamingField}
+                oninput={() => {
+                  if (fieldTitleError) fieldTitleError = ''
+                }}
+                onkeydown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    commitFieldRename()
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault()
+                    cancelFieldRename()
+                    fieldTitleInputEl?.blur?.()
+                  }
+                }}
+                onblur={() => {
+                  if (isFieldTitleDirty && !isRenamingField) {
+                    commitFieldRename()
+                  }
+                }}
+                placeholder="Nama bidang pembelajaran..."
+                class="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border {fieldTitleError
+                  ? 'border-[var(--accent-red)]'
+                  : 'border-[var(--border-color)] focus:border-[var(--accent-blue)]'} bg-[var(--bg-primary)] text-xs font-sans font-semibold text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none select-text disabled:opacity-60"
+              />
+              {#if isFieldTitleDirty}
+                <button
+                  type="button"
+                  disabled={isRenamingField}
+                  onmousedown={(e) => e.preventDefault()}
+                  onclick={commitFieldRename}
+                  title="Simpan judul bidang"
+                  aria-label="Simpan judul bidang"
+                  class="w-7 h-7 rounded-lg flex items-center justify-center bg-[var(--accent-blue)] text-[var(--on-accent)] hover:opacity-90 transition-opacity shrink-0 disabled:opacity-50"
+                >
+                  <Check class="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={isRenamingField}
+                  onmousedown={(e) => e.preventDefault()}
+                  onclick={cancelFieldRename}
+                  title="Batalkan perubahan judul"
+                  aria-label="Batalkan perubahan judul"
+                  class="w-7 h-7 rounded-lg flex items-center justify-center border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors shrink-0 disabled:opacity-50"
+                >
+                  <X class="w-3.5 h-3.5" />
+                </button>
+              {/if}
+            </div>
+            {#if fieldTitleError}
+              <p class="mt-1 text-[11px] font-sans text-[var(--accent-red)] leading-snug">
+                {fieldTitleError}
+              </p>
+            {/if}
+          </div>
         </div>
 
         <!-- Deskripsi Bidang -->
@@ -656,7 +772,7 @@
             value={roadmap?.description || ''}
             oninput={(e) => onUpdateFieldDescription(e.currentTarget.value)}
             placeholder="Tambahkan deskripsi singkat cakupan materi dan tujuan belajar bidang ini..."
-            class="w-full px-2.5 py-2 rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-xs font-sans text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)] resize-y leading-relaxed select-text"
+            class="w-full px-2.5 py-2 rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-xs font-sans text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)] resize-none leading-relaxed select-text"
           ></textarea>
         </div>
 

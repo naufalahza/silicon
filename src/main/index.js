@@ -83,7 +83,7 @@ import {
   saveNoteFile,
   deleteNoteFile
 } from './noteService.js'
-import { deleteFieldResources } from './fieldService.js'
+import { deleteFieldResources, renameFieldResources } from './fieldService.js'
 import {
   moveWorkspaceEntry,
   renameWorkspaceEntry,
@@ -1663,13 +1663,33 @@ app.whenReady().then(() => {
   ipcMain.handle('workspace:delete-field', async (_event, payload) => {
     const { workspacePath, fieldName } = payload || {}
     const wsPath = assertAuthorizedWorkspacePath(workspacePath)
-    const deleted = await deleteFieldResources(wsPath, fieldName)
+    const deleted = await deleteFieldResources(wsPath, fieldName, {
+      onSettingsChanged: invalidateWorkspaceSettingsCache
+    })
     const [fileTree, graphData] = await Promise.all([
       readWorkspaceFileTree(wsPath),
       buildWorkspaceGraphData(wsPath)
     ])
     return {
       ...deleted,
+      fileTree,
+      ...graphData
+    }
+  })
+
+  // Mengganti nama Field (Bidang Ilmu) beserta roadmap, tautan AI, dan metadata latihan terkait
+  ipcMain.handle('workspace:rename-field', async (_event, payload) => {
+    const { workspacePath, oldFieldName, newFieldName } = payload || {}
+    const wsPath = assertAuthorizedWorkspacePath(workspacePath)
+    const renamed = await renameFieldResources(wsPath, oldFieldName, newFieldName, {
+      onSettingsChanged: invalidateWorkspaceSettingsCache
+    })
+    const [fileTree, graphData] = await Promise.all([
+      readWorkspaceFileTree(wsPath),
+      buildWorkspaceGraphData(wsPath)
+    ])
+    return {
+      ...renamed,
       fileTree,
       ...graphData
     }

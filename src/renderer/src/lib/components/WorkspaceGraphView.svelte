@@ -75,6 +75,7 @@
     migrateLegacyFieldFilter,
     sanitizeGraphFilterTree
   } from '../graph/graphFilter.js'
+  import { backdropDismiss } from '../actions/backdropDismiss.js'
   import {
     DEFAULT_GRAPH_SETTINGS,
     DEFAULT_GRAPH_GROUP_BY,
@@ -3461,6 +3462,81 @@
       .trim()
   }
 
+  function renameFieldInGraphFilter(node, lowerOld, cleanNew) {
+    if (!node || typeof node !== 'object') return node
+    if (node.type === 'rule') {
+      if (
+        node.property === 'field' &&
+        String(node.value || '').trim().toLowerCase() === lowerOld
+      ) {
+        return { ...node, value: cleanNew }
+      }
+      return node
+    }
+    if (node.type === 'group' && Array.isArray(node.items)) {
+      let changed = false
+      const nextItems = node.items.map((child) => {
+        const updated = renameFieldInGraphFilter(child, lowerOld, cleanNew)
+        if (updated !== child) changed = true
+        return updated
+      })
+      return changed ? { ...node, items: nextItems } : node
+    }
+    return node
+  }
+
+  async function handleRenameField(oldFieldName, newFieldName) {
+    const cleanOld = String(oldFieldName || '').trim()
+    const cleanNew = String(newFieldName || '').trim()
+    if (!workspace?.path || !cleanOld || !cleanNew) return null
+
+    const res = await window.api?.workspace?.renameField({
+      workspacePath: workspace.path,
+      oldFieldName: cleanOld,
+      newFieldName: cleanNew
+    })
+    if (!res) return null
+
+    const resolvedNew = String(res.newFieldName || cleanNew).trim()
+    const lowerOld = cleanOld.toLowerCase()
+
+    let tabsChanged = false
+    const nextTabs = workspaceTabs.map((tab) => {
+      if (tab.kind === 'roadmap' && String(tab.fieldName || '').trim().toLowerCase() === lowerOld) {
+        tabsChanged = true
+        return {
+          ...tab,
+          id: `roadmap:${resolvedNew}`,
+          fieldName: resolvedNew
+        }
+      }
+      return tab
+    })
+    if (tabsChanged) {
+      workspaceTabs = nextTabs
+    }
+
+    if (activeRoadmapField && activeRoadmapField.trim().toLowerCase() === lowerOld) {
+      activeRoadmapField = resolvedNew
+    }
+
+    const updatedFilter = renameFieldInGraphFilter(graphFilter, lowerOld, resolvedNew)
+    if (updatedFilter !== graphFilter) {
+      graphFilter = updatedFilter
+    }
+
+    syncWorkspaceDataSnapshot(res)
+    aiChatRef?.handleFieldRenamed?.(cleanOld, resolvedNew)
+
+    if (!res.unchanged) {
+      onNotify(
+        `Judul bidang diperbarui`,
+        `Bidang "${cleanOld}" diganti menjadi "${resolvedNew}".`
+      )
+    }
+    return res
+  }
+
   async function handleDeleteField(fieldName) {
     const cleanField = String(fieldName || '').trim()
     if (!workspace?.path || !cleanField) return
@@ -4377,6 +4453,7 @@
               }
             }}
             onCreateEmptyField={handleCreateEmptyFieldFromRoadmapMenu}
+            onRenameField={handleRenameField}
             onDeleteField={handleDeleteField}
             onCreateNoteInWorkspace={handleCreateTopicNote}
             onOpenNoteInEditor={openOrCreateNoteByTitle}
@@ -5555,14 +5632,13 @@
   {/if}
   <!-- Modal Konfirmasi Hapus File/Folder -->
   {#if pendingDeleteTreeItem}
-    <!-- svelte-ignore a11y_click_events_have_key_events -->
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
-      onclick={() => !isDeletingTreeItem && (pendingDeleteTreeItem = null)}
+      use:backdropDismiss={() => {
+        if (!isDeletingTreeItem) pendingDeleteTreeItem = null
+      }}
       class="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4 select-none"
     >
       <div
-        onclick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
         tabindex="-1"
@@ -5610,14 +5686,13 @@
 
   <!-- Modal Buat Folder Baru -->
   {#if newFolderModal.open}
-    <!-- svelte-ignore a11y_click_events_have_key_events -->
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
-      onclick={() => !newFolderModal.isSubmitting && (newFolderModal = { ...newFolderModal, open: false })}
+      use:backdropDismiss={() => {
+        if (!newFolderModal.isSubmitting) newFolderModal = { ...newFolderModal, open: false }
+      }}
       class="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4 select-none"
     >
       <div
-        onclick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
         tabindex="-1"

@@ -53,6 +53,7 @@
     canResizeGroupTo,
     applyGroupResizeToRoadmap
   } from '../roadmapGroupResize.js'
+  import { backdropDismiss } from '../actions/backdropDismiss.js'
 
   function renderNodeDescriptionMarkdown(rawText) {
     return renderMarkdownWithMath(rawText, {
@@ -78,6 +79,7 @@
     onSelectField = () => {},
     onFocusNodeHandled = () => {},
     onCreateEmptyField = async () => {},
+    onRenameField = async () => null,
     onDeleteField = async () => {},
     onCreateNoteInWorkspace = async () => {},
     onOpenNoteInEditor = async () => {},
@@ -655,11 +657,16 @@
 
   let prevObservedField = null
   let nextEditorModeOverride = null
+  let preservedRenameTarget = null
 
   $effect(() => {
     const f = activeField || null
     if (f !== prevObservedField) {
       prevObservedField = f
+      if (preservedRenameTarget && f === preservedRenameTarget) {
+        preservedRenameTarget = null
+        return
+      }
       selectedNodeId = null
       selectedGroupId = null
       selectedEdgeId = null
@@ -878,6 +885,27 @@
     if (!Number.isFinite(group.height) || group.height < minH) {
       group.height = minH
     }
+  }
+
+  async function handleRenameField(nextFieldName) {
+    const currentName = String(activeField || '').trim()
+    const cleanNext = String(nextFieldName || '').trim()
+    if (!currentName || !cleanNext) {
+      throw new Error('Judul bidang tidak boleh kosong.')
+    }
+    if (currentName === cleanNext) {
+      return { oldFieldName: currentName, newFieldName: cleanNext, unchanged: true }
+    }
+    await flushPendingPersist()
+    const res = await onRenameField(currentName, cleanNext)
+    if (res?.newFieldName) {
+      preservedRenameTarget = res.newFieldName
+      await tick()
+      if (preservedRenameTarget === res.newFieldName) {
+        preservedRenameTarget = null
+      }
+    }
+    return res
   }
 
   function handleUpdateFieldDescription(nextDescription) {
@@ -2435,6 +2463,7 @@
           {liveDragPos}
           {liveGroupResize}
           defaultGraphColor={resolveDefaultFieldColor(activeField, fields).hex}
+          onRenameField={handleRenameField}
           onUpdateFieldDescription={handleUpdateFieldDescription}
           onUpdateFieldColor={handleUpdateFieldColor}
           onAddNode={handleAddNode}
@@ -2462,11 +2491,9 @@
         />
       {:else if selectedNode}
         <!-- Backdrop gelap tanpa blur agar kanvas roadmap tetap tajam namun redup -->
-        <!-- svelte-ignore a11y_click_events_have_key_events -->
-        <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div
           aria-label="Tutup drawer detail subtopik"
-          onclick={() => (selectedNodeId = null)}
+          use:backdropDismiss={() => (selectedNodeId = null)}
           class="roadmap-drawer-backdrop absolute inset-0 z-30"
         ></div>
 
@@ -3112,10 +3139,8 @@
 
   <!-- Modal Buat Bidang Kosong (Manual) -->
   {#if isEmptyFieldModalOpen}
-    <!-- svelte-ignore a11y_click_events_have_key_events -->
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
-      onclick={() => {
+      use:backdropDismiss={() => {
         if (!isCreatingEmptyField) isEmptyFieldModalOpen = false
       }}
       class="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
@@ -3125,7 +3150,6 @@
         tabindex="-1"
         aria-modal="true"
         aria-labelledby="empty-field-modal-title"
-        onclick={(e) => e.stopPropagation()}
         class="w-full max-w-md rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-6 shadow-2xl"
       >
         <div class="flex items-center justify-between mb-3">
@@ -3180,7 +3204,7 @@
               rows="3"
               bind:value={emptyFieldDescInput}
               placeholder="Cakupan topik atau tujuan belajar bidang ini..."
-              class="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-primary)] text-xs font-sans text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)] resize-y leading-relaxed select-text"
+              class="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-primary)] text-xs font-sans text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)] resize-none leading-relaxed select-text"
             ></textarea>
           </div>
 
@@ -3215,10 +3239,8 @@
 
   <!-- Modal Konfirmasi Hapus Bidang -->
   {#if fieldPendingDelete}
-    <!-- svelte-ignore a11y_click_events_have_key_events -->
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
-      onclick={() => {
+      use:backdropDismiss={() => {
         if (!isDeletingField) fieldPendingDelete = null
       }}
       class="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
@@ -3228,7 +3250,6 @@
         tabindex="-1"
         aria-modal="true"
         aria-labelledby="delete-field-modal-title"
-        onclick={(e) => e.stopPropagation()}
         class="w-full max-w-md rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-6 shadow-2xl"
       >
         <div class="flex items-start justify-between gap-3 mb-3">

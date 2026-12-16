@@ -708,6 +708,35 @@
     }
   }
 
+  export function handleFieldRenamed(oldFieldName, newFieldName) {
+    const oldKey = String(oldFieldName || '').trim().toLowerCase()
+    const cleanNew = String(newFieldName || '').trim()
+    if (!oldKey || !cleanNew || !activeThread) return
+    let changed = false
+    let nextTopicName = activeThread.topicName
+    if (activeThread.topicName && activeThread.topicName.trim().toLowerCase() === oldKey) {
+      nextTopicName = cleanNew
+      changed = true
+    }
+    let nextCreatedTopics = activeThread.createdTopics
+    if (Array.isArray(activeThread.createdTopics)) {
+      const mapped = activeThread.createdTopics.map((t) =>
+        String(t || '').trim().toLowerCase() === oldKey ? cleanNew : t
+      )
+      if (mapped.some((t, i) => t !== activeThread.createdTopics[i])) {
+        nextCreatedTopics = mapped
+        changed = true
+      }
+    }
+    if (changed) {
+      activeThread = {
+        ...activeThread,
+        topicName: nextTopicName,
+        createdTopics: nextCreatedTopics
+      }
+    }
+  }
+
   function getMsgSyllabuses(msg) {
     if (Array.isArray(msg?.syllabuses) && msg.syllabuses.length > 0) return msg.syllabuses
     return msg?.syllabus ? [msg.syllabus] : []

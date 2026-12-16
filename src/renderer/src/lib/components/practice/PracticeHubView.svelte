@@ -27,6 +27,7 @@
     getFieldBadgeStyle,
     stripBorderCss
   } from './practiceUtils.js'
+  import { backdropDismiss } from '../../actions/backdropDismiss.js'
 
   let {
     workspacePath = null,
@@ -1276,11 +1277,15 @@
   <!-- Modal Konfirmasi Hapus Latihan -->
   {#if pendingDeleteItem}
     <div
+      use:backdropDismiss={() => {
+        if (!isDeleting) pendingDeleteItem = null
+      }}
       class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60"
-      role="dialog"
-      aria-modal="true"
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        tabindex="-1"
         class="w-full max-w-sm rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)] shadow-2xl p-5 space-y-4"
       >
         <div class="space-y-1.5">

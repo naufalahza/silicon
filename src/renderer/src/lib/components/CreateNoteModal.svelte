@@ -6,6 +6,7 @@
     Tag,
     ArrowRight
   } from 'lucide-svelte'
+  import { backdropDismiss } from '../actions/backdropDismiss.js'
 
   let {
     defaultField = null,
@@ -105,14 +106,13 @@
 
 <svelte:window onkeydown={handleBackdropKeydown} />
 
-<!-- svelte-ignore a11y_click_events_have_key_events -->
-<!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
-  onclick={() => !isSubmitting && onClose()}
+  use:backdropDismiss={() => {
+    if (!isSubmitting) onClose()
+  }}
   class="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4 select-none"
 >
   <div
-    onclick={(e) => e.stopPropagation()}
     role="dialog"
     tabindex="-1"
     aria-modal="true"
