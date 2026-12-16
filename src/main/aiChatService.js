@@ -308,19 +308,24 @@ export async function deleteWorkspaceThread(workspacePath, threadId) {
     return { ok: false }
   }
   const filePath = getThreadFilePath(workspacePath, threadId)
-  if (existsSync(filePath)) {
-    await fs.unlink(filePath)
-  }
-  const index = await readThreadsIndex(workspacePath)
-  index.threads = (index.threads || []).filter((t) => t.id !== threadId)
-  if (index.topicToThread && typeof index.topicToThread === 'object') {
-    for (const [topic, mappedId] of Object.entries(index.topicToThread)) {
-      if (mappedId === threadId) {
-        delete index.topicToThread[topic]
+  await withFileLock(filePath, async () => {
+    if (existsSync(filePath)) {
+      await fs.unlink(filePath)
+    }
+  })
+  const indexPath = getThreadsIndexPath(workspacePath)
+  await withFileLock(indexPath, async () => {
+    const index = await readThreadsIndex(workspacePath)
+    index.threads = (index.threads || []).filter((t) => t.id !== threadId)
+    if (index.topicToThread && typeof index.topicToThread === 'object') {
+      for (const [topic, mappedId] of Object.entries(index.topicToThread)) {
+        if (mappedId === threadId) {
+          delete index.topicToThread[topic]
+        }
       }
     }
-  }
-  await writeThreadsIndex(workspacePath, index)
+    await writeThreadsIndex(workspacePath, index)
+  })
   return { ok: true, threadId }
 }
 
@@ -332,30 +337,36 @@ export async function renameWorkspaceThread(workspacePath, threadId, nextTitle) 
   if (!cleanTitle) {
     return { ok: false, error: 'Nama thread tidak boleh kosong.' }
   }
-  const thread = await readThread(workspacePath, threadId)
-  if (!thread) {
-    return { ok: false, error: 'Thread tidak ditemukan.' }
-  }
-  thread.customTitle = cleanTitle
-  thread.title = cleanTitle
-  const saved = await writeThread(workspacePath, thread)
-  return {
-    ok: true,
-    threadId: saved.id,
-    title: saved.customTitle || saved.title || cleanTitle
-  }
+  const filePath = getThreadFilePath(workspacePath, threadId)
+  return await withFileLock(filePath, async () => {
+    const thread = await readThread(workspacePath, threadId)
+    if (!thread) {
+      return { ok: false, error: 'Thread tidak ditemukan.' }
+    }
+    thread.customTitle = cleanTitle
+    thread.title = cleanTitle
+    const saved = await writeThread(workspacePath, thread)
+    return {
+      ok: true,
+      threadId: saved.id,
+      title: saved.customTitle || saved.title || cleanTitle
+    }
+  })
 }
 
 export async function linkThreadToTopic(workspacePath, threadId, topicName) {
   if (!workspacePath || !threadId || !topicName) return null
-  const thread = await readThread(workspacePath, threadId)
-  if (!thread) return null
-  thread.topicName = topicName
-  if (!thread.customTitle) {
-    thread.title = topicName
-  }
-  thread.mode = 'general'
-  return await writeThread(workspacePath, thread)
+  const filePath = getThreadFilePath(workspacePath, threadId)
+  return await withFileLock(filePath, async () => {
+    const thread = await readThread(workspacePath, threadId)
+    if (!thread) return null
+    thread.topicName = topicName
+    if (!thread.customTitle) {
+      thread.title = topicName
+    }
+    thread.mode = 'general'
+    return await writeThread(workspacePath, thread)
+  })
 }
 
 export async function findThreadIdForTopic(workspacePath, topicName) {
@@ -645,20 +656,23 @@ export async function createTopicCreationThread(
 
 export async function setThreadAgent({ workspacePath, threadId, externalAgentId = null } = {}) {
   if (!workspacePath || !threadId) return null
-  const thread = await readThread(workspacePath, threadId)
-  if (!thread) return null
-  const nextAgentId = externalAgentId || null
-  if (thread.acpAgentId !== nextAgentId) {
-    thread.acpSessionId = null
-  }
-  thread.acpAgentId = nextAgentId
-  if (!thread.topicName && isDefaultEmptyThreadTitle(thread.title)) {
-    const agentEntry = nextAgentId
-      ? await getInstalledAcpAgentById(nextAgentId).catch(() => null)
-      : null
-    thread.title = getDefaultThreadTitle(agentEntry?.name || null)
-  }
-  return await writeThread(workspacePath, thread)
+  const filePath = getThreadFilePath(workspacePath, threadId)
+  return await withFileLock(filePath, async () => {
+    const thread = await readThread(workspacePath, threadId)
+    if (!thread) return null
+    const nextAgentId = externalAgentId || null
+    if (thread.acpAgentId !== nextAgentId) {
+      thread.acpSessionId = null
+    }
+    thread.acpAgentId = nextAgentId
+    if (!thread.topicName && isDefaultEmptyThreadTitle(thread.title)) {
+      const agentEntry = nextAgentId
+        ? await getInstalledAcpAgentById(nextAgentId).catch(() => null)
+        : null
+      thread.title = getDefaultThreadTitle(agentEntry?.name || null)
+    }
+    return await writeThread(workspacePath, thread)
+  })
 }
 
 export async function getOrCreateTopicThread(
@@ -2528,6 +2542,24 @@ async function executeInteractiveToolCall({
     }
   }
 
+  if (
+    String(thread?.agentMode || 'default').toLowerCase() === 'plan' &&
+    ['create_topic_field', 'write_topic_note', 'create_practice_soal'].includes(toolName)
+  ) {
+    const errMsg =
+      'Mode Plan aktif (hanya baca/rencana): perubahan berkas, bidang, atau latihan tidak diizinkan hingga pengguna beralih ke mode aktif.'
+    pushStep(getFriendlyStepLabel(toolName, args), 'error', 'Ditolak di mode Plan', {
+      type: 'tool',
+      toolName,
+      outputSummary: errMsg
+    })
+    return {
+      ok: false,
+      blocked_by_plan_mode: true,
+      error: errMsg
+    }
+  }
+
   if (toolName === 'ask_user_question') {
     if (turnState.askCount >= 1) {
       return {
@@ -3812,9 +3844,12 @@ export async function answerPendingQuestion({
             ? ` (Pelajar memilih "Saya belum tahu bagian ini", kunci benar: ${probingEval.correctKey} — sudah ditampilkan di kartu hasil UI)`
             : ' (Pelajar memilih "Saya belum tahu bagian ini")'
           : ''
+  const workingProcessSuffix = cleanWorkingProcess
+    ? `\n\n[Proses Berpikir Pelajar]\n${cleanWorkingProcess.slice(0, 1200)}`
+    : ''
   const acpAnswerPrompt = pendingQ?.prompt
-    ? `Jawaban pelajar atas pertanyaan "${pendingQ.prompt}":\n${cleanAnswer}${acpEvalNote}`
-    : `Jawaban pelajar: ${cleanAnswer}${acpEvalNote}`
+    ? `Jawaban pelajar atas pertanyaan "${pendingQ.prompt}":\n${cleanAnswer}${acpEvalNote}${workingProcessSuffix}`
+    : `Jawaban pelajar: ${cleanAnswer}${acpEvalNote}${workingProcessSuffix}`
 
   const onAbortAcp = () => {
     cancelActiveAcpTurn(acpAgent.id, workspacePath, thread.id).catch(() => {})

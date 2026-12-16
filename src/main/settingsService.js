@@ -286,8 +286,7 @@ export async function readAppSettings(forceRefresh = false) {
     cachedAppSettings = mergeAppSettings(raw)
     return cachedAppSettings
   } catch {
-    cachedAppSettings = mergeAppSettings({})
-    return cachedAppSettings
+    return mergeAppSettings({})
   }
 }
 
@@ -300,17 +299,20 @@ export async function writeAppSettings(nextSettings) {
 }
 
 export async function setActiveAcpAgentId(agentId = null) {
-  const current = await readAppSettings()
+  const filePath = getAppSettingsPath()
   const cleanId = agentId ? String(agentId).trim() : null
-  return await writeAppSettings({
-    ...current,
-    ai: {
-      ...current.ai,
-      acp: {
-        ...(current.ai?.acp || {}),
-        activeAgentId: cleanId
+  return await withFileLock(filePath, async () => {
+    const current = await readAppSettings(true)
+    return await writeAppSettings({
+      ...current,
+      ai: {
+        ...current.ai,
+        acp: {
+          ...(current.ai?.acp || {}),
+          activeAgentId: cleanId
+        }
       }
-    }
+    })
   })
 }
 
@@ -369,12 +371,22 @@ export async function getSystemFontList(forceRefresh = false) {
   return await fetchTask
 }
 
+const WINDOWS_RESERVED_SKILL_SLUGS = new Set([
+  'con', 'prn', 'aux', 'nul',
+  'com1', 'com2', 'com3', 'com4', 'com5', 'com6', 'com7', 'com8', 'com9',
+  'lpt1', 'lpt2', 'lpt3', 'lpt4', 'lpt5', 'lpt6', 'lpt7', 'lpt8', 'lpt9'
+])
+
 function sanitizeSkillSlug(raw) {
-  return String(raw || '')
+  const slug = String(raw || '')
     .toLowerCase()
     .trim()
     .replace(/[^a-z0-9-]+/g, '-')
     .replace(/^-+|-+$/g, '')
+  if (!slug || WINDOWS_RESERVED_SKILL_SLUGS.has(slug)) {
+    return ''
+  }
+  return slug
 }
 
 function unquoteSkillScalar(val) {
@@ -528,12 +540,12 @@ export async function readWorkspaceSettingsCached(workspacePath, forceRefresh = 
   }
   const wsSettingsPath = join(workspacePath, '.silicon', 'settings.json')
   if (!existsSync(wsSettingsPath)) {
-    cachedWorkspaceSettingsMap.set(key, null)
+    setBoundedCache(cachedWorkspaceSettingsMap, key, null)
     return null
   }
   try {
     const parsed = JSON.parse(await fs.readFile(wsSettingsPath, 'utf-8'))
-    cachedWorkspaceSettingsMap.set(key, parsed)
+    setBoundedCache(cachedWorkspaceSettingsMap, key, parsed)
     return parsed
   } catch {
     return null
@@ -548,7 +560,7 @@ export async function listWorkspaceSkills(workspacePath, forceRefresh = false) {
   }
   const skillsRoot = join(workspacePath, '.silicon', 'ai', 'skills')
   if (!existsSync(skillsRoot)) {
-    cachedWorkspaceSkillsMap.set(key, [])
+    setBoundedCache(cachedWorkspaceSkillsMap, key, [])
     return []
   }
 
@@ -568,7 +580,7 @@ export async function listWorkspaceSkills(workspacePath, forceRefresh = false) {
   }
 
   const sorted = skills.sort((a, b) => a.name.localeCompare(b.name, 'id'))
-  cachedWorkspaceSkillsMap.set(key, sorted)
+  setBoundedCache(cachedWorkspaceSkillsMap, key, sorted)
   return sorted
 }
 
@@ -662,11 +674,21 @@ export async function saveWorkspaceSkillMarkdown(
 
   if (!isBuiltIn && renameSlug) {
     const desiredSlug = sanitizeSkillSlug(cleanName)
-    if (desiredSlug && desiredSlug !== currentSlug) {
-      const oldDir = join(skillsRoot, currentSlug)
-      const newDir = join(skillsRoot, desiredSlug)
+    if (desiredSlug && desiredSlug !== currentSlug && !BUILT_IN_SKILL_IDS.has(desiredSlug)) {
+      const oldDir = await resolveSafeSubpath(skillsRoot, currentSlug, {
+        allowRoot: false,
+        blockHiddenApp: true
+      })
+      const newDir = await resolveSafeSubpath(skillsRoot, desiredSlug, {
+        allowRoot: false,
+        blockHiddenApp: true
+      })
       if (!existsSync(newDir)) {
         if (existsSync(oldDir)) {
+          const stat = await fs.lstat(oldDir)
+          if (stat.isSymbolicLink()) {
+            throw new Error('Akses ditolak: direktori skill berupa tautan simbolik.')
+          }
           await fs.rename(oldDir, newDir)
         }
         finalSlug = desiredSlug
@@ -730,6 +752,9 @@ export async function toggleWorkspaceSkill(workspacePath, skillId, enabled) {
     throw new Error('Parameter skill tidak valid.')
   }
   const slug = sanitizeSkillSlug(skillId)
+  if (!slug) {
+    throw new Error('Identitas skill tidak valid.')
+  }
   const skillsRoot = join(workspacePath, '.silicon', 'ai', 'skills')
   const skillFile = await resolveSafeSubpath(skillsRoot, join(slug, 'SKILL.md'), {
     allowRoot: false,
@@ -752,6 +777,9 @@ export async function deleteWorkspaceSkill(workspacePath, skillId) {
     throw new Error('Parameter skill tidak valid.')
   }
   const slug = sanitizeSkillSlug(skillId)
+  if (!slug) {
+    throw new Error('Identitas skill tidak valid.')
+  }
   if (BUILT_IN_SKILL_IDS.has(slug)) {
     throw new Error('Skill bawaan tidak dapat dihapus.')
   }

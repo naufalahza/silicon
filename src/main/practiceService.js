@@ -2137,13 +2137,18 @@ export async function saveCodingDraft({ workspacePath, filePath, code = '', lang
   const { solutionRel } = await ensureSolutionFile(workspacePath, doc, code, language)
 
   if (!doc.meta.solution_file || doc.meta.solution_file !== solutionRel) {
-    const updatedJson = serializeCodingPracticeJson({
-      meta: { ...doc.meta, solution_file: solutionRel },
-      descriptionMarkdown: doc.descriptionMarkdown,
-      spec: doc.spec
+    await withPracticeFileLock(doc.path, async () => {
+      const latestDoc = (await readPracticeItemInternal(workspacePath, doc.path)) || doc
+      if (!latestDoc.meta.solution_file || latestDoc.meta.solution_file !== solutionRel) {
+        const updatedJson = serializeCodingPracticeJson({
+          meta: { ...latestDoc.meta, solution_file: solutionRel },
+          descriptionMarkdown: latestDoc.descriptionMarkdown,
+          spec: latestDoc.spec
+        })
+        await writeJsonAtomicUnlocked(doc.path, updatedJson)
+        practiceSummaryCache.delete(doc.path)
+      }
     })
-    await writeJsonAtomic(doc.path, updatedJson)
-    practiceSummaryCache.delete(doc.path)
   }
 
   return { ok: true, solutionFile: solutionRel }
@@ -2196,23 +2201,30 @@ export async function switchCodingLanguage({
     nextLang
   )
 
-  const updatedJson = serializeCodingPracticeJson({
-    meta: {
-      ...doc.meta,
-      language: nextLang,
-      solution_file: solutionRel
-    },
-    descriptionMarkdown: doc.descriptionMarkdown,
-    spec: {
-      ...doc.spec,
-      language: nextLang,
-      starterCode: nextStarterMap[nextLang],
-      starterCodeByLanguage: nextStarterMap
+  await withPracticeFileLock(doc.path, async () => {
+    const latestDoc = (await readPracticeItemInternal(workspacePath, doc.path)) || doc
+    const mergedStarterMap = {
+      ...(latestDoc.spec?.starterCodeByLanguage || {}),
+      ...nextStarterMap
     }
-  })
+    const updatedJson = serializeCodingPracticeJson({
+      meta: {
+        ...latestDoc.meta,
+        language: nextLang,
+        solution_file: solutionRel
+      },
+      descriptionMarkdown: latestDoc.descriptionMarkdown,
+      spec: {
+        ...latestDoc.spec,
+        language: nextLang,
+        starterCode: mergedStarterMap[nextLang],
+        starterCodeByLanguage: mergedStarterMap
+      }
+    })
 
-  await writeJsonAtomic(doc.path, updatedJson)
-  practiceSummaryCache.delete(doc.path)
+    await writeJsonAtomicUnlocked(doc.path, updatedJson)
+    practiceSummaryCache.delete(doc.path)
+  })
   const updatedItem = await readPracticeItem(workspacePath, doc.path)
   const list = await listPracticeItems(workspacePath)
 

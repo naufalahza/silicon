@@ -405,19 +405,34 @@
   async function selectExternalAgent(agentId) {
     const nextId = agentId || null
     selectedExternalAgentId = nextId
+    const targetWs = workspacePath
+    const targetThreadId = activeThread?.id || null
+    const opSeq = threadOpSeq
     try {
       await window.api?.acp?.setActiveAgent?.(nextId)
     } catch {
       // Abaikan bila di luar Electron
     }
-    if (activeThread?.id && workspacePath && !isBusy) {
+    if (
+      targetThreadId &&
+      targetWs &&
+      !isBusy &&
+      opSeq === threadOpSeq &&
+      workspacePath === targetWs &&
+      activeThread?.id === targetThreadId
+    ) {
       try {
         const updated = await window.api?.ai?.setThreadAgent?.({
-          workspacePath,
-          threadId: activeThread.id,
+          workspacePath: targetWs,
+          threadId: targetThreadId,
           externalAgentId: nextId
         })
-        if (updated?.id) {
+        if (
+          updated?.id &&
+          opSeq === threadOpSeq &&
+          workspacePath === targetWs &&
+          activeThread?.id === targetThreadId
+        ) {
           activeThread = updated
           onThreadsUpdated()
         }
@@ -425,7 +440,7 @@
         // Abaikan bila di luar Electron
       }
     }
-    if (nextId) {
+    if (nextId && selectedExternalAgentId === nextId) {
       onFetchExternalAgentModels(nextId, false)
     }
   }
@@ -822,11 +837,13 @@
     customAnswerInput = ''
     composerRef?.resetDraft?.()
     isLinkedFromCreation = false
+    const targetWs = workspacePath
+    const opSeq = ++threadOpSeq
     isLoadingThread = true
 
     try {
       const created = await window.api?.ai?.createThread({
-        workspacePath,
+        workspacePath: targetWs,
         model: effectiveModelForRequest,
         thinkingLevel: effectiveThinkingForRequest,
         agentMode: selectedAgentMode,
@@ -834,24 +851,32 @@
         initialTitle,
         mode: 'general'
       })
+      if (opSeq !== threadOpSeq || workspacePath !== targetWs) {
+        return
+      }
       activeThread = created
       if (created?.id) {
         onActiveThreadChanged(created.id)
       }
       onThreadsUpdated()
     } catch (err) {
+      if (opSeq !== threadOpSeq || workspacePath !== targetWs) {
+        return
+      }
       activeError = {
         code: 'THREAD_CREATE_ERROR',
         provider: '',
         message: err?.message || 'Gagal menginisialisasi sesi percakapan baru.',
         needsSettings: false
       }
-      isLoadingThread = false
       return
     } finally {
-      isLoadingThread = false
+      if (opSeq === threadOpSeq) {
+        isLoadingThread = false
+      }
     }
 
+    if (opSeq !== threadOpSeq || workspacePath !== targetWs) return
     await dispatchUserMessage(cleanPrompt, mentions)
   }
 
@@ -1173,16 +1198,23 @@
   async function handleConfirmTopicPlan(fieldNameOverride = '') {
     if (!activeThread?.id || !workspacePath || isBusy) return
 
+    const targetWs = workspacePath
+    const targetThreadId = activeThread.id
+    const opSeq = threadOpSeq
     activeError = null
     isConfirmingPlan = true
     try {
       const res = await window.api?.ai?.confirmTopicPlan({
-        workspacePath,
-        threadId: activeThread.id,
+        workspacePath: targetWs,
+        threadId: targetThreadId,
         fieldNameOverride,
         model: effectiveModelForRequest,
-        thinkingLevel: effectiveThinkingForRequest
+        thinkingLevel: effectiveThinkingForRequest,
+        agentMode: selectedAgentMode
       })
+      if (opSeq !== threadOpSeq || workspacePath !== targetWs || activeThread?.id !== targetThreadId) {
+        return
+      }
       if (res?.thread) {
         activeThread = res.thread
         onThreadsUpdated()
@@ -1197,6 +1229,7 @@
       }
       await scrollToBottom()
     } catch (err) {
+      if (opSeq !== threadOpSeq || workspacePath !== targetWs) return
       activeError = {
         code: 'CONFIRM_ERROR',
         provider: '',
@@ -1204,7 +1237,9 @@
         needsSettings: false
       }
     } finally {
-      isConfirmingPlan = false
+      if (opSeq === threadOpSeq) {
+        isConfirmingPlan = false
+      }
     }
   }
 
@@ -1234,18 +1269,22 @@
     if (!threadId) return
     isCancelingTurn = true
     try {
+      let cancelRes = null
       if (window.api?.ai?.cancelTurn) {
-        await window.api.ai.cancelTurn({
+        cancelRes = await window.api.ai.cancelTurn({
           workspacePath,
           threadId,
           agentId: activeAcpAgentId || null
         })
-      } else if (activeAcpAgentId) {
-        await window.api?.acp?.cancelTurn({
+      } else if (activeAcpAgentId && window.api?.acp?.cancelTurn) {
+        cancelRes = await window.api.acp.cancelTurn({
           agentId: activeAcpAgentId,
           workspacePath,
           threadId
         })
+      }
+      if (!cancelRes || cancelRes.ok === false) {
+        isCancelingTurn = false
       }
     } catch {
       isCancelingTurn = false

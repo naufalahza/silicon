@@ -223,6 +223,18 @@ async function writeInstalledStore(store) {
   })
 }
 
+async function updateInstalledStore(mutator) {
+  const filePath = getInstalledIndexPath()
+  return await withFileLock(filePath, async () => {
+    const store = await readInstalledStore()
+    const result = await mutator(store)
+    if (result?.dirty !== false) {
+      await writeJsonAtomic(filePath, store, { mode: 0o600 })
+    }
+    return { store, ...(result || {}) }
+  })
+}
+
 async function readRegistryCache() {
   const filePath = getRegistryCachePath()
   if (!existsSync(filePath)) return null
@@ -371,20 +383,15 @@ export async function fetchAcpRegistry({ registryUrlOverride = '', forceRefresh 
   }
 
   const installedStore = await readInstalledStore()
-  let storeUpdated = false
-  for (const agent of registryData.agents) {
-    const resolvedIcon = resolveAcpAgentIconUrl(agent.id, agent.icon)
-    if (installedStore[agent.id] && !installedStore[agent.id].icon && resolvedIcon) {
-      installedStore[agent.id].icon = resolvedIcon
-      storeUpdated = true
-    }
-  }
-  if (storeUpdated) {
-    await writeInstalledStore(installedStore)
-  }
+  const registryIconById = new Map(
+    registryData.agents.map((a) => [a.id, { icon: resolveAcpAgentIconUrl(a.id, a.icon) }])
+  )
   const enrichedAgents = registryData.agents.map((agent) => {
     const preferred = pickPreferredDistribution(agent)
-    const installedEntry = installedStore[agent.id] || null
+    const rawInstalledEntry = installedStore[agent.id] || null
+    const installedEntry = rawInstalledEntry
+      ? toPublicInstalledAgent(rawInstalledEntry, registryIconById)
+      : null
     const distTypes = Object.keys(agent.distribution || {})
 
     return {
@@ -419,7 +426,7 @@ export async function fetchAcpRegistry({ registryUrlOverride = '', forceRefresh 
     fetchedAt: registryData.fetchedAt || null,
     fromCache,
     agents: enrichedAgents,
-    installed: Object.values(installedStore)
+    installed: Object.values(installedStore).map((a) => toPublicInstalledAgent(a, registryIconById))
   }
 }
 
@@ -979,21 +986,23 @@ function normalizeAuthMethodsList(rawMethods) {
 
 async function updateInstalledAgentAuthMetadata(agentId, patch = {}) {
   if (!agentId) return null
-  const store = await readInstalledStore()
-  if (!store[agentId]) return null
-  const prev = store[agentId].auth || {}
-  store[agentId].auth = {
-    authenticated: prev.authenticated === true,
-    methodId: prev.methodId || null,
-    authenticatedAt: prev.authenticatedAt || null,
-    authMethods: Array.isArray(prev.authMethods) ? prev.authMethods : [],
-    supportsLogout: Boolean(prev.supportsLogout),
-    ...patch
-  }
-  await writeInstalledStore(store)
+  const updated = await updateInstalledStore((store) => {
+    if (!store[agentId]) return { dirty: false, found: false }
+    const prev = store[agentId].auth || {}
+    store[agentId].auth = {
+      authenticated: prev.authenticated === true,
+      methodId: prev.methodId || null,
+      authenticatedAt: prev.authenticatedAt || null,
+      authMethods: Array.isArray(prev.authMethods) ? prev.authMethods : [],
+      supportsLogout: Boolean(prev.supportsLogout),
+      ...patch
+    }
+    return { dirty: true, found: true }
+  })
+  if (!updated.found) return null
   return {
-    agent: store[agentId],
-    installed: Object.values(store)
+    agent: toPublicInstalledAgent(updated.store[agentId]),
+    installed: Object.values(updated.store).map((a) => toPublicInstalledAgent(a))
   }
 }
 
@@ -1098,78 +1107,83 @@ async function isPathInsideWorkspace(workspacePath, requestedPath) {
 
 async function persistAgentModelsCatalog(agentId, catalog, { markAuthenticated = false } = {}) {
   if (!agentId || !catalog) return null
-  const store = await readInstalledStore()
-  if (!store[agentId]) return null
+  const updated = await updateInstalledStore((store) => {
+    if (!store[agentId]) return { dirty: false, found: false }
 
-  const entry = store[agentId]
-  entry.modelsCatalog = catalog
+    const entry = store[agentId]
+    entry.modelsCatalog = catalog
 
-  if (markAuthenticated) {
-    entry.auth = {
-      ...(entry.auth || {}),
-      authenticated: true
+    if (markAuthenticated) {
+      entry.auth = {
+        ...(entry.auth || {}),
+        authenticated: true
+      }
     }
-  }
 
-  // Pastikan preferredModel tetap valid bila daftar model berubah
-  if (Array.isArray(catalog.models) && catalog.models.length > 0) {
-    const curPref = String(entry.preferredModel || '').trim().toLowerCase()
-    const stillExists =
-      curPref &&
-      catalog.models.some(
-        (m) =>
-          m.id.toLowerCase() === curPref ||
-          m.name.toLowerCase() === curPref ||
-          Object.values(m.variantIds || {}).some((v) => String(v).toLowerCase() === curPref)
-      )
-    if (!stillExists) {
-      entry.preferredModel = catalog.currentModelId || catalog.models[0].id
+    if (Array.isArray(catalog.models) && catalog.models.length > 0) {
+      const curPref = String(entry.preferredModel || '').trim().toLowerCase()
+      const stillExists =
+        curPref &&
+        catalog.models.some(
+          (m) =>
+            m.id.toLowerCase() === curPref ||
+            m.name.toLowerCase() === curPref ||
+            Object.values(m.variantIds || {}).some((v) => String(v).toLowerCase() === curPref)
+        )
+      if (!stillExists) {
+        entry.preferredModel = catalog.currentModelId || catalog.models[0].id
+      }
     }
-  }
-  if (Array.isArray(catalog.thinkingLevels) && catalog.thinkingLevels.length > 0) {
-    const curThink = String(entry.preferredThinkingLevel || '').trim().toLowerCase()
-    if (!curThink || !catalog.thinkingLevels.some((t) => t.toLowerCase() === curThink)) {
-      entry.preferredThinkingLevel = catalog.currentThinkingLevel || catalog.thinkingLevels[0]
+    if (Array.isArray(catalog.thinkingLevels) && catalog.thinkingLevels.length > 0) {
+      const curThink = String(entry.preferredThinkingLevel || '').trim().toLowerCase()
+      if (!curThink || !catalog.thinkingLevels.some((t) => t.toLowerCase() === curThink)) {
+        entry.preferredThinkingLevel = catalog.currentThinkingLevel || catalog.thinkingLevels[0]
+      }
     }
-  }
 
-  await writeInstalledStore(store)
+    return { dirty: true, found: true }
+  })
+  if (!updated.found) return null
   return {
-    agent: entry,
-    installed: Object.values(store)
+    agent: toPublicInstalledAgent(updated.store[agentId]),
+    installed: Object.values(updated.store).map((a) => toPublicInstalledAgent(a))
   }
 }
 
 async function clearAgentModelsCatalog(agentId) {
   if (!agentId) return null
-  const store = await readInstalledStore()
-  if (!store[agentId]) return null
-  if (store[agentId].modelsCatalog) {
-    delete store[agentId].modelsCatalog
-    await writeInstalledStore(store)
-  }
+  const updated = await updateInstalledStore((store) => {
+    if (!store[agentId]) return { dirty: false, found: false }
+    if (store[agentId].modelsCatalog) {
+      delete store[agentId].modelsCatalog
+      return { dirty: true, found: true }
+    }
+    return { dirty: false, found: true }
+  })
+  if (!updated.found) return null
   return {
-    agent: store[agentId],
-    installed: Object.values(store)
+    agent: toPublicInstalledAgent(updated.store[agentId]),
+    installed: Object.values(updated.store).map((a) => toPublicInstalledAgent(a))
   }
 }
 
 export async function setAcpAgentPreferredModel(agentId, { model = undefined, thinkingLevel = undefined } = {}) {
   if (!agentId) throw new Error('ID agen ACP tidak valid.')
-  const store = await readInstalledStore()
-  if (!store[agentId]) throw new Error('Agen ACP belum terpasang.')
+  const updated = await updateInstalledStore((store) => {
+    if (!store[agentId]) throw new Error('Agen ACP belum terpasang.')
 
-  if (typeof model === 'string' && model.trim()) {
-    store[agentId].preferredModel = model.trim()
-  }
-  if (typeof thinkingLevel === 'string' && thinkingLevel.trim()) {
-    store[agentId].preferredThinkingLevel = thinkingLevel.trim()
-  }
-  await writeInstalledStore(store)
+    if (typeof model === 'string' && model.trim()) {
+      store[agentId].preferredModel = model.trim()
+    }
+    if (typeof thinkingLevel === 'string' && thinkingLevel.trim()) {
+      store[agentId].preferredThinkingLevel = thinkingLevel.trim()
+    }
+    return { dirty: true }
+  })
   return {
     ok: true,
-    agent: store[agentId],
-    installed: Object.values(store)
+    agent: toPublicInstalledAgent(updated.store[agentId]),
+    installed: Object.values(updated.store).map((a) => toPublicInstalledAgent(a))
   }
 }
 
@@ -2286,8 +2300,8 @@ export async function fetchAcpAgentModels({
       }
     } catch (err) {
       const isAuthRequired = err instanceof AcpError && err.code === 'ACP_AUTH_REQUIRED'
-      const cleared = await clearAgentModelsCatalog(agentId).catch(() => null)
       if (isAuthRequired) {
+        const cleared = await clearAgentModelsCatalog(agentId).catch(() => null)
         if (hasValidWorkspace) {
           await terminateClientsForAgent(agentId)
         }
@@ -2428,9 +2442,9 @@ export async function authenticateAcpAgent({
       methodId,
       authMethods: authRes.authMethods,
       supportsLogout: authRes.supportsLogout,
-      agent: updatedMeta?.agent || agentEntry,
+      agent: updatedMeta?.agent || toPublicInstalledAgent(agentEntry),
       installed: updatedMeta?.installed || (await listInstalledAcpAgents()),
-      message: `Autentikasi "${methodId}" untuk ${agentEntry.name} berhasil.`
+      message: `Autentikasi untuk ${agentEntry.name} berhasil.`
     }
   } catch (err) {
     if (cancelled || err?.code === 'AUTH_CANCELLED') {
@@ -2494,7 +2508,7 @@ export async function logoutAcpAgent({ agentId, workspacePath = null } = {}) {
 
   return {
     ok: true,
-    agent: updatedMeta?.agent || agentEntry,
+    agent: updatedMeta?.agent || toPublicInstalledAgent(agentEntry),
     installed: updatedMeta?.installed || (await listInstalledAcpAgents()),
     message: `Sesi autentikasi ${agentEntry.name} telah dikeluarkan.`
   }

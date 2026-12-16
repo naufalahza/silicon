@@ -1003,11 +1003,15 @@ async function ensureSettingsWindow(options = {}) {
     if (showImmediately) {
       settingsWinState.showWhenReady = true
     }
+    const epoch = workspaceContextEpoch
     const initialData = await loadAllSettings(workspacePath || null, {
       includeAiDetails: false
     })
     if (!settingsWindow || settingsWindow.isDestroyed()) {
       return { opened: false, reused: false }
+    }
+    if (epoch !== workspaceContextEpoch) {
+      return { opened: showImmediately, reused: true }
     }
     const isLight = initialData?.appSettings?.appearance?.theme === 'atom-one-light'
     settingsWindow.setBackgroundColor(isLight ? '#FAFAFA' : '#282C34')
@@ -1564,18 +1568,31 @@ app.whenReady().then(() => {
       })
     }
 
-    if (!alreadyExists) {
-      existingFields.push(cleanField)
-    }
-    settings.fields = existingFields
-    if (!isEmpty) {
-      settings.aiDefaults = {
-        model,
-        thinkingLevel
-      }
-    }
     await withFileLock(settingsPath, async () => {
-      await writeJsonAtomic(settingsPath, settings)
+      let latestSettings = {}
+      if (existsSync(settingsPath)) {
+        try {
+          latestSettings = JSON.parse(await fs.readFile(settingsPath, 'utf-8'))
+        } catch {
+          latestSettings = {}
+        }
+      }
+      const latestFields = Array.isArray(latestSettings.fields) ? latestSettings.fields : []
+      if (
+        !latestFields.some(
+          (f) => String(f || '').trim().toLowerCase() === cleanField.toLowerCase()
+        )
+      ) {
+        latestFields.push(cleanField)
+      }
+      latestSettings.fields = latestFields
+      if (!isEmpty) {
+        latestSettings.aiDefaults = {
+          model,
+          thinkingLevel
+        }
+      }
+      await writeJsonAtomic(settingsPath, latestSettings)
     })
     invalidateWorkspaceSettingsCache(workspacePath)
 
