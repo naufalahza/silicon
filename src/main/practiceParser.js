@@ -1,23 +1,6 @@
-/**
- * Normalizer domain & parser kompatibilitas legacy Markdown untuk Latihan Soal dan Latihan Coding.
- * Penyimpanan aktif menggunakan JSON terstruktur (`src/main/utils/practiceJson.js`).
- *
- * Latihan Soal (1 berkas = 1 soal tunggal):
- * - Gaya soal `to_the_point` maupun `long_form` dengan `sub_questions` rekursif (a -> i -> 1 -> ...)
- * - 4 tipe jawaban: `multiple_choice` (5 opsi A-E), `numeric`, `short_text`, `markdown_text`
- *
- * Latihan Coding:
- * - Mode `implementation` & `debugging` (dengan gerbang `bugIdentification`)
- * - Mode bahasa `restricted` maupun `free`
- */
-
 import { unquoteYaml, parseSimpleYaml } from './utils/yamlLite.js'
 
 export { parseSimpleYaml }
-
-// =============================================================================
-// LABEL & NORMALISASI POHON SOAL REKURSIF + 4 TIPE JAWABAN
-// =============================================================================
 
 const ROMAN_LOWER = [
   'i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii', 'ix', 'x',
@@ -44,13 +27,6 @@ function indexToUpperAlpha(index) {
   return out
 }
 
-/**
- * Menghasilkan label bawaan per lapis sub-soal:
- * - Lapis 1: a, b, c, ...
- * - Lapis 2: i, ii, iii, iv, ...
- * - Lapis 3: 1, 2, 3, ...
- * - Lapis 4+: (a), (b), (c), ...
- */
 export function getSubQuestionLabel(depth = 1, index = 0) {
   const idx = Math.max(0, Math.floor(Number(index) || 0))
   if (depth <= 1) return indexToLowerAlpha(idx)
@@ -182,7 +158,6 @@ export function normalizeAnswer(rawAns) {
     }
   }
 
-  // markdown_text
   const cleanVal = String(rawAns.value ?? '').replace(/\r\n/g, '\n').trimEnd()
   return {
     type: 'markdown_text',
@@ -252,9 +227,6 @@ function normalizeSubQuestionsList(rawList, depth = 1, parentId = '') {
   return out
 }
 
-/**
- * Menormalisasi satu objek soal menjadi struktur pohon soal tunggal yang konsisten
- */
 export function normalizeQuestionTree(rawQuestion = {}, fallbackField = '', fallbackDifficulty = 2) {
   const diffNum = Number(rawQuestion?.difficulty)
   const difficulty = Number.isFinite(diffNum)
@@ -311,9 +283,6 @@ export function normalizeQuestionTree(rawQuestion = {}, fallbackField = '', fall
   }
 }
 
-/**
- * Mengembalikan daftar flat seluruh node yang memiliki komponen `answer` (urutan depth-first pre-order)
- */
 export function flattenAnswerTargets(question = {}) {
   const targets = []
   const rootPrompt = String(question?.prompt || '').trim()
@@ -364,9 +333,6 @@ export function flattenAnswerTargets(question = {}) {
   return targets
 }
 
-/**
- * Menghitung statistik ringkas pohon soal tunggal
- */
 export function computeQuestionStats(question = {}) {
   let totalParts = 0
   let answeredParts = 0
@@ -415,9 +381,6 @@ export function computeQuestionStats(question = {}) {
   }
 }
 
-/**
- * Memperbarui `answer` pada node-node tertentu secara immutable berdasarkan targetId
- */
 export function updateQuestionTreeAnswers(question, updater) {
   if (!question || typeof question !== 'object') return question
 
@@ -435,10 +398,6 @@ export function updateQuestionTreeAnswers(question, updater) {
     sub_questions: walkSubs(question.sub_questions)
   }
 }
-
-// =============================================================================
-// NORMALISASI LATIHAN CODING (MODE, RESTRIKSI BAHASA, & IDENTIFIKASI BUG)
-// =============================================================================
 
 const CANONICAL_CODING_LANGUAGES = {
   python: 'Python',
@@ -564,24 +523,20 @@ export function normalizeBugIdentification(rawBugId, codingMode = 'implementatio
   }
 }
 
-// =============================================================================
-// FRONTMATTER PARSER (KOMPATIBILITAS LEGACY MARKDOWN)
-// =============================================================================
-
 export function parsePracticeFrontmatter(rawMarkdown = '', fallbackTitle = 'Latihan') {
   const normalized = String(rawMarkdown || '').replace(/\r\n/g, '\n')
   const meta = {
     title: fallbackTitle,
-    type: 'questions', // 'questions' | 'coding'
-    style: '', // 'to_the_point' | 'long_form'
-    coding_mode: '', // 'implementation' | 'debugging'
-    language_mode: '', // 'restricted' | 'free'
+    type: 'questions',
+    style: '',
+    coding_mode: '',
+    language_mode: '',
     allowed_languages: [],
     field: '',
     subtopic: '',
     language: '',
     difficulty: 2,
-    status: 'unanswered', // 'unanswered' | 'attempted' | 'solved'
+    status: 'unanswered',
     score: null,
     goal: '',
     solution_file: '',
@@ -677,13 +632,6 @@ export function parsePracticeFrontmatter(rawMarkdown = '', fallbackTitle = 'Lati
   return { meta, body }
 }
 
-// =============================================================================
-// LEGACY MARKDOWN QUESTION PARSER (UNTUK MIGRASI BERKAS LAMA)
-// =============================================================================
-
-/**
- * Mem-parsing dokumen Latihan Soal format Markdown lama untuk migrasi ke JSON.
- */
 export function parseQuestionPracticeDocument(rawMarkdown = '', fallbackTitle = 'Latihan Soal') {
   const { meta, body } = parsePracticeFrontmatter(rawMarkdown, fallbackTitle)
   const normalizedBody = String(body || '').replace(/\r\n/g, '\n')
@@ -785,9 +733,6 @@ export function parseQuestionPracticeDocument(rawMarkdown = '', fallbackTitle = 
   }
 }
 
-/**
- * Parser ringkas untuk katalog latihan soal
- */
 export function parseQuestionPracticeSummary(rawMarkdown = '', fallbackTitle = 'Latihan Soal') {
   const parsed = parseQuestionPracticeDocument(rawMarkdown, fallbackTitle)
   return {
@@ -796,10 +741,6 @@ export function parseQuestionPracticeSummary(rawMarkdown = '', fallbackTitle = '
     stats: parsed.stats
   }
 }
-
-// =============================================================================
-// LEGACY MARKDOWN CODING PARSER (UNTUK MIGRASI BERKAS LAMA)
-// =============================================================================
 
 function normalizeStarterCodeByLanguage(rawMap, activeLang, fallbackStarterCode = '') {
   const map = {}
@@ -818,9 +759,6 @@ function normalizeStarterCodeByLanguage(rawMap, activeLang, fallbackStarterCode 
   return map
 }
 
-/**
- * Mem-parsing dokumen Latihan Coding (`practice/coding/*.md`) dengan blok `~~~coding-spec`
- */
 export function parseCodingPracticeDocument(rawMarkdown = '', fallbackTitle = 'Latihan Coding') {
   const { meta, body } = parsePracticeFrontmatter(rawMarkdown, fallbackTitle)
   const normalizedBody = String(body || '').replace(/\r\n/g, '\n')

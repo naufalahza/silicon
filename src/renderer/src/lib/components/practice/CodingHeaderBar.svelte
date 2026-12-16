@@ -1,0 +1,170 @@
+<script>
+  import {
+    ArrowLeft,
+    CheckCircle2,
+    Bug,
+    Code2,
+    Globe,
+    RotateCcw,
+    Play,
+    Send,
+    Lock,
+    Loader2
+  } from 'lucide-svelte'
+  import { stripBorderCss } from './practiceUtils.js'
+
+  let {
+    title = 'Latihan Coding',
+    field = '',
+    fieldStyle = '',
+    difficultyMeta,
+    statusMeta,
+    codingModeMeta,
+    languageModeMeta,
+    isDebugging = false,
+    isBugGateActive = false,
+    isRunning = false,
+    isSubmitting = false,
+    onBack = () => {},
+    onReset = () => {},
+    onRun = () => {},
+    onSubmit = () => {}
+  } = $props()
+</script>
+
+<header
+  class="shrink-0 px-6 py-3.5 border-b border-[var(--border-color)] bg-[var(--bg-secondary)]"
+>
+  <div class="flex flex-wrap items-end justify-between gap-4">
+    <div class="min-w-0 flex-1">
+      <button
+        type="button"
+        onclick={onBack}
+        class="inline-flex items-center gap-1.5 text-xs font-sans text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+      >
+        <ArrowLeft class="w-3.5 h-3.5" />
+        <span>Katalog</span>
+      </button>
+
+      <div class="mt-1.5 flex items-center gap-2 min-w-0">
+        {#if statusMeta.key === 'solved'}
+          <span title="Selesai" class="inline-flex shrink-0">
+            <CheckCircle2 class="w-4 h-4 text-[var(--accent-green)]" />
+          </span>
+        {/if}
+        <h1 class="text-base font-semibold text-[var(--text-primary)] truncate">
+          {title}
+        </h1>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2 mt-1.5">
+        {#if field}
+          <span
+            class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium"
+            style={stripBorderCss(fieldStyle)}
+          >
+            {field}
+          </span>
+        {/if}
+
+        <span
+          class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium"
+          style={stripBorderCss(difficultyMeta.badgeStyle)}
+          title={`${difficultyMeta.label} (Level ${difficultyMeta.level})`}
+        >
+          <span class="font-sans font-semibold">Level {difficultyMeta.level}</span>
+          <span class="opacity-85">· {difficultyMeta.shortLabel}</span>
+        </span>
+
+        <span
+          class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium"
+          style={stripBorderCss(codingModeMeta.badgeStyle)}
+          title={codingModeMeta.description}
+        >
+          {#if isDebugging}
+            <Bug class="w-3 h-3" />
+          {:else}
+            <Code2 class="w-3 h-3" />
+          {/if}
+          <span>{codingModeMeta.label}</span>
+        </span>
+
+        {#if languageModeMeta.isFree}
+          <span
+            class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium"
+            style={stripBorderCss(languageModeMeta.badgeStyle)}
+            title={languageModeMeta.description}
+          >
+            <Globe class="w-3 h-3" />
+            <span>Bahasa Bebas</span>
+          </span>
+        {/if}
+
+        {#if statusMeta.key !== 'solved'}
+          <span
+            class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium {statusMeta.badgeClass}"
+          >
+            {statusMeta.label}
+          </span>
+        {/if}
+      </div>
+    </div>
+
+    <div class="flex items-center gap-2 shrink-0 pb-0.5">
+      <button
+        type="button"
+        onclick={onReset}
+        disabled={isRunning || isSubmitting || isBugGateActive}
+        title={isBugGateActive
+          ? 'Editor terkunci hingga identifikasi bug selesai'
+          : isDebugging
+            ? 'Kembalikan kode ke versi bermasalah awal'
+            : 'Kembalikan kode ke kerangka awal'}
+        class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors disabled:opacity-45"
+      >
+        <RotateCcw class="w-3.5 h-3.5" />
+        <span>Reset</span>
+      </button>
+
+      <button
+        type="button"
+        onclick={onRun}
+        disabled={isRunning || isSubmitting}
+        title="Jalankan test case contoh (Ctrl+Enter)"
+        class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-[var(--accent-green)]/40 bg-[var(--accent-green)]/14 text-[var(--accent-green)] hover:bg-[var(--accent-green)]/22 transition-colors disabled:opacity-45"
+      >
+        {#if isRunning}
+          <Loader2 class="w-3.5 h-3.5 animate-spin" />
+          <span>Menjalankan...</span>
+        {:else}
+          <Play class="w-3.5 h-3.5" />
+          <span>Jalankan</span>
+        {/if}
+      </button>
+
+      <button
+        type="button"
+        onclick={onSubmit}
+        disabled={isRunning || isSubmitting}
+        title={isBugGateActive
+          ? 'Selesaikan Tahap 1 (Identifikasi Masalah) terlebih dahulu'
+          : 'Uji seluruh kasus uji dan dapatkan review kode AI'}
+        class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all disabled:opacity-45
+          {isBugGateActive
+            ? 'bg-[var(--bg-surface)] border border-[var(--border-color)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+            : 'bg-[var(--accent-blue)] text-[var(--on-accent)] hover:brightness-110'}"
+      >
+        {#if isSubmitting}
+          <Loader2 class="w-3.5 h-3.5 animate-spin" />
+          <span>Mengevaluasi...</span>
+        {:else if isBugGateActive}
+          <Lock class="w-3.5 h-3.5" />
+          <span>Identifikasi Dulu</span>
+        {:else}
+          <Send class="w-3.5 h-3.5" />
+          <span>Kirim &amp; Review AI</span>
+        {/if}
+      </button>
+    </div>
+  </div>
+</header>

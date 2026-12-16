@@ -1,0 +1,608 @@
+.note-wysiwyg-prose {
+  user-select: text;
+  -webkit-user-select: text;
+  font-family: var(--font-sans);
+  font-size: var(--ui-font-size, 14px);
+  line-height: 1.75;
+  color: var(--text-primary);
+  outline: none;
+  word-break: break-word;
+}
+
+.note-wysiwyg-prose:focus,
+.note-wysiwyg-prose:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.note-wysiwyg-prose.is-empty::before {
+  content: attr(data-placeholder);
+  color: var(--text-muted);
+  pointer-events: none;
+  position: absolute;
+}
+
+.note-wysiwyg-prose h1 {
+  font-size: 1.75rem;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+  margin-top: 1.5rem;
+  margin-bottom: 0.75rem;
+  color: var(--text-primary);
+}
+
+.note-wysiwyg-prose h2 {
+  font-size: 1.35rem;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.015em;
+  margin-top: 1.4rem;
+  margin-bottom: 0.55rem;
+  padding-bottom: 0.3rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--border-color) 55%, transparent);
+  color: var(--text-primary);
+}
+
+.note-wysiwyg-prose h3 {
+  font-size: 1.12rem;
+  font-weight: 600;
+  line-height: 1.4;
+  margin-top: 1.15rem;
+  margin-bottom: 0.45rem;
+  color: var(--text-primary);
+}
+
+.note-wysiwyg-prose h4 {
+  font-size: 1rem;
+  font-weight: 600;
+  margin-top: 1rem;
+  margin-bottom: 0.35rem;
+  color: var(--text-secondary);
+}
+
+.note-wysiwyg-prose > :first-child {
+  margin-top: 0;
+}
+
+.note-wysiwyg-prose p {
+  margin-top: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.note-wysiwyg-prose strong,
+.note-wysiwyg-prose b {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.note-wysiwyg-prose em,
+.note-wysiwyg-prose i {
+  font-style: italic;
+}
+
+.note-wysiwyg-prose del,
+.note-wysiwyg-prose s {
+  text-decoration: line-through;
+  color: var(--text-muted);
+}
+
+.note-wysiwyg-prose a,
+.ai-markdown a,
+.roadmap-node-desc a,
+.note-wysiwyg-prose .wysiwyg-workspace-link,
+.ai-markdown .wysiwyg-workspace-link,
+.roadmap-node-desc .wysiwyg-workspace-link {
+  color: var(--accent-blue);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--accent-blue) 45%, transparent);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.note-wysiwyg-prose a:hover,
+.ai-markdown a:hover,
+.roadmap-node-desc a:hover,
+.note-wysiwyg-prose .wysiwyg-workspace-link:hover,
+.ai-markdown .wysiwyg-workspace-link:hover,
+.roadmap-node-desc .wysiwyg-workspace-link:hover {
+  text-decoration-color: var(--accent-blue);
+}
+
+.note-wysiwyg-prose code:not(pre code) {
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+  padding: 0.14em 0.4em;
+  border-radius: 5px;
+  background-color: var(--bg-surface);
+  border: 1px solid color-mix(in srgb, var(--border-color) 70%, transparent);
+  color: var(--accent-cyan);
+}
+
+.note-wysiwyg-prose ul {
+  list-style-type: disc;
+  padding-left: 1.5rem;
+  margin: 0.55rem 0 0.85rem;
+}
+
+.note-wysiwyg-prose ol {
+  list-style-type: decimal;
+  padding-left: 1.5rem;
+  margin: 0.55rem 0 0.85rem;
+}
+
+.note-wysiwyg-prose li {
+  margin: 0.28rem 0;
+  padding-left: 0.15rem;
+}
+
+.note-wysiwyg-prose li::marker {
+  color: var(--text-muted);
+}
+
+.note-wysiwyg-prose li.wysiwyg-task-item {
+  list-style-type: none;
+  margin-left: -1.35rem;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+}
+
+.note-wysiwyg-prose .wysiwyg-task-check {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 0.35rem;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.note-wysiwyg-prose .wysiwyg-task-check input[type='checkbox'] {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent-blue);
+  cursor: pointer;
+  border-radius: 4px;
+}
+
+.note-wysiwyg-prose li.wysiwyg-task-item[data-checked='true'] > .wysiwyg-task-text {
+  text-decoration: line-through;
+  color: var(--text-muted);
+}
+
+.note-wysiwyg-prose blockquote {
+  margin: 0.85rem 0;
+  padding: 0.5rem 1rem;
+  border-left: 3px solid var(--accent-blue);
+  background-color: color-mix(in srgb, var(--bg-surface) 55%, transparent);
+  border-radius: 0 8px 8px 0;
+  color: var(--text-primary);
+}
+
+.note-wysiwyg-prose blockquote p:last-child {
+  margin-bottom: 0;
+}
+
+.note-wysiwyg-prose hr {
+  border: none;
+  border-top: 1px solid var(--border-color);
+  margin: 1.5rem 0;
+}
+
+.wysiwyg-code-block {
+  margin: 0.85rem 0;
+  border-radius: 10px;
+  border: 1px solid var(--border-color);
+  background-color: var(--bg-secondary);
+  overflow: hidden;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.wysiwyg-code-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.35rem 0.75rem;
+  background-color: color-mix(in srgb, var(--bg-surface) 80%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--border-color) 70%, transparent);
+  user-select: none;
+}
+
+.wysiwyg-code-lang-select {
+  font-family: var(--font-sans);
+  font-size: 11px;
+  color: var(--text-secondary);
+  background: transparent;
+  border: none;
+  outline: none;
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 4px;
+}
+
+.wysiwyg-code-lang-select:hover {
+  color: var(--text-primary);
+  background-color: var(--bg-hover);
+}
+
+.wysiwyg-code-lang-select option {
+  background-color: var(--bg-secondary);
+  color: var(--text-primary);
+}
+
+.wysiwyg-code-lang-label {
+  font-family: var(--font-sans);
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.wysiwyg-code-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.wysiwyg-code-format,
+.wysiwyg-code-copy,
+.wysiwyg-code-delete {
+  font-family: var(--font-sans);
+  font-size: 11px;
+  color: var(--text-secondary);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  padding: 2px 7px;
+  cursor: pointer;
+  transition: all 120ms ease;
+}
+
+.wysiwyg-code-format:hover:not(:disabled) {
+  color: var(--accent-purple);
+  background-color: color-mix(in srgb, var(--accent-purple) 12%, transparent);
+  border-color: color-mix(in srgb, var(--accent-purple) 30%, transparent);
+}
+
+.wysiwyg-code-format:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+
+.wysiwyg-code-copy:hover {
+  color: var(--text-primary);
+  background-color: var(--bg-hover);
+  border-color: var(--border-color);
+}
+
+.wysiwyg-code-delete:hover {
+  color: var(--accent-red);
+  background-color: color-mix(in srgb, var(--accent-red) 14%, transparent);
+}
+
+.wysiwyg-code-block pre {
+  margin: 0;
+  padding: 0.85rem 1rem;
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-primary);
+  background: transparent;
+  border: none;
+}
+
+.wysiwyg-code-block pre code {
+  display: block;
+  outline: none;
+  white-space: pre;
+  font-family: inherit;
+  font-size: inherit;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  min-height: 1.4em;
+}
+
+.hljs {
+  color: var(--text-primary);
+  background: transparent;
+}
+
+.hljs-comment,
+.hljs-quote {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.hljs-doctag,
+.hljs-keyword,
+.hljs-formula {
+  color: var(--accent-purple);
+}
+
+.hljs-section,
+.hljs-name,
+.hljs-selector-tag,
+.hljs-deletion,
+.hljs-subst,
+.hljs-variable,
+.hljs-property {
+  color: var(--accent-red);
+}
+
+.hljs-literal,
+.hljs-literal .hljs-keyword,
+.hljs-number,
+.hljs-attr,
+.hljs-variable.constant_ {
+  color: var(--accent-orange);
+}
+
+.hljs-string,
+.hljs-regexp,
+.hljs-addition,
+.hljs-attribute,
+.hljs-meta .hljs-string {
+  color: var(--accent-green);
+}
+
+.hljs-template-variable,
+.hljs-type,
+.hljs-selector-class,
+.hljs-selector-attr,
+.hljs-selector-pseudo,
+.hljs-variable.language_,
+.hljs-title.class_,
+.hljs-class .hljs-title {
+  color: var(--accent-yellow);
+}
+
+.hljs-built_in,
+.hljs-operator {
+  color: var(--accent-cyan);
+}
+
+.hljs-symbol,
+.hljs-bullet,
+.hljs-link,
+.hljs-meta,
+.hljs-selector-id,
+.hljs-title,
+.hljs-title.function_,
+.hljs-function .hljs-title {
+  color: var(--accent-blue);
+}
+
+.hljs-params,
+.hljs-punctuation {
+  color: var(--text-primary);
+}
+
+.hljs-emphasis {
+  font-style: italic;
+}
+
+.hljs-strong {
+  font-weight: 600;
+}
+
+.hljs-link {
+  text-decoration: underline;
+}
+
+.note-wysiwyg-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 1rem 0;
+  font-size: 13.5px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.note-wysiwyg-prose th {
+  background-color: var(--bg-secondary);
+  font-weight: 600;
+  text-align: left;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border-color);
+  color: var(--text-primary);
+}
+
+.note-wysiwyg-prose td {
+  padding: 0.45rem 0.75rem;
+  border: 1px solid var(--border-color);
+  color: var(--text-primary);
+}
+
+.note-wysiwyg-prose .wysiwyg-wikilink,
+.ai-markdown .wysiwyg-wikilink,
+.roadmap-node-desc .wysiwyg-wikilink {
+  color: var(--accent-blue);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--accent-blue) 45%, transparent);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.note-wysiwyg-prose .wysiwyg-wikilink:hover,
+.ai-markdown .wysiwyg-wikilink:hover,
+.roadmap-node-desc .wysiwyg-wikilink:hover {
+  text-decoration-color: var(--accent-blue);
+}
+
+/* KaTeX math stays seamless in read/chat views; interactive boxes only appear in WYSIWYG editor mode. */
+.note-wysiwyg-prose .wysiwyg-math-inline {
+  display: inline-block;
+  padding: 0 0.06rem;
+  margin: 0;
+  border-radius: 0;
+  background-color: transparent;
+  border: none;
+  cursor: text;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.note-wysiwyg-prose .wysiwyg-math-block {
+  margin: 0.65rem 0;
+  padding: 0.15rem 0;
+  border-radius: 0;
+  background-color: transparent;
+  border: none;
+  text-align: center;
+  overflow-x: auto;
+  cursor: text;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.note-wysiwyg-prose .wysiwyg-math-inline .katex,
+.note-wysiwyg-prose .wysiwyg-math-block .katex,
+.note-wysiwyg-prose .wysiwyg-math-block .katex-display {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.note-wysiwyg-prose .katex .katex-mathml {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.note-wysiwyg-prose .wysiwyg-math-empty {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.note-wysiwyg-prose code.wysiwyg-math-error {
+  color: var(--accent-red);
+  background-color: transparent;
+  border: none;
+  padding: 0;
+}
+
+.note-wysiwyg-prose.is-editor-mode .wysiwyg-math-inline {
+  padding: 0.05rem 0.35rem;
+  margin: 0 0.08rem;
+  border-radius: 5px;
+  background-color: color-mix(in srgb, var(--bg-surface) 75%, transparent);
+  border: 1px solid transparent;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.note-wysiwyg-prose.is-editor-mode .wysiwyg-math-inline:hover {
+  border-color: color-mix(in srgb, var(--accent-blue) 50%, transparent);
+  background-color: color-mix(in srgb, var(--accent-blue) 10%, transparent);
+}
+
+.note-wysiwyg-prose.is-editor-mode .wysiwyg-math-block {
+  margin: 1rem 0;
+  padding: 0.9rem 1rem;
+  border-radius: 10px;
+  background-color: color-mix(in srgb, var(--bg-surface) 60%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border-color) 70%, transparent);
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.note-wysiwyg-prose.is-editor-mode .wysiwyg-math-block:hover {
+  border-color: color-mix(in srgb, var(--accent-blue) 55%, transparent);
+  background-color: color-mix(in srgb, var(--accent-blue) 8%, transparent);
+}
+
+.note-wysiwyg-prose.is-editor-mode .wysiwyg-math-inline.is-math-editing,
+.note-wysiwyg-prose.is-editor-mode .wysiwyg-math-block.is-math-editing {
+  border-color: var(--accent-blue);
+  background-color: color-mix(in srgb, var(--accent-blue) 10%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-blue) 35%, transparent);
+}
+
+.wysiwyg-footnote-ref {
+  font-size: 0.78em;
+  line-height: 0;
+  vertical-align: super;
+  margin-left: 0.1em;
+}
+
+.note-wysiwyg-prose .wysiwyg-footnote-link,
+.ai-markdown .wysiwyg-footnote-link {
+  color: var(--accent-blue);
+  text-decoration: none;
+  font-weight: 600;
+  padding: 0 0.12rem;
+  border-radius: 4px;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.note-wysiwyg-prose .wysiwyg-footnote-link:hover,
+.ai-markdown .wysiwyg-footnote-link:hover {
+  background-color: color-mix(in srgb, var(--accent-blue) 16%, transparent);
+  text-decoration: none;
+}
+
+.wysiwyg-footnotes {
+  margin-top: 2rem;
+  padding-top: 0.75rem;
+  font-size: 0.9em;
+  color: var(--text-primary);
+}
+
+.note-wysiwyg-prose .wysiwyg-footnotes-sep,
+.ai-markdown .wysiwyg-footnotes-sep {
+  border: none;
+  border-top: 1px solid var(--border-color);
+  margin: 0 0 1rem 0;
+}
+
+.note-wysiwyg-prose ol.wysiwyg-footnotes-list,
+.ai-markdown ol.wysiwyg-footnotes-list {
+  margin: 0;
+  padding-left: 1.5rem;
+}
+
+.wysiwyg-footnote-item {
+  margin: 0.45rem 0;
+  padding: 0.2rem 0.4rem;
+  border-radius: 6px;
+  transition: background-color 240ms ease, box-shadow 240ms ease;
+}
+
+.wysiwyg-footnote-item > p:first-child {
+  margin-top: 0;
+}
+
+.wysiwyg-footnote-item > p:last-child {
+  margin-bottom: 0;
+}
+
+.note-wysiwyg-prose .wysiwyg-footnote-backref,
+.ai-markdown .wysiwyg-footnote-backref {
+  display: inline-block;
+  margin-left: 0.3rem;
+  padding: 0 0.32rem;
+  border-radius: 4px;
+  font-size: 0.88em;
+  color: var(--accent-blue);
+  text-decoration: none;
+  user-select: none;
+  transition: background-color 120ms ease;
+}
+
+.note-wysiwyg-prose .wysiwyg-footnote-backref:hover,
+.ai-markdown .wysiwyg-footnote-backref:hover {
+  background-color: color-mix(in srgb, var(--accent-blue) 16%, transparent);
+  text-decoration: none;
+}
+
+.is-footnote-target {
+  background-color: color-mix(in srgb, var(--accent-blue) 16%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-blue) 45%, transparent);
+  border-radius: 6px;
+}

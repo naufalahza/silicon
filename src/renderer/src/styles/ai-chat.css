@@ -1,0 +1,167 @@
+.ai-markdown p {
+  margin: 0 0 0.5rem 0;
+}
+.ai-markdown p:last-child {
+  margin-bottom: 0;
+}
+.ai-markdown h1,
+.ai-markdown h2,
+.ai-markdown h3 {
+  font-weight: 600;
+  color: var(--text-primary);
+  margin: 0.75rem 0 0.35rem 0;
+  line-height: 1.35;
+}
+.ai-markdown h1:first-child,
+.ai-markdown h2:first-child,
+.ai-markdown h3:first-child {
+  margin-top: 0;
+}
+.ai-markdown ul,
+.ai-markdown ol {
+  margin: 0.35rem 0 0.5rem 1.25rem;
+  padding: 0;
+}
+.ai-markdown ul {
+  list-style-type: disc;
+}
+.ai-markdown ol {
+  list-style-type: decimal;
+}
+.ai-markdown li {
+  margin-bottom: 0.25rem;
+}
+.ai-markdown strong {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.ai-markdown em {
+  font-style: italic;
+  color: var(--accent-blue);
+}
+.ai-markdown code:not(pre code) {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+  padding: 0.1rem 0.35rem;
+  border-radius: 0.25rem;
+  background: var(--bg-primary);
+  border: none;
+  color: var(--accent-blue);
+}
+.ai-markdown pre:not(.wysiwyg-code-block pre) {
+  margin: 0.55rem 0;
+  padding: 0.75rem;
+  border-radius: 0.5rem;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  overflow-x: auto;
+}
+.ai-markdown pre:not(.wysiwyg-code-block pre) code {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+}
+.ai-markdown a {
+  color: var(--accent-blue);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.ai-markdown a:hover,
+.ai-markdown-inline a:hover {
+  opacity: 0.85;
+}
+.ai-markdown-compact p {
+  margin: 0 0 0.35rem 0;
+}
+.ai-markdown-compact p:last-child {
+  margin-bottom: 0;
+}
+.ai-markdown-inline strong {
+  font-weight: 600;
+}
+.ai-markdown-inline em {
+  font-style: italic;
+}
+.ai-markdown-inline code {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+  padding: 0.05rem 0.3rem;
+  border-radius: 0.25rem;
+  background: var(--bg-primary);
+  border: none;
+  color: var(--accent-blue);
+}
+.ai-markdown-inline a {
+  color: var(--accent-blue);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.ai-markdown .wysiwyg-code-block {
+  margin: 0.55rem 0;
+  border: 1px solid var(--border-color);
+}
+.ai-markdown .wysiwyg-code-header {
+  border-bottom: 1px solid var(--border-color);
+}
+.ai-markdown .ai-table-wrap {
+  margin: 0.55rem 0;
+  overflow-x: auto;
+  border: 1px solid var(--border-color);
+  border-radius: 0.5rem;
+  background: var(--bg-primary);
+}
+.ai-markdown .ai-table-wrap > table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  line-height: 1.45;
+  margin: 0;
+}
+.ai-markdown table:not(.ai-table-wrap > table) {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.55rem 0;
+  font-size: 12px;
+  line-height: 1.45;
+  border: 1px solid var(--border-color);
+  background: var(--bg-primary);
+}
+.ai-markdown th,
+.ai-markdown td {
+  padding: 0.4rem 0.65rem;
+  border: 1px solid var(--border-color);
+  text-align: left;
+  vertical-align: top;
+}
+.ai-markdown .ai-table-wrap > table tr:first-child th,
+.ai-markdown .ai-table-wrap > table tr:first-child td {
+  border-top: none;
+}
+.ai-markdown .ai-table-wrap > table tr:last-child td,
+.ai-markdown .ai-table-wrap > table tr:last-child th {
+  border-bottom: none;
+}
+.ai-markdown .ai-table-wrap > table th:first-child,
+.ai-markdown .ai-table-wrap > table td:first-child {
+  border-left: none;
+}
+.ai-markdown .ai-table-wrap > table th:last-child,
+.ai-markdown .ai-table-wrap > table td:last-child {
+  border-right: none;
+}
+.ai-markdown thead th {
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.ai-markdown .ai-math-block {
+  margin: 0.5rem 0;
+  overflow-x: auto;
+  text-align: center;
+}
+.ai-markdown .katex,
+.ai-markdown-inline .katex {
+  font-size: 1.03em;
+  line-height: 1.2;
+}

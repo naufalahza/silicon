@@ -409,7 +409,6 @@
 </script>
 
 <div class="h-full w-full flex flex-col bg-[var(--bg-primary)] overflow-hidden">
-  <!-- Top Bar Solver -->
   <header
     class="shrink-0 px-6 py-3.5 border-b border-[var(--border-color)] bg-[var(--bg-secondary)]"
   >
@@ -503,7 +502,6 @@
         </div>
       </div>
 
-      <!-- Ringkasan Progres & Aksi Cepat -->
       <div class="flex items-center gap-3 shrink-0 pb-0.5">
         {#if stats.totalParts > 1}
           <div class="text-right">
@@ -564,7 +562,6 @@
     </div>
   </header>
 
-  <!-- Area Split: Struktur Sub-Soal (hanya bila soal memiliki sub-soal) + Area Soal Utama -->
   <div
     class="flex-1 min-h-0 flex {normalizedNavigatorPosition === 'right'
       ? 'flex-row-reverse'
@@ -660,7 +657,6 @@
       </aside>
     {/if}
 
-    <!-- Area Konten Soal Utama -->
     <div
       bind:this={contentScrollEl}
       use:mermaidAction
@@ -682,7 +678,6 @@
             </p>
           </div>
         {:else if isDirectSingle}
-          <!-- TAMPILAN SOAL LANGSUNG (TO-THE-POINT) -->
           <article
             id="practice-target-root"
             class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)]/85 shadow-sm overflow-hidden"
@@ -709,7 +704,6 @@
             </div>
           </article>
         {:else}
-          <!-- TAMPILAN SOAL TEKS PANJANG / BERTINGKAT (MULTI-LEVEL SUB-SOAL) -->
           {#if rootPromptHtml || question.answer}
             <article
               id="practice-target-root"
@@ -753,7 +747,6 @@
             </article>
           {/if}
 
-          <!-- Daftar Sub-Soal Rekursif -->
           <div class="space-y-4">
             {#each question.sub_questions as subNode (subNode.id)}
               <SubQuestionTreeNode
@@ -771,7 +764,6 @@
             {/each}
           </div>
 
-          <!-- Banner Error Batch (Kirim Semua) -->
           {#if batchErrorInfo}
             <div
               class="rounded-xl border px-4 py-3.5 flex items-start gap-3"
@@ -799,7 +791,6 @@
             </div>
           {/if}
 
-          <!-- Bar Aksi Kolektif untuk Soal Multi-Bagian -->
           {#if stats.totalParts > 1 && unansweredCount > 0}
             <div
               class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)]/85 px-5 py-3.5 flex flex-wrap items-center justify-between gap-3"
@@ -837,7 +828,6 @@
           {/if}
         {/if}
 
-        <!-- Banner Penyelesaian -->
         {#if stats.totalParts > 0 && stats.correctParts === stats.totalParts}
           <div
             class="rounded-xl border p-4 flex flex-wrap items-center justify-between gap-4"

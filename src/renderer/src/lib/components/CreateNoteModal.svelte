@@ -119,7 +119,6 @@
     aria-labelledby="create-note-modal-title"
     class="w-full max-w-[540px] rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)] shadow-2xl overflow-hidden flex flex-col"
   >
-    <!-- Header -->
     <div class="px-5 py-4 border-b border-[var(--border-color)]/80 bg-[var(--bg-secondary)]/70 flex items-center justify-between gap-3">
       <div class="flex items-center gap-2.5 min-w-0">
         <div class="w-8 h-8 rounded-lg bg-[var(--accent-blue)]/15 border border-[var(--accent-blue)]/30 flex items-center justify-center text-[var(--accent-blue)] shrink-0">
@@ -145,9 +144,7 @@
       </button>
     </div>
 
-    <!-- Form Body -->
     <form onsubmit={handleSubmit} class="p-5 space-y-4">
-      <!-- Judul Catatan -->
       <div>
         <label for="new-note-title-input" class="block text-xs font-sans font-medium text-[var(--text-primary)] mb-1.5">
           Judul Catatan
@@ -166,7 +163,6 @@
         {/if}
       </div>
 
-      <!-- Topik / Tags -->
       <div>
         <span class="flex items-center gap-1.5 text-xs font-sans font-medium text-[var(--text-primary)] mb-1.5">
           <Tag class="w-3.5 h-3.5 text-[var(--text-secondary)]" />
@@ -198,7 +194,6 @@
         </div>
       </div>
 
-      <!-- Lokasi File Preview -->
       <div class="flex flex-col gap-0.5 pt-0.5">
         <span class="text-[11px] font-sans text-[var(--text-muted)]">Lokasi file</span>
         <span class="text-[11px] font-sans text-[var(--text-secondary)] break-all" title={pathPreview}>
@@ -206,7 +201,6 @@
         </span>
       </div>
 
-      <!-- Footer Actions -->
       <div class="pt-1 flex items-center justify-end gap-2">
         <button
           type="button"

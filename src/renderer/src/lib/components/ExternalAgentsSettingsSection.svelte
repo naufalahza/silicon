@@ -454,7 +454,6 @@
 </script>
 
 <div class="space-y-4">
-  <!-- Header -->
   <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
     <div>
       <h2 class="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
@@ -494,7 +493,6 @@
     </div>
   </div>
 
-  <!-- Registry URL Configuration -->
   <div class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-4 space-y-2">
     <div class="flex flex-col sm:flex-row sm:items-end gap-2">
       <div class="flex-1 min-w-0">
@@ -529,7 +527,6 @@
     </p>
   </div>
 
-  <!-- Installed Agents List -->
   {#if isLoadingInstalled && installedAgents.length === 0}
     <div
       class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-6 flex items-center justify-center gap-2 text-xs text-[var(--text-secondary)]"
@@ -587,7 +584,6 @@
             : 'border-[var(--border-color)]'}"
         >
           <div class="flex items-start justify-between gap-3">
-            <!-- Left: Icon + Metadata -->
             <div class="flex items-start gap-2.5 min-w-0 flex-1">
               <div
                 class="w-8 h-8 rounded-lg bg-[var(--bg-primary)] border border-[var(--border-color)] flex items-center justify-center shrink-0 overflow-hidden mt-0.5"
@@ -686,7 +682,6 @@
               </div>
             </div>
 
-            <!-- Right: Enable Switch -->
             <div class="flex items-center gap-2 shrink-0">
               <button
                 type="button"
@@ -708,7 +703,6 @@
             </div>
           </div>
 
-          <!-- Management Action Row -->
           <div class="flex items-center justify-between gap-2 pt-2.5 border-t border-[var(--border-color)]/60 flex-wrap">
             <div class="flex items-center gap-1.5 flex-wrap">
               {#if isEnabled}
@@ -819,7 +813,6 @@
             </button>
           </div>
 
-          <!-- Inline Env Editor -->
           {#if editingEnvAgentId === agent.id}
             <div
               class="rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] p-3 space-y-2"
@@ -859,7 +852,6 @@
             </div>
           {/if}
 
-          <!-- Live OAuth Progress Banner -->
           {#if isAuthenticating || authProgress}
             <div
               class="rounded-lg px-3 py-2.5 text-[11px] flex flex-col gap-2 border border-[var(--accent-blue)]/40 bg-[var(--accent-blue)]/10 text-[var(--text-primary)]"
@@ -894,7 +886,6 @@
             </div>
           {/if}
 
-          <!-- Discovered Models Based on Account Credentials -->
           {#if agent.modelsCatalog?.models?.length > 0 || modelFetchErrors[agent.id]}
             {@const catalog = agent.modelsCatalog}
             {@const fetchErr = modelFetchErrors[agent.id]}
@@ -947,7 +938,6 @@
             {/if}
           {/if}
 
-          <!-- Live Handshake Test Result -->
           {#if testRes}
             <div
               class="rounded-lg px-3 py-2 text-[11px] flex items-start gap-2 border {testRes.ok

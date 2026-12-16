@@ -64,7 +64,6 @@
   </div>
 
   <div class="overflow-y-auto divide-y divide-[var(--border-color)]/70">
-    <!-- Section: Tampilan Pemahaman -->
     <div class="p-3 space-y-2.5">
       <button
         type="button"
@@ -81,7 +80,6 @@
 
       {#if displayExpanded}
         <div class="space-y-3 pt-0.5">
-          <!-- Mode Warna Node -->
           <div class="space-y-1.5">
             <span class="block text-xs font-sans text-[var(--text-secondary)]">
               Pewarnaan node
@@ -108,7 +106,6 @@
             </div>
           </div>
 
-          <!-- Skalakan ukuran sesuai progres -->
           <div class="flex items-center justify-between gap-2">
             <span class="text-xs font-sans text-[var(--text-secondary)]">
               Ukuran sesuai progres
@@ -154,7 +151,6 @@
             </label>
           {/if}
 
-          <!-- Cincin progres -->
           <div class="flex items-center justify-between gap-2">
             <span class="text-xs font-sans text-[var(--text-secondary)]">Cincin progres</span>
             <button
@@ -175,7 +171,6 @@
             </button>
           </div>
 
-          <!-- Aura klaster kelompok -->
           <div class="flex items-center justify-between gap-2">
             <span class="text-xs font-sans text-[var(--text-secondary)]">Aura & label kelompok</span>
             <button
@@ -196,7 +191,6 @@
             </button>
           </div>
 
-          <!-- Arrows toggle -->
           <div class="flex items-center justify-between gap-2">
             <span class="text-xs font-sans text-[var(--text-secondary)]">Panah arah prasyarat</span>
             <button
@@ -217,7 +211,6 @@
             </button>
           </div>
 
-          <!-- Text fade threshold -->
           <label class="block space-y-1">
             <span class="block text-xs font-sans text-[var(--text-secondary)]">
               Ambang pudar label
@@ -238,7 +231,6 @@
             </div>
           </label>
 
-          <!-- Node size -->
           <label class="block space-y-1">
             <span class="block text-xs font-sans text-[var(--text-secondary)]">
               Ukuran dasar node
@@ -259,7 +251,6 @@
             </div>
           </label>
 
-          <!-- Link thickness -->
           <label class="block space-y-1">
             <span class="block text-xs font-sans text-[var(--text-secondary)]">
               Ketebalan jalur
@@ -280,7 +271,6 @@
             </div>
           </label>
 
-          <!-- Animate button -->
           <div class="flex justify-end pt-0.5">
             <button
               type="button"
@@ -295,7 +285,6 @@
       {/if}
     </div>
 
-    <!-- Section: Gaya Fisika -->
     <div class="p-3 space-y-2.5">
       <button
         type="button"
@@ -312,7 +301,6 @@
 
       {#if forcesExpanded}
         <div class="space-y-3 pt-0.5">
-          <!-- Center force -->
           <label class="block space-y-1">
             <span class="block text-xs font-sans text-[var(--text-secondary)]">Gaya pusat</span>
             <div class="flex items-center gap-2">
@@ -331,7 +319,6 @@
             </div>
           </label>
 
-          <!-- Repel force -->
           <label class="block space-y-1">
             <span class="block text-xs font-sans text-[var(--text-secondary)]">Gaya tolak</span>
             <div class="flex items-center gap-2">
@@ -350,7 +337,6 @@
             </div>
           </label>
 
-          <!-- Link force -->
           <label class="block space-y-1">
             <span class="block text-xs font-sans text-[var(--text-secondary)]">Gaya tautan</span>
             <div class="flex items-center gap-2">
@@ -369,7 +355,6 @@
             </div>
           </label>
 
-          <!-- Link distance -->
           <label class="block space-y-1">
             <span class="block text-xs font-sans text-[var(--text-secondary)]">Jarak tautan</span>
             <div class="flex items-center gap-2">

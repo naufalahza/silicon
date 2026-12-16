@@ -2,113 +2,32 @@
   import { onMount } from 'svelte'
   import {
     Search,
-    SlidersHorizontal,
-    Palette,
-    Sparkles,
     Minus,
     Square,
     Copy,
     X,
-    Plus,
-    Pencil,
-    Trash2,
     RefreshCw,
-    RotateCcw,
     AlertCircle,
     CheckCircle2,
-    Plug,
-    Layers,
-    ChevronDown,
-    Code2,
-    FileText,
-    Keyboard,
-    Terminal
+    ChevronDown
   } from 'lucide-svelte'
   import SiliconIcon from './lib/components/SiliconIcon.svelte'
   import ExternalAgentsSettingsSection from './lib/components/ExternalAgentsSettingsSection.svelte'
   import CliToolsSettingsSection from './lib/components/CliToolsSettingsSection.svelte'
+  import SettingsGeneralSection from './lib/components/settings/SettingsGeneralSection.svelte'
+  import SettingsAppearanceSection from './lib/components/settings/SettingsAppearanceSection.svelte'
+  import SettingsEditorSections from './lib/components/settings/SettingsEditorSections.svelte'
+  import SettingsHotkeysSection from './lib/components/settings/SettingsHotkeysSection.svelte'
+  import SettingsAiGeneralAndSkills from './lib/components/settings/SettingsAiGeneralAndSkills.svelte'
   import {
-    HOTKEY_ACTIONS,
-    DEFAULT_HOTKEYS,
-    eventToHotkeyCombo,
-    normalizeHotkeyCombo,
-    resolveHotkeyMap
-  } from './lib/hotkeys.js'
-
-  const NAV_TABS = [
-    { id: 'general', label: 'Umum', icon: SlidersHorizontal, subtitle: 'Umum & Workspace' },
-    { id: 'appearance', label: 'Tampilan', icon: Palette, subtitle: 'Tema & Tipografi' },
-    { id: 'editor', label: 'Editor', icon: FileText, subtitle: 'Penyimpanan & Penulisan' },
-    { id: 'code-editor', label: 'Editor Kode', icon: Code2, subtitle: 'Editor Latihan Coding' },
-    { id: 'cli-tools', label: 'Bahasa & CLI', icon: Terminal, subtitle: 'Compiler, Runtime & Tool CLI' },
-    { id: 'hotkeys', label: 'Pintasan', icon: Keyboard, subtitle: 'Pintasan Keyboard Aplikasi' },
-    {
-      id: 'ai',
-      label: 'AI',
-      icon: Sparkles,
-      subtitle: 'Posisi & Tampilan Chat AI',
-      children: [
-        { id: 'external-agents', label: 'Agen ACP', icon: Plug, subtitle: 'Agen ACP Terinstal & Auth' },
-        { id: 'skills', label: 'Skills', icon: Layers, subtitle: 'Pedoman & Skill Asisten AI' }
-      ]
-    }
-  ]
-  const ALLOWED_TABS = NAV_TABS.flatMap((t) => [
-    t.id,
-    ...(t.children ? t.children.map((c) => c.id) : [])
-  ])
-
-  function getHeaderBreadcrumbs(tabId) {
-    for (const tab of NAV_TABS) {
-      if (tab.id === tabId) return [tab.label]
-      if (tab.children) {
-        const child = tab.children.find((c) => c.id === tabId)
-        if (child) return [tab.label, child.label]
-      }
-    }
-    return ['Setelan']
-  }
-
-  const THEME_OPTIONS = [
-    { id: 'atom-one-dark', label: 'Atom One Dark' },
-    { id: 'atom-one-light', label: 'Atom One Light' }
-  ]
-
-  const FILE_SAVE_MODE_OPTIONS = [
-    {
-      id: 'onChange',
-      label: 'Tiap ada perubahan',
-      description: 'Menyimpan perubahan catatan secara otomatis sesaat setelah selesai mengetik.'
-    },
-    {
-      id: 'onBlur',
-      label: 'Di luar fokus',
-      description: 'Menyimpan perubahan saat kursor keluar dari area editor atau saat berpindah tab.'
-    },
-    {
-      id: 'manual',
-      label: 'Manual dengan keybind',
-      description: 'Menyimpan hanya saat Anda menekan Ctrl+S atau mengklik tombol Simpan.'
-    }
-  ]
-
-  const ROADMAP_EDGE_MODE_OPTIONS = [
-    {
-      id: 'initial',
-      label: 'Initial Node (Prasyarat)',
-      description: 'Hanya memperlihatkan panah masuk dari node yang menjadi prasyarat.'
-    },
-    {
-      id: 'terminal',
-      label: 'Terminal Node (Lanjutan)',
-      description: 'Hanya memperlihatkan panah keluar menuju node yang membutuhkan topik ini.'
-    },
-    {
-      id: 'both',
-      label: 'Keduanya (Initial & Terminal)',
-      description: 'Memperlihatkan seluruh panah prasyarat dan lanjutan yang bertetangga.'
-    }
-  ]
+    NAV_TABS,
+    ALLOWED_TABS,
+    getHeaderBreadcrumbs,
+    createDefaultSettings,
+    applyVisualSettings,
+    normalizeLoadedAppSettings,
+    computeSettingsSearchMatches
+  } from './lib/components/settings/settingsConfig.js'
 
   const initialParams =
     typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : new URLSearchParams()
@@ -116,95 +35,32 @@
   const requestedTab = rawRequestedTab === 'llm-providers' ? 'external-agents' : rawRequestedTab
   const startTab = ALLOWED_TABS.includes(requestedTab) ? requestedTab : 'general'
 
-  // Active tab tetap dipertahankan selama interaksi; tidak pernah di-reset ke 'general' saat Apply/ubah nilai
   let activeTab = $state(startTab)
   let expandedMenus = $state({ ai: ['external-agents', 'skills'].includes(startTab) })
   let searchQuery = $state('')
   let isMaximized = $state(false)
   let isLoading = $state(false)
   let isApplying = $state(false)
-  let applyFeedback = $state(null) // { type: 'success' | 'error', text: string } | null
+  let applyFeedback = $state(null)
 
   let workspacePath = $state(initialParams.get('workspace') || '')
   let workspaceDisplayName = $state(initialParams.get('workspaceName') || '')
-
-  function createDefaultSettings() {
-    return {
-      general: {
-        autoSaveNotes: true,
-        fileSaveMode: 'onChange',
-        confirmBeforeDelete: true,
-        defaultWorkspaceView: 'graph',
-        language: 'id'
-      },
-      appearance: {
-        theme: 'atom-one-dark',
-        fontSans: 'Segoe UI',
-        fontMono: 'Consolas',
-        fontSize: 14,
-        compactInlineMathHover: true,
-        roadmapHoverEdgeMode: 'both',
-        practiceNavigatorPosition: 'left',
-        mentionColor: '',
-        skillColor: ''
-      },
-      editor: {
-        fontSize: 14,
-        tabSize: 4,
-        wordWrap: 'off',
-        minimap: false,
-        lineNumbers: 'on',
-        bracketPairColorization: true,
-        autoClosingBrackets: 'always',
-        renderWhitespace: 'selection',
-        smoothScrolling: true,
-        fontLigatures: true,
-        cursorSmoothCaretAnimation: false
-      },
-      hotkeys: { ...DEFAULT_HOTKEYS },
-      cliTools: {
-        overrides: {},
-        customTools: []
-      },
-      ai: {
-        chatButtonPosition: 'right',
-        threadButtonPosition: 'right',
-        openChatByDefault: false,
-        openThreadByDefault: false,
-        acp: {
-          registryUrl: 'https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json',
-          activeAgentId: null
-        }
-      }
-    }
-  }
 
   let settings = $state(createDefaultSettings())
   let workspaceNameInput = $state('')
   let workspaceDescInput = $state('')
   let savedSnapshot = $state('')
 
-  // System Fonts
   let systemFonts = $state(['Segoe UI', 'Consolas', 'Roboto', 'Roboto Mono'])
   let isFontsLoading = $state(false)
   let hasLoadedFonts = $state(false)
-  let sansFontFilter = $state('')
-  let monoFontFilter = $state('')
 
   let acpInstalledAgents = $state([])
   let hasLoadedAiMetadata = $state(false)
   let isLoadingAiMetadata = $state(false)
-
-  // Skills state
   let skills = $state([])
 
-  // Hotkeys state
-  let hotkeyFilterQuery = $state('')
-  let hotkeyFilterMode = $state('all') // 'all' | 'assigned' | 'custom' | 'unassigned'
-  let isFilterByHotkeyActive = $state(false)
-  let hotkeyFilterCombo = $state('')
-  let capturingActionId = $state(null)
-  let hotkeyFilterInputEl = $state(null)
+  let hotkeysSectionRef = $state(null)
 
   function buildSnapshotString() {
     return JSON.stringify({
@@ -222,267 +78,23 @@
   let needsFollowUpSave = false
   let isClosingWindow = $state(false)
 
-  let filteredSansFonts = $derived.by(() => {
-    const q = sansFontFilter.trim().toLowerCase()
-    const base = systemFonts.includes(settings.appearance.fontSans)
-      ? systemFonts
-      : [settings.appearance.fontSans, ...systemFonts]
-    if (!q) return base
-    return base.filter((f) => f.toLowerCase().includes(q))
-  })
-
-  let filteredMonoFonts = $derived.by(() => {
-    const q = monoFontFilter.trim().toLowerCase()
-    const base = systemFonts.includes(settings.appearance.fontMono)
-      ? systemFonts
-      : [settings.appearance.fontMono, ...systemFonts]
-    if (!q) return base
-    return base.filter((f) => f.toLowerCase().includes(q))
-  })
-
-  let searchMatches = $derived.by(() => {
-    const q = searchQuery.trim().toLowerCase()
-    if (!q) return null
-
-    const match = (...terms) => terms.some((t) => (t || '').toLowerCase().includes(q))
-    return {
-      generalWorkspace:
-        Boolean(workspacePath) && match('workspace', 'nama workspace', 'deskripsi', 'jalur belajar'),
-      generalPrefs: match(
-        'umum',
-        'general',
-        'konfirmasi hapus',
-        'tampilan awal',
-        'bahasa'
-      ),
-      appearanceTheme: match('tampilan', 'appearance', 'tema', 'theme', 'dark', 'light', 'atom one', 'warna'),
-      appearanceFont: match(
-        'tampilan',
-        'appearance',
-        'font',
-        'tipografi',
-        'segoe ui',
-        'consolas',
-        'roboto',
-        'cascadia',
-        'monospace',
-        'sans serif',
-        'ukuran teks'
-      ),
-      appearanceMath: match(
-        'tampilan',
-        'appearance',
-        'matematika',
-        'math',
-        'pecahan',
-        'frac',
-        'garis miring',
-        'slash',
-        'latex',
-        'rumus'
-      ),
-      appearanceRoadmap: match(
-        'tampilan',
-        'appearance',
-        'roadmap',
-        'edge',
-        'panah',
-        'hover',
-        'initial',
-        'terminal',
-        'prasyarat',
-        'lanjutan',
-        'tetangga'
-      ),
-      appearancePractice: match(
-        'tampilan',
-        'appearance',
-        'latihan',
-        'practice',
-        'navigasi',
-        'navigasi soal',
-        'soal',
-        'grid',
-        'kiri',
-        'kanan',
-        'posisi'
-      ),
-      appearanceInlineTokens: match(
-        'tampilan',
-        'appearance',
-        'chat',
-        'inline',
-        'referensi',
-        'mention',
-        'skill',
-        'skills',
-        'warna',
-        'badge',
-        'penanda'
-      ),
-      appearanceCodeEditor: match(
-        'tampilan',
-        'appearance',
-        'editor kode',
-        'font size',
-        'ukuran font',
-        'word wrap',
-        'wrap',
-        'minimap',
-        'line numbers',
-        'nomor baris',
-        'bracket',
-        'kurung',
-        'whitespace',
-        'spasi',
-        'ligatures',
-        'ligatur'
-      ),
-      editorSettings: match(
-        'editor',
-        'simpan',
-        'penyimpanan',
-        'save',
-        'manual',
-        'fokus',
-        'blur',
-        'perubahan',
-        'keybind',
-        'ctrl+s',
-        'auto save'
-      ),
-      codeEditorBehavior: match(
-        'editor kode',
-        'kode',
-        'coding',
-        'kursor',
-        'caret',
-        'animasi',
-        'tab',
-        'indentasi',
-        'kurung otomatis',
-        'auto closing',
-        'smooth scrolling'
-      ),
-      aiGeneral: match(
-        'ai',
-        'general',
-        'chat',
-        'thread',
-        'posisi',
-        'tombol',
-        'kiri',
-        'kanan',
-        'default',
-        'workspace',
-        'panel'
-      ),
-      hotkeys:
-        match('pintasan', 'hotkey', 'hotkeys', 'shortcut', 'shortcuts', 'keybind', 'keyboard', 'ctrl') ||
-        HOTKEY_ACTIONS.some((a) => match(a.label, a.category, settings.hotkeys?.[a.id] || a.defaultCombo)),
-      cliTools:
-        match(
-          'bahasa',
-          'cli',
-          'compiler',
-          'runtime',
-          'python',
-          'py',
-          'python3',
-          'node',
-          'javascript',
-          'typescript',
-          'gcc',
-          'g++',
-          'clang',
-          'clang++',
-          'go',
-          'java',
-          'javac',
-          'rust',
-          'rustc',
-          'git',
-          'npm',
-          'npx',
-          'uv',
-          'uvx',
-          'docker',
-          'path',
-          'executable'
-        ) ||
-        (settings.cliTools?.customTools || []).some((t) => match(t.name, t.command)),
-      aiAcp:
-        match('ai', 'acp', 'registry', 'agent', 'agen', 'eksternal', 'protocol', 'client', 'oauth', 'env', 'koneksi', 'model') ||
-        acpInstalledAgents.some((a) => match(a.name, a.id, a.description)),
-      aiSkills:
-        match('ai', 'skill', 'skills', 'pseudocode', 'learn', 'create-soal') ||
-        skills.some((s) => match(s.name, s.description))
-    }
-  })
+  let searchMatches = $derived.by(() =>
+    computeSettingsSearchMatches({
+      searchQuery,
+      workspacePath,
+      settings,
+      acpInstalledAgents,
+      skills
+    })
+  )
 
   let hasAnySearchMatch = $derived(
     searchMatches ? Object.values(searchMatches).some(Boolean) : true
   )
 
-  function isValidHexColor(val) {
-    return /^#[0-9a-fA-F]{6}$/.test(String(val || '').trim())
-  }
-
-  const INLINE_TOKEN_COLOR_SWATCHES = [
-    { label: 'Biru', hex: '#61AFEF' },
-    { label: 'Ungu', hex: '#C678DD' },
-    { label: 'Cyan', hex: '#56B6C2' },
-    { label: 'Hijau', hex: '#98C379' },
-    { label: 'Kuning', hex: '#E5C07B' },
-    { label: 'Oranye', hex: '#D19A66' },
-    { label: 'Merah', hex: '#E06C75' }
-  ]
-
-  function getEffectiveInlineColor(kind) {
-    const isDark = settings.appearance.theme !== 'atom-one-light'
-    if (kind === 'mention') {
-      return isValidHexColor(settings.appearance.mentionColor)
-        ? settings.appearance.mentionColor
-        : isDark
-          ? '#61AFEF'
-          : '#4078F2'
-    }
-    return isValidHexColor(settings.appearance.skillColor)
-      ? settings.appearance.skillColor
-      : isDark
-        ? '#C678DD'
-        : '#A626A4'
-  }
-
-  function applyVisualSettings(nextAppearance) {
-    if (typeof document === 'undefined' || !nextAppearance) return
-    const isDark = nextAppearance.theme !== 'atom-one-light'
-    document.documentElement.classList.toggle('dark', isDark)
-    const defaultMention = isDark ? '#61AFEF' : '#4078F2'
-    const defaultSkill = isDark ? '#C678DD' : '#A626A4'
-    document.documentElement.style.setProperty(
-      '--inline-mention-color',
-      isValidHexColor(nextAppearance.mentionColor) ? nextAppearance.mentionColor.trim() : defaultMention
-    )
-    document.documentElement.style.setProperty(
-      '--inline-skill-color',
-      isValidHexColor(nextAppearance.skillColor) ? nextAppearance.skillColor.trim() : defaultSkill
-    )
-    const safeFontSans = String(nextAppearance.fontSans || 'Segoe UI').replace(/['";\\]/g, '').trim() || 'Segoe UI'
-    const safeFontMono = String(nextAppearance.fontMono || 'Consolas').replace(/['";\\]/g, '').trim() || 'Consolas'
-    document.documentElement.style.setProperty(
-      '--font-sans',
-      `'${safeFontSans}', 'Segoe UI', 'Roboto', system-ui, -apple-system, sans-serif`
-    )
-    document.documentElement.style.setProperty(
-      '--font-mono',
-      `'${safeFontMono}', 'Consolas', 'Roboto Mono', monospace`
-    )
-    document.documentElement.style.setProperty(
-      '--ui-font-size',
-      `${nextAppearance.fontSize || 14}px`
-    )
-  }
+  let isHotkeysVisible = $derived(
+    (!searchQuery.trim() && activeTab === 'hotkeys') || Boolean(searchMatches?.hotkeys)
+  )
 
   function showApplyFeedback(type, text) {
     applyFeedback = { type, text }
@@ -517,52 +129,7 @@
 
   function applyLoadedSettingsPayload(res) {
     if (res?.appSettings) {
-      const loadedGeneral = res.appSettings.general || {}
-      const resolvedFileSaveMode = ['onChange', 'onBlur', 'manual'].includes(loadedGeneral.fileSaveMode)
-        ? loadedGeneral.fileSaveMode
-        : loadedGeneral.autoSaveNotes === false
-          ? 'manual'
-          : 'onChange'
-      settings = {
-        ...res.appSettings,
-        general: {
-          ...createDefaultSettings().general,
-          ...loadedGeneral,
-          fileSaveMode: resolvedFileSaveMode,
-          autoSaveNotes: resolvedFileSaveMode !== 'manual'
-        },
-        appearance: {
-          ...createDefaultSettings().appearance,
-          ...(res.appSettings.appearance || {})
-        },
-        editor: {
-          ...createDefaultSettings().editor,
-          ...(res.appSettings.editor || {})
-        },
-        hotkeys: resolveHotkeyMap(res.appSettings),
-        cliTools: {
-          overrides: Object.fromEntries(
-            Object.entries(res.appSettings.cliTools?.overrides || {}).map(([k, v]) => [
-              k,
-              v && typeof v === 'object'
-                ? { ...v, ...(v.execution ? { execution: { ...v.execution } } : {}) }
-                : v
-            ])
-          ),
-          customTools: Array.isArray(res.appSettings.cliTools?.customTools)
-            ? res.appSettings.cliTools.customTools.map((t) => ({ ...t }))
-            : []
-        },
-        ai: {
-          ...createDefaultSettings().ai,
-          ...(res.appSettings.ai || {}),
-          acp: {
-            registryUrl: 'https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json',
-            activeAgentId: null,
-            ...(res.appSettings.ai?.acp || {})
-          }
-        }
-      }
+      settings = normalizeLoadedAppSettings(res.appSettings)
       applyVisualSettings(settings.appearance)
     }
     if (Array.isArray(res?.skills)) {
@@ -612,7 +179,7 @@
       }
       hasLoadedFonts = true
     } catch {
-      // Gunakan daftar default bila gagal mendeteksi font sistem
+      // Keep default font list if system font enumeration fails.
     } finally {
       isFontsLoading = false
     }
@@ -736,36 +303,9 @@
           savedSnapshot = JSON.stringify(parsed)
         }
       } catch {
-        // Abaikan jika snapshot tidak valid
+        // Ignore malformed snapshot.
       }
     }
-  }
-
-  function resetTypographyDefaults() {
-    settings.appearance.fontSans = 'Segoe UI'
-    settings.appearance.fontMono = 'Consolas'
-    settings.appearance.fontSize = 14
-    sansFontFilter = ''
-    monoFontFilter = ''
-  }
-
-  function resetCodeEditorVisualDefaults() {
-    const def = createDefaultSettings().editor
-    settings.editor.fontSize = def.fontSize
-    settings.editor.lineNumbers = def.lineNumbers
-    settings.editor.wordWrap = def.wordWrap
-    settings.editor.minimap = def.minimap
-    settings.editor.bracketPairColorization = def.bracketPairColorization
-    settings.editor.renderWhitespace = def.renderWhitespace
-    settings.editor.fontLigatures = def.fontLigatures
-  }
-
-  function resetCodeEditorBehaviorDefaults() {
-    const def = createDefaultSettings().editor
-    settings.editor.cursorSmoothCaretAnimation = def.cursorSmoothCaretAnimation
-    settings.editor.tabSize = def.tabSize
-    settings.editor.autoClosingBrackets = def.autoClosingBrackets
-    settings.editor.smoothScrolling = def.smoothScrolling
   }
 
   async function startCreateSkill() {
@@ -830,128 +370,6 @@
     }
   }
 
-  let hotkeyCounts = $derived.by(() => {
-    const counts = {}
-    const map = settings?.hotkeys || {}
-    for (const action of HOTKEY_ACTIONS) {
-      const combo = normalizeHotkeyCombo(map[action.id] ?? action.defaultCombo)
-      if (!combo) continue
-      counts[combo] = (counts[combo] || 0) + 1
-    }
-    return counts
-  })
-
-  let hasCustomHotkeys = $derived.by(() => {
-    const map = settings?.hotkeys || {}
-    return HOTKEY_ACTIONS.some((action) => {
-      const current = normalizeHotkeyCombo(map[action.id] ?? action.defaultCombo)
-      const def = normalizeHotkeyCombo(action.defaultCombo)
-      return current !== def
-    })
-  })
-
-  let filteredHotkeyActions = $derived.by(() => {
-    const q = hotkeyFilterQuery.trim().toLowerCase()
-    const targetCombo = normalizeHotkeyCombo(hotkeyFilterCombo)
-    const map = settings?.hotkeys || {}
-
-    return HOTKEY_ACTIONS.filter((action) => {
-      const current = normalizeHotkeyCombo(map[action.id] ?? action.defaultCombo)
-      const def = normalizeHotkeyCombo(action.defaultCombo)
-      const isAssigned = Boolean(current)
-      const isCustom = current !== def
-
-      if (hotkeyFilterMode === 'assigned' && !isAssigned) return false
-      if (hotkeyFilterMode === 'custom' && !isCustom) return false
-      if (hotkeyFilterMode === 'unassigned' && isAssigned) return false
-
-      if (targetCombo && current !== targetCombo) return false
-      if (q) {
-        const hay = `${action.label} ${action.category} ${current}`.toLowerCase()
-        if (!hay.includes(q)) return false
-      }
-      return true
-    })
-  })
-
-  function assignHotkeyCombo(actionId, combo) {
-    if (!actionId) return
-    const next = normalizeHotkeyCombo(combo)
-    settings.hotkeys = {
-      ...(settings.hotkeys || {}),
-      [actionId]: next
-    }
-  }
-
-  function clearHotkeyCombo(actionId) {
-    assignHotkeyCombo(actionId, '')
-    if (capturingActionId === actionId) capturingActionId = null
-  }
-
-  function resetSingleHotkey(action) {
-    assignHotkeyCombo(action.id, action.defaultCombo)
-    if (capturingActionId === action.id) capturingActionId = null
-  }
-
-  function resetAllHotkeys() {
-    settings.hotkeys = { ...DEFAULT_HOTKEYS }
-    capturingActionId = null
-  }
-
-  function startHotkeyCapture(actionId) {
-    isFilterByHotkeyActive = false
-    capturingActionId = capturingActionId === actionId ? null : actionId
-  }
-
-  function toggleFilterByHotkeyMode() {
-    capturingActionId = null
-    if (isFilterByHotkeyActive) {
-      isFilterByHotkeyActive = false
-      hotkeyFilterCombo = ''
-    } else {
-      isFilterByHotkeyActive = true
-    }
-  }
-
-  function handleSettingsWindowKeydown(e) {
-    if (capturingActionId) {
-      e.preventDefault()
-      e.stopPropagation()
-      if (e.key === 'Escape' && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) {
-        capturingActionId = null
-        return
-      }
-      const combo = eventToHotkeyCombo(e)
-      if (!combo) return
-      assignHotkeyCombo(capturingActionId, combo)
-      capturingActionId = null
-      return
-    }
-
-    if (isFilterByHotkeyActive) {
-      if (e.key === 'Escape' && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) {
-        e.preventDefault()
-        e.stopPropagation()
-        isFilterByHotkeyActive = false
-        hotkeyFilterCombo = ''
-        return
-      }
-      const combo = eventToHotkeyCombo(e)
-      if (!combo) return
-      e.preventDefault()
-      e.stopPropagation()
-      hotkeyFilterCombo = combo
-      hotkeyFilterInputEl?.focus()
-    }
-  }
-
-  $effect(() => {
-    if (activeTab !== 'hotkeys' && !searchQuery.trim()) {
-      capturingActionId = null
-      isFilterByHotkeyActive = false
-    }
-  })
-
   $effect(() => {
     const isSearching = searchQuery.trim().length > 0
     if ((activeTab === 'appearance' || isSearching) && !hasLoadedFonts) {
@@ -989,7 +407,7 @@
         isMaximized = val
       })
     } catch {
-      // Abaikan bila di luar Electron
+      // Ignore outside Electron runtime.
     }
 
     try {
@@ -999,7 +417,7 @@
         }
       })
     } catch {
-      // Abaikan bila di luar Electron
+      // Ignore outside Electron runtime.
     }
 
     try {
@@ -1009,7 +427,7 @@
         }
       })
     } catch {
-      // Abaikan bila di luar Electron
+      // Ignore outside Electron runtime.
     }
 
     try {
@@ -1050,7 +468,7 @@
         }
       })
     } catch {
-      // Abaikan bila di luar Electron
+      // Ignore outside Electron runtime.
     }
 
     loadSettingsData()
@@ -1062,7 +480,7 @@
           isMaximized = maxState
         }
       } catch {
-        // Abaikan bila di luar Electron
+        // Ignore outside Electron runtime.
       }
     })()
 
@@ -1090,12 +508,11 @@
   })
 </script>
 
-<svelte:window onkeydown={handleSettingsWindowKeydown} />
+<svelte:window onkeydown={(e) => hotkeysSectionRef?.handleWindowKeydown?.(e)} />
 
 <div
   class="h-screen w-screen flex flex-col bg-[var(--bg-primary)] text-[var(--text-primary)] font-sans select-none overflow-hidden"
 >
-  <!-- Top Window Titlebar (Separate Settings Window) -->
   <header
     class="h-8 w-full flex items-stretch justify-between pl-3 pr-0 bg-[var(--bg-secondary)] border-b border-[var(--border-color)] titlebar-drag shrink-0"
   >
@@ -1144,13 +561,10 @@
     </div>
   </header>
 
-  <!-- Split-Pane Body -->
   <div class="flex-1 min-h-0 flex">
-    <!-- Left Navigation Sidebar -->
     <aside
       class="w-[228px] shrink-0 bg-[var(--bg-secondary)] border-r border-[var(--border-color)] flex flex-col select-none"
     >
-      <!-- Search Input ("Cari Pengaturan") -->
       <div class="p-3 border-b border-[var(--border-color)]/70">
         <div class="relative">
           <Search
@@ -1175,7 +589,6 @@
         </div>
       </div>
 
-      <!-- Category Tabs & Submenus -->
       <nav aria-label="Kategori Setelan" class="flex-1 overflow-y-auto p-2 space-y-1">
         {#each NAV_TABS as tab (tab.id)}
           {@const IconComp = tab.icon}
@@ -1273,9 +686,7 @@
       </nav>
     </aside>
 
-    <!-- Right Content & Sticky Apply Footer -->
     <section class="flex-1 flex flex-col min-w-0 bg-[var(--bg-primary)]">
-      <!-- Content Section Header -->
       <div
         class="h-11 px-6 border-b border-[var(--border-color)] flex items-center justify-between shrink-0"
       >
@@ -1332,7 +743,6 @@
         {/if}
       </div>
 
-      <!-- Scrollable Settings Body -->
       <div class="flex-1 overflow-y-auto px-6 py-5 space-y-7 select-text">
         {#if isLoading}
           <div class="py-12 flex items-center justify-center gap-2 text-xs text-[var(--text-secondary)]">
@@ -1349,959 +759,32 @@
             </p>
           </div>
         {:else}
-          <!-- =========================================================
-               SECTION: GENERAL
-          ========================================================== -->
           {#if (!searchQuery.trim() && activeTab === 'general') || searchMatches?.generalWorkspace || searchMatches?.generalPrefs}
-            {#if (!searchQuery.trim() || searchMatches?.generalWorkspace) && workspacePath}
-              <div class="space-y-3">
-                <div>
-                  <h2 class="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                    Workspace Aktif
-                  </h2>
-                  <p class="text-xs text-[var(--text-muted)] mt-0.5">
-                    Identitas dan metadata pembelajaran untuk workspace yang sedang dibuka.
-                  </p>
-                </div>
-
-                <div
-                  class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-4 space-y-4"
-                >
-                  <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 items-center">
-                    <label for="set-ws-name" class="text-xs font-medium text-[var(--text-primary)]">
-                      Nama Workspace
-                    </label>
-                    <input
-                      id="set-ws-name"
-                      type="text"
-                      bind:value={workspaceNameInput}
-                      class="sm:col-span-2 px-3 py-1.5 text-xs rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)]"
-                    />
-                  </div>
-
-                  <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 items-start">
-                    <label for="set-ws-desc" class="text-xs font-medium text-[var(--text-primary)] pt-1.5">
-                      Deskripsi Singkat
-                    </label>
-                    <textarea
-                      id="set-ws-desc"
-                      rows="2"
-                      bind:value={workspaceDescInput}
-                      placeholder="Tuliskan fokus pembelajaran pada workspace ini..."
-                      class="sm:col-span-2 px-3 py-1.5 text-xs rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)] resize-none"
-                    ></textarea>
-                  </div>
-                </div>
-              </div>
-            {/if}
-
-            {#if !searchQuery.trim() || searchMatches?.generalPrefs}
-              <div class="space-y-3">
-                <div>
-                  <h2 class="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                    Preferensi Aplikasi
-                  </h2>
-                  <p class="text-xs text-[var(--text-muted)] mt-0.5">
-                    Konfirmasi tindakan, tampilan awal, dan preferensi bahasa antarmuka.
-                  </p>
-                </div>
-
-                <div
-                  class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] divide-y divide-[var(--border-color)]/60"
-                >
-                  <!-- Confirm Delete -->
-                  <div class="p-4 flex items-center justify-between gap-4">
-                    <div>
-                      <div class="text-xs font-medium text-[var(--text-primary)]">
-                        Konfirmasi Sebelum Menghapus
-                      </div>
-                      <div class="text-[11px] text-[var(--text-muted)] mt-0.5">
-                        Tampilkan dialog konfirmasi saat menghapus catatan, bidang, atau skill.
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={settings.general.confirmBeforeDelete}
-                      aria-label="Konfirmasi Sebelum Menghapus"
-                      onclick={() =>
-                        (settings.general.confirmBeforeDelete =
-                          !settings.general.confirmBeforeDelete)}
-                      class="w-9 h-5 rounded-full transition-colors p-0.5 shrink-0 {settings.general.confirmBeforeDelete
-                        ? 'bg-[var(--accent-blue)]'
-                        : 'bg-[var(--border-color)]'}"
-                    >
-                      <span
-                        class="block w-4 h-4 rounded-full bg-white shadow transition-transform {settings.general.confirmBeforeDelete
-                          ? 'translate-x-4'
-                          : 'translate-x-0'}"
-                      ></span>
-                    </button>
-                  </div>
-
-                  <!-- Default Workspace View -->
-                  <div class="p-4 flex items-center justify-between gap-4">
-                    <div>
-                      <div class="text-xs font-medium text-[var(--text-primary)]">
-                        Tampilan Awal Saat Membuka Workspace
-                      </div>
-                      <div class="text-[11px] text-[var(--text-muted)] mt-0.5">
-                        Pilih panel yang langsung terbuka saat memasuki ruang kerja.
-                      </div>
-                    </div>
-                    <select
-                      bind:value={settings.general.defaultWorkspaceView}
-                      class="px-3 py-1.5 text-xs rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)]"
-                    >
-                      <option value="graph">Graf Pemahaman</option>
-                      <option value="graph-with-tree">Graf Pemahaman + Pohon Folder</option>
-                    </select>
-                  </div>
-
-                  <!-- Language -->
-                  <div class="p-4 flex items-center justify-between gap-4">
-                    <div>
-                      <div class="text-xs font-medium text-[var(--text-primary)]">
-                        Bahasa Antarmuka
-                      </div>
-                      <div class="text-[11px] text-[var(--text-muted)] mt-0.5">
-                        Bahasa yang digunakan pada menu, navigasi, dan umpan balik pembelajaran.
-                      </div>
-                    </div>
-                    <select
-                      bind:value={settings.general.language}
-                      class="px-3 py-1.5 text-xs rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)]"
-                    >
-                      <option value="id">Bahasa Indonesia</option>
-                      <option value="en">English</option>
-                    </select>
-                  </div>
-                </div>
-              </div>
-            {/if}
+            <SettingsGeneralSection
+              {settings}
+              {workspacePath}
+              bind:workspaceNameInput
+              bind:workspaceDescInput
+              {searchQuery}
+              {searchMatches}
+            />
           {/if}
 
-          <!-- =========================================================
-               SECTION: APPEARANCE
-          ========================================================== -->
           {#if (!searchQuery.trim() && activeTab === 'appearance') || searchMatches?.appearanceTheme || searchMatches?.appearanceFont || searchMatches?.appearanceMath || searchMatches?.appearanceRoadmap || searchMatches?.appearancePractice || searchMatches?.appearanceInlineTokens || searchMatches?.appearanceCodeEditor}
-            {#if !searchQuery.trim() || searchMatches?.appearanceTheme}
-              <div class="space-y-3">
-                <div>
-                  <h2 class="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                    Tema Warna
-                  </h2>
-                  <p class="text-xs text-[var(--text-muted)] mt-0.5">
-                    Palet warna default bergaya IDE untuk kenyamanan membaca dan menulis jangka panjang.
-                  </p>
-                </div>
-
-                <div
-                  class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-4"
-                >
-                  <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
-                    <div>
-                      <label for="theme-combobox" class="text-xs font-medium text-[var(--text-primary)]">
-                        Tema Antarmuka
-                      </label>
-                      <p class="text-[11px] text-[var(--text-muted)] mt-0.5">
-                        Default: Atom One Dark
-                      </p>
-                    </div>
-                    <div class="sm:col-span-2 flex items-center gap-3">
-                      <select
-                        id="theme-combobox"
-                        bind:value={settings.appearance.theme}
-                        class="flex-1 px-3 py-1.5 text-xs rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)]"
-                      >
-                        {#each THEME_OPTIONS as opt (opt.id)}
-                          <option value={opt.id}>{opt.label}</option>
-                        {/each}
-                      </select>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            {/if}
-
-            {#if !searchQuery.trim() || searchMatches?.appearanceFont}
-              <div class="space-y-3">
-                <div class="flex items-center justify-between gap-2">
-                  <div>
-                    <h2 class="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                      Tipografi Sistem
-                    </h2>
-                    <p class="text-xs text-[var(--text-muted)] mt-0.5">
-                      Pilih font yang terinstal pada sistem operasi Anda
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onclick={resetTypographyDefaults}
-                    class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-medium border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
-                  >
-                    <RotateCcw class="w-3 h-3" />
-                    <span>Reset Default</span>
-                  </button>
-                </div>
-
-                <div
-                  class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-4 space-y-4"
-                >
-                  <!-- Sans Serif Font Picker -->
-                  <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
-                    <div>
-                      <label for="font-sans-select" class="text-xs font-medium text-[var(--text-primary)]">
-                        Font Antarmuka (Sans Serif)
-                      </label>
-                      <p class="text-[11px] text-[var(--text-muted)] mt-0.5">
-                        Default: Segoe UI
-                      </p>
-                    </div>
-                    <div class="sm:col-span-2 space-y-1.5">
-                      <input
-                        type="text"
-                        bind:value={sansFontFilter}
-                        placeholder="Filter font sistem (mis. Roboto, Inter, Segoe)..."
-                        class="w-full px-3 py-1 text-[11px] rounded-md border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)]"
-                      />
-                      <select
-                        id="font-sans-select"
-                        bind:value={settings.appearance.fontSans}
-                        class="w-full px-3 py-1.5 text-xs rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)]"
-                      >
-                        {#each filteredSansFonts as fontName (fontName)}
-                          <option value={fontName}>{fontName}</option>
-                        {/each}
-                      </select>
-                    </div>
-                  </div>
-
-                  <!-- Monospace Font Picker -->
-                  <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-start pt-3 border-t border-[var(--border-color)]/60">
-                    <div>
-                      <label for="font-mono-select" class="text-xs font-medium text-[var(--text-primary)]">
-                        Font Kode & Path (Monospace)
-                      </label>
-                      <p class="text-[11px] text-[var(--text-muted)] mt-0.5">
-                        Default: Consolas
-                      </p>
-                    </div>
-                    <div class="sm:col-span-2 space-y-1.5">
-                      <input
-                        type="text"
-                        bind:value={monoFontFilter}
-                        placeholder="Filter font monospace (mis. Cascadia, JetBrains, Consolas)..."
-                        class="w-full px-3 py-1 text-[11px] rounded-md border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)]"
-                      />
-                      <select
-                        id="font-mono-select"
-                        bind:value={settings.appearance.fontMono}
-                        class="w-full px-3 py-1.5 text-xs rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)]"
-                      >
-                        {#each filteredMonoFonts as fontName (fontName)}
-                          <option value={fontName}>{fontName}</option>
-                        {/each}
-                      </select>
-                    </div>
-                  </div>
-
-                  <!-- Font Size -->
-                  <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center pt-3 border-t border-[var(--border-color)]/60">
-                    <div>
-                      <label
-                        for="font-size-slider"
-                        class="text-xs font-medium text-[var(--text-primary)]"
-                      >
-                        Ukuran Teks Catatan
-                      </label>
-                      <p class="text-[11px] text-[var(--text-muted)] mt-0.5">
-                        Skala pembacaan editor (10px – 24px)
-                      </p>
-                    </div>
-                    <div class="sm:col-span-2 space-y-1.5">
-                      <div class="flex items-center gap-3">
-                        <input
-                          id="font-size-slider"
-                          type="range"
-                          min={10}
-                          max={24}
-                          step={1}
-                          bind:value={settings.appearance.fontSize}
-                          aria-label="Ukuran Teks Catatan"
-                          style="--range-pct: {Math.max(0, Math.min(100, (((Number(settings.appearance.fontSize) || 14) - 10) / 14) * 100))}%;"
-                          class="settings-range-slider flex-1 cursor-pointer focus:outline-none"
-                        />
-                        <span
-                          class="min-w-[48px] text-center px-2 py-1 rounded-md text-xs font-sans font-semibold border border-[var(--accent-blue)]/40 bg-[var(--accent-blue)]/12 text-[var(--accent-blue)] tabular-nums shrink-0"
-                        >
-                          {settings.appearance.fontSize}px
-                        </span>
-                      </div>
-                      <div class="flex items-center justify-between text-[10px] font-sans text-[var(--text-muted)] pr-[60px]">
-                        <span>10px</span>
-                        <span>14px</span>
-                        <span>24px</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <!-- Live Preview -->
-                  <div
-                    class="rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] p-3.5 space-y-2"
-                  >
-                    <div class="text-[10px] uppercase tracking-wider font-semibold text-[var(--text-muted)]">
-                      Pratinjau Tipografi
-                    </div>
-                    <p
-                      class="text-[var(--text-primary)] leading-relaxed"
-                      style="font-family: '{String(settings.appearance.fontSans || '').replace(/['";\\<>]/g, '').trim()}', 'Segoe UI', 'Roboto', sans-serif; font-size: {settings.appearance.fontSize}px;"
-                    >
-                      Pemahaman arsitektur perangkat lunak dibangun melalui catatan terstruktur dan uji mandiri.
-                    </p>
-                    <pre
-                      class="text-xs px-2.5 py-2 rounded-md bg-[var(--bg-secondary)] border border-[var(--border-color)]/70 text-[var(--accent-cyan)] overflow-x-auto"
-                      style="font-family: '{String(settings.appearance.fontMono || '').replace(/['";\\<>]/g, '').trim()}', 'Consolas', 'Roboto Mono', monospace;"
-                    >func binarySearch(arr []int, target int) int {'{'} return mid {'}'}</pre>
-                  </div>
-                </div>
-              </div>
-            {/if}
-
-            {#if !searchQuery.trim() || searchMatches?.appearanceMath}
-              <div class="space-y-3">
-                <div>
-                  <h2 class="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                    Notasi Matematika & LaTeX
-                  </h2>
-                  <p class="text-xs text-[var(--text-muted)] mt-0.5">
-                    Keterbacaan rumus pada chat, soal probing, latihan, dan catatan Markdown.
-                  </p>
-                </div>
-
-                <div
-                  class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] divide-y divide-[var(--border-color)]/60"
-                >
-                  <div class="p-4 flex items-center justify-between gap-4">
-                    <div>
-                      <div class="text-xs font-medium text-[var(--text-primary)]">
-                        Ringkas Pecahan Inline
-                      </div>
-                      <div class="text-[11px] text-[var(--text-muted)] mt-0.5 leading-relaxed">
-                        Menampilkan pecahan singkat pada teks inline dengan garis miring (mis. dy/dx) agar variabel tetap jelas dan tidak mengecil.
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={settings.appearance.compactInlineMathHover !== false}
-                      aria-label="Ringkas Pecahan Inline"
-                      onclick={() =>
-                        (settings.appearance.compactInlineMathHover =
-                          settings.appearance.compactInlineMathHover === false)}
-                      class="w-9 h-5 rounded-full transition-colors p-0.5 shrink-0 {settings.appearance.compactInlineMathHover !== false
-                        ? 'bg-[var(--accent-blue)]'
-                        : 'bg-[var(--border-color)]'}"
-                    >
-                      <span
-                        class="block w-4 h-4 rounded-full bg-white shadow transition-transform {settings.appearance.compactInlineMathHover !== false
-                          ? 'translate-x-4'
-                          : 'translate-x-0'}"
-                      ></span>
-                    </button>
-                  </div>
-                </div>
-              </div>
-            {/if}
-
-            {#if !searchQuery.trim() || searchMatches?.appearanceRoadmap}
-              {@const activeEdgeMode = ROADMAP_EDGE_MODE_OPTIONS.find((o) => o.id === (settings.appearance.roadmapHoverEdgeMode || 'both')) || ROADMAP_EDGE_MODE_OPTIONS[2]}
-              <div class="space-y-3">
-                <div>
-                  <h2 class="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                    Roadmap
-                  </h2>
-                  <p class="text-xs text-[var(--text-muted)] mt-0.5">
-                    Kontrol visibilitas panah (edge) antar-topik agar tampilan roadmap tetap bersih dan terbaca.
-                  </p>
-                </div>
-                <div
-                  class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-4"
-                >
-                  <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
-                    <div class="sm:col-span-2">
-                      <label
-                        for="roadmap-edge-mode-combobox"
-                        class="text-xs font-medium text-[var(--text-primary)]"
-                      >
-                        Relasi Tetangga Saat Hover Node
-                      </label>
-                      <p class="text-[11px] text-[var(--text-muted)] mt-0.5 leading-relaxed">
-                        {activeEdgeMode.description}
-                      </p>
-                    </div>
-                    <div class="sm:col-span-1 flex sm:justify-end">
-                      <select
-                        id="roadmap-edge-mode-combobox"
-                        bind:value={settings.appearance.roadmapHoverEdgeMode}
-                        class="w-full px-3 py-1.5 text-xs rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)]"
-                      >
-                        {#each ROADMAP_EDGE_MODE_OPTIONS as opt (opt.id)}
-                          <option value={opt.id}>{opt.label}</option>
-                        {/each}
-                      </select>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            {/if}
-
-            {#if !searchQuery.trim() || searchMatches?.appearanceInlineTokens}
-              {@const effectiveMentionHex = getEffectiveInlineColor('mention')}
-              {@const effectiveSkillHex = getEffectiveInlineColor('skill')}
-              <div class="space-y-3">
-                <div class="flex items-center justify-between gap-2">
-                  <div>
-                    <h2 class="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                      Penanda Inline Chat AI
-                    </h2>
-                    <p class="text-xs text-[var(--text-muted)] mt-0.5">
-                      Atur warna komponen inline untuk referensi (<span class="font-sans">@</span>) dan skill (<span class="font-sans">/</span>) di kolom ketik &amp; gelembung pesan.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onclick={() => {
-                      settings.appearance.mentionColor = ''
-                      settings.appearance.skillColor = ''
-                    }}
-                    class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-medium border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
-                  >
-                    <RotateCcw class="w-3 h-3" />
-                    <span>Ikuti Tema</span>
-                  </button>
-                </div>
-
-                <div class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-4 space-y-4">
-                  <!-- Warna Referensi @ -->
-                  <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
-                    <div>
-                      <label for="inline-mention-color" class="text-xs font-medium text-[var(--text-primary)]">
-                        Warna Referensi (<span class="font-sans">@</span>)
-                      </label>
-                      <p class="text-[11px] text-[var(--text-muted)] mt-0.5">
-                        Untuk bidang, catatan, dan sumber belajar.
-                      </p>
-                    </div>
-                    <div class="sm:col-span-2 flex flex-wrap items-center gap-2">
-                      <label
-                        class="inline-flex items-center gap-2 px-2 py-1 rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] cursor-pointer"
-                        title="Pilih warna kustom referensi"
-                      >
-                        <input
-                          id="inline-mention-color"
-                          type="color"
-                          value={effectiveMentionHex}
-                          oninput={(e) => (settings.appearance.mentionColor = e.currentTarget.value.toUpperCase())}
-                          class="w-5 h-5 rounded border-0 bg-transparent p-0 cursor-pointer"
-                        />
-                        <span class="text-[11px] font-sans text-[var(--text-primary)]">
-                          {settings.appearance.mentionColor || 'Otomatis'}
-                        </span>
-                      </label>
-                      <div class="flex items-center gap-1.5">
-                        {#each INLINE_TOKEN_COLOR_SWATCHES as sw (sw.hex)}
-                          <button
-                            type="button"
-                            title={sw.label}
-                            onclick={() => (settings.appearance.mentionColor = sw.hex)}
-                            class="w-4 h-4 rounded-full transition-transform hover:scale-110 {effectiveMentionHex.toUpperCase() === sw.hex ? 'ring-2 ring-offset-1 ring-offset-[var(--bg-surface)] ring-[var(--text-primary)]' : ''}"
-                            style="background-color: {sw.hex};"
-                          ></button>
-                        {/each}
-                      </div>
-                    </div>
-                  </div>
-
-                  <!-- Warna Skill / -->
-                  <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-start pt-3 border-t border-[var(--border-color)]/60">
-                    <div>
-                      <label for="inline-skill-color" class="text-xs font-medium text-[var(--text-primary)]">
-                        Warna Skill (<span class="font-sans">/</span>)
-                      </label>
-                      <p class="text-[11px] text-[var(--text-muted)] mt-0.5">
-                        Untuk perintah dan skill AI inline.
-                      </p>
-                    </div>
-                    <div class="sm:col-span-2 flex flex-wrap items-center gap-2">
-                      <label
-                        class="inline-flex items-center gap-2 px-2 py-1 rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] cursor-pointer"
-                        title="Pilih warna kustom skill"
-                      >
-                        <input
-                          id="inline-skill-color"
-                          type="color"
-                          value={effectiveSkillHex}
-                          oninput={(e) => (settings.appearance.skillColor = e.currentTarget.value.toUpperCase())}
-                          class="w-5 h-5 rounded border-0 bg-transparent p-0 cursor-pointer"
-                        />
-                        <span class="text-[11px] font-sans text-[var(--text-primary)]">
-                          {settings.appearance.skillColor || 'Otomatis'}
-                        </span>
-                      </label>
-                      <div class="flex items-center gap-1.5">
-                        {#each INLINE_TOKEN_COLOR_SWATCHES as sw (sw.hex)}
-                          <button
-                            type="button"
-                            title={sw.label}
-                            onclick={() => (settings.appearance.skillColor = sw.hex)}
-                            class="w-4 h-4 rounded-full transition-transform hover:scale-110 {effectiveSkillHex.toUpperCase() === sw.hex ? 'ring-2 ring-offset-1 ring-offset-[var(--bg-surface)] ring-[var(--text-primary)]' : ''}"
-                            style="background-color: {sw.hex};"
-                          ></button>
-                        {/each}
-                      </div>
-                    </div>
-                  </div>
-
-                  <!-- Pratinjau Penanda Inline -->
-                  <div class="rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] p-3 space-y-1.5">
-                    <div class="text-[10px] uppercase tracking-wider font-semibold text-[var(--text-muted)]">
-                      Pratinjau Penanda Inline
-                    </div>
-                    <p class="text-xs text-[var(--text-primary)] leading-relaxed">
-                      Tolong buatkan contoh soal untuk
-                      <span class="inline-chat-token inline-chat-token-mention">@Struktur Data</span>
-                      menggunakan
-                      <span class="inline-chat-token inline-chat-token-skill">/pseudocode</span>
-                      dan evaluasi dengan
-                      <span class="inline-chat-token inline-chat-token-skill">/create-soal</span>.
-                    </p>
-                  </div>
-                </div>
-              </div>
-            {/if}
-
-            {#if !searchQuery.trim() || searchMatches?.appearancePractice}
-              <div class="space-y-3">
-                <div>
-                  <h2 class="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                    Latihan
-                  </h2>
-                  <p class="text-xs text-[var(--text-muted)] mt-0.5">
-                    Atur tata letak panel navigasi struktur sub-soal saat mengerjakan latihan soal bertingkat.
-                  </p>
-                </div>
-                <div
-                  class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-4"
-                >
-                  <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
-                    <div class="sm:col-span-2">
-                      <label
-                        for="practice-nav-pos-combobox"
-                        class="text-xs font-medium text-[var(--text-primary)]"
-                      >
-                        Posisi Navigasi Sub-Soal
-                      </label>
-                      <p class="text-[11px] text-[var(--text-muted)] mt-0.5 leading-relaxed">
-                        Pilih sisi tampilan panel struktur sub-soal di samping lembar latihan soal bertingkat.
-                      </p>
-                    </div>
-                    <div class="sm:col-span-1 flex sm:justify-end">
-                      <select
-                        id="practice-nav-pos-combobox"
-                        bind:value={settings.appearance.practiceNavigatorPosition}
-                        class="w-full px-3 py-1.5 text-xs rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)]"
-                      >
-                        <option value="left">Kiri (Default)</option>
-                        <option value="right">Kanan</option>
-                      </select>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            {/if}
-
-            {#if !searchQuery.trim() || searchMatches?.appearanceCodeEditor}
-              <div class="space-y-3">
-                <div class="flex items-start justify-between gap-3">
-                  <div>
-                    <h2 class="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                      Tampilan Editor Kode
-                    </h2>
-                    <p class="text-xs text-[var(--text-muted)] mt-0.5">
-                      Sesuaikan visual editor kode pada halaman Latihan Coding.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onclick={resetCodeEditorVisualDefaults}
-                    class="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] rounded-md border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors shrink-0"
-                  >
-                    <RotateCcw class="w-3 h-3" />
-                    <span>Reset Default</span>
-                  </button>
-                </div>
-
-                <div class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] divide-y divide-[var(--border-color)]/60">
-                <!-- Font Size -->
-                <div class="p-4 grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
-                  <div>
-                    <label for="editor-font-size-slider" class="text-xs font-medium text-[var(--text-primary)]">
-                      Ukuran Font Editor
-                    </label>
-                    <div class="text-[11px] text-[var(--text-muted)] mt-0.5">
-                      Ukuran teks kode dalam piksel (11–24 px).
-                    </div>
-                  </div>
-                  <div class="sm:col-span-2 flex items-center gap-3">
-                    <input
-                      id="editor-font-size-slider"
-                      type="range"
-                      min="11"
-                      max="24"
-                      step="1"
-                      style="--range-pct: {(((settings.editor.fontSize || 14) - 11) / 13) * 100}%;"
-                      bind:value={settings.editor.fontSize}
-                      class="settings-range-slider flex-1 cursor-pointer"
-                    />
-                    <span
-                      class="w-14 text-right font-sans text-xs px-2 py-1 rounded bg-[var(--bg-primary)] border border-[var(--border-color)] text-[var(--text-primary)]"
-                    >
-                      {settings.editor.fontSize || 14}px
-                    </span>
-                  </div>
-                </div>
-
-                <!-- Line Numbers -->
-                <div class="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div>
-                    <label for="editor-line-numbers" class="text-xs font-medium text-[var(--text-primary)]">
-                      Nomor Baris (Line Numbers)
-                    </label>
-                    <div class="text-[11px] text-[var(--text-muted)] mt-0.5">
-                      Mode tampilan angka pada gutter sebelah kiri editor.
-                    </div>
-                  </div>
-                  <select
-                    id="editor-line-numbers"
-                    bind:value={settings.editor.lineNumbers}
-                    class="px-3 py-1.5 text-xs rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)] shrink-0"
-                  >
-                    <option value="on">Aktif (Absolut)</option>
-                    <option value="relative">Relatif terhadap Kursor</option>
-                    <option value="off">Nonaktif</option>
-                  </select>
-                </div>
-
-                <!-- Word Wrap -->
-                <div class="p-4 flex items-center justify-between gap-4">
-                  <div>
-                    <div class="text-xs font-medium text-[var(--text-primary)]">Word Wrap</div>
-                    <div class="text-[11px] text-[var(--text-muted)] mt-0.5">
-                      Membungkus baris kode panjang secara otomatis agar tidak perlu scroll horizontal.
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={settings.editor.wordWrap === 'on'}
-                    aria-label="Word Wrap"
-                    onclick={() =>
-                      (settings.editor.wordWrap = settings.editor.wordWrap === 'on' ? 'off' : 'on')}
-                    class="w-9 h-5 rounded-full transition-colors p-0.5 shrink-0 {settings.editor.wordWrap === 'on'
-                      ? 'bg-[var(--accent-blue)]'
-                      : 'bg-[var(--border-color)]'}"
-                  >
-                    <span
-                      class="block w-4 h-4 rounded-full bg-white shadow transition-transform {settings.editor.wordWrap === 'on'
-                        ? 'translate-x-4'
-                        : 'translate-x-0'}"
-                    ></span>
-                  </button>
-                </div>
-
-                <!-- Minimap -->
-                <div class="p-4 flex items-center justify-between gap-4">
-                  <div>
-                    <div class="text-xs font-medium text-[var(--text-primary)]">Minimap Kode</div>
-                    <div class="text-[11px] text-[var(--text-muted)] mt-0.5">
-                      Tampilkan pratinjau mini struktur berkas kode di sisi kanan editor.
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={Boolean(settings.editor.minimap)}
-                    aria-label="Minimap Kode"
-                    onclick={() => (settings.editor.minimap = !settings.editor.minimap)}
-                    class="w-9 h-5 rounded-full transition-colors p-0.5 shrink-0 {settings.editor.minimap
-                      ? 'bg-[var(--accent-blue)]'
-                      : 'bg-[var(--border-color)]'}"
-                  >
-                    <span
-                      class="block w-4 h-4 rounded-full bg-white shadow transition-transform {settings.editor.minimap
-                        ? 'translate-x-4'
-                        : 'translate-x-0'}"
-                    ></span>
-                  </button>
-                </div>
-
-                <!-- Bracket Pair Colorization -->
-                <div class="p-4 flex items-center justify-between gap-4">
-                  <div>
-                    <div class="text-xs font-medium text-[var(--text-primary)]">
-                      Pewarnaan Pasangan Kurung (Bracket Pair)
-                    </div>
-                    <div class="text-[11px] text-[var(--text-muted)] mt-0.5">
-                      Membedakan warna tiap level tanda kurung bersarang beserta garis bantu indentasi.
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={settings.editor.bracketPairColorization !== false}
-                    aria-label="Pewarnaan Pasangan Kurung"
-                    onclick={() =>
-                      (settings.editor.bracketPairColorization =
-                        settings.editor.bracketPairColorization === false)}
-                    class="w-9 h-5 rounded-full transition-colors p-0.5 shrink-0 {settings.editor.bracketPairColorization !== false
-                      ? 'bg-[var(--accent-blue)]'
-                      : 'bg-[var(--border-color)]'}"
-                  >
-                    <span
-                      class="block w-4 h-4 rounded-full bg-white shadow transition-transform {settings.editor.bracketPairColorization !== false
-                        ? 'translate-x-4'
-                        : 'translate-x-0'}"
-                    ></span>
-                  </button>
-                </div>
-
-                <!-- Render Whitespace -->
-                <div class="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div>
-                    <label for="editor-render-whitespace" class="text-xs font-medium text-[var(--text-primary)]">
-                      Tampilan Karakter Spasi (Whitespace)
-                    </label>
-                    <div class="text-[11px] text-[var(--text-muted)] mt-0.5">
-                      Menampilkan penanda titik untuk spasi dan panah untuk tab pada kode.
-                    </div>
-                  </div>
-                  <select
-                    id="editor-render-whitespace"
-                    bind:value={settings.editor.renderWhitespace}
-                    class="px-3 py-1.5 text-xs rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)] shrink-0"
-                  >
-                    <option value="selection">Hanya Saat Diseleksi</option>
-                    <option value="all">Selalu Tampilkan</option>
-                    <option value="none">Sembunyikan</option>
-                  </select>
-                </div>
-
-                <!-- Font Ligatures -->
-                <div class="p-4 flex items-center justify-between gap-4">
-                  <div>
-                    <div class="text-xs font-medium text-[var(--text-primary)]">Font Ligatures</div>
-                    <div class="text-[11px] text-[var(--text-muted)] mt-0.5">
-                      Menggabungkan simbol operator seperti !=, ===, dan =&gt; jika font monospace mendukung ligatur.
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={settings.editor.fontLigatures !== false}
-                    aria-label="Font Ligatures"
-                    onclick={() =>
-                      (settings.editor.fontLigatures = settings.editor.fontLigatures === false)}
-                    class="w-9 h-5 rounded-full transition-colors p-0.5 shrink-0 {settings.editor.fontLigatures !== false
-                      ? 'bg-[var(--accent-blue)]'
-                      : 'bg-[var(--border-color)]'}"
-                  >
-                    <span
-                      class="block w-4 h-4 rounded-full bg-white shadow transition-transform {settings.editor.fontLigatures !== false
-                        ? 'translate-x-4'
-                        : 'translate-x-0'}"
-                    ></span>
-                  </button>
-                </div>
-                </div>
-              </div>
-            {/if}
+            <SettingsAppearanceSection
+              {settings}
+              {systemFonts}
+              {searchQuery}
+              {searchMatches}
+            />
           {/if}
 
-          <!-- =========================================================
-               SECTION: EDITOR
-          ========================================================== -->
-          {#if (!searchQuery.trim() && activeTab === 'editor') || searchMatches?.editorSettings}
-            {@const activeSaveMode = FILE_SAVE_MODE_OPTIONS.find((o) => o.id === (settings.general.fileSaveMode || 'onChange')) || FILE_SAVE_MODE_OPTIONS[0]}
-            <div class="space-y-4">
-              <div>
-                <h2 class="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                  Penyimpanan File
-                </h2>
-                <p class="text-xs text-[var(--text-muted)] mt-0.5">
-                  Atur kapan perubahan pada file catatan disimpan ke disk.
-                </p>
-              </div>
-
-              <div class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-4">
-                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
-                  <div class="sm:col-span-2">
-                    <label for="file-save-mode-combobox" class="text-xs font-medium text-[var(--text-primary)]">
-                      Cara Menyimpan File
-                    </label>
-                    <p class="text-[11px] text-[var(--text-muted)] mt-0.5 leading-relaxed">
-                      {activeSaveMode.description}
-                    </p>
-                  </div>
-                  <div class="sm:col-span-1 flex sm:justify-end">
-                    <select
-                      id="file-save-mode-combobox"
-                      value={settings.general.fileSaveMode || 'onChange'}
-                      onchange={(e) => {
-                        const mode = e.currentTarget.value
-                        settings.general.fileSaveMode = mode
-                        settings.general.autoSaveNotes = mode !== 'manual'
-                      }}
-                      class="w-full px-3 py-1.5 text-xs rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)]"
-                    >
-                      {#each FILE_SAVE_MODE_OPTIONS as opt (opt.id)}
-                        <option value={opt.id}>{opt.label}</option>
-                      {/each}
-                    </select>
-                  </div>
-                </div>
-              </div>
-            </div>
-          {/if}
-
-          <!-- =========================================================
-               SECTION: EDITOR KODE
-          ========================================================== -->
-          {#if (!searchQuery.trim() && activeTab === 'code-editor') || searchMatches?.codeEditorBehavior}
-            <div class="space-y-4">
-              <div class="flex items-start justify-between gap-3">
-                <div>
-                  <h2 class="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                    Perilaku Editor Kode
-                  </h2>
-                  <p class="text-xs text-[var(--text-muted)] mt-0.5">
-                    Preferensi pengetikan, kursor, dan navigasi editor kode pada Latihan Coding.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onclick={resetCodeEditorBehaviorDefaults}
-                  class="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] rounded-md border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors shrink-0"
-                >
-                  <RotateCcw class="w-3 h-3" />
-                  <span>Reset Default</span>
-                </button>
-              </div>
-
-              <div class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] divide-y divide-[var(--border-color)]/60">
-                <!-- Cursor Smooth Caret Animation -->
-                <div class="p-4 flex items-center justify-between gap-4">
-                  <div>
-                    <div class="text-xs font-medium text-[var(--text-primary)]">
-                      Animasi Pergerakan Kursor
-                    </div>
-                    <div class="text-[11px] text-[var(--text-muted)] mt-0.5">
-                      Mengaktifkan gerakan meluncur halus pada kursor saat berpindah posisi mengetik.
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={settings.editor.cursorSmoothCaretAnimation === true}
-                    aria-label="Animasi Pergerakan Kursor"
-                    onclick={() =>
-                      (settings.editor.cursorSmoothCaretAnimation =
-                        settings.editor.cursorSmoothCaretAnimation !== true)}
-                    class="w-9 h-5 rounded-full transition-colors p-0.5 shrink-0 {settings.editor.cursorSmoothCaretAnimation === true
-                      ? 'bg-[var(--accent-blue)]'
-                      : 'bg-[var(--border-color)]'}"
-                  >
-                    <span
-                      class="block w-4 h-4 rounded-full bg-white shadow transition-transform {settings.editor.cursorSmoothCaretAnimation === true
-                        ? 'translate-x-4'
-                        : 'translate-x-0'}"
-                    ></span>
-                  </button>
-                </div>
-
-                <!-- Tab Size -->
-                <div class="p-4 flex items-center justify-between gap-4">
-                  <div>
-                    <div class="text-xs font-medium text-[var(--text-primary)]">Lebar Tab (Indentasi)</div>
-                    <div class="text-[11px] text-[var(--text-muted)] mt-0.5">
-                      Jumlah spasi per level indentasi saat menekan tombol Tab.
-                    </div>
-                  </div>
-                  <div class="inline-flex items-center rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] p-0.5 shrink-0">
-                    {#each [2, 4] as size (size)}
-                      <button
-                        type="button"
-                        onclick={() => (settings.editor.tabSize = size)}
-                        class="px-3 py-1 rounded-md text-xs font-sans transition-colors {Number(settings.editor.tabSize) === size
-                          ? 'bg-[var(--accent-blue)] text-[var(--on-accent)] font-semibold'
-                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
-                      >
-                        {size} spasi
-                      </button>
-                    {/each}
-                  </div>
-                </div>
-
-                <!-- Auto Closing Brackets -->
-                <div class="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div>
-                    <label for="editor-auto-closing-brackets" class="text-xs font-medium text-[var(--text-primary)]">
-                      Penutup Kurung Otomatis
-                    </label>
-                    <div class="text-[11px] text-[var(--text-muted)] mt-0.5">
-                      Menyisipkan pasangan kurung atau tanda kutip secara otomatis saat mengetik.
-                    </div>
-                  </div>
-                  <select
-                    id="editor-auto-closing-brackets"
-                    bind:value={settings.editor.autoClosingBrackets}
-                    class="px-3 py-1.5 text-xs rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)] shrink-0"
-                  >
-                    <option value="always">Selalu Aktif</option>
-                    <option value="languageDefined">Sesuai Bahasa</option>
-                    <option value="never">Nonaktif</option>
-                  </select>
-                </div>
-
-                <!-- Smooth Scrolling -->
-                <div class="p-4 flex items-center justify-between gap-4">
-                  <div>
-                    <div class="text-xs font-medium text-[var(--text-primary)]">Smooth Scrolling</div>
-                    <div class="text-[11px] text-[var(--text-muted)] mt-0.5">
-                      Memberikan animasi gulir yang halus saat menggulir dokumen kode.
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={settings.editor.smoothScrolling !== false}
-                    aria-label="Smooth Scrolling"
-                    onclick={() =>
-                      (settings.editor.smoothScrolling = settings.editor.smoothScrolling === false)}
-                    class="w-9 h-5 rounded-full transition-colors p-0.5 shrink-0 {settings.editor.smoothScrolling !== false
-                      ? 'bg-[var(--accent-blue)]'
-                      : 'bg-[var(--border-color)]'}"
-                  >
-                    <span
-                      class="block w-4 h-4 rounded-full bg-white shadow transition-transform {settings.editor.smoothScrolling !== false
-                        ? 'translate-x-4'
-                        : 'translate-x-0'}"
-                    ></span>
-                  </button>
-                </div>
-
-              </div>
-            </div>
+          {#if (!searchQuery.trim() && (activeTab === 'editor' || activeTab === 'code-editor')) || searchMatches?.editorSettings || searchMatches?.codeEditorBehavior}
+            <SettingsEditorSections
+              {settings}
+              showEditorSection={(!searchQuery.trim() && activeTab === 'editor') || Boolean(searchMatches?.editorSettings)}
+              showCodeEditorSection={(!searchQuery.trim() && activeTab === 'code-editor') || Boolean(searchMatches?.codeEditorBehavior)}
+            />
           {/if}
 
           {#if (!searchQuery.trim() && activeTab === 'cli-tools') || searchMatches?.cliTools}
@@ -2311,296 +794,24 @@
             />
           {/if}
 
-          <!-- =========================================================
-               SECTION: HOTKEYS (Pintasan)
-          ========================================================== -->
-          {#if (!searchQuery.trim() && activeTab === 'hotkeys') || searchMatches?.hotkeys}
-            <div class="space-y-4">
-              <!-- Search Filter & Press-to-Filter Bar -->
-              <div class="space-y-3">
-                <div
-                  class="flex items-center gap-2 rounded-lg border px-3 py-1.5 bg-[var(--bg-secondary)] transition-colors {isFilterByHotkeyActive
-                    ? 'border-[var(--accent-blue)]'
-                    : 'border-[var(--border-color)] focus-within:border-[var(--accent-blue)]'}"
-                >
-                  <Search class="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
-                  {#if hotkeyFilterCombo}
-                    <span
-                      class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-[var(--accent-blue)]/15 border border-[var(--accent-blue)]/35 text-[11px] font-sans text-[var(--accent-blue)] shrink-0"
-                    >
-                      <span>{hotkeyFilterCombo}</span>
-                      <button
-                        type="button"
-                        onclick={() => (hotkeyFilterCombo = '')}
-                        aria-label="Hapus filter pintasan"
-                        class="hover:text-[var(--text-primary)]"
-                      >
-                        <X class="w-3 h-3" />
-                      </button>
-                    </span>
-                  {/if}
-                  <input
-                    bind:this={hotkeyFilterInputEl}
-                    type="text"
-                    bind:value={hotkeyFilterQuery}
-                    placeholder={isFilterByHotkeyActive
-                      ? 'Tekan kombinasi tombol pintasan untuk memfilter...'
-                      : 'Filter...'}
-                    class="flex-1 min-w-0 bg-transparent text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
-                  />
-                  {#if hotkeyFilterQuery}
-                    <button
-                      type="button"
-                      onclick={() => (hotkeyFilterQuery = '')}
-                      aria-label="Bersihkan filter teks"
-                      class="p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                    >
-                      <X class="w-3.5 h-3.5" />
-                    </button>
-                  {/if}
-                  <button
-                    type="button"
-                    onclick={toggleFilterByHotkeyMode}
-                    title={isFilterByHotkeyActive
-                      ? 'Matikan filter dengan tombol pintasan'
-                      : 'Filter berdasarkan kombinasi tombol pintasan'}
-                    aria-label="Filter berdasarkan pintasan"
-                    aria-pressed={isFilterByHotkeyActive}
-                    class="p-1 rounded-md transition-colors shrink-0 {isFilterByHotkeyActive
-                      ? 'bg-[var(--accent-blue)] text-[var(--on-accent)]'
-                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
-                  >
-                    <Keyboard class="w-4 h-4" />
-                  </button>
-                </div>
-
-                <!-- Filter Pills & Reset -->
-                <div class="flex items-center justify-between gap-3 flex-wrap">
-                  <div class="flex items-center gap-1.5 flex-wrap">
-                    {#each [
-                      { id: 'all', label: 'Semua' },
-                      { id: 'assigned', label: 'Terpasang' },
-                      { id: 'custom', label: 'Ditetapkan oleh saya' },
-                      { id: 'unassigned', label: 'Belum dipasang' }
-                    ] as filterTab (filterTab.id)}
-                      <button
-                        type="button"
-                        onclick={() => (hotkeyFilterMode = filterTab.id)}
-                        class="px-3 py-1 rounded-full text-[11px] font-medium transition-colors {hotkeyFilterMode === filterTab.id
-                          ? 'bg-[var(--accent-blue)] text-[var(--on-accent)]'
-                          : 'border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
-                      >
-                        {filterTab.label}
-                      </button>
-                    {/each}
-                  </div>
-
-                  {#if hasCustomHotkeys}
-                    <button
-                      type="button"
-                      onclick={resetAllHotkeys}
-                      class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[var(--border-color)] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
-                    >
-                      <RotateCcw class="w-3 h-3" />
-                      <span>Reset Semua</span>
-                    </button>
-                  {/if}
-                </div>
-              </div>
-
-              <!-- Daftar Aksi & Pintasan -->
-              <div class="divide-y divide-[var(--border-color)]/60 border-t border-b border-[var(--border-color)]/60">
-                {#if filteredHotkeyActions.length === 0}
-                  <div class="py-8 text-center text-xs text-[var(--text-muted)]">
-                    Tidak ada aksi pintasan yang cocok dengan filter saat ini.
-                  </div>
-                {:else}
-                  {#each filteredHotkeyActions as action (action.id)}
-                    {@const combo = normalizeHotkeyCombo(settings.hotkeys?.[action.id] ?? action.defaultCombo)}
-                    {@const isDefault = combo === normalizeHotkeyCombo(action.defaultCombo)}
-                    {@const isCapturing = capturingActionId === action.id}
-                    {@const isConflict = Boolean(combo) && (hotkeyCounts[combo] || 0) > 1}
-                    <div class="py-2.5 px-1 flex items-center justify-between gap-4 hover:bg-[var(--bg-surface)]/45 transition-colors">
-                      <div class="min-w-0 flex items-center gap-2">
-                        <span class="text-xs font-medium text-[var(--text-primary)] truncate">
-                          {action.label}
-                        </span>
-                        {#if isConflict}
-                          <span
-                            class="text-[10px] px-1.5 py-0.5 rounded bg-[var(--accent-red)]/15 text-[var(--accent-red)] border border-[var(--accent-red)]/30 shrink-0"
-                          >
-                            Bentrok
-                          </span>
-                        {/if}
-                      </div>
-
-                      <div class="flex items-center gap-2 shrink-0">
-                        {#if isCapturing}
-                          <button
-                            type="button"
-                            onclick={() => (capturingActionId = null)}
-                            class="px-2.5 py-1 rounded-md border border-[var(--accent-blue)] bg-[var(--accent-blue)]/15 text-[11px] font-sans text-[var(--accent-blue)] animate-pulse"
-                            title="Tekan kombinasi tombol atau Esc untuk batal"
-                          >
-                            Tekan pintasan...
-                          </button>
-                        {:else if combo}
-                          <div
-                            class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-sans {isConflict
-                              ? 'border-[var(--accent-red)]/60 bg-[var(--accent-red)]/12 text-[var(--accent-red)]'
-                              : 'border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-primary)]'}"
-                          >
-                            <span>{combo}</span>
-                            <button
-                              type="button"
-                              onclick={() => clearHotkeyCombo(action.id)}
-                              title="Hapus pintasan"
-                              aria-label="Hapus pintasan {action.label}"
-                              class="text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
-                            >
-                              <X class="w-3 h-3" />
-                            </button>
-                          </div>
-                        {:else}
-                          <span
-                            class="inline-flex items-center px-2.5 py-1 rounded-md border border-[var(--border-color)]/70 bg-[var(--bg-secondary)] text-[11px] font-sans text-[var(--text-muted)]"
-                          >
-                            Kosong
-                          </span>
-                        {/if}
-
-                        {#if !isDefault}
-                          <button
-                            type="button"
-                            onclick={() => resetSingleHotkey(action)}
-                            title="Kembalikan ke bawaan"
-                            aria-label="Kembalikan pintasan {action.label}"
-                            class="w-6 h-6 rounded-full border border-[var(--border-color)] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
-                          >
-                            <RotateCcw class="w-3 h-3" />
-                          </button>
-                        {/if}
-
-                        <button
-                          type="button"
-                          onclick={() => startHotkeyCapture(action.id)}
-                          title={isCapturing ? 'Batalkan perekaman pintasan' : 'Atur pintasan baru'}
-                          aria-label="Atur pintasan {action.label}"
-                          class="w-6 h-6 rounded-full border flex items-center justify-center transition-colors {isCapturing
-                            ? 'border-[var(--accent-blue)] bg-[var(--accent-blue)] text-[var(--on-accent)]'
-                            : 'border-[var(--border-color)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--accent-blue)] hover:bg-[var(--bg-hover)]'}"
-                        >
-                          <Plus class="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  {/each}
-                {/if}
-              </div>
-            </div>
+          {#if isHotkeysVisible}
+            <SettingsHotkeysSection
+              bind:this={hotkeysSectionRef}
+              {settings}
+              isVisible={isHotkeysVisible}
+            />
           {/if}
 
-          <!-- =========================================================
-               SECTION: AI (General)
-          ========================================================== -->
           {#if (!searchQuery.trim() && activeTab === 'ai') || searchMatches?.aiGeneral}
-              <div class="space-y-3">
-                <div>
-                  <h2 class="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                    Umum
-                  </h2>
-                  <p class="text-xs text-[var(--text-muted)] mt-0.5">
-                    Atur posisi tombol akses daftar Thread pada bilah samping serta tab dan panel yang terbuka saat membuka workspace.
-                  </p>
-                </div>
-
-                <div
-                  class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] divide-y divide-[var(--border-color)]/60"
-                >
-                  <!-- Posisi Tombol Akses Thread -->
-                  <div class="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div>
-                      <label for="ai-thread-pos-combobox" class="text-xs font-medium text-[var(--text-primary)]">
-                        Posisi Tombol Akses Thread
-                      </label>
-                      <div class="text-[11px] text-[var(--text-muted)] mt-0.5">
-                        Pilih bilah sisi kiri atau kanan untuk menampilkan tombol akses daftar Thread.
-                      </div>
-                    </div>
-                    <select
-                      id="ai-thread-pos-combobox"
-                      bind:value={settings.ai.threadButtonPosition}
-                      class="px-3 py-1.5 text-xs rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)] shrink-0"
-                    >
-                      <option value="left">Kiri</option>
-                      <option value="right">Kanan</option>
-                    </select>
-                  </div>
-
-                  <!-- Buka Chat AI Secara Default -->
-                  <div class="p-4 flex items-center justify-between gap-4">
-                    <div>
-                      <div class="text-xs font-medium text-[var(--text-primary)]">
-                        Buka Chat AI Secara Default
-                      </div>
-                      <div class="text-[11px] text-[var(--text-muted)] mt-0.5">
-                        Otomatis membuka tab Chat AI ketika membuka workspace.
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={settings.ai.openChatByDefault}
-                      aria-label="Buka Chat AI Secara Default"
-                      onclick={() =>
-                        (settings.ai.openChatByDefault = !settings.ai.openChatByDefault)}
-                      class="w-9 h-5 rounded-full transition-colors p-0.5 shrink-0 {settings.ai.openChatByDefault
-                        ? 'bg-[var(--accent-blue)]'
-                        : 'bg-[var(--border-color)]'}"
-                    >
-                      <span
-                        class="block w-4 h-4 rounded-full bg-white shadow transition-transform {settings.ai.openChatByDefault
-                          ? 'translate-x-4'
-                          : 'translate-x-0'}"
-                      ></span>
-                    </button>
-                  </div>
-
-                  <!-- Buka Thread Secara Default -->
-                  <div class="p-4 flex items-center justify-between gap-4">
-                    <div>
-                      <div class="text-xs font-medium text-[var(--text-primary)]">
-                        Buka Thread Secara Default
-                      </div>
-                      <div class="text-[11px] text-[var(--text-muted)] mt-0.5">
-                        Otomatis menampilkan panel daftar Thread ketika membuka workspace.
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={settings.ai.openThreadByDefault}
-                      aria-label="Buka Thread Secara Default"
-                      onclick={() =>
-                        (settings.ai.openThreadByDefault = !settings.ai.openThreadByDefault)}
-                      class="w-9 h-5 rounded-full transition-colors p-0.5 shrink-0 {settings.ai.openThreadByDefault
-                        ? 'bg-[var(--accent-blue)]'
-                        : 'bg-[var(--border-color)]'}"
-                    >
-                      <span
-                        class="block w-4 h-4 rounded-full bg-white shadow transition-transform {settings.ai.openThreadByDefault
-                          ? 'translate-x-4'
-                          : 'translate-x-0'}"
-                      ></span>
-                    </button>
-                  </div>
-                </div>
-              </div>
+            <SettingsAiGeneralAndSkills
+              {settings}
+              {workspacePath}
+              {skills}
+              showAiGeneral={true}
+              showSkills={false}
+            />
           {/if}
 
-          <!-- =========================================================
-               SECTION: AGEN EKSTERNAL (Terinstal)
-          ========================================================== -->
           {#if (!searchQuery.trim() && activeTab === 'external-agents') || searchMatches?.aiAcp}
             <ExternalAgentsSettingsSection
               bind:registryUrl={settings.ai.acp.registryUrl}
@@ -2614,156 +825,21 @@
             />
           {/if}
 
-          <!-- =========================================================
-               SECTION: SKILLS
-          ========================================================== -->
           {#if (!searchQuery.trim() && activeTab === 'skills') || searchMatches?.aiSkills}
-              <div class="space-y-3">
-                <div class="flex items-center justify-between gap-2">
-                  <div>
-                    <h2 class="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                      Skills
-                    </h2>
-                    <p class="text-xs text-[var(--text-muted)] mt-0.5">
-                      Atur skill dan pedoman modular yang membekali kemampuan asisten AI. Klik ubah atau Tambah Skill untuk mengedit di tab utama.
-                    </p>
-                  </div>
-                  {#if workspacePath}
-                    <button
-                      type="button"
-                      onclick={startCreateSkill}
-                      class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors shrink-0"
-                    >
-                      <Plus class="w-3.5 h-3.5 text-[var(--accent-blue)]" />
-                      <span>Tambah Skill</span>
-                    </button>
-                  {/if}
-                </div>
-
-                {#if !workspacePath}
-                  <div
-                    class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-5 text-center text-xs text-[var(--text-muted)]"
-                  >
-                    Buka sebuah workspace terlebih dahulu untuk melihat dan mengatur daftar skill.
-                  </div>
-                {:else if skills.length === 0}
-                  <div
-                    class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-5 text-center text-xs text-[var(--text-muted)]"
-                  >
-                    Belum ada skill terdaftar pada workspace ini. Klik "Tambah Skill" untuk membuat pedoman baru.
-                  </div>
-                {:else}
-                  <div class="space-y-2.5">
-                    {#each skills as skill (skill.id)}
-                      <div
-                        class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-3.5 flex items-start justify-between gap-3"
-                      >
-                        <div class="min-w-0 space-y-1.5">
-                          <div class="flex items-center gap-2 flex-wrap">
-                            <span class="text-xs font-sans font-semibold text-[var(--text-primary)]">
-                              {skill.name}
-                            </span>
-                            <span
-                              class="text-[10px] px-1.5 py-0.5 rounded font-medium {skill.enabled
-                                ? 'bg-[var(--accent-green)]/15 text-[var(--accent-green)]'
-                                : 'bg-[var(--bg-primary)] text-[var(--text-muted)]'}"
-                            >
-                              {skill.enabled ? 'Aktif' : 'Nonaktif'}
-                            </span>
-                          </div>
-                          {#if skill.description}
-                            <p class="text-[11px] text-[var(--text-secondary)] leading-relaxed">
-                              {skill.description}
-                            </p>
-                          {/if}
-                        </div>
-
-                        <div class="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onclick={() => startEditSkill(skill)}
-                            title="Ubah skill"
-                            aria-label={`Ubah skill ${skill.name}`}
-                            class="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
-                          >
-                            <Pencil class="w-3.5 h-3.5" />
-                          </button>
-                          {#if !skill.isBuiltIn}
-                            <button
-                              type="button"
-                              onclick={() => handleDeleteSkill(skill)}
-                              title="Hapus skill"
-                              aria-label={`Hapus skill ${skill.name}`}
-                              class="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--accent-red)] hover:bg-[var(--accent-red)]/10 transition-colors"
-                            >
-                              <Trash2 class="w-3.5 h-3.5" />
-                            </button>
-                          {/if}
-                          <button
-                            type="button"
-                            role="switch"
-                            aria-checked={skill.enabled}
-                            aria-label={`Aktifkan skill ${skill.name}`}
-                            onclick={() => handleToggleSkill(skill)}
-                            class="ml-1 w-9 h-5 rounded-full transition-colors p-0.5 {skill.enabled
-                              ? 'bg-[var(--accent-blue)]'
-                              : 'bg-[var(--border-color)]'}"
-                          >
-                            <span
-                              class="block w-4 h-4 rounded-full bg-white shadow transition-transform {skill.enabled
-                                ? 'translate-x-4'
-                                : 'translate-x-0'}"
-                            ></span>
-                          </button>
-                        </div>
-                      </div>
-                    {/each}
-                  </div>
-                {/if}
-              </div>
+            <SettingsAiGeneralAndSkills
+              {settings}
+              {workspacePath}
+              {skills}
+              showAiGeneral={false}
+              showSkills={true}
+              onCreateSkill={startCreateSkill}
+              onEditSkill={startEditSkill}
+              onDeleteSkill={handleDeleteSkill}
+              onToggleSkill={handleToggleSkill}
+            />
           {/if}
         {/if}
       </div>
-
-
     </section>
   </div>
 </div>
-
-<style>
-  .settings-range-slider {
-    -webkit-appearance: none;
-    appearance: none;
-    height: 6px;
-    border-radius: 9999px;
-    border: 1px solid var(--border-color);
-    background: linear-gradient(
-      to right,
-      var(--accent-blue) 0%,
-      var(--accent-blue) var(--range-pct, 28.57%),
-      var(--bg-primary) var(--range-pct, 28.57%),
-      var(--bg-primary) 100%
-    );
-  }
-
-  .settings-range-slider::-webkit-slider-thumb {
-    -webkit-appearance: none;
-    appearance: none;
-    width: 14px;
-    height: 14px;
-    border-radius: 9999px;
-    background: var(--accent-blue);
-    border: 2px solid var(--bg-surface);
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
-    cursor: pointer;
-    transition: transform 0.12s ease;
-  }
-
-  .settings-range-slider::-webkit-slider-thumb:hover {
-    transform: scale(1.12);
-  }
-
-  .settings-range-slider:focus-visible::-webkit-slider-thumb {
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-blue) 30%, transparent);
-  }
-</style>

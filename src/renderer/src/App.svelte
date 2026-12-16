@@ -386,14 +386,12 @@
 <svelte:window onkeydown={handleGlobalKeydown} onclick={handleGlobalClick} />
 
 <div class="h-screen w-screen flex flex-col bg-[var(--bg-primary)] text-[var(--text-primary)] font-sans select-none">
-  <!-- Top Window Bar: Flush to top-right corner (Fitts's Law overshoot friendly) -->
   <header
     class="h-8 w-full flex items-stretch justify-between pl-2.5 pr-0 titlebar-drag shrink-0 {activeView ===
     'workspace'
       ? 'bg-[var(--bg-secondary)] border-b border-[var(--border-color)]'
       : ''}"
   >
-    <!-- Left Section: Hamburger Menu & Nama Workspace saat di halaman Graph View -->
     <div class="flex items-center gap-2 titlebar-no-drag relative">
       {#if activeView === 'workspace' && activeWorkspace}
         <button
@@ -527,7 +525,6 @@
     </div>
 
     <div class="flex items-stretch titlebar-no-drag">
-      <!-- Minimize -->
       <button
         type="button"
         onclick={() => window.api?.window?.minimize()}
@@ -537,7 +534,6 @@
         <Minus class="w-3.5 h-3.5 stroke-[1.8]" />
       </button>
 
-      <!-- Maximize / Restore -->
       <button
         type="button"
         onclick={() => window.api?.window?.maximize()}
@@ -551,7 +547,6 @@
         {/if}
       </button>
 
-      <!-- Close (Flush right & top edge for cursor overshoot) -->
       <button
         type="button"
         onclick={handleWindowClose}
@@ -563,7 +558,6 @@
     </div>
   </header>
 
-  <!-- Main Content Area -->
   {#if activeView === 'workspace' && activeWorkspace}
     <main class="flex-1 overflow-hidden flex">
       <WorkspaceGraphView
@@ -620,9 +614,7 @@
         />
       {:else}
         <div class="w-full max-w-[920px] flex flex-col">
-          <!-- Search Bar & Workspace Actions Row -->
           <div class="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 mb-5">
-            <!-- Cari Workspace -->
             <div class="relative w-full sm:max-w-[440px]">
               <Search
                 class="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
@@ -635,7 +627,6 @@
               />
             </div>
 
-            <!-- Tombol Aksi: Workspace Baru, Buka, & Setelan -->
             <div class="flex items-center gap-2.5 self-end sm:self-auto">
               <button
                 type="button"
@@ -665,7 +656,6 @@
             </div>
           </div>
 
-          <!-- Recent Workspaces List (Tanpa Garis Perbatasan / Divider) -->
           <div class="flex flex-col space-y-1">
             {#if recentWorkspaces.length === 0}
               <div class="py-10 text-center text-xs font-sans text-[var(--text-muted)]">
@@ -713,7 +703,6 @@
     </main>
   {/if}
 
-  <!-- Toast Notification -->
   {#if activeNotification}
     <div
       class="fixed bottom-5 right-5 z-40 max-w-md rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)] px-4 py-3 shadow-xl flex items-start gap-3 font-sans"

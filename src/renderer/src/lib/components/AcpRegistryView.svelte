@@ -254,7 +254,6 @@
 
 <div class="flex-1 h-full overflow-y-auto bg-[var(--bg-primary)] text-[var(--text-primary)] select-text">
   <div class="max-w-7xl mx-auto px-6 py-6 space-y-5">
-    <!-- Top Header -->
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div class="min-w-0">
         <div class="flex items-center gap-2.5">
@@ -309,7 +308,6 @@
       </div>
     </div>
 
-    <!-- Search Input & Segmented Filter Tabs -->
     <div class="flex flex-col sm:flex-row sm:items-center gap-2.5">
       <div class="relative flex-1 min-w-0">
         <Search
@@ -374,7 +372,6 @@
       </div>
     </div>
 
-    <!-- Transparent Error Banners (Zero-Fallback) -->
     {#if registryError}
       <div
         role="alert"
@@ -421,7 +418,6 @@
       </div>
     {/if}
 
-    <!-- Agent Cards List -->
     {#if isLoadingRegistry && displayItems.length === 0}
       <div
         class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-10 flex items-center justify-center gap-2.5 text-xs text-[var(--text-secondary)]"
@@ -457,7 +453,6 @@
               : 'border-[var(--border-color)] hover:border-[var(--accent-blue)]/40'}"
           >
             <div class="space-y-2.5 min-w-0">
-              <!-- Card Header: Icon + Name + Version -->
               <div class="flex items-start justify-between gap-2.5">
                 <div class="flex items-center gap-2.5 min-w-0 flex-1">
                   <div
@@ -510,7 +505,6 @@
                 </span>
               </div>
 
-              <!-- Card Description -->
               <p
                 class="text-xs text-[var(--text-secondary)] leading-relaxed line-clamp-2 min-h-[2.25rem]"
                 title={agent.description || ''}
@@ -518,7 +512,6 @@
                 {agent.description || 'Agen eksternal standar Agent Client Protocol.'}
               </p>
 
-              <!-- Live Install / Download Progress Banner -->
               {#if isInstalling && installProgress}
                 <div
                   class="rounded-lg px-2.5 py-2 text-[11px] flex flex-col gap-1.5 border border-[var(--accent-blue)]/35 bg-[var(--accent-blue)]/8 text-[var(--text-primary)]"
@@ -562,7 +555,6 @@
               {/if}
             </div>
 
-            <!-- Card Footer: Distribution Badge + Metadata Links + Actions -->
             <div class="pt-2.5 border-t border-[var(--border-color)]/50 flex items-center justify-between gap-2">
               <div class="flex items-center gap-1.5 min-w-0">
                 <span
@@ -606,7 +598,6 @@
                 {/if}
               </div>
 
-              <!-- Right Action Buttons -->
               <div class="flex items-center gap-1 shrink-0">
                 {#if !agent.installed}
                   <button

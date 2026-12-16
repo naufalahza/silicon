@@ -182,7 +182,6 @@
 </script>
 
 <div class="space-y-3">
-  <!-- 1. PILIHAN GANDA (5 OPSI A-E, TANPA SAYA TIDAK TAU) -->
   {#if answerType === 'multiple_choice'}
     <div class="space-y-2">
       <div class="text-xs font-medium text-[var(--text-secondary)]">
@@ -227,7 +226,6 @@
       </div>
     </div>
 
-  <!-- 2. ISIAN BILANGAN -->
   {:else if answerType === 'numeric'}
     <div class="space-y-1.5">
       <label
@@ -272,7 +270,6 @@
       {/if}
     </div>
 
-  <!-- 3. ISIAN SINGKAT -->
   {:else if answerType === 'short_text'}
     <div class="space-y-1.5">
       <label
@@ -306,7 +303,6 @@
       />
     </div>
 
-  <!-- 4. TEKS MARKDOWN -->
   {:else}
     <div class="space-y-2">
       <div class="flex flex-wrap items-center justify-between gap-2">
@@ -351,7 +347,6 @@
       </div>
 
       {#if isEvaluated}
-        <!-- Tampilan jawaban Markdown pelajar yang sudah dievaluasi -->
         <div
           class="rounded-lg border p-3.5 bg-[var(--bg-primary)]/80 space-y-1.5
             {isCorrect ? 'border-[var(--accent-green)]/50' : 'border-[var(--accent-red)]/50'}"
@@ -372,7 +367,6 @@
           class="rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] overflow-hidden focus-within:border-[var(--accent-blue)] transition-colors"
         >
           {#if mdTab === 'write'}
-            <!-- Mini Markdown Toolbar -->
             <div
               class="flex flex-wrap items-center gap-1 px-2.5 py-1.5 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/45"
             >
@@ -472,7 +466,6 @@
     </div>
   {/if}
 
-  <!-- RUANG PROSES BERPIKIR OPSIONAL (UNTUK SOAL NON-TEKS PANJANG) -->
   {#if answerType !== 'markdown_text' && !isEvaluated}
     <div class="space-y-1.5 pt-1">
       <label
@@ -493,7 +486,6 @@
     </div>
   {/if}
 
-  <!-- PANEL HASIL EVALUASI & PEMBAHASAN (HANYA BENAR / KURANG TEPAT) -->
   {#if isEvaluated}
     {@const accentVar = isCorrect ? 'var(--accent-green)' : 'var(--accent-red)'}
     <div
@@ -547,7 +539,6 @@
     </div>
   {/if}
 
-  <!-- BANNER ERROR AI TRANSPARAN (ZERO-FALLBACK) -->
   {#if errorInfo}
     <div
       class="rounded-lg border px-4 py-3 flex items-start gap-3"
@@ -575,7 +566,6 @@
     </div>
   {/if}
 
-  <!-- AKSI PER BAGIAN JAWABAN -->
   <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
     <div class="text-[11px] text-[var(--text-muted)]">
       {#if isEvaluating}

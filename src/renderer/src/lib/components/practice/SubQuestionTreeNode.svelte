@@ -38,7 +38,6 @@
       ? 'border-[var(--border-color)] bg-[var(--bg-secondary)]/75 shadow-sm'
       : 'border-[var(--border-subtle)] bg-[var(--bg-primary)]/55'}"
 >
-  <!-- Header Sub-Soal -->
   <div
     class="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-[var(--border-subtle)]/80
       {depth === 1 ? 'bg-[var(--bg-surface)]/40' : 'bg-[var(--bg-surface)]/25'}"
@@ -92,7 +91,6 @@
     {/if}
   </div>
 
-  <!-- Isi & Input Sub-Soal -->
   <div class="p-4 space-y-4">
     {#if promptHtml}
       <div class="note-wysiwyg-prose text-[14px] leading-relaxed text-[var(--text-primary)]">

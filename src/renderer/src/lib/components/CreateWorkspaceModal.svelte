@@ -76,7 +76,6 @@
 </script>
 
 <div class="w-full max-w-[560px] mx-auto flex flex-col font-sans py-4">
-  <!-- Judul Halaman & Tombol Kembali -->
   <div class="mb-3">
     <h1 class="text-lg font-medium text-[var(--text-primary)] mb-2">
       Workspace Baru
@@ -91,7 +90,6 @@
     </button>
   </div>
 
-  <!-- Kotak Kartu Utama Form -->
   <form
     onsubmit={handleSubmit}
     class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-6 flex flex-col space-y-5 shadow-lg"
@@ -105,7 +103,6 @@
       </div>
     {/if}
 
-    <!-- Nama Workspace -->
     <div>
       <label
         for="workspace-name"
@@ -122,7 +119,6 @@
       />
     </div>
 
-    <!-- Lokasi Folder Induk -->
     <div>
       <label
         for="workspace-dir"
@@ -159,7 +155,6 @@
       </div>
     </div>
 
-    <!-- Deskripsi Workspace (Opsional) -->
     <div>
       <label
         for="workspace-desc"
@@ -176,7 +171,6 @@
       ></textarea>
     </div>
 
-    <!-- Tombol Aksi di Kanan Bawah -->
     <div class="pt-4 flex justify-end">
       <button
         type="submit"

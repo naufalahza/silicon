@@ -314,7 +314,6 @@
 />
 
 <div class="mt-4 mb-6 py-2.5 border-y border-[var(--border-color)]/50 select-none">
-  <!-- Header Collapsible Properti -->
   <div class="flex items-center justify-between mb-1.5">
     <button
       type="button"
@@ -337,7 +336,6 @@
 
   {#if !isCollapsed}
     <div class="space-y-1">
-      <!-- Baris Bawaan: tags (Topik / Bidang) -->
       <div class="group flex items-start gap-2 rounded-md px-1 py-1 hover:bg-[var(--bg-surface)]/45 transition-colors text-xs">
         <div class="w-36 sm:w-44 shrink-0 flex items-center gap-2 text-[var(--text-muted)] pt-0.5 font-sans">
           <Tag class="w-3.5 h-3.5 shrink-0" />
@@ -424,13 +422,11 @@
         </div>
       </div>
 
-      <!-- Baris Properti Custom -->
       {#each visibleProperties as { prop, index } (prop.key + ':' + index)}
         {@const TypeIcon = getPropertyIcon(prop.key, prop.type)}
         {@const suggestions = activeKeyDropdownTarget === index ? filteredKeySuggestions(prop.key) : []}
         {@const sampleVals = prop.type === 'list' ? getSampleValuesForKey(prop.key).filter((v) => !(prop.value || []).some((e) => e.toLowerCase() === v.toLowerCase())) : []}
         <div class="group flex items-start gap-2 rounded-md px-1 py-1 hover:bg-[var(--bg-surface)]/45 transition-colors text-xs">
-          <!-- Kolom Nama & Tipe Properti -->
           <div class="w-36 sm:w-44 shrink-0 flex items-center gap-1.5 pt-0.5 relative" data-prop-key-combo data-prop-type-menu>
             {#if !readonly}
               <button
@@ -552,7 +548,6 @@
             {/if}
           </div>
 
-          <!-- Kolom Nilai Properti -->
           <div class="flex-1 flex items-center gap-1.5 min-w-0">
             {#if prop.type === 'list'}
               <div class="flex-1 flex flex-wrap items-center gap-1.5 min-w-0">
@@ -706,7 +701,6 @@
         </div>
       {/each}
 
-      <!-- Baris Draft Properti Baru (seperti Screenshot Obsidian) -->
       {#if draftNewProp && !readonly}
         {@const draftSuggestions = filteredKeySuggestions(draftNewProp.key)}
         <div class="flex items-start gap-2 rounded-md px-1 py-1 bg-[var(--bg-surface)]/40 border border-[var(--border-color)]/70 text-xs">
@@ -787,7 +781,6 @@
         </div>
       {/if}
 
-      <!-- Tombol + Tambah properti -->
       {#if !readonly}
         <div class="pt-0.5">
           <button
