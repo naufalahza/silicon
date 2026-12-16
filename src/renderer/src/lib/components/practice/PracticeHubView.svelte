@@ -963,7 +963,7 @@
           {:else if currentPageAllItems.length === 0}
             <!-- Empty State Kategori Aktif -->
             <div
-              class="my-8 rounded-2xl border border-dashed border-[var(--border-color)] bg-[var(--bg-secondary)]/45 p-10 text-center max-w-lg mx-auto space-y-4"
+              class="my-8 rounded-2xl border border-[var(--border-color)]/70 bg-[var(--bg-secondary)]/45 p-10 text-center max-w-lg mx-auto space-y-4"
             >
               <div class="space-y-1.5">
                 <h2 class="text-sm font-semibold text-[var(--text-primary)]">

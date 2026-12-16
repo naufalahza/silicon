@@ -672,7 +672,7 @@
       <div class="max-w-4xl mx-auto pb-12 space-y-5">
         {#if !question || stats.totalParts === 0}
           <div
-            class="rounded-xl border border-dashed border-[var(--border-color)] bg-[var(--bg-secondary)]/40 p-10 text-center space-y-2"
+            class="rounded-xl border border-[var(--border-color)]/70 bg-[var(--bg-secondary)]/40 p-10 text-center space-y-2"
           >
             <p class="text-sm font-medium text-[var(--text-primary)]">
               Soal belum memiliki bagian jawaban terstruktur di berkas ini.

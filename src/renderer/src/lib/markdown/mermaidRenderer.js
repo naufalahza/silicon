@@ -301,6 +301,7 @@ function openMermaidZoomModal(blockEl) {
   if (activeZoomCleanup) {
     activeZoomCleanup()
   }
+  window.dispatchEvent(new CustomEvent('silicon:close-zoom-modal'))
   const existing = document.querySelector('.mermaid-zoom-overlay')
   if (existing) existing.remove()
 
@@ -354,6 +355,7 @@ function openMermaidZoomModal(blockEl) {
 
   const closeModal = () => {
     window.removeEventListener('keydown', onKeyDown)
+    window.removeEventListener('silicon:close-zoom-modal', closeModal)
     overlay.remove()
     if (activeZoomCleanup === closeModal) {
       activeZoomCleanup = null
@@ -445,6 +447,7 @@ function openMermaidZoomModal(blockEl) {
   overlay.appendChild(stage)
   document.body.appendChild(overlay)
   window.addEventListener('keydown', onKeyDown)
+  window.addEventListener('silicon:close-zoom-modal', closeModal)
   activeZoomCleanup = closeModal
   activeZoomSourceBlock = blockEl
 }

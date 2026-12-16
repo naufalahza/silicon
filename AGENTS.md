@@ -66,7 +66,7 @@
 - **Main Process (`src/main/`):**
   - Mengelola 2 `BrowserWindow` frameless (`mainWindow` + `settingsWindow` di `?window=settings`) dengan ikon aplikasi Silicon (`resources/icon.ico` / `resources/icon.png`).
   - Layanan inti: `index.js` (lifecycle & IPC), `fileService.js`, `fieldService.js`, `noteService.js`, `settingsService.js`, `roadmapService.js`, `practiceService.js`, `practiceParser.js` (domain + migrasi legacy), `aiChatService.js`, `acpService.js`, `acpMcpBridge.js`, `ai/*`, dan `utils/*` (`pathGuard`, `atomicFile`, `assetService`, `noteLinkResolver`, `mathEvaluator`, `practiceJson`, `practiceStorage`, `yamlLite`, `sessionSanitizer`, `acpSecurity`, `squirrelStartup`).
-  - **Dual-Mode AI:** Direct LLM Providers (**Google**, **Anthropic**, **OpenAI**, **Ollama**, **llama.cpp**) + **External ACP Agents (Agent Client Protocol)** melalui JSON-RPC 2.0 stdio dan **Localhost Streamable HTTP MCP Bridge** (`127.0.0.1:0`, server `silicon_app`).
+  - **Arsitektur AI (ACP + MCP):** Seluruh inferensi AI berjalan melalui **External ACP Agents (Agent Client Protocol)** melalui JSON-RPC 2.0 stdio dan **Localhost Streamable HTTP MCP Bridge** (`127.0.0.1:0`, server `silicon_app`).
 - **Preload (`src/preload/index.js`):** Ekspos `window.api` via `contextBridge` (`window`, `system`, `settings`, `workspace`, `practice`, `ai`, `acp`) dengan `contextIsolation: true`, `nodeIntegration: false`, dan `sandbox: true`.
 - **Renderer (`src/renderer/src/`):** 100% Svelte 5 runes; mendukung unified tab bar (`note`, `roadmap`, `skill`, `practice`, `practice-item`, `acp-registry`) serta pusat tampilan Graf Pemahaman (`graph`) dan perpustakaan bidang (`field-menu`).
 
@@ -85,7 +85,7 @@ Nama_Workspace/
 │   ├── roadmaps.json             # Peta DAG kurikulum per Field (schema v4)
 │   └── ai/
 │       ├── threads/              # index.json + <threadId>.json
-│       └── skills/<slug>/SKILL.md# Built-in (pseudocode, create-field, create-soal) + custom
+│       └── skills/<slug>/SKILL.md# Built-in (pseudocode, learn, create-soal) + custom
 ├── Note A.md                     # Catatan Markdown (.md) bebas di root atau sub-folder mana saja
 ├── image1.png                    # Aset gambar, data, model 3D, PDF, slide, dll. bebas di workspace
 ├── data.json
@@ -116,11 +116,11 @@ Setiap perubahan kode di repo ini **wajib** mematuhi batas keamanan dan kualitas
    - Bungkus setiap flag suppress/guard sementara (`suppressChangeEvent`, `isApplyingSessionState`, `isCancelingTurn`) dengan **`try ... finally`** agar tidak pernah stuck; bersihkan drag/pan/resize pada **`window.blur`** selain `window.mouseup`.
    - **Jalur baca murni read-only:** Fungsi `get*`/`list*`/`load*`/`parse*` dilarang diam-diam menulis disk, memigrasi file, menghapus cache, atau memutasi argumen in-place. Perbarui cache hanya *setelah* atomic write sukses, dan selalu evict promise cache saat `.catch` (`loadPele`, `loadPrettier*`, `loadMonacoRuntime`).
    - Daftarkan listener IPC di `onMount` secara **sinkron sebelum `await` pertama**; snapshot `(targetPath, targetLang, reqSeq)` sebelum setiap `await` dan cek ulang di `try`/`catch`/`finally`; gunakan `untrack()` untuk pembacaan non-trigger di `$effect`.
-5. **Integritas Data, Konkurensi AI/ACP, & Katalog Model:**
+5. **Integritas Data & Konkurensi AI/ACP:**
    - Gunakan atomic write (temp + `rename`) + per-file mutex + invalidasi cache konsisten untuk seluruh file JSON state.
    - Gunakan parser YAML aman (single-pass unescape, hormati single-quote YAML, blokir `__proto__`/`constructor`) agar perintah LaTeX (`\theta`, `\nabla`, `\rho`) tidak pernah rusak.
-   - Gunakan ID model default yang dikonfigurasi proyek (`gemini-4-hydrogen`, `claude-sonnet-5-5`, `gpt-6.2-sol`) serta model produksi valid di `modelCatalog.js`; larang ID fiktif/usang di luar `LEGACY_CLOUD_MODEL_ALIASES` dan larang silent model rewrite.
-   - Gunakan `Map<sessionId, TurnContext>` + `initPromise` pada `AcpClientProcess`, pastikan tombol Cancel menghentikan baik direct LLM maupun ACP, dan jaga pasangan `assistant(toolCalls)` <-> `role: 'tool'` di `llmHistory` tetap utuh.
+   - Gunakan katalog model dinamis langsung dari sesi agen ACP aktif tanpa silent model rewrite.
+   - Gunakan `Map<sessionId, TurnContext>` + `initPromise` pada `AcpClientProcess`, pastikan tombol Cancel menghentikan giliran ACP aktif secara bersih, dan jaga pasangan `assistant(toolCalls)` <-> `role: 'tool'` di `llmHistory` tetap utuh.
 6. **Performa, Modularitas (Anti God-File), & Kebersihan Komentar/Kode:**
    - Lazy-load modul berat (`monaco-editor`, `prettier`) agar startup chunk `dist/renderer/assets/App-*.js` tetap **< 1.5 MB**.
    - Gunakan `$state.raw` untuk `d3-force`/`@xyflow/svelte`, throttle streaming Markdown dengan `requestAnimationFrame` + sticky bottom scroll, dan hindari deep clone `JSON.parse(JSON.stringify(...))` per keystroke.

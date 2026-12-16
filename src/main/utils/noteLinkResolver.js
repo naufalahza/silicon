@@ -1,22 +1,7 @@
 import { posix } from 'path'
+import { unquoteYamlScalarSinglePass } from './yamlLite.js'
 
 const NON_NOTE_OR_EXPLICIT_EXT_RE = /\.(?:md|markdown)$/i
-
-function unquoteYamlScalarSinglePass(raw) {
-  const trimmed = String(raw || '').trim()
-  if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
-    return trimmed.slice(1, -1).replace(/\\([\\nrt"])/g, (_m, ch) => {
-      if (ch === 'n') return '\n'
-      if (ch === 'r') return '\r'
-      if (ch === 't') return '\t'
-      return ch
-    })
-  }
-  if (trimmed.length >= 2 && trimmed.startsWith("'") && trimmed.endsWith("'")) {
-    return trimmed.slice(1, -1).replace(/''/g, "'")
-  }
-  return trimmed
-}
 
 function splitInlineYamlArray(rawInner = '') {
   const items = []
@@ -200,7 +185,7 @@ export function normalizeInternalLinkTarget(rawTarget = '') {
 }
 
 /**
- * Menghapus blok kode (``` / ~~~), math block ($$...$$), dan inline code (`...`)
+ * Menghapus blok kode (``` / ~~~) dan inline code (`...`)
  * agar contoh sintaks tautan di dalam kode tidak menghasilkan edge palsu pada graf.
  */
 export function stripCodeForLinkExtraction(markdownBody = '') {

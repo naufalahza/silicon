@@ -445,3 +445,19 @@ export function parseSimpleYaml(yamlText = '') {
   const root = parseNode(0, 0)
   return root.value && typeof root.value === 'object' ? root.value : {}
 }
+
+export function unquoteYamlScalarSinglePass(raw) {
+  const trimmed = String(raw ?? '').trim()
+  if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    return trimmed.slice(1, -1).replace(/\\([\\nrt"])/g, (_m, ch) => {
+      if (ch === 'n') return '\n'
+      if (ch === 'r') return '\r'
+      if (ch === 't') return '\t'
+      return ch
+    })
+  }
+  if (trimmed.length >= 2 && trimmed.startsWith("'") && trimmed.endsWith("'")) {
+    return trimmed.slice(1, -1).replace(/''/g, "'")
+  }
+  return trimmed
+}

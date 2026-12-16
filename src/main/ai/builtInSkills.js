@@ -374,9 +374,9 @@ const LEGACY_DEFAULT_AGENT_SIGNATURES = new Map([
 
 /**
  * Menyinkronkan built-in SKILL.md di workspace saat inisialisasi:
- * - Menulis skill bawaan (pseudocode, create-field, create-soal) jika belum ada
+ * - Menulis skill bawaan (pseudocode, learn, create-soal) jika belum ada
  *   atau masih memakai template bawaan versi lama (tanpa menimpa kustomisasi user).
- * - Membersihkan skill bawaan lama `interactive-design` & folder `.silicon/ai/agents/`
+ * - Membersihkan skill bawaan lama `interactive-design`, `create-field`, & folder `.silicon/ai/agents/`
  *   hanya bila masih berisi file bawaan lama yang belum dimodifikasi pengguna.
  */
 export async function syncWorkspaceBuiltInSkills(workspacePath) {

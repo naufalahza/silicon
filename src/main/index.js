@@ -199,7 +199,6 @@ async function isAuthorizedParentDir(dirPath) {
 
 async function prepareOpenedWorkspace(folderPath, options = {}) {
   const initialized = await scaffoldWorkspaceStructure(folderPath, options)
-  await migrateLegacyPracticeDirectory(folderPath).catch(() => {})
   authorizeWorkspacePath(initialized.path)
   activeWorkspaceContext = {
     path: initialized.path,
@@ -1137,6 +1136,11 @@ async function ensureSettingsWindow(options = {}) {
   settingsWinState.createPromise = createTask
   try {
     await createTask
+  } catch (err) {
+    if (!settingsWindow || settingsWindow.isDestroyed()) {
+      settingsWinState.status = 'closed'
+    }
+    throw err
   } finally {
     if (settingsWinState.createPromise === createTask) {
       settingsWinState.createPromise = null
@@ -1510,6 +1514,10 @@ app.whenReady().then(() => {
       const list = await readRecentWorkspaces()
       const updated = list.filter((item) => item.path.toLowerCase() !== String(targetPath || '').toLowerCase())
       await writeJsonAtomic(filePath, updated)
+      const targetKey = normalizeFsKey(targetPath)
+      if (targetKey && targetKey !== normalizeFsKey(activeWorkspaceContext.path)) {
+        authorizedWorkspacePaths.delete(targetKey)
+      }
       return updated
     })
   })
@@ -1695,7 +1703,7 @@ app.whenReady().then(() => {
     return await createFieldWithNotesInWorkspace(clean)
   })
 
-  // Menghapus Field (Bidang Ilmu) beserta catatan, sumber, dan roadmap-nya
+  // Menghapus Field (Bidang Ilmu) dari daftar bidang & roadmap (catatan/sumber pengguna tetap dipertahankan)
   ipcMain.handle('workspace:delete-field', async (_event, payload) => {
     const { workspacePath, fieldName } = payload || {}
     const wsPath = assertAuthorizedWorkspacePath(workspacePath)

@@ -174,6 +174,7 @@ function openImageZoomModal(embedEl) {
   if (activeImageZoomCleanup) {
     activeImageZoomCleanup()
   }
+  window.dispatchEvent(new CustomEvent('silicon:close-zoom-modal'))
   const existing = document.querySelector('.mermaid-zoom-overlay')
   if (existing) existing.remove()
 
@@ -228,6 +229,7 @@ function openImageZoomModal(embedEl) {
 
   const closeModal = () => {
     window.removeEventListener('keydown', onKeyDown)
+    window.removeEventListener('silicon:close-zoom-modal', closeModal)
     overlay.remove()
     if (activeImageZoomCleanup === closeModal) {
       activeImageZoomCleanup = null
@@ -318,6 +320,7 @@ function openImageZoomModal(embedEl) {
   overlay.appendChild(stage)
   document.body.appendChild(overlay)
   window.addEventListener('keydown', onKeyDown)
+  window.addEventListener('silicon:close-zoom-modal', closeModal)
   activeImageZoomCleanup = closeModal
   activeImageZoomSourceEl = embedEl
 }

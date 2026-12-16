@@ -6,6 +6,7 @@ import fontList from 'font-list'
 import { withFileLock, writeFileAtomic, writeJsonAtomic } from './utils/atomicFile.js'
 import { resolveSafeSubpath } from './utils/pathGuard.js'
 import { BUILT_IN_SKILL_IDS } from './ai/builtInSkills.js'
+import { unquoteYamlScalarSinglePass as unquoteSkillScalar } from './utils/yamlLite.js'
 
 const VALID_ROADMAP_HOVER_EDGE_MODES = new Set(['both', 'initial', 'terminal'])
 
@@ -387,22 +388,6 @@ function sanitizeSkillSlug(raw) {
     return ''
   }
   return slug
-}
-
-function unquoteSkillScalar(val) {
-  const s = String(val ?? '').trim()
-  if (s.length >= 2 && s.startsWith('"') && s.endsWith('"')) {
-    return s.slice(1, -1).replace(/\\([\\nrt"])/g, (_m, ch) => {
-      if (ch === 'n') return '\n'
-      if (ch === 'r') return '\r'
-      if (ch === 't') return '\t'
-      return ch
-    })
-  }
-  if (s.length >= 2 && s.startsWith("'") && s.endsWith("'")) {
-    return s.slice(1, -1).replace(/''/g, "'")
-  }
-  return s
 }
 
 function escapeSkillScalar(value) {

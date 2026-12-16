@@ -2052,7 +2052,7 @@
       </div>
     {:else}
       <div class="flex-1 min-h-0 overflow-y-auto px-8 py-8">
-        <div class="max-w-lg mx-auto mt-12 rounded-2xl border border-dashed border-[var(--border-color)] bg-[var(--bg-surface)]/55 px-8 py-12 text-center">
+        <div class="max-w-lg mx-auto mt-12 rounded-2xl border border-[var(--border-color)]/70 bg-[var(--bg-surface)]/55 px-8 py-12 text-center">
             <h2 class="text-sm font-sans font-semibold text-[var(--text-primary)]">
               Belum ada bidang pembelajaran
             </h2>
@@ -2617,7 +2617,7 @@
                         {/each}
                       </div>
                     {:else}
-                      <div class="px-2.5 py-1.5 rounded-lg border border-dashed border-[var(--border-color)] text-[11px] font-sans text-[var(--text-muted)]">
+                      <div class="px-2.5 py-1.5 rounded-lg border border-[var(--border-color)]/70 text-[11px] font-sans text-[var(--text-muted)]">
                         Tidak ada prasyarat (topik dasar).
                       </div>
                     {/if}
@@ -2666,7 +2666,7 @@
                         {/each}
                       </div>
                     {:else}
-                      <div class="px-2.5 py-1.5 rounded-lg border border-dashed border-[var(--border-color)] text-[11px] font-sans text-[var(--text-muted)]">
+                      <div class="px-2.5 py-1.5 rounded-lg border border-[var(--border-color)]/70 text-[11px] font-sans text-[var(--text-muted)]">
                         Belum ada topik yang membutuhkan prasyarat ini.
                       </div>
                     {/if}

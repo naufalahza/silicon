@@ -1,5 +1,5 @@
 <script>
-  import { onMount, tick, untrack } from 'svelte'
+  import { onMount, untrack } from 'svelte'
   import {
     Check,
     Loader2,

@@ -690,7 +690,6 @@
                         {ws.name}
                       </span>
                     </div>
-                    <!-- Hanya path yang menggunakan font monospace -->
                     <span class="font-sans text-xs text-[var(--text-secondary)] mt-0.5 truncate">
                       {ws.path}
                     </span>
@@ -699,7 +698,7 @@
                   <button
                     type="button"
                     onclick={(e) => handleRemoveRecent(e, ws.path)}
-                    class="opacity-0 group-hover:opacity-100 p-1.5 rounded-md text-[var(--text-muted)] hover:text-[#E06C75] hover:bg-[var(--bg-hover)] transition-all shrink-0"
+                    class="opacity-0 group-hover:opacity-100 p-1.5 rounded-md text-[var(--text-muted)] hover:text-[var(--accent-red)] hover:bg-[var(--bg-hover)] transition-all shrink-0"
                     title="Hapus dari daftar riwayat"
                     aria-label="Hapus dari daftar riwayat"
                   >

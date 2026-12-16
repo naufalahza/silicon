@@ -975,7 +975,7 @@
             {/each}
           </div>
         {:else}
-          <div class="px-2.5 py-2 rounded-lg border border-dashed border-[var(--border-color)] text-[11px] font-sans text-[var(--text-muted)]">
+          <div class="px-2.5 py-2 rounded-lg border border-[var(--border-color)]/70 text-[11px] font-sans text-[var(--text-muted)]">
             Belum ada kelompok. Node dapat ditempatkan bebas di kanvas atau dikelompokkan.
           </div>
         {/if}
@@ -1033,7 +1033,7 @@
             {/each}
           </div>
         {:else if allNodes.length === 0}
-          <div class="px-3 py-5 rounded-lg border border-dashed border-[var(--border-color)] text-center space-y-2">
+          <div class="px-3 py-5 rounded-lg border border-[var(--border-color)]/70 text-center space-y-2">
             <p class="text-xs font-sans text-[var(--text-muted)]">Belum ada node topik.</p>
             <button
               type="button"
@@ -1354,7 +1354,7 @@
                 {/each}
               </div>
             {:else}
-              <div class="px-2.5 py-1.5 rounded-lg border border-dashed border-[var(--border-color)] text-[11px] font-sans text-[var(--text-muted)]">
+              <div class="px-2.5 py-1.5 rounded-lg border border-[var(--border-color)]/70 text-[11px] font-sans text-[var(--text-muted)]">
                 Tidak ada prasyarat.
               </div>
             {/if}
@@ -1423,7 +1423,7 @@
                 {/each}
               </div>
             {:else}
-              <div class="px-2.5 py-1.5 rounded-lg border border-dashed border-[var(--border-color)] text-[11px] font-sans text-[var(--text-muted)]">
+              <div class="px-2.5 py-1.5 rounded-lg border border-[var(--border-color)]/70 text-[11px] font-sans text-[var(--text-muted)]">
                 Belum ada topik lanjutan.
               </div>
             {/if}
@@ -1569,7 +1569,7 @@
                 {/each}
               </div>
             {:else if !isAddingRef}
-              <div class="px-2.5 py-1.5 rounded-lg border border-dashed border-[var(--border-color)] text-[11px] font-sans text-[var(--text-muted)]">
+              <div class="px-2.5 py-1.5 rounded-lg border border-[var(--border-color)]/70 text-[11px] font-sans text-[var(--text-muted)]">
                 Belum ada rujukan terkait.
               </div>
             {/if}
@@ -1669,7 +1669,7 @@
                 {/each}
               </div>
             {:else if !isAddingNoteLink}
-              <div class="px-2.5 py-1.5 rounded-lg border border-dashed border-[var(--border-color)] text-[11px] font-sans text-[var(--text-muted)]">
+              <div class="px-2.5 py-1.5 rounded-lg border border-[var(--border-color)]/70 text-[11px] font-sans text-[var(--text-muted)]">
                 Belum ada catatan terkait.
               </div>
             {/if}
@@ -1801,7 +1801,7 @@
                 {/each}
               </div>
             {:else if !isAddingQuestionLink}
-              <div class="px-2.5 py-1.5 rounded-lg border border-dashed border-[var(--border-color)] text-[11px] font-sans text-[var(--text-muted)]">
+              <div class="px-2.5 py-1.5 rounded-lg border border-[var(--border-color)]/70 text-[11px] font-sans text-[var(--text-muted)]">
                 Belum ada soal terkait.
               </div>
             {/if}
@@ -1933,7 +1933,7 @@
                 {/each}
               </div>
             {:else if !isAddingCodingLink}
-              <div class="px-2.5 py-1.5 rounded-lg border border-dashed border-[var(--border-color)] text-[11px] font-sans text-[var(--text-muted)]">
+              <div class="px-2.5 py-1.5 rounded-lg border border-[var(--border-color)]/70 text-[11px] font-sans text-[var(--text-muted)]">
                 Belum ada latihan coding terkait.
               </div>
             {/if}
@@ -1994,7 +1994,7 @@
               {/each}
             </div>
           {:else}
-            <div class="px-3 py-6 rounded-lg border border-dashed border-[var(--border-color)] text-center space-y-2">
+            <div class="px-3 py-6 rounded-lg border border-[var(--border-color)]/70 text-center space-y-2">
               <p class="text-xs font-sans text-[var(--text-muted)]">
                 {allNodes.length === 0 ? 'Belum ada node topik di bidang ini.' : 'Tidak ada node yang cocok.'}
               </p>
@@ -2289,7 +2289,7 @@
               {/each}
             </div>
           {:else}
-            <div class="px-2.5 py-2 rounded-lg border border-dashed border-[var(--border-color)] text-[11px] font-sans text-[var(--text-muted)]">
+            <div class="px-2.5 py-2 rounded-lg border border-[var(--border-color)]/70 text-[11px] font-sans text-[var(--text-muted)]">
               Kelompok ini belum memiliki node.
             </div>
           {/if}
@@ -2338,7 +2338,7 @@
               {/each}
             </div>
           {:else}
-            <div class="px-3 py-6 rounded-lg border border-dashed border-[var(--border-color)] text-center">
+            <div class="px-3 py-6 rounded-lg border border-[var(--border-color)]/70 text-center">
               <p class="text-xs font-sans text-[var(--text-muted)]">
                 Belum ada kelompok di bidang ini.
               </p>
@@ -2521,7 +2521,7 @@
                 {/each}
               </div>
             {:else}
-              <div class="px-3 py-5 rounded-lg border border-dashed border-[var(--border-color)] text-center text-xs font-sans text-[var(--text-muted)]">
+              <div class="px-3 py-5 rounded-lg border border-[var(--border-color)]/70 text-center text-xs font-sans text-[var(--text-muted)]">
                 Belum ada relasi antar node.
               </div>
             {/if}

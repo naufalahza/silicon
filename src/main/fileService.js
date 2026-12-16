@@ -45,22 +45,6 @@ async function resolveNonSymlinkEntry(workspacePath, targetPath, { allowSymlink 
   return { path: safePath, stat: directStat }
 }
 
-export function assertWorkspaceEntry(workspacePath, targetPath, { allowRoot = false } = {}) {
-  if (!workspacePath || !targetPath) {
-    throw new Error('Lokasi file atau folder tidak valid.')
-  }
-  return resolveSafeSubpathSync(workspacePath, targetPath, {
-    allowRoot,
-    blockHiddenApp: true
-  })
-}
-
-export function sanitizeEntryName(rawName) {
-  return sanitizeSafeFolderName(rawName, '') || (() => {
-    throw new Error('Nama file atau folder tidak valid.')
-  })()
-}
-
 export async function moveWorkspaceEntry({ workspacePath, sourcePath, targetDirPath }) {
   const { path: safeSource, stat: sourceStat } = await resolveNonSymlinkEntry(
     workspacePath,

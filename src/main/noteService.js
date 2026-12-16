@@ -8,6 +8,7 @@ import {
   isHiddenAppEntryName
 } from './utils/pathGuard.js'
 import { writeFileAtomic, withFileLock } from './utils/atomicFile.js'
+import { unquoteYamlScalarSinglePass } from './utils/yamlLite.js'
 import {
   normalizeInternalLinkTarget,
   parseFrontmatterAliases,
@@ -28,16 +29,6 @@ export function sanitizeNoteFileName(rawName) {
   return sanitizeSafeFolderName(rawName, 'Catatan Baru')
 }
 
-export function assertPathInsideWorkspace(workspacePath, targetPath) {
-  if (!workspacePath || !targetPath) {
-    throw new Error('Lokasi file catatan tidak valid.')
-  }
-  return resolveSafeSubpathSync(workspacePath, targetPath, {
-    allowRoot: false,
-    blockHiddenApp: true
-  })
-}
-
 function escapeYamlScalar(value) {
   const str = String(value ?? '').trim()
   if (!str) return '""'
@@ -45,22 +36,6 @@ function escapeYamlScalar(value) {
     return `"${str.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
   }
   return str
-}
-
-function unquoteYamlScalarSinglePass(raw) {
-  const trimmed = String(raw || '').trim()
-  if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
-    return trimmed.slice(1, -1).replace(/\\([\\nrt"])/g, (_m, ch) => {
-      if (ch === 'n') return '\n'
-      if (ch === 'r') return '\r'
-      if (ch === 't') return '\t'
-      return ch
-    })
-  }
-  if (trimmed.length >= 2 && trimmed.startsWith("'") && trimmed.endsWith("'")) {
-    return trimmed.slice(1, -1).replace(/''/g, "'")
-  }
-  return trimmed
 }
 
 export function serializeInitialNoteMarkdown({
