@@ -440,7 +440,7 @@ class MathAstParser {
       (this.peek().value === '+' || this.peek().value === '-' || this.peek().value === '!')
     ) {
       const op = this.consume('op').value
-      const argument = this.parseUnary()
+      const argument = this.withDepth(() => this.parseUnary())
       return this.makeNode({ type: 'Unary', op, argument })
     }
     return this.parseExponentiation()
@@ -450,7 +450,7 @@ class MathAstParser {
     const left = this.parsePrimary()
     if (this.matchOp('**')) {
       // Right-associative: 2 ** 3 ** 2 === 2 ** (3 ** 2), and supports 2 ** -3
-      const right = this.parseUnary()
+      const right = this.withDepth(() => this.parseUnary())
       return this.makeNode({ type: 'Binary', op: '**', left, right })
     }
     return left
@@ -657,6 +657,9 @@ export function evaluateSafeMathScript(script) {
         lastValue = val
       } else if (stmt.type === 'ReturnStmt') {
         const val = evaluateNode(stmt.argument, env)
+        if (val === undefined || val === null || typeof val === 'boolean') {
+          return null
+        }
         const num = typeof val === 'number' ? val : Number(val)
         return Number.isFinite(num) ? num : null
       } else if (stmt.type === 'ExprStmt') {

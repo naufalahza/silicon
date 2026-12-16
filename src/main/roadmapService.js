@@ -276,14 +276,7 @@ function normalizeReferenceItem(raw = {}, idx = 0) {
     if (url && !/^https?:\/\//i.test(url)) {
       url = `https://${url}`
     }
-    if (!url) {
-      const searchQuery = encodeURIComponent(title)
-      const lowerTitle = title.toLowerCase()
-      url = /youtube|video|essence of/.test(lowerTitle)
-        ? `https://www.youtube.com/results?search_query=${searchQuery}`
-        : `https://duckduckgo.com/?q=${searchQuery}`
-    }
-    if (!title) {
+    if (!title && url) {
       title = url.replace(/^https?:\/\//i, '').slice(0, 64)
     }
   } else if (!title) {
@@ -363,14 +356,10 @@ function buildReferenceFromMention(mention = '', nodeTitle = '', idx = 0) {
     }
   }
 
-  const queryBase = nodeTitle && clean.split(/\s+/).length <= 2 ? `${clean} ${nodeTitle}` : clean
-  const isVideo = /youtube|video|kuliah|lecture/i.test(clean)
   return normalizeReferenceItem(
     {
       title: clean,
-      url: isVideo
-        ? `https://www.youtube.com/results?search_query=${encodeURIComponent(queryBase)}`
-        : `https://duckduckgo.com/?q=${encodeURIComponent(queryBase)}`,
+      url: '',
       type: normalizeReferenceType('', clean, ''),
       optional: isOptional,
       paid: isPaid,
@@ -2961,14 +2950,7 @@ export async function saveFieldRoadmapFromPlan(workspacePath, fieldName, plan = 
       webSources:
         Array.isArray(existing?.webSources) && existing.webSources.length > 0
           ? existing.webSources
-          : [
-              {
-                id: `web_${slug}_1`,
-                title: `${fieldName} - Referensi Dokumentasi Teknis`,
-                url: `https://en.wikipedia.org/wiki/Special:Search?search=${encodeURIComponent(fieldName)}`,
-                domain: 'wikipedia.org/wiki/Special:Search'
-              }
-            ],
+          : [],
       groups,
       nodes,
       edges
@@ -2976,33 +2958,10 @@ export async function saveFieldRoadmapFromPlan(workspacePath, fieldName, plan = 
   } else if (existing && existing.schemaVersion >= 2 && Array.isArray(existing.nodes) && existing.nodes.length > 0) {
     const { roadmap } = migrateLegacyRoadmapIfNeeded(existing, fieldName, [])
     roadmapObj = roadmap
-  } else if (FIELD_ROADMAP_TEMPLATES[fieldName]) {
-    const fresh = JSON.parse(JSON.stringify({ fieldName, ...FIELD_ROADMAP_TEMPLATES[fieldName] }))
-    fresh.nodes = (fresh.nodes || []).map((n) => ({
-      ...n,
-      completed: false,
-      references: (Array.isArray(n.references) ? n.references : []).map((r) => ({
-        ...r,
-        completed: false
-      })),
-      notes: [],
-      questions: [],
-      coding: []
-    }))
-    const { groups, nodes, edges } = layoutRoadmapGraph(fresh.nodes, fresh.edges)
-    fresh.schemaVersion = ROADMAP_SCHEMA_VERSION
-    fresh.groups = groups
-    fresh.nodes = nodes
-    fresh.edges = edges
-    if (plan?.seConnection) {
-      fresh.description = String(plan.seConnection).trim()
-    }
-    roadmapObj = fresh
   } else {
-    roadmapObj = buildDynamicRoadmapForField(fieldName, [])
-    if (plan?.seConnection) {
-      roadmapObj.description = String(plan.seConnection).trim()
-    }
+    throw new Error(
+      `Rencana roadmap untuk bidang "${fieldName}" belum memiliki modul atau node topik. Susun draf roadmap bersama AI terlebih dahulu sebelum menyimpan.`
+    )
   }
 
   const existingGraphColor = normalizeHexColor(existing?.graphColor || '')

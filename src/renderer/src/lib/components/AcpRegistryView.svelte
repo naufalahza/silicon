@@ -495,7 +495,7 @@
                         </span>
                       {:else}
                         <span class="text-[10px] font-sans text-[var(--text-muted)] truncate">
-                          {agent.id}
+                          Tersedia
                         </span>
                       {/if}
                     </div>

@@ -480,15 +480,15 @@
       field: 'Bidang',
       language: 'Bahasa'
     }
+    if (rule.field === 'difficulty') {
+      const dm = getDifficultyMeta(Number(rule.value))
+      const op = rule.operator === 'is_not' ? '≠' : '='
+      return `${fieldLabels.difficulty} ${op} Level ${dm.level} (${dm.shortLabel})`
+    }
     const valLabels = {
       solved: 'Selesai',
       attempted: 'Dicoba',
       unanswered: 'Belum Dijawab',
-      '1': 'Level 1 (Dasar)',
-      '2': 'Level 2 (Mudah)',
-      '3': 'Level 3 (Sedang)',
-      '4': 'Level 4 (Menantang)',
-      '5': 'Level 5 (Sulit)',
       free: 'Bahasa Bebas',
       agnostik: 'Agnostik'
     }
@@ -875,14 +875,9 @@
                             <option value="attempted">Dicoba</option>
                             <option value="solved">Selesai</option>
                           {:else if rule.field === 'difficulty'}
-                            {#each [
-                              { lv: 1, label: 'Level 1 — Dasar' },
-                              { lv: 2, label: 'Level 2 — Mudah' },
-                              { lv: 3, label: 'Level 3 — Sedang' },
-                              { lv: 4, label: 'Level 4 — Menantang' },
-                              { lv: 5, label: 'Level 5 — Sulit' }
-                            ] as opt (opt.lv)}
-                              <option value={String(opt.lv)}>{opt.label}</option>
+                            {#each [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as lv (lv)}
+                              {@const dm = getDifficultyMeta(lv)}
+                              <option value={String(lv)}>Level {dm.level} — {dm.shortLabel}</option>
                             {/each}
                           {:else if rule.field === 'language'}
                             <option value="agnostik">Agnostik</option>

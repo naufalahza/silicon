@@ -125,7 +125,10 @@ const BLOCKED_DEFAULT_APP_EXTENSIONS = new Set([
   '.exe', '.bat', '.cmd', '.ps1', '.psm1', '.vbs', '.vbe',
   '.js', '.jse', '.mjs', '.cjs', '.wsf', '.wsh', '.hta',
   '.lnk', '.msi', '.msp', '.scr', '.com', '.pif', '.reg',
-  '.inf', '.sh', '.bash', '.zsh', '.app', '.command', '.cpl', '.dll'
+  '.inf', '.sh', '.bash', '.zsh', '.app', '.command', '.cpl', '.dll',
+  '.jar', '.msc', '.chm', '.url', '.py', '.pyw', '.gadget', '.jnlp',
+  '.wsc', '.sct', '.vxd', '.appref-ms', '.settingcontent-ms', '.library-ms',
+  '.docm', '.xlsm', '.pptm'
 ])
 
 function normalizeFsKey(p) {

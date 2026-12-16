@@ -106,20 +106,32 @@
     questionPractice: null,
     acpRegistry: null
   })
+  let lazyViewErrors = $state.raw({})
   const pendingLazyViewLoads = new Map()
 
   function ensureLazyViewLoaded(key) {
     if (lazyViews[key] || pendingLazyViewLoads.has(key)) return
     const loader = LAZY_VIEW_LOADERS[key]
     if (!loader) return
+    if (lazyViewErrors[key]) {
+      const nextErrors = { ...lazyViewErrors }
+      delete nextErrors[key]
+      lazyViewErrors = nextErrors
+    }
     const p = loader()
       .then((mod) => {
         const Comp = mod?.default || null
-        if (Comp) {
-          lazyViews = { ...lazyViews, [key]: Comp }
+        if (!Comp) {
+          throw new Error('Komponen tampilan gagal dimuat.')
+        }
+        lazyViews = { ...lazyViews, [key]: Comp }
+      })
+      .catch((err) => {
+        lazyViewErrors = {
+          ...lazyViewErrors,
+          [key]: err?.message || 'Gagal memuat modul tampilan. Periksa instalasi aplikasi lalu coba lagi.'
         }
       })
-      .catch(() => {})
       .finally(() => {
         pendingLazyViewLoads.delete(key)
       })
@@ -4367,6 +4379,26 @@
     {/if}
 
     <div class="flex-1 flex min-h-0 min-w-0 overflow-hidden relative">
+      {#snippet lazyViewPlaceholder(viewKey, loadingLabel)}
+        {#if lazyViewErrors[viewKey]}
+          <div class="flex-1 flex flex-col items-center justify-center gap-3 px-6 text-center font-sans">
+            <p class="text-xs text-[var(--accent-red)] max-w-md">{lazyViewErrors[viewKey]}</p>
+            <button
+              type="button"
+              onclick={() => ensureLazyViewLoaded(viewKey)}
+              class="px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--accent-blue)] text-[var(--on-accent)] hover:opacity-90 transition-opacity"
+            >
+              Coba Lagi
+            </button>
+          </div>
+        {:else}
+          <div class="flex-1 flex items-center justify-center gap-2 text-xs font-sans text-[var(--text-secondary)]">
+            <Loader2 class="w-4 h-4 animate-spin text-[var(--accent-blue)]" />
+            <span>{loadingLabel}</span>
+          </div>
+        {/if}
+      {/snippet}
+
       {#if activeMainPane === 'note' && activeNoteTab}
         {#if lazyViews.noteEditor}
           {@const LazyNoteWysiwygEditor = lazyViews.noteEditor}
@@ -4396,10 +4428,7 @@
             {onNotify}
           />
         {:else}
-          <div class="flex-1 flex items-center justify-center gap-2 text-xs font-sans text-[var(--text-secondary)]">
-            <Loader2 class="w-4 h-4 animate-spin text-[var(--accent-blue)]" />
-            <span>Memuat editor catatan...</span>
-          </div>
+          {@render lazyViewPlaceholder('noteEditor', 'Memuat editor catatan...')}
         {/if}
       {:else if activeMainPane === 'skill' && activeSkillTab}
         {#if lazyViews.noteEditor}
@@ -4422,10 +4451,7 @@
             {onNotify}
           />
         {:else}
-          <div class="flex-1 flex items-center justify-center gap-2 text-xs font-sans text-[var(--text-secondary)]">
-            <Loader2 class="w-4 h-4 animate-spin text-[var(--accent-blue)]" />
-            <span>Memuat editor skill...</span>
-          </div>
+          {@render lazyViewPlaceholder('noteEditor', 'Memuat editor skill...')}
         {/if}
       {:else if activeMainPane === 'field-menu' || activeMainPane === 'roadmap'}
         {#if lazyViews.roadmap}
@@ -4466,10 +4492,7 @@
             {onNotify}
           />
         {:else}
-          <div class="flex-1 flex items-center justify-center gap-2 text-xs font-sans text-[var(--text-secondary)]">
-            <Loader2 class="w-4 h-4 animate-spin text-[var(--accent-blue)]" />
-            <span>Memuat peta pembelajaran...</span>
-          </div>
+          {@render lazyViewPlaceholder('roadmap', 'Memuat peta pembelajaran...')}
         {/if}
       {:else if activeMainPane === 'acp-registry'}
         {#if lazyViews.acpRegistry}
@@ -4480,10 +4503,7 @@
             {onNotify}
           />
         {:else}
-          <div class="flex-1 flex items-center justify-center gap-2 text-xs font-sans text-[var(--text-secondary)]">
-            <Loader2 class="w-4 h-4 animate-spin text-[var(--accent-blue)]" />
-            <span>Memuat direktori agen eksternal...</span>
-          </div>
+          {@render lazyViewPlaceholder('acpRegistry', 'Memuat direktori agen eksternal...')}
         {/if}
       {/if}
 
@@ -4521,10 +4541,7 @@
               onNotify={handlePracticeNotify}
             />
           {:else}
-            <div class="flex-1 flex items-center justify-center gap-2 text-xs font-sans text-[var(--text-secondary)]">
-              <Loader2 class="w-4 h-4 animate-spin text-[var(--accent-blue)]" />
-              <span>Memuat pusat latihan...</span>
-            </div>
+            {@render lazyViewPlaceholder('practiceHub', 'Memuat pusat latihan...')}
           {/if}
         </div>
       {/if}
@@ -4556,10 +4573,7 @@
                 onNotify={handlePracticeNotify}
               />
             {:else}
-              <div class="flex-1 flex items-center justify-center gap-2 text-xs font-sans text-[var(--text-secondary)]">
-                <Loader2 class="w-4 h-4 animate-spin text-[var(--accent-blue)]" />
-                <span>Memuat ruang latihan coding...</span>
-              </div>
+              {@render lazyViewPlaceholder('codingPractice', 'Memuat ruang latihan coding...')}
             {/if}
           {:else}
             {#if lazyViews.questionPractice}
@@ -4580,10 +4594,7 @@
                 onNotify={handlePracticeNotify}
               />
             {:else}
-              <div class="flex-1 flex items-center justify-center gap-2 text-xs font-sans text-[var(--text-secondary)]">
-                <Loader2 class="w-4 h-4 animate-spin text-[var(--accent-blue)]" />
-                <span>Memuat latihan soal...</span>
-              </div>
+              {@render lazyViewPlaceholder('questionPractice', 'Memuat latihan soal...')}
             {/if}
           {/if}
         </div>

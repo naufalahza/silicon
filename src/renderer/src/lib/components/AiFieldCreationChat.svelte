@@ -1390,16 +1390,37 @@
   })
 
   onMount(() => {
+    let pendingStreamPayload = null
+    let streamRafId = null
+
+    const flushStreamPayload = () => {
+      streamRafId = null
+      const payload = pendingStreamPayload
+      pendingStreamPayload = null
+      if (!payload || !activeThread?.id || payload.threadId !== activeThread.id) return
+
+      const wasNearBottom = chatScrollContainer
+        ? chatScrollContainer.scrollHeight - chatScrollContainer.scrollTop - chatScrollContainer.clientHeight <= 80
+        : false
+
+      inFlightSteps = Array.isArray(payload.steps) ? payload.steps : []
+      if (typeof payload.streamingThinking === 'string') {
+        streamingThinking = payload.streamingThinking
+      }
+      if (typeof payload.streamingText === 'string') {
+        streamingText = payload.streamingText
+      }
+      if (wasNearBottom) {
+        scrollToBottom(false)
+      }
+    }
 
     const unsubProgress = window.api?.ai?.onProgress?.((payload) => {
       if (!payload) return
       if (activeThread?.id && payload.threadId === activeThread.id) {
-        inFlightSteps = Array.isArray(payload.steps) ? payload.steps : []
-        if (typeof payload.streamingThinking === 'string') {
-          streamingThinking = payload.streamingThinking
-        }
-        if (typeof payload.streamingText === 'string') {
-          streamingText = payload.streamingText
+        pendingStreamPayload = payload
+        if (streamRafId === null) {
+          streamRafId = requestAnimationFrame(flushStreamPayload)
         }
       }
     })
@@ -1424,6 +1445,11 @@
     })
 
     return () => {
+      if (streamRafId !== null) {
+        cancelAnimationFrame(streamRafId)
+        streamRafId = null
+      }
+      pendingStreamPayload = null
       unsubProgress?.()
       unsubPermission?.()
       unsubAuthProgress?.()

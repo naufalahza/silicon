@@ -218,13 +218,7 @@ export function normalizeReferenceItem(raw = {}, idx = 0) {
     if (url && !/^https?:\/\//i.test(url)) {
       url = `https://${url}`
     }
-    if (!url) {
-      const q = encodeURIComponent(title)
-      url = /youtube|video|essence of/i.test(title)
-        ? `https://www.youtube.com/results?search_query=${q}`
-        : `https://duckduckgo.com/?q=${q}`
-    }
-    if (!title) {
+    if (!title && url) {
       title = url.replace(/^https?:\/\//i, '').slice(0, 64)
     }
   } else if (!title) {
@@ -295,14 +289,10 @@ function buildReferenceFromMention(mention = '', nodeTitle = '', idx = 0) {
     }
   }
 
-  const queryBase = nodeTitle && clean.split(/\s+/).length <= 2 ? `${clean} ${nodeTitle}` : clean
-  const isVideo = /youtube|video|kuliah|lecture/i.test(clean)
   return normalizeReferenceItem(
     {
       title: clean,
-      url: isVideo
-        ? `https://www.youtube.com/results?search_query=${encodeURIComponent(queryBase)}`
-        : `https://duckduckgo.com/?q=${encodeURIComponent(queryBase)}`,
+      url: '',
       type: inferReferenceType('', clean, ''),
       optional: isOptional,
       paid: isPaid,

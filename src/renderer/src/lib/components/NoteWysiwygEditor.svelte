@@ -448,10 +448,10 @@
     lastVisualEditKind = 'init'
   }
 
-  function recordVisualUndoSnapshot(kind = 'replace', forceNew = false) {
+  function recordVisualUndoSnapshot(kind = 'replace', forceNew = false, precomputedMarkdown = null) {
     if (!editorEl || editorMode !== 'visual') return
     const html = editorEl.innerHTML
-    const md = editorDomToMarkdown(editorEl)
+    const md = precomputedMarkdown !== null ? precomputedMarkdown : editorDomToMarkdown(editorEl)
     const caret = getVisualCaretOffset(editorEl)
     const cur = visualUndoStack[visualUndoIndex]
     if (cur && cur.html === html && cur.markdown === md) {
@@ -866,7 +866,7 @@
           ? 'insert'
           : 'delete'
     markdownBody = nextBody
-    recordVisualUndoSnapshot(inferredKind, forceNewSnapshot)
+    recordVisualUndoSnapshot(inferredKind, forceNewSnapshot, nextBody)
     markDirtyAndScheduleSave()
   }
 

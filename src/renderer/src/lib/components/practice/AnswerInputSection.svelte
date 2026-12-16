@@ -595,7 +595,10 @@
       {#if isEvaluated}
         <button
           type="button"
-          onclick={() => onReset(targetId)}
+          onclick={() => {
+            mdTab = 'write'
+            onReset(targetId)
+          }}
           disabled={isEvaluating}
           class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors disabled:opacity-50"
         >

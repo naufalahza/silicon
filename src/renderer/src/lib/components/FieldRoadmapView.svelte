@@ -793,7 +793,7 @@
 
     const task = (async () => {
       try {
-        const plainRoadmap = JSON.parse(JSON.stringify(mutatedRoadmap))
+        const plainRoadmap = $state.snapshot(mutatedRoadmap)
         const payload = {
           ...plainRoadmap,
           preserveManualDescriptions: true,
@@ -1061,31 +1061,45 @@
 
   function handleUpdateNode(nodeId, patch, { immediate = false } = {}) {
     if (!currentRoadmap || !nodeId || !patch) return
-    const next = JSON.parse(JSON.stringify(currentRoadmap))
-    const target = (next.nodes || []).find((n) => n.id === nodeId)
-    if (!target) return
+    const nodes = Array.isArray(currentRoadmap.nodes) ? currentRoadmap.nodes : []
+    const targetIdx = nodes.findIndex((n) => n.id === nodeId)
+    if (targetIdx === -1) return
+
+    const orig = nodes[targetIdx]
+    const updatedNode = { ...orig }
+    let nextGroups = currentRoadmap.groups
 
     if ('title' in patch) {
-      target.title = String(patch.title ?? '')
+      updatedNode.title = String(patch.title ?? '')
     }
     if ('description' in patch) {
-      target.description = String(patch.description ?? '')
+      updatedNode.description = String(patch.description ?? '')
     }
     if ('completed' in patch) {
-      target.completed = Boolean(patch.completed)
+      updatedNode.completed = Boolean(patch.completed)
     }
     if (patch.position && typeof patch.position === 'object') {
-      const parentGroup = target.groupId
-        ? (next.groups || []).find((g) => g.id === target.groupId) || null
-        : null
-      const rawX = Number.isFinite(patch.position.x) ? Math.round(patch.position.x) : Math.round(target.position?.x ?? 0)
-      const rawY = Number.isFinite(patch.position.y) ? Math.round(patch.position.y) : Math.round(target.position?.y ?? 0)
-      target.position = parentGroup
+      const groupsArr = Array.isArray(currentRoadmap.groups) ? currentRoadmap.groups : []
+      const parentIdx = updatedNode.groupId
+        ? groupsArr.findIndex((g) => g.id === updatedNode.groupId)
+        : -1
+      const rawX = Number.isFinite(patch.position.x) ? Math.round(patch.position.x) : Math.round(updatedNode.position?.x ?? 0)
+      const rawY = Number.isFinite(patch.position.y) ? Math.round(patch.position.y) : Math.round(updatedNode.position?.y ?? 0)
+      updatedNode.position = parentIdx >= 0
         ? { x: Math.max(GROUP_MIN_CHILD_X, rawX), y: Math.max(GROUP_MIN_CHILD_Y, rawY) }
         : { x: rawX, y: rawY }
-      if (parentGroup) {
-        ensureGroupFitsNode(parentGroup, target.position)
+      if (parentIdx >= 0) {
+        const clonedGroup = { ...groupsArr[parentIdx] }
+        ensureGroupFitsNode(clonedGroup, updatedNode.position)
+        nextGroups = groupsArr.map((g, i) => (i === parentIdx ? clonedGroup : g))
       }
+    }
+
+    const nextNodes = nodes.map((n, i) => (i === targetIdx ? updatedNode : n))
+    const next = {
+      ...currentRoadmap,
+      nodes: nextNodes,
+      groups: nextGroups
     }
 
     commitRoadmapMutation(next, { immediate })

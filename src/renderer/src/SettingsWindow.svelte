@@ -1604,13 +1604,13 @@
                     </div>
                     <p
                       class="text-[var(--text-primary)] leading-relaxed"
-                      style="font-family: '{settings.appearance.fontSans}', 'Segoe UI', 'Roboto', sans-serif; font-size: {settings.appearance.fontSize}px;"
+                      style="font-family: '{String(settings.appearance.fontSans || '').replace(/['";\\<>]/g, '').trim()}', 'Segoe UI', 'Roboto', sans-serif; font-size: {settings.appearance.fontSize}px;"
                     >
                       Pemahaman arsitektur perangkat lunak dibangun melalui catatan terstruktur dan uji mandiri.
                     </p>
                     <pre
                       class="text-xs px-2.5 py-2 rounded-md bg-[var(--bg-secondary)] border border-[var(--border-color)]/70 text-[var(--accent-cyan)] overflow-x-auto"
-                      style="font-family: '{settings.appearance.fontMono}', 'Consolas', 'Roboto Mono', monospace;"
+                      style="font-family: '{String(settings.appearance.fontMono || '').replace(/['";\\<>]/g, '').trim()}', 'Consolas', 'Roboto Mono', monospace;"
                     >func binarySearch(arr []int, target int) int {'{'} return mid {'}'}</pre>
                   </div>
                 </div>

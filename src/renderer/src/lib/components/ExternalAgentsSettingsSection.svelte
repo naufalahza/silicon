@@ -297,6 +297,7 @@
 
   async function handleAuthenticateAgent(agent, methodId = 'oauth-personal', forceRelogin = false) {
     if (!agent?.id || authenticatingAgentId) return
+    const friendlyAuthMethod = methodId === 'oauth-personal' ? 'Akun Google' : 'akun agen'
     authenticatingAgentId = agent.id
     authProgressByAgent = {
       ...authProgressByAgent,
@@ -304,7 +305,7 @@
         status: 'starting',
         methodId,
         authUrl: null,
-        message: `Memulai autentikasi ${methodId} untuk ${agent.name}...`
+        message: `Memulai autentikasi ${friendlyAuthMethod} untuk ${agent.name}...`
       }
     }
     try {
@@ -323,22 +324,22 @@
           ...testResults,
           [agent.id]: {
             ok: true,
-            message: res.message || `Berhasil login ke ${agent.name} dengan ${methodId}.`
+            message: res.message || `Berhasil login ke ${agent.name} dengan ${friendlyAuthMethod}.`
           }
         }
-        onFeedback('success', res.message || `Berhasil login ke ${agent.name} (${methodId}).`)
+        onFeedback('success', res.message || `Berhasil login ke ${agent.name} (${friendlyAuthMethod}).`)
       } else if (!res?.cancelled) {
         testResults = {
           ...testResults,
           [agent.id]: {
             ok: false,
-            message: res?.message || `Gagal melakukan autentikasi ${methodId}.`
+            message: res?.message || `Gagal melakukan autentikasi ${friendlyAuthMethod}.`
           }
         }
-        onFeedback('error', res?.message || `Gagal melakukan autentikasi ${methodId}.`)
+        onFeedback('error', res?.message || `Gagal melakukan autentikasi ${friendlyAuthMethod}.`)
       }
     } catch (err) {
-      const errMsg = err?.message || `Gagal menjalankan autentikasi ${methodId}.`
+      const errMsg = err?.message || `Gagal menjalankan autentikasi ${friendlyAuthMethod}.`
       testResults = {
         ...testResults,
         [agent.id]: { ok: false, message: errMsg }
