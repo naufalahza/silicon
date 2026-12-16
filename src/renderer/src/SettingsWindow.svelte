@@ -21,10 +21,12 @@
     ChevronDown,
     Code2,
     FileText,
-    Keyboard
+    Keyboard,
+    Terminal
   } from 'lucide-svelte'
   import SiliconIcon from './lib/components/SiliconIcon.svelte'
   import ExternalAgentsSettingsSection from './lib/components/ExternalAgentsSettingsSection.svelte'
+  import CliToolsSettingsSection from './lib/components/CliToolsSettingsSection.svelte'
   import {
     HOTKEY_ACTIONS,
     DEFAULT_HOTKEYS,
@@ -38,6 +40,7 @@
     { id: 'appearance', label: 'Tampilan', icon: Palette, subtitle: 'Tema & Tipografi' },
     { id: 'editor', label: 'Editor', icon: FileText, subtitle: 'Penyimpanan & Penulisan' },
     { id: 'code-editor', label: 'Editor Kode', icon: Code2, subtitle: 'Editor Latihan Coding' },
+    { id: 'cli-tools', label: 'Bahasa & CLI', icon: Terminal, subtitle: 'Compiler, Runtime & Tool CLI' },
     { id: 'hotkeys', label: 'Pintasan', icon: Keyboard, subtitle: 'Pintasan Keyboard Aplikasi' },
     {
       id: 'ai',
@@ -159,6 +162,10 @@
         cursorSmoothCaretAnimation: false
       },
       hotkeys: { ...DEFAULT_HOTKEYS },
+      cliTools: {
+        overrides: {},
+        customTools: []
+      },
       ai: {
         chatButtonPosition: 'right',
         threadButtonPosition: 'right',
@@ -373,6 +380,37 @@
       hotkeys:
         match('pintasan', 'hotkey', 'hotkeys', 'shortcut', 'shortcuts', 'keybind', 'keyboard', 'ctrl') ||
         HOTKEY_ACTIONS.some((a) => match(a.label, a.category, settings.hotkeys?.[a.id] || a.defaultCombo)),
+      cliTools:
+        match(
+          'bahasa',
+          'cli',
+          'compiler',
+          'runtime',
+          'python',
+          'py',
+          'python3',
+          'node',
+          'javascript',
+          'typescript',
+          'gcc',
+          'g++',
+          'clang',
+          'clang++',
+          'go',
+          'java',
+          'javac',
+          'rust',
+          'rustc',
+          'git',
+          'npm',
+          'npx',
+          'uv',
+          'uvx',
+          'docker',
+          'path',
+          'executable'
+        ) ||
+        (settings.cliTools?.customTools || []).some((t) => match(t.name, t.command)),
       aiAcp:
         match('ai', 'acp', 'registry', 'agent', 'agen', 'eksternal', 'protocol', 'client', 'oauth', 'env', 'koneksi', 'model') ||
         acpInstalledAgents.some((a) => match(a.name, a.id, a.description)),
@@ -502,6 +540,12 @@
           ...(res.appSettings.editor || {})
         },
         hotkeys: resolveHotkeyMap(res.appSettings),
+        cliTools: {
+          overrides: { ...(res.appSettings.cliTools?.overrides || {}) },
+          customTools: Array.isArray(res.appSettings.cliTools?.customTools)
+            ? res.appSettings.cliTools.customTools.map((t) => ({ ...t }))
+            : []
+        },
         ai: {
           ...createDefaultSettings().ai,
           ...(res.appSettings.ai || {}),
@@ -2251,6 +2295,13 @@
 
               </div>
             </div>
+          {/if}
+
+          {#if (!searchQuery.trim() && activeTab === 'cli-tools') || searchMatches?.cliTools}
+            <CliToolsSettingsSection
+              bind:cliTools={settings.cliTools}
+              onFeedback={showApplyFeedback}
+            />
           {/if}
 
           <!-- =========================================================

@@ -13,7 +13,10 @@ const api = {
     }
   },
   system: {
-    getFonts: (forceRefresh = false) => ipcRenderer.invoke('system:get-fonts', forceRefresh)
+    getFonts: (forceRefresh = false) => ipcRenderer.invoke('system:get-fonts', forceRefresh),
+    detectCliTools: (options = {}) => ipcRenderer.invoke('system:detect-cli-tools', options),
+    probeCliCommand: (payload = {}) => ipcRenderer.invoke('system:probe-cli-command', payload),
+    pickCliExecutable: () => ipcRenderer.invoke('system:pick-cli-executable')
   },
   settings: {
     openWindow: (options = {}) => ipcRenderer.invoke('settings:open-window', options),

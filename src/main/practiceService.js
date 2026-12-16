@@ -29,7 +29,8 @@ import {
   parseCodingPracticeAuto,
   isJsonPracticeContent
 } from './utils/practiceJson.js'
-import { listWorkspaceSkills } from './settingsService.js'
+import { listWorkspaceSkills, readAppSettings } from './settingsService.js'
+import { resolveLanguageToolchain } from './cliToolService.js'
 import { runStructuredAiCompletion, AiServiceError } from './aiChatService.js'
 import {
   parsePracticeFrontmatter,
@@ -2527,17 +2528,11 @@ function spawnSandboxedCommand(cmd, args, { cwd, stdinText = '', timeoutMs = RUN
   })
 }
 
-async function findAvailableBinary(candidates, cwd) {
-  for (const cand of candidates) {
-    const res = await spawnSandboxedCommand(cand.cmd, cand.probeArgs || ['--version'], {
-      cwd,
-      timeoutMs: 3000
-    })
-    if (!res.spawnError && res.exitCode === 0) {
-      return cand
-    }
-  }
-  return null
+function resolveSiblingJavaBinary(javacPath = '') {
+  if (!javacPath) return 'java'
+  const binaryName = process.platform === 'win32' ? 'java.exe' : 'java'
+  const sibling = join(dirname(javacPath), binaryName)
+  return existsSync(sibling) ? sibling : 'java'
 }
 
 async function prepareExecutionCommand(language, solutionAbs, solutionDir) {
@@ -2545,67 +2540,30 @@ async function prepareExecutionCommand(language, solutionAbs, solutionDir) {
   const isWin = process.platform === 'win32'
   const outBin = join(solutionDir, isWin ? 'solution_run.exe' : 'solution_run')
 
-  if (key === 'python') {
-    const py = await findAvailableBinary(
-      isWin
-        ? [
-            { cmd: 'python', args: [] },
-            { cmd: 'py', args: ['-3'] },
-            { cmd: 'python3', args: [] }
-          ]
-        : [
-            { cmd: 'python3', args: [] },
-            { cmd: 'python', args: [] }
-          ],
-      solutionDir
-    )
-    if (!py) {
-      return {
-        ok: false,
-        runtimeMissing: true,
-        error: 'Runtime Python tidak ditemukan di PATH sistem. Instal Python 3 untuk menjalankan uji lokal.'
-      }
-    }
-    return { ok: true, runCmd: py.cmd, runArgs: [...py.args, solutionAbs] }
-  }
-
-  if (key === 'javascript') {
-    const nodeBin = await findAvailableBinary([{ cmd: 'node', args: [] }], solutionDir)
-    if (!nodeBin) {
-      return {
-        ok: false,
-        runtimeMissing: true,
-        error: 'Runtime Node.js tidak ditemukan di PATH sistem.'
-      }
-    }
-    return { ok: true, runCmd: nodeBin.cmd, runArgs: [solutionAbs] }
-  }
-
-  if (key === 'typescript') {
-    const nodeBin = await findAvailableBinary([{ cmd: 'node', args: [] }], solutionDir)
-    if (nodeBin) {
-      return { ok: true, runCmd: nodeBin.cmd, runArgs: ['--experimental-strip-types', solutionAbs] }
-    }
+  const appSettings = await readAppSettings()
+  const toolchain = await resolveLanguageToolchain(key, appSettings?.cliTools)
+  if (!toolchain.ok) {
     return {
       ok: false,
       runtimeMissing: true,
-      error: 'Runtime Node.js untuk mengeksekusi TypeScript tidak ditemukan di PATH sistem.'
+      error: toolchain.error
+    }
+  }
+
+  if (key === 'python' || key === 'javascript' || key === 'typescript') {
+    return {
+      ok: true,
+      runCmd: toolchain.command,
+      runArgs: [...(toolchain.prefixArgs || []), solutionAbs]
     }
   }
 
   if (key === 'go') {
-    const goBin = await findAvailableBinary([{ cmd: 'go', probeArgs: ['version'] }], solutionDir)
-    if (!goBin) {
-      return {
-        ok: false,
-        runtimeMissing: true,
-        error: 'Compiler Go tidak ditemukan di PATH sistem. Instal Go untuk menjalankan uji lokal.'
-      }
-    }
-    const buildRes = await spawnSandboxedCommand('go', ['build', '-o', outBin, solutionAbs], {
-      cwd: solutionDir,
-      timeoutMs: COMPILE_TIMEOUT_MS
-    })
+    const buildRes = await spawnSandboxedCommand(
+      toolchain.command,
+      ['build', '-o', outBin, solutionAbs],
+      { cwd: solutionDir, timeoutMs: COMPILE_TIMEOUT_MS }
+    )
     if (buildRes.exitCode !== 0) {
       return {
         ok: false,
@@ -2617,22 +2575,8 @@ async function prepareExecutionCommand(language, solutionAbs, solutionDir) {
   }
 
   if (key === 'c++' || key === 'cpp') {
-    const cpp = await findAvailableBinary(
-      [
-        { cmd: 'g++', probeArgs: ['--version'] },
-        { cmd: 'clang++', probeArgs: ['--version'] }
-      ],
-      solutionDir
-    )
-    if (!cpp) {
-      return {
-        ok: false,
-        runtimeMissing: true,
-        error: 'Compiler C++ (g++ / clang++) tidak ditemukan di PATH sistem.'
-      }
-    }
     const buildRes = await spawnSandboxedCommand(
-      cpp.cmd,
+      toolchain.command,
       ['-std=c++17', '-O2', solutionAbs, '-o', outBin],
       { cwd: solutionDir, timeoutMs: COMPILE_TIMEOUT_MS }
     )
@@ -2647,24 +2591,11 @@ async function prepareExecutionCommand(language, solutionAbs, solutionDir) {
   }
 
   if (key === 'c') {
-    const cc = await findAvailableBinary(
-      [
-        { cmd: 'gcc', probeArgs: ['--version'] },
-        { cmd: 'clang', probeArgs: ['--version'] }
-      ],
-      solutionDir
+    const buildRes = await spawnSandboxedCommand(
+      toolchain.command,
+      ['-O2', solutionAbs, '-o', outBin],
+      { cwd: solutionDir, timeoutMs: COMPILE_TIMEOUT_MS }
     )
-    if (!cc) {
-      return {
-        ok: false,
-        runtimeMissing: true,
-        error: 'Compiler C (gcc / clang) tidak ditemukan di PATH sistem.'
-      }
-    }
-    const buildRes = await spawnSandboxedCommand(cc.cmd, ['-O2', solutionAbs, '-o', outBin], {
-      cwd: solutionDir,
-      timeoutMs: COMPILE_TIMEOUT_MS
-    })
     if (buildRes.exitCode !== 0) {
       return {
         ok: false,
@@ -2676,15 +2607,7 @@ async function prepareExecutionCommand(language, solutionAbs, solutionDir) {
   }
 
   if (key === 'java') {
-    const javac = await findAvailableBinary([{ cmd: 'javac', probeArgs: ['-version'] }], solutionDir)
-    if (!javac) {
-      return {
-        ok: false,
-        runtimeMissing: true,
-        error: 'JDK (javac/java) tidak ditemukan di PATH sistem.'
-      }
-    }
-    const buildRes = await spawnSandboxedCommand('javac', [solutionAbs], {
+    const buildRes = await spawnSandboxedCommand(toolchain.command, [solutionAbs], {
       cwd: solutionDir,
       timeoutMs: COMPILE_TIMEOUT_MS
     })
@@ -2695,19 +2618,15 @@ async function prepareExecutionCommand(language, solutionAbs, solutionDir) {
         error: buildRes.stderr || buildRes.stdout || 'Kompilasi Java gagal.'
       }
     }
-    return { ok: true, runCmd: 'java', runArgs: ['-cp', solutionDir, 'Main'] }
+    return {
+      ok: true,
+      runCmd: resolveSiblingJavaBinary(toolchain.resolvedPath || toolchain.command),
+      runArgs: ['-cp', solutionDir, 'Main']
+    }
   }
 
   if (key === 'rust') {
-    const rustc = await findAvailableBinary([{ cmd: 'rustc', probeArgs: ['--version'] }], solutionDir)
-    if (!rustc) {
-      return {
-        ok: false,
-        runtimeMissing: true,
-        error: 'Compiler Rust (rustc) tidak ditemukan di PATH sistem.'
-      }
-    }
-    const buildRes = await spawnSandboxedCommand('rustc', [solutionAbs, '-o', outBin], {
+    const buildRes = await spawnSandboxedCommand(toolchain.command, [solutionAbs, '-o', outBin], {
       cwd: solutionDir,
       timeoutMs: COMPILE_TIMEOUT_MS
     })

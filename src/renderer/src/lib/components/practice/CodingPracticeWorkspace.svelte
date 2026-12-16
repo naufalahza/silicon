@@ -1707,6 +1707,18 @@
                         : 'Eksekusi Gagal'}
                   </div>
                   <pre class="font-mono text-[11.5px] whitespace-pre-wrap text-[var(--text-primary)]">{activeRunResult.error}</pre>
+                  {#if activeRunResult.runtimeMissing}
+                    <div class="pt-1">
+                      <button
+                        type="button"
+                        onclick={() => onOpenSettings('cli-tools')}
+                        class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-[var(--bg-surface)] border border-[var(--border-color)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+                      >
+                        <Settings class="w-3.5 h-3.5" />
+                        <span>Konfigurasi Bahasa & CLI</span>
+                      </button>
+                    </div>
+                  {/if}
                 </div>
               {:else}
                 {@const results = activeRunResult.results || []}

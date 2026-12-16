@@ -7,6 +7,7 @@ import { withFileLock, writeFileAtomic, writeJsonAtomic } from './utils/atomicFi
 import { resolveSafeSubpath } from './utils/pathGuard.js'
 import { BUILT_IN_SKILL_IDS } from './ai/builtInSkills.js'
 import { unquoteYamlScalarSinglePass as unquoteSkillScalar } from './utils/yamlLite.js'
+import { sanitizeCliToolsSettings } from './utils/cliToolsRegistry.js'
 
 const VALID_ROADMAP_HOVER_EDGE_MODES = new Set(['both', 'initial', 'terminal'])
 
@@ -168,7 +169,11 @@ export const DEFAULT_APP_SETTINGS = {
       activeAgentId: null
     }
   },
-  hotkeys: { ...DEFAULT_HOTKEYS }
+  hotkeys: { ...DEFAULT_HOTKEYS },
+  cliTools: {
+    overrides: {},
+    customTools: []
+  }
 }
 
 function getAppSettingsPath() {
@@ -265,7 +270,8 @@ function mergeAppSettings(raw = {}) {
         activeAgentId: migratedActiveAgentId
       }
     },
-    hotkeys: sanitizeHotkeys(raw.hotkeys)
+    hotkeys: sanitizeHotkeys(raw.hotkeys),
+    cliTools: sanitizeCliToolsSettings(raw.cliTools)
   }
 }
 

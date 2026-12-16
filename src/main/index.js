@@ -36,6 +36,11 @@ import {
   saveWorkspaceSkillMarkdown
 } from './settingsService.js'
 import {
+  detectAllCliTools,
+  probeCliCommand,
+  invalidateCliToolCache
+} from './cliToolService.js'
+import {
   createTopicCreationThread,
   setThreadAgent,
   getOrCreateTopicThread,
@@ -1192,6 +1197,46 @@ app.whenReady().then(() => {
     return await getSystemFontList(Boolean(forceRefresh))
   })
 
+  ipcMain.handle('system:detect-cli-tools', async (_event, options = {}) => {
+    const appSettings = await readAppSettings()
+    const cliToolsSettings =
+      options && typeof options === 'object' && options.cliToolsSettings
+        ? options.cliToolsSettings
+        : appSettings.cliTools
+    return await detectAllCliTools({
+      forceRefresh: Boolean(options?.forceRefresh),
+      cliToolsSettings
+    })
+  })
+
+  ipcMain.handle('system:probe-cli-command', async (_event, payload = {}) => {
+    return await probeCliCommand({
+      command: payload?.command || '',
+      probeArgs: payload?.probeArgs || null,
+      toolId: payload?.toolId || ''
+    })
+  })
+
+  ipcMain.handle('system:pick-cli-executable', async (event) => {
+    const ownerWindow = BrowserWindow.fromWebContents(event.sender) || settingsWindow || mainWindow
+    const filters =
+      process.platform === 'win32'
+        ? [
+            { name: 'Executable Files', extensions: ['exe', 'cmd', 'bat'] },
+            { name: 'All Files', extensions: ['*'] }
+          ]
+        : [{ name: 'All Files', extensions: ['*'] }]
+    const dialogResult = await dialog.showOpenDialog(ownerWindow || undefined, {
+      title: 'Pilih Executable Bahasa / Tool CLI',
+      properties: ['openFile'],
+      filters
+    })
+    if (dialogResult.canceled || !dialogResult.filePaths?.length) {
+      return null
+    }
+    return dialogResult.filePaths[0]
+  })
+
   // Application & Workspace Settings IPC
   ipcMain.handle('settings:open-window', async (_event, options = {}) => {
     return await openSettingsWindow(options)
@@ -1238,6 +1283,9 @@ app.whenReady().then(() => {
       cleanPayload.workspacePath = assertAuthorizedWorkspacePath(cleanPayload.workspacePath)
     }
     const result = await saveAllSettings(cleanPayload)
+    if (cleanPayload.appSettings?.cliTools !== undefined) {
+      invalidateCliToolCache()
+    }
     if (cleanPayload.workspacePath && result.workspaceSettings?.workspaceName) {
       activeWorkspaceContext = {
         path: cleanPayload.workspacePath,
