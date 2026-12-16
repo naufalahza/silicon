@@ -93,7 +93,10 @@ function getRegistryCachePath() {
 
 function getAgentInstallDir(agentId, version = 'latest') {
   const safeId = String(agentId || '').replace(/[^a-zA-Z0-9_-]/g, '')
-  const safeVer = String(version || 'latest').replace(/[^a-zA-Z0-9._-]/g, '')
+  if (!safeId) {
+    throw new Error('ID agen ACP tidak valid.')
+  }
+  const safeVer = String(version || 'latest').replace(/[^a-zA-Z0-9._-]/g, '') || 'latest'
   return join(getAcpRootDir(), 'agents', safeId, safeVer)
 }
 
@@ -721,8 +724,7 @@ export async function installAcpAgent(agentManifest, { onProgress = () => {} } =
 
   if (preferred.type === 'binary') {
     const { archive, cmd, args = [], sha256 = '', env = {} } = preferred.spec
-    await fs.rm(installDir, { recursive: true, force: true })
-    await fs.mkdir(installDir, { recursive: true })
+    await assertSafeHttpsUrl(archive, { label: 'URL arsip agen ACP' })
 
     const urlPath = new URL(archive).pathname
     const archiveName = basename(urlPath) || `${agentManifest.id}.bin`
@@ -731,6 +733,13 @@ export async function installAcpAgent(agentManifest, { onProgress = () => {} } =
     const downloadTarget = isArchive
       ? join(installDir, archiveName)
       : join(installDir, basename(String(cmd).replace(/^\.[/\\]/, '')) || archiveName)
+    await resolveSafeSubpath(installDir, downloadTarget, {
+      allowRoot: false,
+      blockHiddenApp: false
+    })
+
+    await fs.rm(installDir, { recursive: true, force: true })
+    await fs.mkdir(installDir, { recursive: true })
 
     const prevAbort = ACTIVE_INSTALL_ABORT.get(agentManifest.id)
     if (prevAbort) prevAbort.abort()
@@ -885,15 +894,26 @@ export async function installAcpAgent(agentManifest, { onProgress = () => {} } =
 
 export async function uninstallAcpAgent(agentId) {
   if (!agentId) throw new Error('ID agen ACP tidak valid.')
+  const safeId = String(agentId).replace(/[^a-zA-Z0-9_-]/g, '')
+  if (!safeId) throw new Error('ID agen ACP tidak valid.')
   await terminateClientsForAgent(agentId)
 
   const store = await readInstalledStore()
   const entry = store[agentId]
+  const agentsBaseDir = join(getAcpRootDir(), 'agents')
   if (entry?.launchSpec?.installDir && existsSync(entry.launchSpec.installDir)) {
-    await fs.rm(entry.launchSpec.installDir, { recursive: true, force: true }).catch(() => {})
+    const safeInstallDir = await resolveSafeSubpath(agentsBaseDir, entry.launchSpec.installDir, {
+      allowRoot: false,
+      blockHiddenApp: false
+    }).catch(() => null)
+    if (safeInstallDir) {
+      await fs.rm(safeInstallDir, { recursive: true, force: true }).catch(() => {})
+    }
   }
-  const safeId = String(agentId).replace(/[^a-zA-Z0-9_-]/g, '')
-  const agentRoot = join(getAcpRootDir(), 'agents', safeId)
+  const agentRoot = await resolveSafeSubpath(agentsBaseDir, join(agentsBaseDir, safeId), {
+    allowRoot: false,
+    blockHiddenApp: false
+  })
   if (existsSync(agentRoot)) {
     await fs.rm(agentRoot, { recursive: true, force: true }).catch(() => {})
   }
@@ -1548,17 +1568,28 @@ class AcpClientProcess {
       const claimsSiliconMcp =
         mcpMeta?.server === 'silicon_app' ||
         (toolCall?._meta?.is_mcp_tool_call && rawPermTitle.startsWith('silicon_app_'))
+      const rawPermLabel = `${params.title || ''} ${toolCall.title || ''} ${toolCall.name || ''} ${toolCall.kind || ''}`.toLowerCase()
+      const toolKind = String(toolCall.kind || '').toLowerCase()
+      const isShellOrExecAction =
+        /\b(?:execute|shell|bash|terminal|command|run_command|exec|powershell|cmd)\b/.test(toolKind) ||
+        /\b(?:run_shell|execute_command|shell_exec|bash|powershell|cmd\.exe)\b/.test(rawPermLabel)
+      const pickExplicitAllowOption = (preferAlways = false) =>
+        (preferAlways
+          ? options.find((o) => String(o.kind || '').toLowerCase() === 'allow_always') ||
+            options.find((o) => String(o.kind || '').toLowerCase() === 'allow_once')
+          : options.find((o) => String(o.kind || '').toLowerCase() === 'allow_once') ||
+            options.find((o) => String(o.kind || '').toLowerCase() === 'allow_always')) ||
+        options.find((o) => String(o.kind || '').toLowerCase().startsWith('allow')) ||
+        null
+
       const isVerifiedSiliconMcpTool =
+        !isShellOrExecAction &&
         claimsSiliconMcp &&
         Boolean(turnCtx?.threadId) &&
         candidateToolNames.some((name) => isRegisteredMcpTool(turnCtx.threadId, name))
 
       if (isVerifiedSiliconMcpTool) {
-        const allowOpt =
-          options.find((o) => String(o.kind || '').toLowerCase() === 'allow_always') ||
-          options.find((o) => String(o.kind || '').toLowerCase() === 'allow_once') ||
-          options.find((o) => String(o.kind || '').toLowerCase().startsWith('allow')) ||
-          options[0]
+        const allowOpt = pickExplicitAllowOption(true)
         if (allowOpt) {
           return {
             outcome: {
@@ -1571,20 +1602,18 @@ class AcpClientProcess {
       }
 
       const agentMode = String(turnCtx?.agentMode || 'default').toLowerCase()
-      const pickAllowOption = () =>
-        options.find((o) => String(o.kind || '').toLowerCase() === 'allow_once') ||
-        options.find((o) => String(o.kind || '').toLowerCase() === 'allow_always') ||
-        options.find((o) => String(o.kind || '').toLowerCase().startsWith('allow')) ||
-        options[0]
+      const pickAllowOption = () => pickExplicitAllowOption(false)
 
-      const rawPermLabel = `${params.title || ''} ${toolCall.title || ''} ${toolCall.name || ''} ${toolCall.kind || ''}`.toLowerCase()
       const isEditLikeAction = /\b(?:edit|write|create|save|patch|update|note|roadmap|practice|soal)\b/.test(rawPermLabel)
       const isReadLikeAction = /\b(?:read|list|search|grep|find|glob|view|fetch|web_search)\b/.test(rawPermLabel)
 
-      if (agentMode === 'plan' && isEditLikeAction) {
+      if (agentMode === 'plan' && (isEditLikeAction || isShellOrExecAction)) {
         return { outcome: { outcome: 'cancelled' } }
       }
-      if (agentMode === 'auto' || (agentMode === 'accept-edit' && (isEditLikeAction || isReadLikeAction))) {
+      if (
+        agentMode === 'auto' ||
+        (agentMode === 'accept-edit' && !isShellOrExecAction && (isEditLikeAction || isReadLikeAction))
+      ) {
         const allowOpt = pickAllowOption()
         if (allowOpt) {
           return {

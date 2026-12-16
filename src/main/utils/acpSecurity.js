@@ -376,11 +376,11 @@ export function resolveWindowsCliInvocationSync(toolName, args = []) {
     }
   }
 
-  const strictArgs = assertSafeCliArgs(args, { disallowShellMeta: true })
-  return {
-    file: 'cmd.exe',
-    args: ['/d', '/s', '/c', cleanTool, ...strictArgs]
-  }
+  throw new Error(
+    cleanTool === 'npx'
+      ? 'Runtime Node.js / npx-cli.js tidak ditemukan di PATH sistem. Pasang Node.js terlebih dahulu agar agen ACP dapat dijalankan secara aman.'
+      : 'Executable uvx.exe tidak ditemukan di PATH sistem. Pasang uv terlebih dahulu agar agen ACP dapat dijalankan secara aman.'
+  )
 }
 
 /**

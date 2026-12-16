@@ -8,7 +8,7 @@ import {
   isHiddenAppEntryName
 } from './utils/pathGuard.js'
 import fs from 'fs/promises'
-import { existsSync, readFileSync, writeFileSync, statSync, mkdirSync, cpSync } from 'fs'
+import { existsSync, readFileSync, writeFileSync, statSync, mkdirSync, cpSync, realpathSync } from 'fs'
 import { handleSquirrelStartupEvent } from './utils/squirrelStartup.js'
 import { sanitizeWorkspaceSession } from './utils/sessionSanitizer.js'
 import { parseSimpleYaml, isForbiddenYamlKey } from './utils/yamlLite.js'
@@ -141,6 +141,12 @@ function authorizeWorkspacePath(wsPath) {
 function authorizeParentDir(dirPath) {
   const key = normalizeFsKey(dirPath)
   if (key) authorizedParentDirs.add(key)
+  try {
+    const realKey = normalizeFsKey(realpathSync(dirPath))
+    if (realKey) authorizedParentDirs.add(realKey)
+  } catch {
+    // ignore if directory does not exist yet
+  }
 }
 
 function isAuthorizedWorkspacePath(wsPath) {
@@ -166,15 +172,26 @@ function assertAuthorizedWorkspacePath(rawPath, { allowNull = false } = {}) {
   return abs
 }
 
-function isAuthorizedParentDir(dirPath) {
+async function isAuthorizedParentDir(dirPath) {
   const key = normalizeFsKey(dirPath)
   if (!key) return false
-  if (authorizedParentDirs.has(key)) return true
-  const defaults = [app.getPath('documents'), app.getPath('home')].filter(Boolean)
-  return defaults.some((base) => {
-    const baseKey = normalizeFsKey(base)
-    return key === baseKey || key.startsWith(`${baseKey}${process.platform === 'win32' ? '\\' : '/'}`)
-  })
+  let canonicalKey = key
+  try {
+    canonicalKey = normalizeFsKey(await fs.realpath(resolve(dirPath)))
+  } catch {
+    canonicalKey = key
+  }
+  if (authorizedParentDirs.has(canonicalKey) || authorizedParentDirs.has(key)) return true
+
+  const defaultDir = app.getPath('documents') || app.getPath('home') || ''
+  if (!defaultDir) return false
+  let defaultCanonical = normalizeFsKey(defaultDir)
+  try {
+    defaultCanonical = normalizeFsKey(await fs.realpath(resolve(defaultDir)))
+  } catch {
+    // fallback to resolved path
+  }
+  return canonicalKey === defaultCanonical
 }
 
 async function prepareOpenedWorkspace(folderPath, options = {}) {
@@ -1369,7 +1386,7 @@ app.whenReady().then(() => {
     if (!parentDir || !name || !name.trim()) {
       throw new Error('Nama workspace dan lokasi direktori wajib diisi.')
     }
-    if (!isAuthorizedParentDir(parentDir)) {
+    if (!(await isAuthorizedParentDir(parentDir))) {
       throw new Error('Direktori induk workspace belum dipilih melalui dialog yang sah.')
     }
     const cleanName = assertSafeEntryName(name)
@@ -1922,7 +1939,7 @@ app.whenReady().then(() => {
   })
 
   ipcMain.handle('ai:confirm-topic-plan', async (_event, payload) => {
-    const { workspacePath: rawWs, threadId, fieldNameOverride, model, thinkingLevel } = payload || {}
+    const { workspacePath: rawWs, threadId, fieldNameOverride, model, thinkingLevel, agentMode } = payload || {}
     const workspacePath = assertAuthorizedWorkspacePath(rawWs)
     return await confirmAndLinkTopicFromThread({
       workspacePath,
@@ -1930,6 +1947,7 @@ app.whenReady().then(() => {
       fieldNameOverride,
       model,
       thinkingLevel,
+      agentMode,
       workspaceCallbacks: aiWorkspaceCallbacks
     })
   })

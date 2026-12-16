@@ -16,7 +16,14 @@
   let resolvedName = $derived(String(agent?.name || agentName || resolvedId || 'Agen Eksternal').trim())
   let resolvedSrc = $derived.by(() => {
     const explicit = String(iconUrl || agent?.icon || '').trim()
-    if (explicit) return explicit
+    if (explicit) {
+      try {
+        const parsed = new URL(explicit)
+        if (parsed.protocol === 'https:') return parsed.href
+      } catch {
+        // reject invalid or non-HTTPS icon URLs
+      }
+    }
     if (resolvedId) {
       return `https://cdn.agentclientprotocol.com/registry/v1/latest/${encodeURIComponent(resolvedId)}.svg`
     }

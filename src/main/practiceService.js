@@ -896,7 +896,36 @@ export async function listPracticeItems(workspacePath) {
   return items
 }
 
-export async function readPracticeItem(workspacePath, filePath) {
+function sanitizeCodingSpecForClient(spec) {
+  if (!spec || typeof spec !== 'object' || !Array.isArray(spec.testCases)) {
+    return spec
+  }
+  return {
+    ...spec,
+    testCases: spec.testCases.map((tc) => {
+      if (!tc?.isHidden) return tc
+      return {
+        ...tc,
+        description: 'Kasus Uji Tersembunyi',
+        input: null,
+        expectedOutput: null,
+        isHidden: true
+      }
+    })
+  }
+}
+
+function sanitizePracticeItemForClient(item) {
+  if (!item || item.category !== 'coding' || !item.spec) {
+    return item
+  }
+  return {
+    ...item,
+    spec: sanitizeCodingSpecForClient(item.spec)
+  }
+}
+
+async function readPracticeItemInternal(workspacePath, filePath) {
   const safePath = await assertInsidePracticeDir(workspacePath, filePath)
   if (!existsSync(safePath)) {
     throw new Error('File latihan tidak ditemukan.')
@@ -984,6 +1013,11 @@ export async function readPracticeItem(workspacePath, filePath) {
     question: parsed.question,
     stats: parsed.stats
   }
+}
+
+export async function readPracticeItem(workspacePath, filePath) {
+  const item = await readPracticeItemInternal(workspacePath, filePath)
+  return sanitizePracticeItemForClient(item)
 }
 
 export async function deletePracticeItem(workspacePath, filePath) {
@@ -2096,7 +2130,7 @@ async function ensureSolutionFile(workspacePath, doc, codeOverride = null, langu
 }
 
 export async function saveCodingDraft({ workspacePath, filePath, code = '', language = null }) {
-  const doc = await readPracticeItem(workspacePath, filePath)
+  const doc = await readPracticeItemInternal(workspacePath, filePath)
   if (!doc || doc.category !== 'coding') {
     throw new Error('Dokumen latihan coding tidak ditemukan.')
   }
@@ -2121,7 +2155,7 @@ export async function switchCodingLanguage({
   targetLanguage,
   currentCode = null
 }) {
-  const doc = await readPracticeItem(workspacePath, filePath)
+  const doc = await readPracticeItemInternal(workspacePath, filePath)
   if (!doc || doc.category !== 'coding') {
     throw new Error('Dokumen latihan coding tidak ditemukan.')
   }
@@ -2194,7 +2228,7 @@ export async function evaluateDebuggingIdentification({
   thinkingLevel = 'Medium',
   externalAgentId = undefined
 }) {
-  const doc = await readPracticeItem(workspacePath, filePath)
+  const doc = await readPracticeItemInternal(workspacePath, filePath)
   if (!doc || doc.category !== 'coding') {
     throw new Error('Dokumen latihan coding tidak ditemukan.')
   }
@@ -2234,6 +2268,7 @@ Aturan Evaluasi:
     : `Jawaban pelajar:\n${cleanAnswer}`
 
   const visibleTestsText = (doc.spec?.testCases || [])
+    .filter((tc) => !tc?.isHidden)
     .slice(0, 4)
     .map(
       (tc, idx) =>
@@ -2291,7 +2326,7 @@ Kembalikan HANYA JSON valid dengan struktur tepat:
   let nextUnlocked = Boolean(bugId.unlocked) || isCorrect
 
   await withPracticeFileLock(doc.path, async () => {
-    const latestDoc = (await readPracticeItem(workspacePath, doc.path)) || doc
+    const latestDoc = (await readPracticeItemInternal(workspacePath, doc.path)) || doc
     const latestBugId = latestDoc.spec?.bugIdentification || bugId
     nextUnlocked = Boolean(latestBugId.unlocked) || isCorrect
     const updatedBugId = {
@@ -2697,7 +2732,7 @@ export async function runCodingTests({
   includeHidden = false,
   customInput = null
 }) {
-  const doc = await readPracticeItem(workspacePath, filePath)
+  const doc = await readPracticeItemInternal(workspacePath, filePath)
   if (!doc || doc.category !== 'coding') {
     throw new Error('Dokumen latihan coding tidak ditemukan.')
   }
@@ -2795,7 +2830,7 @@ export async function submitCodingSolution({
   thinkingLevel = 'Medium',
   externalAgentId = undefined
 }) {
-  const doc = await readPracticeItem(workspacePath, filePath)
+  const doc = await readPracticeItemInternal(workspacePath, filePath)
   if (!doc || doc.category !== 'coding') {
     throw new Error('Dokumen latihan coding tidak ditemukan.')
   }
@@ -2936,7 +2971,7 @@ Kembalikan HANYA JSON valid dengan struktur berikut:
 
   const nextStatus = isSolved ? 'solved' : 'attempted'
   await withPracticeFileLock(doc.path, async () => {
-    const latestDoc = (await readPracticeItem(workspacePath, doc.path)) || doc
+    const latestDoc = (await readPracticeItemInternal(workspacePath, doc.path)) || doc
     const updatedSpec = {
       ...latestDoc.spec,
       lastRun: runResult,

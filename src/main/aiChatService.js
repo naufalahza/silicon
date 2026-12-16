@@ -3888,6 +3888,7 @@ export async function confirmAndLinkTopicFromThread({
   fieldNameOverride = '',
   model,
   thinkingLevel,
+  agentMode,
   workspaceCallbacks
 }) {
   if (!workspacePath || !threadId) {
