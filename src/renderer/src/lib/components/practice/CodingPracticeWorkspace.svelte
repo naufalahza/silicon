@@ -9,15 +9,11 @@
     FileText,
     Lightbulb,
     Sparkles,
-    WandSparkles,
     CheckCircle2,
     XCircle,
     AlertTriangle,
     Settings,
     Loader2,
-    Terminal,
-    ChevronDown,
-    ChevronUp,
     Clock,
     Cpu,
     Lock,
@@ -41,7 +37,7 @@
   } from './practiceUtils.js'
   import MonacoEditor from '../MonacoEditor.svelte'
   import ProgrammingLanguageIcon from '../ProgrammingLanguageIcon.svelte'
-  import { formatCodeSnippet } from '$lib/code/codeFormatter.js'
+  import CodingOutputConsole from './CodingOutputConsole.svelte'
   import { mermaidAction } from '$lib/markdown/mermaidRenderer.js'
   import { embedAction } from '$lib/markdown/embedRenderer.js'
   import { footnoteAction } from '$lib/markdown/footnotePlugin.js'
@@ -68,16 +64,11 @@
   let loadedLangKey = $state('')
   let saveState = $state('saved') // 'saved' | 'dirty' | 'saving'
   let leftTab = $state('description') // 'description' | 'hints' | 'review'
-  let consoleTab = $state('tests') // 'tests' | 'custom' | 'raw'
   let consoleExpanded = $state(true)
-  let selectedCaseIdx = $state(0)
-  let customInput = $state('')
-  let customRunResult = $state(null)
   let revealedHints = $state({})
 
   let isRunning = $state(false)
   let isSubmitting = $state(false)
-  let isFormatting = $state(false)
   let isSwitchingLanguage = $state(false)
   let activeRunResult = $state(null)
   let activeReview = $state(null)
@@ -205,18 +196,12 @@
       isRunning = false
       isSubmitting = false
       isEvaluatingBug = false
-      isFormatting = false
       isSwitchingLanguage = false
       activeRunResult = item?.spec?.lastRun || null
       activeReview = item?.spec?.lastReview || null
       lastAiError = null
-      customRunResult = null
       revealedHints = {}
-      selectedCaseIdx = 0
       leftTab = 'description'
-
-      const firstVisible = (item?.spec?.testCases || []).find((tc) => !tc.isHidden)
-      customInput = firstVisible?.input ?? ''
 
       const bugId = item?.spec?.bugIdentification || null
       bugSelectedOption = bugId?.selected || null
@@ -466,47 +451,6 @@
     })
   }
 
-  async function handleFormatCode() {
-    if (isBugGateActive || isFormatting || isRunning || isSubmitting) return
-    if (!String(code || '').trim()) {
-      onNotify({ type: 'info', message: 'Editor kode masih kosong.' })
-      return
-    }
-    const targetPath = item?.path || ''
-    const targetLang = language
-    const sourceCode = code
-    const reqSeq = ++actionSeq
-    isFormatting = true
-    try {
-      const res = await formatCodeSnippet(sourceCode, targetLang)
-      if (reqSeq !== actionSeq || (item?.path || '') !== targetPath || language !== targetLang) return
-      if (!res.ok) {
-        onNotify({
-          type: 'warning',
-          message: res.error || `Gagal merapikan sintaks ${targetLang}.`
-        })
-        return
-      }
-      if (res.changed && code === sourceCode) {
-        code = res.formatted
-        scheduleSaveDraft(res.formatted)
-        onNotify({ type: 'info', message: 'Kode berhasil dirapikan.' })
-      } else if (!res.changed) {
-        onNotify({ type: 'info', message: 'Format kode sudah rapi.' })
-      }
-    } catch (err) {
-      if (reqSeq !== actionSeq || (item?.path || '') !== targetPath) return
-      onNotify({
-        type: 'warning',
-        message: err?.message || 'Gagal menjalankan formatter kode.'
-      })
-    } finally {
-      if (reqSeq === actionSeq && (item?.path || '') === targetPath) {
-        isFormatting = false
-      }
-    }
-  }
-
   function handleResetStarterCode() {
     if (isBugGateActive) return
     const starter = spec?.starterCodeByLanguage?.[language] ?? spec?.starterCode ?? ''
@@ -530,7 +474,6 @@
     clearScheduledSave(true)
     isRunning = true
     consoleExpanded = true
-    consoleTab = 'tests'
 
     try {
       const res = await window.api.practice.runCodingTests({
@@ -544,58 +487,12 @@
         saveState = 'saved'
       }
       activeRunResult = res
-      selectedCaseIdx = 0
-      if (!res?.ok) {
-        consoleTab = 'raw'
-      }
     } catch (err) {
       if (reqSeq !== actionSeq || item?.path !== targetPath) return
       activeRunResult = {
         ok: false,
         error: err?.message || 'Gagal menjalankan eksekusi lokal.',
         results: []
-      }
-      consoleTab = 'raw'
-    } finally {
-      if (reqSeq === actionSeq && item?.path === targetPath) {
-        isRunning = false
-      }
-    }
-  }
-
-  async function handleRunCustomInput() {
-    if (isRunning || isSubmitting || !window.api?.practice?.runCodingTests || !item?.path) return
-    const targetWs = workspacePath
-    const targetPath = item.path
-    const targetLang = language
-    const submittedCode = code
-    const reqSeq = ++actionSeq
-    clearScheduledSave(true)
-    isRunning = true
-    consoleExpanded = true
-    consoleTab = 'custom'
-
-    try {
-      const res = await window.api.practice.runCodingTests({
-        workspacePath: targetWs,
-        filePath: targetPath,
-        code: submittedCode,
-        customInput
-      })
-      if (reqSeq !== actionSeq || item?.path !== targetPath || workspacePath !== targetWs) return
-      if (code === submittedCode && language === targetLang) {
-        saveState = 'saved'
-      }
-      customRunResult = res
-      if (!res?.ok) {
-        activeRunResult = res
-        consoleTab = 'raw'
-      }
-    } catch (err) {
-      if (reqSeq !== actionSeq || item?.path !== targetPath) return
-      customRunResult = {
-        ok: false,
-        error: err?.message || 'Gagal menjalankan input kustom.'
       }
     } finally {
       if (reqSeq === actionSeq && item?.path === targetPath) {
@@ -648,8 +545,6 @@
 
       if (res.runResult) {
         activeRunResult = res.runResult
-        selectedCaseIdx = 0
-        consoleTab = res.runResult.ok ? 'tests' : 'raw'
       }
       if (res.review) {
         activeReview = res.review
@@ -1508,23 +1403,7 @@
         </div>
 
         <div class="flex items-center gap-2.5 text-[11px] text-[var(--text-muted)] shrink-0">
-          <button
-            type="button"
-            onclick={handleFormatCode}
-            disabled={isBugGateActive || isFormatting || isRunning || isSubmitting}
-            title="Rapikan format kode (Shift+Alt+F)"
-            class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-sans font-medium border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors disabled:opacity-45"
-          >
-            {#if isFormatting}
-              <Loader2 class="w-3 h-3 animate-spin" />
-              <span>Merapikan...</span>
-            {:else}
-              <WandSparkles class="w-3 h-3 text-[var(--accent-purple)]" />
-              <span>Rapikan</span>
-            {/if}
-          </button>
-
-          <span class="hidden xl:inline">Shift+Alt+F: Rapikan · Ctrl+Enter: Jalankan</span>
+          <span class="hidden xl:inline">Ctrl+Enter: Jalankan</span>
           {#if isBugGateActive}
             <span class="inline-flex items-center gap-1 text-[var(--accent-yellow)]">
               <Lock class="w-3 h-3" />
@@ -1576,16 +1455,15 @@
           onChange={handleCodeChange}
           onRunShortcut={handleRunVisibleTests}
           onSaveShortcut={handleSaveDraftNow}
-          onFormatShortcut={handleFormatCode}
         />
       </div>
 
-      <!-- Resize Sash Vertikal (Editor / Panel Test Case & Output) -->
+      <!-- Resize Sash Vertikal (Editor / Panel Output) -->
       <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
       <div
         role="separator"
         aria-orientation="horizontal"
-        aria-label="Ubah tinggi panel test case dan output"
+        aria-label="Ubah tinggi panel output"
         tabindex="-1"
         onmousedown={startConsoleResize}
         ondblclick={resetConsoleHeight}
@@ -1600,312 +1478,15 @@
         ></div>
       </div>
 
-      <!-- Drawer Konsol & Test Case (Resizable & Posisi Lebih Nyaman) -->
-      <div
-        class="shrink-0 bg-[var(--bg-secondary)] flex flex-col {isResizingConsole ? '' : 'transition-[height] duration-150'}"
-        style={consoleExpanded ? `height: ${consoleHeightPx}px;` : 'height: 38px;'}
-      >
-        <!-- Header Tabs Konsol -->
-        <div
-          class="shrink-0 h-[38px] px-3 flex items-center justify-between gap-2 border-b border-[var(--border-subtle)]"
-        >
-          <div class="flex items-center gap-1">
-            <button
-              type="button"
-              onclick={() => {
-                consoleTab = 'tests'
-                consoleExpanded = true
-              }}
-              class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors
-                {consoleTab === 'tests' && consoleExpanded
-                  ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-color)]'
-                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
-            >
-              <CheckCircle2 class="w-3.5 h-3.5" />
-              <span>Test Case</span>
-              {#if activeRunResult?.ok && activeRunResult.totalCount > 0}
-                <span
-                  class="text-[10px] font-sans px-1.5 py-0.2 rounded-full"
-                  style={activeRunResult.allPassed
-                    ? 'background-color: color-mix(in srgb, var(--accent-green) 16%, transparent); color: var(--accent-green);'
-                    : 'background-color: color-mix(in srgb, var(--accent-red) 16%, transparent); color: var(--accent-red);'}
-                >
-                  {activeRunResult.passedCount}/{activeRunResult.totalCount}
-                </span>
-              {/if}
-            </button>
-
-            <button
-              type="button"
-              onclick={() => {
-                consoleTab = 'custom'
-                consoleExpanded = true
-              }}
-              class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors
-                {consoleTab === 'custom' && consoleExpanded
-                  ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-color)]'
-                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
-            >
-              <Terminal class="w-3.5 h-3.5" />
-              <span>Input Kustom</span>
-            </button>
-
-            <button
-              type="button"
-              onclick={() => {
-                consoleTab = 'raw'
-                consoleExpanded = true
-              }}
-              class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors
-                {consoleTab === 'raw' && consoleExpanded
-                  ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-color)]'
-                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
-            >
-              <AlertTriangle class="w-3.5 h-3.5" />
-              <span>Output Mentah</span>
-              {#if activeRunResult && !activeRunResult.ok}
-                <span class="w-2 h-2 rounded-full bg-[var(--accent-red)]"></span>
-              {/if}
-            </button>
-          </div>
-
-          <button
-            type="button"
-            onclick={() => (consoleExpanded = !consoleExpanded)}
-            title={consoleExpanded ? 'Ciutkan konsol' : 'Perluas konsol'}
-            class="p-1 rounded-md text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
-          >
-            {#if consoleExpanded}
-              <ChevronDown class="w-4 h-4" />
-            {:else}
-              <ChevronUp class="w-4 h-4" />
-            {/if}
-          </button>
-        </div>
-
-        <!-- Isi Konsol -->
-        {#if consoleExpanded}
-          <div class="flex-1 overflow-y-auto p-3.5 bg-[var(--bg-primary)]/70">
-            {#if consoleTab === 'tests'}
-              {#if !activeRunResult}
-                <div class="h-full flex flex-col items-center justify-center text-center gap-1.5 text-xs text-[var(--text-muted)]">
-                  <Terminal class="w-5 h-5 opacity-60" />
-                  <p>
-                    Klik <span class="text-[var(--text-primary)] font-medium">Jalankan</span> untuk menguji kode terhadap contoh test case lokal.
-                  </p>
-                </div>
-              {:else if !activeRunResult.ok}
-                <div
-                  class="rounded-lg border p-3 text-xs space-y-1.5"
-                  style="background-color: color-mix(in srgb, var(--accent-red) 10%, var(--bg-primary)); border-color: color-mix(in srgb, var(--accent-red) 32%, transparent);"
-                >
-                  <div class="font-semibold text-[var(--accent-red)]">
-                    {activeRunResult.compileError
-                      ? 'Galat Kompilasi'
-                      : activeRunResult.runtimeMissing
-                        ? 'Runtime Tidak Ditemukan'
-                        : 'Eksekusi Gagal'}
-                  </div>
-                  <pre class="font-mono text-[11.5px] whitespace-pre-wrap text-[var(--text-primary)]">{activeRunResult.error}</pre>
-                  {#if activeRunResult.runtimeMissing}
-                    <div class="pt-1">
-                      <button
-                        type="button"
-                        onclick={() => onOpenSettings('cli-tools')}
-                        class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-[var(--bg-surface)] border border-[var(--border-color)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
-                      >
-                        <Settings class="w-3.5 h-3.5" />
-                        <span>Konfigurasi Bahasa & CLI</span>
-                      </button>
-                    </div>
-                  {/if}
-                </div>
-              {:else}
-                {@const results = activeRunResult.results || []}
-                {@const activeCase = results[selectedCaseIdx] || results[0]}
-
-                <div class="space-y-3">
-                  <!-- Bar Kasus Uji -->
-                  <div class="flex flex-wrap items-center gap-1.5">
-                    {#each results as resCase, idx (resCase.id || idx)}
-                      <button
-                        type="button"
-                        onclick={() => (selectedCaseIdx = idx)}
-                        class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border transition-colors
-                          {selectedCaseIdx === idx
-                            ? 'bg-[var(--bg-surface)] border-[var(--accent-blue)] text-[var(--text-primary)]'
-                            : 'bg-[var(--bg-secondary)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
-                      >
-                        {#if resCase.passed}
-                          <CheckCircle2 class="w-3.5 h-3.5 text-[var(--accent-green)]" />
-                        {:else}
-                          <XCircle class="w-3.5 h-3.5 text-[var(--accent-red)]" />
-                        {/if}
-                        {#if resCase.isHidden}
-                          <Lock class="w-3 h-3 opacity-70" />
-                          <span>Kasus #{idx + 1}</span>
-                        {:else}
-                          <span>Kasus {idx + 1}</span>
-                        {/if}
-                      </button>
-                    {/each}
-                  </div>
-
-                  {#if activeCase}
-                    <div class="space-y-2.5 text-xs">
-                      <div class="flex flex-wrap items-center justify-between gap-2">
-                        <div class="flex items-center gap-2">
-                          <span
-                            class={`font-semibold ${
-                              activeCase.passed ? 'text-[var(--accent-green)]' : 'text-[var(--accent-red)]'
-                            }`}
-                          >
-                            {activeCase.passed
-                              ? 'Lulus'
-                              : activeCase.timedOut
-                                ? 'Batas Waktu Terlampaui (TLE)'
-                                : activeCase.exitCode !== 0
-                                  ? `Runtime Error (Exit ${activeCase.exitCode})`
-                                  : 'Output Tidak Sesuai'}
-                          </span>
-                          {#if activeCase.description && !activeCase.isHidden}
-                            <span class="text-[var(--text-muted)]">· {activeCase.description}</span>
-                          {/if}
-                        </div>
-                        <span class="font-sans text-[11px] text-[var(--text-muted)]">
-                          {activeCase.durationMs ?? 0} ms
-                        </span>
-                      </div>
-
-                      {#if activeCase.isHidden}
-                        <div class="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-secondary)]/60 p-3 text-xs text-[var(--text-secondary)] flex items-center gap-2">
-                          <Lock class="w-4 h-4 shrink-0 text-[var(--text-muted)]" />
-                          <span>
-                            Ini adalah kasus uji tersembunyi untuk memvalidasi ketangguhan solusi terhadap edge case.
-                            {activeCase.passed ? 'Solusimu berhasil melewati kasus ini.' : 'Periksa kembali edge case atau batas input pada kode kamu.'}
-                          </span>
-                        </div>
-                        {#if activeCase.stderr}
-                          <div>
-                            <div class="text-[10px] font-semibold uppercase tracking-wider text-[var(--accent-red)] mb-1">
-                              Stderr
-                            </div>
-                            <pre class="font-mono text-[11.5px] p-2 rounded-md bg-[var(--bg-secondary)] border border-[var(--accent-red)]/30 text-[var(--accent-red)] whitespace-pre-wrap overflow-x-auto">{activeCase.stderr}</pre>
-                          </div>
-                        {/if}
-                      {:else}
-                        <div class="grid grid-cols-1 md:grid-cols-3 gap-2">
-                          <div>
-                            <div class="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-1">
-                              Input
-                            </div>
-                            <pre class="font-mono text-[11.5px] p-2 rounded-md bg-[var(--bg-secondary)] border border-[var(--border-subtle)] text-[var(--text-primary)] whitespace-pre-wrap overflow-x-auto">{activeCase.input || '(kosong)'}</pre>
-                          </div>
-                          <div>
-                            <div class="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-1">
-                              Diharapkan
-                            </div>
-                            <pre class="font-mono text-[11.5px] p-2 rounded-md bg-[var(--bg-secondary)] border border-[var(--border-subtle)] text-[var(--accent-green)] whitespace-pre-wrap overflow-x-auto">{activeCase.expectedOutput || '(kosong)'}</pre>
-                          </div>
-                          <div>
-                            <div class="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-1">
-                              Output Aktual
-                            </div>
-                            <pre
-                              class="font-mono text-[11.5px] p-2 rounded-md bg-[var(--bg-secondary)] border whitespace-pre-wrap overflow-x-auto {activeCase.passed
-                                ? 'border-[var(--accent-green)]/30 text-[var(--text-primary)]'
-                                : 'border-[var(--accent-red)]/35 text-[var(--accent-red)]'}"
-                            >{activeCase.actualOutput || '(kosong)'}</pre>
-                          </div>
-                        </div>
-
-                        {#if activeCase.stderr}
-                          <div>
-                            <div class="text-[10px] font-semibold uppercase tracking-wider text-[var(--accent-red)] mb-1">
-                              Stderr
-                            </div>
-                            <pre class="font-mono text-[11.5px] p-2 rounded-md bg-[var(--bg-secondary)] border border-[var(--accent-red)]/30 text-[var(--accent-red)] whitespace-pre-wrap overflow-x-auto">{activeCase.stderr}</pre>
-                          </div>
-                        {/if}
-                      {/if}
-                    </div>
-                  {/if}
-                </div>
-              {/if}
-            {:else if consoleTab === 'custom'}
-              <div class="grid grid-cols-1 md:grid-cols-2 gap-3 h-full">
-                <div class="flex flex-col gap-2">
-                  <div class="flex items-center justify-between">
-                    <span class="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                      Stdin Kustom
-                    </span>
-                    <button
-                      type="button"
-                      onclick={handleRunCustomInput}
-                      disabled={isRunning || isSubmitting}
-                      class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium bg-[var(--accent-blue)] text-[var(--on-accent)] hover:brightness-110 disabled:opacity-45"
-                    >
-                      <Play class="w-3 h-3" />
-                      <span>Jalankan</span>
-                    </button>
-                  </div>
-                  <textarea
-                    bind:value={customInput}
-                    rows="5"
-                    placeholder="Masukkan input stdin bebas di sini..."
-                    class="flex-1 w-full resize-none rounded-lg border border-[var(--border-color)] bg-[var(--bg-secondary)] p-2.5 font-mono text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)]"
-                  ></textarea>
-                </div>
-
-                <div class="flex flex-col gap-2">
-                  <div class="flex items-center justify-between">
-                    <span class="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                      Hasil Eksekusi
-                    </span>
-                    {#if customRunResult?.ok}
-                      <span class="text-[11px] font-sans text-[var(--text-muted)]">
-                        Exit {customRunResult.exitCode} · {customRunResult.durationMs} ms
-                      </span>
-                    {/if}
-                  </div>
-                  <div class="flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-secondary)] p-2.5 font-mono text-xs overflow-auto space-y-2">
-                    {#if !customRunResult}
-                      <span class="text-[var(--text-muted)]">Belum dijalankan.</span>
-                    {:else if !customRunResult.ok}
-                      <pre class="text-[var(--accent-red)] whitespace-pre-wrap">{customRunResult.error}</pre>
-                    {:else}
-                      {#if customRunResult.timedOut}
-                        <div class="text-[var(--accent-red)] font-semibold">Batas waktu eksekusi terlampaui.</div>
-                      {/if}
-                      <pre class="text-[var(--text-primary)] whitespace-pre-wrap">{customRunResult.stdout || '(stdout kosong)'}</pre>
-                      {#if customRunResult.stderr}
-                        <pre class="text-[var(--accent-red)] whitespace-pre-wrap pt-2 border-t border-[var(--border-subtle)]">{customRunResult.stderr}</pre>
-                      {/if}
-                    {/if}
-                  </div>
-                </div>
-              </div>
-            {:else}
-              {#if activeRunResult && !activeRunResult.ok}
-                <pre class="font-mono text-xs text-[var(--accent-red)] whitespace-pre-wrap">{activeRunResult.error}</pre>
-              {:else if activeRunResult?.results?.some((r) => r.stderr)}
-                <div class="space-y-2">
-                  {#each activeRunResult.results.filter((r) => r.stderr) as errCase, i (i)}
-                    <div>
-                      <div class="text-[11px] font-sans text-[var(--text-muted)] mb-1">Kasus {i + 1} Stderr:</div>
-                      <pre class="font-mono text-xs text-[var(--accent-red)] whitespace-pre-wrap p-2 rounded bg-[var(--bg-secondary)]">{errCase.stderr}</pre>
-                    </div>
-                  {/each}
-                </div>
-              {:else}
-                <div class="text-xs text-[var(--text-muted)] py-6 text-center">
-                  Tidak ada pesan galat kompilasi atau stderr dari eksekusi terakhir.
-                </div>
-              {/if}
-            {/if}
-          </div>
-        {/if}
-      </div>
+      <CodingOutputConsole
+        runResult={activeRunResult}
+        {isRunning}
+        expanded={consoleExpanded}
+        heightPx={consoleHeightPx}
+        isResizing={isResizingConsole}
+        onToggleExpand={() => (consoleExpanded = !consoleExpanded)}
+        {onOpenSettings}
+      />
     </section>
   </div>
 </div>
