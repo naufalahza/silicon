@@ -8,9 +8,35 @@ let sharedServer = null
 let sharedPort = 0
 let sharedAuthToken = null
 let startPromise = null
-const TURN_HANDLERS = new Map() // key: encoded/raw threadId -> { tools, onToolCall }
+const TURN_HANDLERS = new Map() // key: threadId -> { tools, onToolCall }
+const THREAD_TOOLS_CATALOG = new Map() // key: threadId -> tools[] (tahan lintas-giliran untuk tools/list)
 const SSE_CLIENTS = new Set()
+const SSE_CLIENTS_BY_THREAD = new Map() // key: threadId -> Set<res>
 const SSE_KEEP_ALIVE_TIMERS = new Set()
+
+function getToolNamesSignature(tools = []) {
+  return (Array.isArray(tools) ? tools : [])
+    .map((t) => String(t?.name || '').trim())
+    .filter(Boolean)
+    .join(',')
+}
+
+function notifyToolsListChanged(threadKey) {
+  const clients = SSE_CLIENTS_BY_THREAD.get(threadKey)
+  if (!clients || clients.size === 0) return
+  const payload = `event: message\ndata: ${JSON.stringify({
+    jsonrpc: '2.0',
+    method: 'notifications/tools/list_changed'
+  })}\n\n`
+  for (const res of clients) {
+    if (res.writableEnded || res.destroyed) continue
+    try {
+      res.write(payload)
+    } catch {
+      // Abaikan stream yang sudah tertutup
+    }
+  }
+}
 
 function sanitizeSessionHeaderValue(rawKey) {
   const safe = String(rawKey || 'default').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128)
@@ -160,6 +186,10 @@ async function handleMcpHttpRequest(req, res) {
         return
       }
       SSE_CLIENTS.add(res)
+      if (!SSE_CLIENTS_BY_THREAD.has(threadKey)) {
+        SSE_CLIENTS_BY_THREAD.set(threadKey, new Set())
+      }
+      SSE_CLIENTS_BY_THREAD.get(threadKey).add(res)
 
       let cleaned = false
       const cleanupSse = () => {
@@ -168,6 +198,13 @@ async function handleMcpHttpRequest(req, res) {
         clearInterval(keepAlive)
         SSE_KEEP_ALIVE_TIMERS.delete(keepAlive)
         SSE_CLIENTS.delete(res)
+        const threadSet = SSE_CLIENTS_BY_THREAD.get(threadKey)
+        if (threadSet) {
+          threadSet.delete(res)
+          if (threadSet.size === 0) {
+            SSE_CLIENTS_BY_THREAD.delete(threadKey)
+          }
+        }
       }
 
       const keepAlive = setInterval(() => {
@@ -250,7 +287,9 @@ async function handleMcpHttpRequest(req, res) {
         result: {
           protocolVersion: params.protocolVersion || '2025-11-25',
           capabilities: {
-            tools: {}
+            tools: {
+              listChanged: true
+            }
           },
           serverInfo: {
             name: 'silicon_app',
@@ -270,7 +309,11 @@ async function handleMcpHttpRequest(req, res) {
 
   if (method === 'tools/list') {
     const handler = TURN_HANDLERS.get(threadKey)
-    const tools = Array.isArray(handler?.tools) ? handler.tools : []
+    const tools = Array.isArray(handler?.tools)
+      ? handler.tools
+      : Array.isArray(THREAD_TOOLS_CATALOG.get(threadKey))
+        ? THREAD_TOOLS_CATALOG.get(threadKey)
+        : []
     writeJsonResponse(
       res,
       200,
@@ -440,7 +483,14 @@ export async function ensureAcpMcpServer() {
 
 export function registerMcpTurnHandler(threadId, handler) {
   const key = String(threadId || 'default')
+  const prevSig = getToolNamesSignature(THREAD_TOOLS_CATALOG.get(key))
+  const nextTools = Array.isArray(handler?.tools) ? handler.tools : []
+  const nextSig = getToolNamesSignature(nextTools)
   TURN_HANDLERS.set(key, handler)
+  THREAD_TOOLS_CATALOG.set(key, nextTools)
+  if (prevSig && nextSig !== prevSig) {
+    notifyToolsListChanged(key)
+  }
   return handler
 }
 
@@ -463,6 +513,8 @@ export function isRegisteredMcpTool(threadId, toolName) {
 
 export function disposeAcpMcpServer() {
   TURN_HANDLERS.clear()
+  THREAD_TOOLS_CATALOG.clear()
+  SSE_CLIENTS_BY_THREAD.clear()
   startPromise = null
   for (const timer of SSE_KEEP_ALIVE_TIMERS) {
     clearInterval(timer)

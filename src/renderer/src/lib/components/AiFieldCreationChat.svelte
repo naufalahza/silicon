@@ -205,7 +205,6 @@
   }
   let optimisticUserMsg = $state(null)
   let optimisticProbingResult = $state(null)
-  let optimisticPermissionResults = $state([])
   let activeError = $state(null)
 
   function buildOptimisticQuestionResult(q, answerText, answerKey, workingProcess = '') {
@@ -431,7 +430,11 @@
     }
   }
 
-  let messages = $derived(Array.isArray(activeThread?.uiMessages) ? activeThread.uiMessages : [])
+  let messages = $derived(
+    Array.isArray(activeThread?.uiMessages)
+      ? activeThread.uiMessages.filter((m) => m?.role !== 'permission_result')
+      : []
+  )
   let pendingQuestion = $derived(!isThinking ? activeThread?.pendingQuestion || null : null)
   let linkedTopicName = $derived(activeThread?.topicName || null)
   let defaultThreadTitle = $derived(
@@ -447,7 +450,6 @@
       messages.length === 0 &&
       !optimisticUserMsg &&
       !optimisticProbingResult &&
-      optimisticPermissionResults.length === 0 &&
       !isThinking &&
       !streamingThinking &&
       !streamingText &&
@@ -551,7 +553,6 @@
   function applyAiResponse(res, fallbackErrorText) {
     optimisticUserMsg = null
     optimisticProbingResult = null
-    optimisticPermissionResults = []
     inFlightSteps = []
     streamingThinking = ''
     streamingText = ''
@@ -585,6 +586,22 @@
       Array.isArray(res?.createdTopics) && res.createdTopics.length > 0
         ? res.createdTopics
         : []
+
+    if (res?.rolledBack) {
+      if (res?.practiceUpdated) {
+        onPracticeCreated(null)
+      }
+      if (res?.workspaceUpdated && res?.workspaceData) {
+        onWorkspaceDataUpdated({
+          workspaceData: res.workspaceData,
+          linkedTopic: res.thread?.topicName || null,
+          notifyTitle: 'Perubahan dibatalkan',
+          notifySubtitle: 'Berkas, bidang, dan latihan dikembalikan ke kondisi semula.'
+        })
+      }
+      scrollToBottom()
+      return
+    }
 
     if (res?.practiceUpdated && createdPracticesList.length > 0) {
       for (const item of createdPracticesList) {
@@ -649,7 +666,6 @@
     isCancelingTurn = false
     optimisticUserMsg = null
     optimisticProbingResult = null
-    optimisticPermissionResults = []
     customAnswerInput = ''
     composerRef?.resetDraft?.()
     isLinkedFromCreation = false
@@ -668,7 +684,6 @@
     isCancelingTurn = false
     optimisticUserMsg = null
     optimisticProbingResult = null
-    optimisticPermissionResults = []
     customAnswerInput = ''
     composerRef?.resetDraft?.()
     isLinkedFromCreation = false
@@ -687,7 +702,6 @@
     isCancelingTurn = false
     optimisticUserMsg = null
     optimisticProbingResult = null
-    optimisticPermissionResults = []
     customAnswerInput = ''
     composerRef?.resetDraft?.()
     isLinkedFromCreation = false
@@ -805,7 +819,6 @@
     isCancelingTurn = false
     optimisticUserMsg = null
     optimisticProbingResult = null
-    optimisticPermissionResults = []
     customAnswerInput = ''
     composerRef?.resetDraft?.()
     isLinkedFromCreation = false
@@ -884,7 +897,6 @@
     isCancelingTurn = false
     optimisticUserMsg = null
     optimisticProbingResult = null
-    optimisticPermissionResults = []
     customAnswerInput = ''
     composerRef?.resetDraft?.()
     isLoadingThread = true
@@ -936,7 +948,6 @@
     isCancelingTurn = false
     optimisticUserMsg = null
     optimisticProbingResult = null
-    optimisticPermissionResults = []
     customAnswerInput = ''
     composerRef?.resetDraft?.()
     isLoadingThread = true
@@ -989,7 +1000,6 @@
     streamingText = ''
     pendingPermission = null
     isCancelingTurn = false
-    optimisticPermissionResults = []
     isThinking = true
 
     const lastExisting = messages[messages.length - 1]
@@ -1027,7 +1037,6 @@
     } catch (err) {
       if (opSeq !== threadOpSeq || workspacePath !== targetWs) return
       optimisticUserMsg = null
-      optimisticPermissionResults = []
       inFlightSteps = []
       streamingThinking = ''
       streamingText = ''
@@ -1069,7 +1078,6 @@
     streamingText = ''
     pendingPermission = null
     isCancelingTurn = false
-    optimisticPermissionResults = []
     isThinking = true
     if (currentQ) {
       optimisticUserMsg = null
@@ -1106,7 +1114,6 @@
       if (opSeq !== threadOpSeq || workspacePath !== targetWs) return
       optimisticUserMsg = null
       optimisticProbingResult = null
-      optimisticPermissionResults = []
       inFlightSteps = []
       streamingThinking = ''
       streamingText = ''
@@ -1204,37 +1211,14 @@
   async function handleRespondPermission(outcome, optionId = null) {
     if (!pendingPermission?.requestId || isRespondingPermission) return
     isRespondingPermission = true
-    const snapshot = pendingPermission
-    const reqId = snapshot.requestId
-    const chosenOpt = (snapshot.options || []).find((o) => o.optionId === optionId)
-    const selectedLabel =
-      outcome === 'cancelled'
-        ? 'Dibatalkan'
-        : chosenOpt?.name || optionId || 'Dipilih'
-
-    optimisticPermissionResults = [
-      ...optimisticPermissionResults,
-      {
-        id: `perm-${Date.now()}`,
-        badge: 'Konfirmasi Izin',
-        title: snapshot.title || 'Konfirmasi Izin Agen',
-        options: Array.isArray(snapshot.options) ? snapshot.options : [],
-        selectedOptionId: optionId || '',
-        selectedLabel,
-        outcome: outcome === 'cancelled' ? 'cancelled' : 'selected'
-      }
-    ]
+    const reqId = pendingPermission.requestId
+    pendingPermission = null
 
     try {
       await window.api?.acp?.respondPermission({
         requestId: reqId,
         outcome,
-        optionId,
-        workspacePath,
-        threadId: activeThread?.id || null,
-        permissionTitle: snapshot.title || 'Konfirmasi Izin Agen',
-        permissionOptions: Array.isArray(snapshot.options) ? snapshot.options : [],
-        selectedLabel
+        optionId
       })
     } finally {
       if (pendingPermission?.requestId === reqId) {
@@ -1660,50 +1644,6 @@
           </div>
         {/snippet}
 
-        {#snippet permissionResultCard(perm)}
-          {@const isCancelled = perm.outcome === 'cancelled'}
-          <div class="w-full rounded-xl bg-[var(--bg-surface)] p-3.5 shadow-sm flex flex-col gap-2.5">
-            <div class="flex items-center justify-between gap-2 flex-wrap">
-              <span class="inline-flex items-center gap-1.5 text-[11px] font-sans uppercase tracking-wider text-[var(--text-muted)]">
-                <ShieldAlert class="w-3.5 h-3.5 text-[var(--accent-yellow)]" />
-                <span>{perm.badge || 'Konfirmasi Izin'}</span>
-              </span>
-              <span
-                class="inline-flex items-center gap-1 text-[10px] font-sans font-medium px-2 py-0.5 rounded {isCancelled
-                  ? ' bg-[color-mix(in_srgb,var(--accent-red)_10%,transparent)] text-[var(--accent-red)]'
-                  : ' bg-[color-mix(in_srgb,var(--accent-blue)_10%,transparent)] text-[var(--accent-blue)]'}"
-              >
-                {#if isCancelled}
-                  <XCircle class="w-3 h-3" />
-                {:else}
-                  <CheckCircle2 class="w-3 h-3" />
-                {/if}
-                <span>{perm.selectedLabel || (isCancelled ? 'Dibatalkan' : 'Dipilih')}</span>
-              </span>
-            </div>
-            <p class="text-sm font-sans font-medium text-[var(--text-primary)] leading-snug break-words">
-              {perm.title}
-            </p>
-            {#if Array.isArray(perm.options) && perm.options.length > 0}
-              <div class="flex flex-wrap gap-1.5">
-                {#each perm.options as opt (opt.optionId)}
-                  {@const isChosen = !isCancelled && opt.optionId === perm.selectedOptionId}
-                  <span
-                    class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-sans {isChosen
-                      ? ' bg-[color-mix(in_srgb,var(--accent-blue)_12%,transparent)] text-[var(--accent-blue)] font-medium'
-                      : ' bg-[var(--bg-secondary)] text-[var(--text-muted)] opacity-70'}"
-                  >
-                    {#if isChosen}
-                      <Check class="w-3 h-3" />
-                    {/if}
-                    <span>{opt.name}</span>
-                  </span>
-                {/each}
-              </div>
-            {/if}
-          </div>
-        {/snippet}
-
         {#snippet inlineUserText(rawText, rawMentions)}
           {@const segments = tokenizeMessageWithMentions(rawText, rawMentions, { allMentionCandidates, availableSkills: composerSkills })}
           {#each segments as seg, segIdx (segIdx)}{#if seg.kind === 'mention'}<span
@@ -1720,8 +1660,6 @@
             {@render probingResultCard(msg.probingResult)}
           {:else if msg.role === 'question_result' && msg.questionResult}
             {@render probingResultCard(msg.questionResult)}
-          {:else if msg.role === 'permission_result' && msg.permissionResult}
-            {@render permissionResultCard(msg.permissionResult)}
           {:else if msg.role === 'user'}
             <!-- User Prompt Bubble dengan referensi @ inline -->
             <div class="flex flex-col items-end">
@@ -2036,11 +1974,6 @@
             >{@render inlineUserText(optimisticUserMsg.text, optimisticUserMsg.mentions)}</div>
           </div>
         {/if}
-
-        <!-- Optimistic Permission Decision Cards (selalu tampil di bawah pesan user) -->
-        {#each optimisticPermissionResults as perm (perm.id)}
-          {@render permissionResultCard(perm)}
-        {/each}
 
         <!-- Live Proses Berpikir (Alat + Penalaran) & Streaming Indicator -->
         {#if isThinking}

@@ -1,12 +1,14 @@
-import { join, resolve, relative, sep, extname } from 'path'
+import { join, resolve, relative, sep, extname, dirname } from 'path'
 import fs from 'fs/promises'
 import { existsSync } from 'fs'
 import crypto from 'crypto'
 import {
   readAppSettings,
   readWorkspaceSettingsCached,
+  invalidateWorkspaceSettingsCache,
   listWorkspaceSkills
 } from './settingsService.js'
+import { invalidatePracticeSummaryCache } from './practiceService.js'
 import {
   listEnabledAcpAgents,
   getInstalledAcpAgentById,
@@ -18,6 +20,7 @@ import {
 import { loadAllWorkspaceRoadmaps } from './roadmapService.js'
 import { resolveSafeWorkspacePath, isHiddenAppEntryName } from './utils/pathGuard.js'
 import { withFileLock, writeJsonAtomic } from './utils/atomicFile.js'
+import { createTurnRollbackJournal } from './utils/turnRollbackJournal.js'
 import {
   MIN_ROADMAP_NODES,
   getFieldDraftKey,
@@ -215,9 +218,8 @@ function extractThreadPreview(thread) {
       const raw = String(m.questionResult.selectedText || m.questionResult.prompt).replace(/\s+/g, ' ').trim()
       return raw.length > 90 ? `${raw.slice(0, 87)}...` : raw
     }
-    if (m.role === 'permission_result' && m.permissionResult?.title) {
-      const raw = `Izin: ${m.permissionResult.title}`.replace(/\s+/g, ' ').trim()
-      return raw.length > 90 ? `${raw.slice(0, 87)}...` : raw
+    if (m.role === 'permission_result') {
+      continue
     }
     if (m.createdPractice?.title) {
       return `Latihan dibuat: ${m.createdPractice.title}`
@@ -2727,16 +2729,30 @@ async function executeInteractiveToolCall({
             outputSummary: formatToolOutputSummary(toolName, toolResult, args)
           })
         } else {
-          const createdRes = await workspaceCallbacks.createFieldWithNotes({
-            workspacePath,
-            fieldName,
-            model: thread.model,
-            thinkingLevel: thread.thinkingLevel,
-            notes: [],
-            roadmapPlan,
-            requireMinimumNodes: 0,
-            mergeExisting: true
-          })
+          if (turnState.abortSignal?.aborted) {
+            updateStep(step, 'error', 'Dibatalkan oleh pengguna')
+            return { ok: false, cancelled: true, error: 'Respons AI dihentikan oleh pengguna.' }
+          }
+          const runFieldWrite = async () => {
+            await turnState.turnJournal?.recordBeforeWrite(join(workspacePath, '.silicon', 'roadmaps.json'))
+            await turnState.turnJournal?.recordBeforeWrite(join(workspacePath, '.silicon', 'settings.json'))
+            if (turnState.abortSignal?.aborted) {
+              throw new Error('Respons AI dihentikan oleh pengguna.')
+            }
+            return await workspaceCallbacks.createFieldWithNotes({
+              workspacePath,
+              fieldName,
+              model: thread.model,
+              thinkingLevel: thread.thinkingLevel,
+              notes: [],
+              roadmapPlan,
+              requireMinimumNodes: 0,
+              mergeExisting: true
+            })
+          }
+          const createdRes = turnState.turnJournal
+            ? await turnState.turnJournal.trackWrite(runFieldWrite)
+            : await runFieldWrite()
           const prevTopicName = thread.topicName
           turnState.createdTopicName = createdRes.createdField
           if (!Array.isArray(turnState.createdTopicNames)) turnState.createdTopicNames = []
@@ -2797,14 +2813,30 @@ async function executeInteractiveToolCall({
         return { ok: false, error: errorMsg }
       }
       const title = String(args?.title || '').trim()
-      const noteRes = await workspaceCallbacks.createNote({
-        workspacePath,
-        field: fieldName || null,
-        title,
-        mastery: args?.mastery || 'PEMULA',
-        summary: args?.summary || '',
-        links: Array.isArray(args?.links) ? args.links : []
-      })
+      if (turnState.abortSignal?.aborted) {
+        updateStep(step, 'error', 'Dibatalkan oleh pengguna')
+        return { ok: false, cancelled: true, error: 'Respons AI dihentikan oleh pengguna.' }
+      }
+      const runNoteWrite = async () => {
+        if (turnState.abortSignal?.aborted) {
+          throw new Error('Respons AI dihentikan oleh pengguna.')
+        }
+        const res = await workspaceCallbacks.createNote({
+          workspacePath,
+          field: fieldName || null,
+          title,
+          mastery: args?.mastery || 'PEMULA',
+          summary: args?.summary || '',
+          links: Array.isArray(args?.links) ? args.links : []
+        })
+        if (res?.createdNotePath && !res?.note?.existed) {
+          turnState.turnJournal?.recordNewFile(res.createdNotePath)
+        }
+        return res
+      }
+      const noteRes = turnState.turnJournal
+        ? await turnState.turnJournal.trackWrite(runNoteWrite)
+        : await runNoteWrite()
       turnState.workspaceUpdated = true
       turnState.latestWorkspaceData = noteRes
       toolResult = {
@@ -2820,45 +2852,65 @@ async function executeInteractiveToolCall({
       if (!workspaceCallbacks?.createPracticeFromAi) {
         throw new Error('Layanan penyimpanan latihan tidak tersedia di sesi ini.')
       }
+      if (turnState.abortSignal?.aborted) {
+        updateStep(step, 'error', 'Dibatalkan oleh pengguna')
+        return { ok: false, cancelled: true, error: 'Respons AI dihentikan oleh pengguna.' }
+      }
       const rawDifficulty = Number(args?.difficulty)
       const clampedDifficulty = Number.isFinite(rawDifficulty)
         ? Math.min(5, Math.max(1, Math.round(rawDifficulty)))
         : 3
-      const practiceRes = await workspaceCallbacks.createPracticeFromAi({
-        workspacePath,
-        category: args?.category === 'coding' ? 'coding' : 'questions',
-        title: args?.title || '',
-        field: args?.field || turnState.createdTopicName || thread?.topicName || 'Software Engineering',
-        subtopic: args?.subtopic || '',
-        difficulty: clampedDifficulty,
-        goal: args?.goal || '',
-        sourceNotes: Array.isArray(args?.source_notes) ? args.source_notes : [],
-        style: args?.style || '',
-        prompt: args?.prompt || '',
-        answer: args?.answer || null,
-        sub_questions: Array.isArray(args?.sub_questions)
-          ? args.sub_questions
-          : Array.isArray(args?.subQuestions)
-            ? args.subQuestions
+      const runPracticeWrite = async () => {
+        if (turnState.abortSignal?.aborted) {
+          throw new Error('Respons AI dihentikan oleh pengguna.')
+        }
+        const res = await workspaceCallbacks.createPracticeFromAi({
+          workspacePath,
+          category: args?.category === 'coding' ? 'coding' : 'questions',
+          title: args?.title || '',
+          field: args?.field || turnState.createdTopicName || thread?.topicName || 'Software Engineering',
+          subtopic: args?.subtopic || '',
+          difficulty: clampedDifficulty,
+          goal: args?.goal || '',
+          sourceNotes: Array.isArray(args?.source_notes) ? args.source_notes : [],
+          style: args?.style || '',
+          prompt: args?.prompt || '',
+          answer: args?.answer || null,
+          sub_questions: Array.isArray(args?.sub_questions)
+            ? args.sub_questions
+            : Array.isArray(args?.subQuestions)
+              ? args.subQuestions
+              : [],
+          question: args?.question || null,
+          intro: args?.intro || '',
+          questions: Array.isArray(args?.questions) ? args.questions : [],
+          codingMode: args?.coding_mode || args?.codingMode || 'implementation',
+          languageMode: args?.language_mode || args?.languageMode || '',
+          allowedLanguages: Array.isArray(args?.allowed_languages || args?.allowedLanguages)
+            ? args?.allowed_languages || args?.allowedLanguages
             : [],
-        question: args?.question || null,
-        intro: args?.intro || '',
-        questions: Array.isArray(args?.questions) ? args.questions : [],
-        codingMode: args?.coding_mode || args?.codingMode || 'implementation',
-        languageMode: args?.language_mode || args?.languageMode || '',
-        allowedLanguages: Array.isArray(args?.allowed_languages || args?.allowedLanguages)
-          ? args?.allowed_languages || args?.allowedLanguages
-          : [],
-        language: args?.category === 'coding' ? (args?.language || 'Python') : (args?.language || ''),
-        descriptionMarkdown: args?.description_markdown || args?.descriptionMarkdown || '',
-        starterCode: args?.starter_code || args?.starterCode || '',
-        starterCodeByLanguage: args?.starter_code_by_language || args?.starterCodeByLanguage || null,
-        bugIdentification: args?.bug_identification || args?.bugIdentification || null,
-        hints: Array.isArray(args?.hints) ? args.hints : [],
-        testCases: Array.isArray(args?.test_cases || args?.testCases)
-          ? args?.test_cases || args?.testCases
-          : []
-      })
+          language: args?.category === 'coding' ? (args?.language || 'Python') : (args?.language || ''),
+          descriptionMarkdown: args?.description_markdown || args?.descriptionMarkdown || '',
+          starterCode: args?.starter_code || args?.starterCode || '',
+          starterCodeByLanguage: args?.starter_code_by_language || args?.starterCodeByLanguage || null,
+          bugIdentification: args?.bug_identification || args?.bugIdentification || null,
+          hints: Array.isArray(args?.hints) ? args.hints : [],
+          testCases: Array.isArray(args?.test_cases || args?.testCases)
+            ? args?.test_cases || args?.testCases
+            : []
+        })
+        const createdPath = res?.item?.path || ''
+        if (createdPath) {
+          if (res?.item?.category === 'coding') {
+            turnState.turnJournal?.recordNewIsolatedDirectory(dirname(createdPath))
+          }
+          turnState.turnJournal?.recordNewFile(createdPath)
+        }
+        return res
+      }
+      const practiceRes = turnState.turnJournal
+        ? await turnState.turnJournal.trackWrite(runPracticeWrite)
+        : await runPracticeWrite()
       const createdItem = practiceRes?.item || null
       const practiceSummary = createdItem
         ? {
@@ -2949,8 +3001,9 @@ async function executeInteractiveToolCall({
 
 async function buildAcpSystemPrompt(workspacePath, thread) {
   const basePrompt = await buildSystemPrompt(workspacePath, thread)
-  const activeSkillsList = await resolveActiveSkillsList(workspacePath, thread)
-  const activeToolNames = getActiveToolsForThread(thread, activeSkillsList).map((t) => t.name)
+  // Agen ACP meng-cache daftar alat MCP saat session/new; ekspos seluruh katalog alat
+  // silicon_app secara konsisten agar roadmap dan latihan soal selalu tersedia lintas giliran.
+  const activeToolNames = AI_TOOLS.map((t) => t.name)
   return `${basePrompt}${buildUnifiedAcpAppendix(activeToolNames)}`
 }
 
@@ -2988,6 +3041,106 @@ function createNoAcpAgentError() {
   )
 }
 
+function snapshotThreadMutableState(thread) {
+  return structuredClone({
+    title: thread.title,
+    topicName: thread.topicName ?? null,
+    createdTopics: Array.isArray(thread.createdTopics) ? thread.createdTopics : [],
+    mode: thread.mode || 'general',
+    roadmapDrafts: thread.roadmapDrafts && typeof thread.roadmapDrafts === 'object' ? thread.roadmapDrafts : {},
+    proposedPlans: thread.proposedPlans && typeof thread.proposedPlans === 'object' ? thread.proposedPlans : {},
+    proposedPlan: thread.proposedPlan ?? null,
+    activeSkills: Array.isArray(thread.activeSkills) ? thread.activeSkills : [],
+    activeSkill: thread.activeSkill ?? null,
+    pendingQuestion: thread.pendingQuestion ?? null,
+    pendingAcpPlanConfirmed: thread.pendingAcpPlanConfirmed ?? null,
+    llmHistory: Array.isArray(thread.llmHistory) ? thread.llmHistory : [],
+    uiMessages: Array.isArray(thread.uiMessages) ? thread.uiMessages : []
+  })
+}
+
+function restoreThreadMutableState(thread, snapshot, { keepUiCount = null } = {}) {
+  if (!snapshot) return
+  const cloned = structuredClone(snapshot)
+  thread.title = cloned.title
+  thread.topicName = cloned.topicName
+  thread.createdTopics = cloned.createdTopics
+  thread.mode = cloned.mode
+  thread.roadmapDrafts = cloned.roadmapDrafts
+  thread.proposedPlans = cloned.proposedPlans
+  thread.proposedPlan = cloned.proposedPlan
+  thread.activeSkills = cloned.activeSkills
+  thread.activeSkill = cloned.activeSkill
+  thread.pendingQuestion = cloned.pendingQuestion
+  thread.pendingAcpPlanConfirmed = cloned.pendingAcpPlanConfirmed
+  thread.llmHistory = cloned.llmHistory
+  if (Number.isInteger(keepUiCount) && keepUiCount >= 0) {
+    thread.uiMessages = Array.isArray(thread.uiMessages)
+      ? thread.uiMessages.slice(0, keepUiCount)
+      : cloned.uiMessages
+  } else {
+    thread.uiMessages = cloned.uiMessages
+  }
+}
+
+async function rollbackCancelledTurn({
+  workspacePath,
+  thread,
+  threadSnapshot,
+  turnJournal,
+  workspaceCallbacks,
+  keepUiCount = null,
+  pushCancelMessage = true
+}) {
+  let didRollbackFiles = false
+  if (turnJournal?.hasWrites()) {
+    const rb = await turnJournal.rollback()
+    didRollbackFiles = Boolean(rb?.rolledBack)
+    invalidateWorkspaceSettingsCache(workspacePath)
+    invalidatePracticeSummaryCache()
+  }
+
+  restoreThreadMutableState(thread, threadSnapshot, { keepUiCount })
+
+  if (pushCancelMessage) {
+    thread.uiMessages.push({
+      id: generateId('msg'),
+      role: 'assistant',
+      steps: [],
+      text: didRollbackFiles
+        ? 'Respons AI dihentikan oleh pengguna. Seluruh perubahan berkas, bidang, dan latihan pada giliran ini telah dikembalikan ke kondisi semula.'
+        : 'Respons AI dihentikan oleh pengguna.'
+    })
+  }
+
+  await writeThread(workspacePath, thread)
+
+  let reloadedWorkspaceData = null
+  if (didRollbackFiles && workspaceCallbacks?.reloadWorkspaceData) {
+    try {
+      reloadedWorkspaceData = await workspaceCallbacks.reloadWorkspaceData(workspacePath)
+    } catch {
+      reloadedWorkspaceData = null
+    }
+  }
+
+  return {
+    ok: true,
+    cancelled: true,
+    rolledBack: didRollbackFiles,
+    thread,
+    ...(didRollbackFiles
+      ? {
+          workspaceUpdated: Boolean(reloadedWorkspaceData),
+          workspaceData: reloadedWorkspaceData,
+          practiceUpdated: true,
+          createdTopics: [],
+          createdPractices: []
+        }
+      : {})
+  }
+}
+
 async function executeExternalAcpTurn({
   acpAgent,
   workspacePath,
@@ -2996,6 +3149,11 @@ async function executeExternalAcpTurn({
   model,
   thinkingLevel,
   workspaceCallbacks,
+  abortSignal = null,
+  turnJournal = null,
+  threadSnapshot = null,
+  keepUiCountOnCancel = null,
+  pushCancelMessage = true,
   onProgress = () => {},
   onPermissionRequest = () => {},
   onAuthProgress = () => {}
@@ -3033,6 +3191,8 @@ async function executeExternalAcpTurn({
 
   const turnState = {
     isExternalAcp: true,
+    abortSignal: abortSignal || null,
+    turnJournal: turnJournal || null,
     refreshSystemPrompt: false,
     workspaceUpdated: false,
     latestWorkspaceData: null,
@@ -3060,8 +3220,11 @@ async function executeExternalAcpTurn({
     model: thread.model,
     thinkingLevel: thread.thinkingLevel,
     agentMode: thread.agentMode || 'default',
-    mcpTools: getActiveToolsForThread(thread, activeSkillsList),
+    mcpTools: [...AI_TOOLS],
     allowNoteCreation: (thread.agentMode || 'default') !== 'plan',
+    abortSignal,
+    onBeforeWorkspaceWrite: turnJournal ? (absPath) => turnJournal.recordBeforeWrite(absPath) : null,
+    trackWorkspaceWrite: turnJournal ? (task) => turnJournal.trackWrite(task) : null,
     onMcpToolCall: async (toolName, toolArgs, { pushStep, updateStep }) => {
       return await executeInteractiveToolCall({
         toolName,
@@ -3083,6 +3246,18 @@ async function executeExternalAcpTurn({
   thread.acpAgentId = acpAgent.id
   thread.acpSessionId = acpRes.sessionId || thread.acpSessionId || null
   thread.pendingAcpPlanConfirmed = null
+
+  if (abortSignal?.aborted || acpRes?.stopReason === 'cancelled') {
+    return await rollbackCancelledTurn({
+      workspacePath,
+      thread,
+      threadSnapshot,
+      turnJournal,
+      workspaceCallbacks,
+      keepUiCount: keepUiCountOnCancel,
+      pushCancelMessage
+    })
+  }
 
   if (acpRes.workspaceModified && workspaceCallbacks?.reloadWorkspaceData) {
     const afterSnapshot = await workspaceCallbacks.reloadWorkspaceData(workspacePath)
@@ -3335,6 +3510,7 @@ export async function sendChatMessage({
 
   const prevUiLen = thread.uiMessages.length
   const prevLlmLen = thread.llmHistory.length
+  const threadSnapshot = snapshotThreadMutableState(thread)
 
   const lastUi = thread.uiMessages[thread.uiMessages.length - 1]
   const lastLlm = thread.llmHistory[thread.llmHistory.length - 1]
@@ -3343,6 +3519,7 @@ export async function sendChatMessage({
     lastUi.role === 'user' &&
     lastUi.text === cleanText &&
     !(lastLlm && lastLlm.role === 'user' && (lastLlm.content === cleanText || lastLlm.content === llmUserContent))
+  const targetUiLen = isRetrySameUserMsg ? prevUiLen : prevUiLen + 1
 
   if (!isRetrySameUserMsg) {
     thread.uiMessages.push({
@@ -3386,6 +3563,7 @@ export async function sendChatMessage({
   }
 
   const turnToken = registerChatTurnToken(thread.id)
+  const turnJournal = createTurnRollbackJournal(workspacePath)
   const onAbortAcp = () => {
     cancelActiveAcpTurn(acpAgent.id, workspacePath, thread.id).catch(() => {})
   }
@@ -3399,6 +3577,11 @@ export async function sendChatMessage({
       model,
       thinkingLevel,
       workspaceCallbacks,
+      abortSignal: turnToken.controller.signal,
+      turnJournal,
+      threadSnapshot,
+      keepUiCountOnCancel: targetUiLen,
+      pushCancelMessage: true,
       onProgress,
       onPermissionRequest,
       onAuthProgress
@@ -3406,25 +3589,21 @@ export async function sendChatMessage({
   } catch (err) {
     const isAcpErr = err instanceof AcpError
     const wasCancelled = turnToken.controller.signal.aborted
+    if (wasCancelled) {
+      return await rollbackCancelledTurn({
+        workspacePath,
+        thread,
+        threadSnapshot,
+        turnJournal,
+        workspaceCallbacks,
+        keepUiCount: targetUiLen,
+        pushCancelMessage: true
+      })
+    }
     if (!err?.workspaceUpdated) {
       thread.llmHistory = thread.llmHistory.slice(0, prevLlmLen)
-      const targetUiLen = isRetrySameUserMsg ? prevUiLen : prevUiLen + 1
       if (thread.uiMessages.length > targetUiLen) {
         thread.uiMessages = thread.uiMessages.slice(0, targetUiLen)
-      }
-    }
-    if (wasCancelled) {
-      thread.uiMessages.push({
-        id: generateId('msg'),
-        role: 'assistant',
-        steps: [],
-        text: 'Respons AI dihentikan oleh pengguna.'
-      })
-      await writeThread(workspacePath, thread)
-      return {
-        ok: true,
-        cancelled: true,
-        thread
       }
     }
     await writeThread(workspacePath, thread)
@@ -3488,6 +3667,7 @@ export async function answerPendingQuestion({
   const resolvedToolCallId = toolCallId || pendingQ?.toolCallId
   const prevUiLen = thread.uiMessages.length
   const prevLlmLen = thread.llmHistory.length
+  const threadSnapshot = snapshotThreadMutableState(thread)
 
   const probingEval =
     pendingQ?.kind === 'probing'
@@ -3621,6 +3801,7 @@ export async function answerPendingQuestion({
   }
 
   const turnToken = registerChatTurnToken(thread.id)
+  const turnJournal = createTurnRollbackJournal(workspacePath)
   const acpEvalNote =
     probingEval?.outcome === 'correct'
       ? ' (Evaluasi sistem: BENAR — sudah ditampilkan di kartu hasil UI)'
@@ -3648,6 +3829,11 @@ export async function answerPendingQuestion({
       model,
       thinkingLevel,
       workspaceCallbacks,
+      abortSignal: turnToken.controller.signal,
+      turnJournal,
+      threadSnapshot,
+      keepUiCountOnCancel: prevUiLen,
+      pushCancelMessage: false,
       onProgress,
       onPermissionRequest,
       onAuthProgress
@@ -3655,17 +3841,21 @@ export async function answerPendingQuestion({
   } catch (err) {
     const isAcpErr = err instanceof AcpError
     const wasCancelled = turnToken.controller.signal.aborted
+    if (wasCancelled) {
+      return await rollbackCancelledTurn({
+        workspacePath,
+        thread,
+        threadSnapshot,
+        turnJournal,
+        workspaceCallbacks,
+        keepUiCount: prevUiLen,
+        pushCancelMessage: false
+      })
+    }
     thread.pendingQuestion = pendingQ || null
     thread.llmHistory = thread.llmHistory.slice(0, prevLlmLen)
     thread.uiMessages = thread.uiMessages.slice(0, prevUiLen)
     await writeThread(workspacePath, thread)
-    if (wasCancelled) {
-      return {
-        ok: true,
-        cancelled: true,
-        thread
-      }
-    }
 
     return {
       ok: false,
@@ -3690,43 +3880,6 @@ export async function answerPendingQuestion({
     turnToken.controller.signal.removeEventListener('abort', onAbortAcp)
     releaseChatTurnToken(turnToken)
   }
-}
-
-export async function recordPermissionDecision({
-  workspacePath,
-  threadId,
-  title = 'Konfirmasi Izin Agen',
-  options = [],
-  selectedOptionId = '',
-  selectedLabel = '',
-  outcome = 'selected'
-} = {}) {
-  if (!workspacePath || !threadId) return null
-  const thread = await readThread(workspacePath, threadId)
-  if (!thread) return null
-  thread.uiMessages = Array.isArray(thread.uiMessages) ? thread.uiMessages : []
-  thread.uiMessages.push({
-    id: generateId('msg'),
-    role: 'permission_result',
-    permissionResult: {
-      badge: 'Konfirmasi Izin',
-      title: String(title || 'Konfirmasi Izin Agen').trim(),
-      options: Array.isArray(options)
-        ? options.map((o) => ({
-            optionId: String(o?.optionId || ''),
-            name: String(o?.name || o?.optionId || ''),
-            kind: String(o?.kind || '')
-          }))
-        : [],
-      selectedOptionId: String(selectedOptionId || ''),
-      selectedLabel: String(
-        selectedLabel || (outcome === 'cancelled' ? 'Dibatalkan' : 'Dipilih')
-      ).trim(),
-      outcome: outcome === 'cancelled' ? 'cancelled' : 'selected'
-    }
-  })
-  await writeThread(workspacePath, thread)
-  return thread
 }
 
 export async function confirmAndLinkTopicFromThread({

@@ -59,6 +59,17 @@ function setPracticeSummaryCache(filePath, entry) {
   practiceSummaryCache.set(filePath, entry)
 }
 
+export function invalidatePracticeSummaryCache(filePaths = null) {
+  if (!filePaths) {
+    practiceSummaryCache.clear()
+    return
+  }
+  const list = Array.isArray(filePaths) ? filePaths : [filePaths]
+  for (const p of list) {
+    if (p) practiceSummaryCache.delete(p)
+  }
+}
+
 const RUN_TIMEOUT_MS = 8000
 const COMPILE_TIMEOUT_MS = 15000
 

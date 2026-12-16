@@ -47,7 +47,6 @@ import {
   cancelActiveChatTurn,
   answerPendingQuestion,
   confirmAndLinkTopicFromThread,
-  recordPermissionDecision,
   detectAvailableModels
 } from './aiChatService.js'
 import {
@@ -2135,34 +2134,8 @@ app.whenReady().then(() => {
   })
 
   ipcMain.handle('acp:respond-permission', async (_event, payload) => {
-    const {
-      requestId,
-      outcome,
-      optionId,
-      workspacePath,
-      threadId,
-      permissionTitle,
-      permissionOptions,
-      selectedLabel
-    } = payload || {}
-    const res = resolveAcpPermission(requestId, { outcome, optionId })
-    if (workspacePath && threadId) {
-      try {
-        const wsPath = assertAuthorizedWorkspacePath(workspacePath)
-        await recordPermissionDecision({
-          workspacePath: wsPath,
-          threadId,
-          title: permissionTitle || 'Konfirmasi Izin Agen',
-          options: Array.isArray(permissionOptions) ? permissionOptions : [],
-          selectedOptionId: optionId || '',
-          selectedLabel: selectedLabel || (outcome === 'cancelled' ? 'Dibatalkan' : ''),
-          outcome: outcome || 'selected'
-        })
-      } catch {
-        // Jangan gagalkan respons izin bila penyimpanan riwayat gagal
-      }
-    }
-    return res
+    const { requestId, outcome, optionId } = payload || {}
+    return resolveAcpPermission(requestId, { outcome, optionId })
   })
 
   ipcMain.handle('acp:cancel-turn', async (_event, payload) => {

@@ -1501,9 +1501,32 @@ class AcpClientProcess {
         err.rpcCode = -32602
         throw err
       }
-      await withFileLock(check.resolved, async () => {
-        await writeFileAtomic(check.resolved, String(params.content ?? ''))
-      })
+      if (turnCtx?.abortSignal?.aborted) {
+        const err = new Error('Penulisan berkas dibatalkan karena respons AI dihentikan oleh pengguna.')
+        err.rpcCode = -32000
+        throw err
+      }
+      const runTrackedWrite = async () => {
+        await withFileLock(check.resolved, async () => {
+          if (turnCtx?.abortSignal?.aborted) {
+            const err = new Error('Penulisan berkas dibatalkan karena respons AI dihentikan oleh pengguna.')
+            err.rpcCode = -32000
+            throw err
+          }
+          await turnCtx.onBeforeWorkspaceWrite?.(check.resolved)
+          if (turnCtx?.abortSignal?.aborted) {
+            const err = new Error('Penulisan berkas dibatalkan karena respons AI dihentikan oleh pengguna.')
+            err.rpcCode = -32000
+            throw err
+          }
+          await writeFileAtomic(check.resolved, String(params.content ?? ''))
+        })
+      }
+      if (typeof turnCtx.trackWorkspaceWrite === 'function') {
+        await turnCtx.trackWorkspaceWrite(runTrackedWrite)
+      } else {
+        await runTrackedWrite()
+      }
       turnCtx.onWorkspaceWrite?.(check.resolved)
       return {}
     }
@@ -2479,6 +2502,9 @@ export async function runAcpPromptTurn({
   agentMode = 'default',
   mcpTools = [],
   allowNoteCreation = true,
+  abortSignal = null,
+  onBeforeWorkspaceWrite = null,
+  trackWorkspaceWrite = null,
   onMcpToolCall = null,
   onProgress = () => {},
   onPermissionRequest = () => {},
@@ -2664,61 +2690,8 @@ export async function runAcpPromptTurn({
 
   updateStep(connectStep, 'done', '', { label: 'Menyiapkan sesi...' })
 
-  let sessionResult
-  try {
-    sessionResult = await client.ensureSession(threadId, existingSessionId, {
-      mcpUrl,
-      mcpHeaders,
-      systemPromptAppend: systemPreamble
-    })
-  } catch (err) {
-    const isAuthRequired = err instanceof AcpError && err.code === 'ACP_AUTH_REQUIRED'
-    const savedMethodId = agentEntry?.auth?.authenticated ? agentEntry.auth.methodId : null
-
-    if (isAuthRequired && savedMethodId && !client.authenticatedMethodId) {
-      const authStep = pushStep(`Mengautentikasi sesi (${savedMethodId})...`, 'loading', '', { type: 'status' })
-
-      try {
-        await client.authenticate(savedMethodId, { onAuthProgress })
-        await updateInstalledAgentAuthMetadata(agentEntry.id, {
-          authenticated: true,
-          methodId: savedMethodId,
-          authenticatedAt: new Date().toISOString(),
-          authMethods: discoveredMethods,
-          supportsLogout
-        }).catch(() => {})
-        removeStep(authStep)
-        sessionResult = await client.ensureSession(threadId, existingSessionId, {
-          mcpUrl,
-          mcpHeaders,
-          systemPromptAppend: systemPreamble
-        })
-      } catch (authErr) {
-        updateStep(authStep, 'error')
-        await updateInstalledAgentAuthMetadata(agentEntry.id, {
-          authenticated: false
-        }).catch(() => {})
-        throw authErr
-      }
-    } else {
-      if (isAuthRequired) {
-        await updateInstalledAgentAuthMetadata(agentEntry.id, {
-          authenticated: false,
-          authMethods: discoveredMethods,
-          supportsLogout
-        }).catch(() => {})
-      }
-      throw err
-    }
-  }
-
-  removeStep(connectStep)
-  const { sessionId, isNew, supportsSystemPromptAppend, catalog } = sessionResult
-  if (catalog) {
-    persistAgentModelsCatalog(agentEntry.id, catalog, { markAuthenticated: true }).catch(() => {})
-  }
-  await client.applySessionConfig(sessionId, { model, thinkingLevel })
-
+  // Daftarkan handler MCP SEBELUM session/new atau session/load karena agen ACP
+  // langsung memanggil initialize + tools/list saat sesi dibuat/dimuat.
   const mcpHandler =
     typeof onMcpToolCall === 'function'
       ? registerMcpTurnHandler(threadId, {
@@ -2730,150 +2703,216 @@ export async function runAcpPromptTurn({
         })
       : null
 
-  const turnContext = {
-    threadId,
-    sessionId,
-    agentMode: String(agentMode || 'default').toLowerCase(),
-    allowNoteCreation: Boolean(allowNoteCreation),
-    onWorkspaceWrite: () => {
-      workspaceModified = true
-    },
-    onPermissionRequest,
-    onUpdate: (params) => {
-      const update = params?.update || params
-      if (!update || typeof update !== 'object') return
+  let sessionId = null
+  let turnContext = null
+  try {
+    let sessionResult
+    try {
+      sessionResult = await client.ensureSession(threadId, existingSessionId, {
+        mcpUrl,
+        mcpHeaders,
+        systemPromptAppend: systemPreamble
+      })
+    } catch (err) {
+      const isAuthRequired = err instanceof AcpError && err.code === 'ACP_AUTH_REQUIRED'
+      const savedMethodId = agentEntry?.auth?.authenticated ? agentEntry.auth.methodId : null
 
-      const kind = update.sessionUpdate || update.type || ''
+      if (isAuthRequired && savedMethodId && !client.authenticatedMethodId) {
+        const authStep = pushStep(`Mengautentikasi sesi (${savedMethodId})...`, 'loading', '', { type: 'status' })
 
-      if (kind === 'usage_update' || kind === 'usage' || kind === 'token_usage' || update.usage) {
-        mergeUsageObject(update.usage || update)
-        if (kind === 'usage_update' || kind === 'usage' || kind === 'token_usage') {
-          return
+        try {
+          await client.authenticate(savedMethodId, { onAuthProgress })
+          await updateInstalledAgentAuthMetadata(agentEntry.id, {
+            authenticated: true,
+            methodId: savedMethodId,
+            authenticatedAt: new Date().toISOString(),
+            authMethods: discoveredMethods,
+            supportsLogout
+          }).catch(() => {})
+          removeStep(authStep)
+          sessionResult = await client.ensureSession(threadId, existingSessionId, {
+            mcpUrl,
+            mcpHeaders,
+            systemPromptAppend: systemPreamble
+          })
+        } catch (authErr) {
+          updateStep(authStep, 'error')
+          await updateInstalledAgentAuthMetadata(agentEntry.id, {
+            authenticated: false
+          }).catch(() => {})
+          throw authErr
         }
+      } else {
+        if (isAuthRequired) {
+          await updateInstalledAgentAuthMetadata(agentEntry.id, {
+            authenticated: false,
+            authMethods: discoveredMethods,
+            supportsLogout
+          }).catch(() => {})
+        }
+        throw err
       }
+    }
 
-      if (kind === 'agent_message_chunk' || kind === 'agent_message') {
-        const piece = extractTextFromUpdateChunk(update)
-        if (piece) {
-          finishThinkingStep()
-          textChunks.push(piece)
-          emitProgress()
-        }
-        return
-      }
+    removeStep(connectStep)
+    const {
+      sessionId: resolvedSessionId,
+      isNew,
+      supportsSystemPromptAppend,
+      catalog
+    } = sessionResult
+    sessionId = resolvedSessionId
+    if (catalog) {
+      persistAgentModelsCatalog(agentEntry.id, catalog, { markAuthenticated: true }).catch(() => {})
+    }
+    await client.applySessionConfig(sessionId, { model, thinkingLevel })
 
-      if (kind === 'agent_thought_chunk' || kind === 'agent_thought') {
-        const thoughtPiece = extractTextFromUpdateChunk(update)
-        if (thoughtPiece) {
-          thinkingChunks.push(thoughtPiece)
-        }
-        const lastStep = turnSteps[turnSteps.length - 1]
-        if (!thinkingStep || thinkingStep.status !== 'loading') {
-          if (thinkingChunks.length > 0 && thinkingChunks[thinkingChunks.length - 1] !== '\n\n' && turnSteps.length > 0 && thinkingStep) {
-            thinkingChunks.push('\n\n')
-          }
-          if (!(lastStep && lastStep === thinkingStep && lastStep.status === 'loading')) {
-            const label =
-              turnSteps.some((s) => s.type === 'tool' || (s.id && String(s.id).startsWith('acp_tool_')))
-                ? 'Melanjutkan penalaran...'
-                : 'Sedang berpikir & menganalisis...'
-            thinkingStep = pushStep(label, 'loading', '', { type: 'thinking-status' })
+    turnContext = {
+      threadId,
+      sessionId,
+      agentMode: String(agentMode || 'default').toLowerCase(),
+      allowNoteCreation: Boolean(allowNoteCreation),
+      abortSignal: abortSignal || null,
+      onBeforeWorkspaceWrite: typeof onBeforeWorkspaceWrite === 'function' ? onBeforeWorkspaceWrite : null,
+      trackWorkspaceWrite: typeof trackWorkspaceWrite === 'function' ? trackWorkspaceWrite : null,
+      onWorkspaceWrite: () => {
+        workspaceModified = true
+      },
+      onPermissionRequest,
+      onUpdate: (params) => {
+        const update = params?.update || params
+        if (!update || typeof update !== 'object') return
+
+        const kind = update.sessionUpdate || update.type || ''
+
+        if (kind === 'usage_update' || kind === 'usage' || kind === 'token_usage' || update.usage) {
+          mergeUsageObject(update.usage || update)
+          if (kind === 'usage_update' || kind === 'usage' || kind === 'token_usage') {
             return
           }
         }
-        if (thoughtPiece) {
+
+        if (kind === 'agent_message_chunk' || kind === 'agent_message') {
+          const piece = extractTextFromUpdateChunk(update)
+          if (piece) {
+            finishThinkingStep()
+            textChunks.push(piece)
+            emitProgress()
+          }
+          return
+        }
+
+        if (kind === 'agent_thought_chunk' || kind === 'agent_thought') {
+          const thoughtPiece = extractTextFromUpdateChunk(update)
+          if (thoughtPiece) {
+            thinkingChunks.push(thoughtPiece)
+          }
+          const lastStep = turnSteps[turnSteps.length - 1]
+          if (!thinkingStep || thinkingStep.status !== 'loading') {
+            if (thinkingChunks.length > 0 && thinkingChunks[thinkingChunks.length - 1] !== '\n\n' && turnSteps.length > 0 && thinkingStep) {
+              thinkingChunks.push('\n\n')
+            }
+            if (!(lastStep && lastStep === thinkingStep && lastStep.status === 'loading')) {
+              const label =
+                turnSteps.some((s) => s.type === 'tool' || (s.id && String(s.id).startsWith('acp_tool_')))
+                  ? 'Melanjutkan penalaran...'
+                  : 'Sedang berpikir & menganalisis...'
+              thinkingStep = pushStep(label, 'loading', '', { type: 'thinking-status' })
+              return
+            }
+          }
+          if (thoughtPiece) {
+            emitProgress()
+          }
+          return
+        }
+
+        if (kind === 'tool_call' || kind === 'tool_call_update') {
+          finishThinkingStep()
+          const callId = update.toolCallId || update.id || generateId('tool')
+          const mcpMeta = update._meta?.mcp
+          const rawTitle = String(update.title || update.name || update.kind || '').trim()
+          const rawToolName = String(update.name || update.kind || rawTitle || 'tool').trim()
+          const isSiliconMcp =
+            mcpMeta?.server === 'silicon_app' ||
+            (update._meta?.is_mcp_tool_call && rawTitle.startsWith('silicon_app_')) ||
+            ignoredMcpToolCallIds.has(callId)
+
+          if (isSiliconMcp) {
+            ignoredMcpToolCallIds.add(callId)
+            return
+          }
+          if (kind === 'tool_call_update' && !toolStepById.has(callId) && !rawTitle) {
+            return
+          }
+          const rawStatus = String(update.status || 'in_progress').toLowerCase()
+          const mappedStatus =
+            rawStatus === 'completed' || rawStatus === 'done' || rawStatus === 'success'
+              ? 'done'
+              : rawStatus === 'failed' || rawStatus === 'error' || rawStatus === 'cancelled' || rawStatus === 'canceled'
+                ? 'error'
+                : 'loading'
+          const detail = formatAcpToolDetail(update)
+          const inputSummary = summarizeAcpToolInput(update)
+          const outputSummary = summarizeAcpToolOutput(update)
+
+          let step = toolStepById.get(callId)
+          if (!step) {
+            step = {
+              id: `acp_tool_${callId}`,
+              type: 'tool',
+              toolName: rawToolName,
+              label: rawTitle || 'Menjalankan alat',
+              status: mappedStatus,
+              detail,
+              ...(inputSummary ? { inputSummary } : {}),
+              ...(outputSummary ? { outputSummary } : {})
+            }
+            toolStepById.set(callId, step)
+            turnSteps.push(step)
+          } else {
+            if (update.title || update.name) step.label = String(update.title || update.name)
+            if (update.name || update.kind) step.toolName = String(update.name || update.kind)
+            if (detail) step.detail = detail
+            if (inputSummary) step.inputSummary = inputSummary
+            if (outputSummary) step.outputSummary = outputSummary
+            step.status = mappedStatus
+          }
+          emitProgress()
+          return
+        }
+
+        if (kind === 'plan' && Array.isArray(update.entries) && update.entries.length > 0) {
+          const activeEntry =
+            update.entries.find((e) => e.status === 'in_progress') || update.entries[0]
+          const hasPending = update.entries.some(
+            (e) => e.status === 'in_progress' || e.status === 'pending'
+          )
+          const doneCount = update.entries.filter(
+            (e) => e.status === 'completed' || e.status === 'done'
+          ).length
+          const planStepId = 'acp_plan_step'
+          let planStep = toolStepById.get(planStepId)
+          const label = activeEntry?.content
+            ? `Rencana: ${String(activeEntry.content).slice(0, 90)}`
+            : `Menyusun rencana (${update.entries.length} langkah)`
+          const detail = `${doneCount}/${update.entries.length} langkah`
+          const planStatus = hasPending ? 'loading' : 'done'
+          if (!planStep) {
+            planStep = { id: planStepId, type: 'plan', toolName: 'plan', label, status: planStatus, detail }
+            toolStepById.set(planStepId, planStep)
+            turnSteps.push(planStep)
+          } else {
+            planStep.label = label
+            planStep.status = planStatus
+            planStep.detail = detail
+          }
           emitProgress()
         }
-        return
-      }
-
-      if (kind === 'tool_call' || kind === 'tool_call_update') {
-        finishThinkingStep()
-        const callId = update.toolCallId || update.id || generateId('tool')
-        const mcpMeta = update._meta?.mcp
-        const rawTitle = String(update.title || update.name || update.kind || '').trim()
-        const rawToolName = String(update.name || update.kind || rawTitle || 'tool').trim()
-        const isSiliconMcp =
-          mcpMeta?.server === 'silicon_app' ||
-          (update._meta?.is_mcp_tool_call && rawTitle.startsWith('silicon_app_')) ||
-          ignoredMcpToolCallIds.has(callId)
-
-        if (isSiliconMcp) {
-          ignoredMcpToolCallIds.add(callId)
-          return
-        }
-        if (kind === 'tool_call_update' && !toolStepById.has(callId) && !rawTitle) {
-          return
-        }
-        const rawStatus = String(update.status || 'in_progress').toLowerCase()
-        const mappedStatus =
-          rawStatus === 'completed' || rawStatus === 'done' || rawStatus === 'success'
-            ? 'done'
-            : rawStatus === 'failed' || rawStatus === 'error' || rawStatus === 'cancelled' || rawStatus === 'canceled'
-              ? 'error'
-              : 'loading'
-        const detail = formatAcpToolDetail(update)
-        const inputSummary = summarizeAcpToolInput(update)
-        const outputSummary = summarizeAcpToolOutput(update)
-
-        let step = toolStepById.get(callId)
-        if (!step) {
-          step = {
-            id: `acp_tool_${callId}`,
-            type: 'tool',
-            toolName: rawToolName,
-            label: rawTitle || 'Menjalankan alat',
-            status: mappedStatus,
-            detail,
-            ...(inputSummary ? { inputSummary } : {}),
-            ...(outputSummary ? { outputSummary } : {})
-          }
-          toolStepById.set(callId, step)
-          turnSteps.push(step)
-        } else {
-          if (update.title || update.name) step.label = String(update.title || update.name)
-          if (update.name || update.kind) step.toolName = String(update.name || update.kind)
-          if (detail) step.detail = detail
-          if (inputSummary) step.inputSummary = inputSummary
-          if (outputSummary) step.outputSummary = outputSummary
-          step.status = mappedStatus
-        }
-        emitProgress()
-        return
-      }
-
-      if (kind === 'plan' && Array.isArray(update.entries) && update.entries.length > 0) {
-        const activeEntry =
-          update.entries.find((e) => e.status === 'in_progress') || update.entries[0]
-        const hasPending = update.entries.some(
-          (e) => e.status === 'in_progress' || e.status === 'pending'
-        )
-        const doneCount = update.entries.filter(
-          (e) => e.status === 'completed' || e.status === 'done'
-        ).length
-        const planStepId = 'acp_plan_step'
-        let planStep = toolStepById.get(planStepId)
-        const label = activeEntry?.content
-          ? `Rencana: ${String(activeEntry.content).slice(0, 90)}`
-          : `Menyusun rencana (${update.entries.length} langkah)`
-        const detail = `${doneCount}/${update.entries.length} langkah`
-        const planStatus = hasPending ? 'loading' : 'done'
-        if (!planStep) {
-          planStep = { id: planStepId, type: 'plan', toolName: 'plan', label, status: planStatus, detail }
-          toolStepById.set(planStepId, planStep)
-          turnSteps.push(planStep)
-        } else {
-          planStep.label = label
-          planStep.status = planStatus
-          planStep.detail = detail
-        }
-        emitProgress()
       }
     }
-  }
-  client.activeTurns.set(sessionId, turnContext)
+    client.activeTurns.set(sessionId, turnContext)
 
-  try {
     const composedText =
       isNew && !supportsSystemPromptAppend && systemPreamble
         ? `${systemPreamble}\n\n---\nPermintaan pelajar:\n${promptText}`
@@ -2920,7 +2959,7 @@ export async function runAcpPromptTurn({
     if (mcpHandler) {
       unregisterMcpTurnHandler(threadId, mcpHandler)
     }
-    if (client.activeTurns.get(sessionId) === turnContext) {
+    if (sessionId && turnContext && client.activeTurns.get(sessionId) === turnContext) {
       client.activeTurns.delete(sessionId)
     }
   }
