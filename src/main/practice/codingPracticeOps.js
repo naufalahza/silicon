@@ -11,6 +11,7 @@ import {
   listPracticeItems
 } from './practiceRepository.js'
 import { ensureSolutionFile, runCodingTests } from './codingRunner.js'
+import { resolveCodingSubmissionOutcome } from '../utils/codingEvaluation.js'
 
 export async function saveCodingDraft({ workspacePath, filePath, code = '', language = null }) {
   const doc = await readPracticeItemInternal(workspacePath, filePath)
@@ -297,14 +298,20 @@ export async function submitCodingSolution({
 Tugasmu:
 1. Tinjau kode perbaikan pelajar dibandingkan kode bermasalah awal, hasil eksekusi test case (termasuk kasus tersembunyi), kompleksitas waktu & ruang, serta kebersihan perbaikan bug.
 2. Pastikan akar penyebab bug benar-benar diperbaiki dengan bersih (bukan hardcode atau tambal sulam rapuh).
-3. PENTING — Deteksi False Negative Lingkungan Eksekusi: Jika hasil test case gagal karena error loader/lingkungan OS atau konfigurasi compiler/runtime (misalnya kode exit Windows 3221225785 / 0xC0000139 Entry Point Not Found DLL, 3221225781 / 0xC0000135 DLL Not Found, shared library missing, atau stdout kosong dengan exit code NTSTATUS) yang BUKAN disebabkan oleh kode pelajar, JANGAN salahkan kode pelajar. Evaluasi kebenaran logika kode pelajar secara langsung (beri verdict "accepted" jika logika & implementasi kode sudah benar) dan jelaskan secara transparan bahwa kegagalan test runner disebabkan masalah lingkungan eksekusi beserta saran perbaikannya (mis. mengaktifkan flag -static di Setelan Bahasa & CLI).
+3. PENTING — Deteksi False Negative (Lingkungan Eksekusi & Konfigurasi Kasus Uji):
+   - Jika test case gagal karena error loader/lingkungan OS atau konfigurasi compiler/runtime (misalnya kode exit Windows 3221225785 / 0xC0000139 Entry Point Not Found DLL, 3221225781 / 0xC0000135 DLL Not Found, shared library missing, atau stdout kosong dengan exit code NTSTATUS) yang BUKAN disebabkan oleh kode pelajar, JANGAN salahkan kode pelajar.
+   - Jika test case gagal karena konfigurasi kasus uji bermasalah (misalnya output yang diharapkan bernilai kosong "" padahal deskripsi soal jelas mengharapkan output tertentu, atau perbedaan format spasi/baris baru minor yang tetap memenuhi spesifikasi soal), JANGAN salahkan kode pelajar.
+   - Dalam kedua situasi false negative di atas, evaluasi kebenaran logika & perbaikan kode pelajar secara langsung terhadap deskripsi soal: beri verdict "accepted" jika implementasi sudah benar, lalu jelaskan secara transparan penyebab false negative pada test runner.
 4. Jika solusi memang belum benar secara logika atau masih ada celah, JANGAN langsung menuliskan kode solusi lengkap — berikan panduan terarah agar pelajar bisa memperbaikinya sendiri.
 5. Gunakan Bahasa Indonesia yang jelas dan konstruktif.
 6. Kembalikan HANYA satu objek JSON valid.`
     : `Kamu adalah Mentor Coding & Reviewer Kode Software Engineering.
 Tugasmu:
 1. Tinjau solusi kode pelajar berdasarkan deskripsi masalah, hasil eksekusi test case (termasuk kasus tersembunyi), kompleksitas waktu & ruang, serta kualitas rekayasa kode.
-2. PENTING — Deteksi False Negative Lingkungan Eksekusi: Jika hasil test case gagal karena error loader/lingkungan OS atau konfigurasi compiler/runtime (misalnya kode exit Windows 3221225785 / 0xC0000139 Entry Point Not Found DLL, 3221225781 / 0xC0000135 DLL Not Found, shared library missing, atau stdout kosong dengan exit code NTSTATUS) yang BUKAN disebabkan oleh kode pelajar, JANGAN salahkan kode pelajar. Evaluasi kebenaran logika kode pelajar secara langsung (beri verdict "accepted" jika logika & implementasi kode sudah benar) dan jelaskan secara transparan bahwa kegagalan test runner disebabkan masalah lingkungan eksekusi beserta saran perbaikannya (mis. mengaktifkan flag -static di Setelan Bahasa & CLI).
+2. PENTING — Deteksi False Negative (Lingkungan Eksekusi & Konfigurasi Kasus Uji):
+   - Jika test case gagal karena error loader/lingkungan OS atau konfigurasi compiler/runtime (misalnya kode exit Windows 3221225785 / 0xC0000139 Entry Point Not Found DLL, 3221225781 / 0xC0000135 DLL Not Found, shared library missing, atau stdout kosong dengan exit code NTSTATUS) yang BUKAN disebabkan oleh kode pelajar, JANGAN salahkan kode pelajar.
+   - Jika test case gagal karena konfigurasi kasus uji bermasalah (misalnya output yang diharapkan bernilai kosong "" padahal deskripsi soal jelas mengharapkan output tertentu, atau perbedaan format spasi/baris baru minor yang tetap memenuhi spesifikasi soal), JANGAN salahkan kode pelajar.
+   - Dalam kedua situasi false negative di atas, evaluasi kebenaran logika kode pelajar secara langsung terhadap deskripsi soal: beri verdict "accepted" jika implementasi sudah benar, lalu jelaskan secara transparan penyebab false negative pada test runner.
 3. Jika solusi memang belum benar secara logika atau memiliki celah, JANGAN langsung menuliskan kode solusi lengkap — berikan analisis bug dan panduan perbaikan agar pelajar dapat menyelesaikannya sendiri.
 4. Gunakan Bahasa Indonesia yang jelas dan konstruktif.
 5. Kembalikan HANYA satu objek JSON valid.`
@@ -312,9 +319,12 @@ Tugasmu:
   const envNotice = runResult.hasEnvironmentError && runResult.environmentError
     ? `\nPERINGATAN FALSE NEGATIVE LINGKUNGAN EKSEKUSI: Sistem mendeteksi kegagalan loader/lingkungan OS (${runResult.environmentError.codeHex || runResult.environmentError.exitCode} — ${runResult.environmentError.title}). ${runResult.environmentError.message} Saran: ${runResult.environmentError.suggestion}\n`
     : ''
+  const testConfigNotice = runResult.hasTestConfigIssue && runResult.testConfigIssue
+    ? `\nPERINGATAN FALSE NEGATIVE KONFIGURASI KASUS UJI: ${runResult.testConfigIssue.message}\n`
+    : ''
 
   const testSummaryText = runResult.ok
-    ? `Lulus ${runResult.passedCount}/${runResult.totalCount} test case.${envNotice}\nDetail:\n${JSON.stringify(
+    ? `Lulus ${runResult.passedCount}/${runResult.totalCount} test case.${envNotice}${testConfigNotice}\nDetail:\n${JSON.stringify(
         runResult.results.map((r) => ({
           description: r.description,
           passed: r.passed,
@@ -408,19 +418,10 @@ Kembalikan HANYA JSON valid dengan struktur berikut:
     }
   }
 
-  const isSolved =
-    runResult.ok && !runResult.hasEnvironmentError
-      ? Boolean(runResult.allPassed)
-      : Boolean(review && review.verdict === 'accepted')
-
-  const score =
-    runResult.ok && runResult.totalCount > 0
-      ? Math.round((runResult.passedCount / runResult.totalCount) * 100)
-      : isSolved
-        ? 100
-        : 0
-
-  const nextStatus = isSolved ? 'solved' : 'attempted'
+  const { isSolved, score, nextStatus } = resolveCodingSubmissionOutcome({
+    runResult,
+    review
+  })
   await withPracticeFileLock(doc.path, async () => {
     const latestDoc = (await readPracticeItemInternal(workspacePath, doc.path)) || doc
     const updatedSpec = {

@@ -164,6 +164,24 @@
             </div>
           {/if}
 
+          {#if runResult.hasTestConfigIssue && runResult.testConfigIssue}
+            <div
+              class="rounded-lg border p-3 font-sans text-xs space-y-1.5"
+              style="background-color: color-mix(in srgb, var(--accent-yellow) 10%, var(--bg-secondary)); border-color: color-mix(in srgb, var(--accent-yellow) 35%, transparent);"
+            >
+              <div class="flex items-center gap-1.5 font-semibold text-[var(--accent-yellow)]">
+                <AlertTriangle class="w-3.5 h-3.5 shrink-0" />
+                <span>{runResult.testConfigIssue.title}</span>
+              </div>
+              <p class="text-[var(--text-primary)] leading-relaxed">
+                {runResult.testConfigIssue.message}
+              </p>
+              <p class="text-[var(--text-secondary)] leading-relaxed">
+                {runResult.testConfigIssue.suggestion}
+              </p>
+            </div>
+          {/if}
+
           {#each results as resCase, idx (resCase.id || idx)}
             {@const status = getCaseStatus(resCase)}
             {@const hasStdout = String(resCase.actualOutput ?? '') !== ''}

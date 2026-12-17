@@ -15,6 +15,10 @@ import {
   buildLanguageExecutionPlan,
   diagnoseExecutionEnvironmentError
 } from '../utils/codingRunnerConfig.js'
+import {
+  normalizeOutputForCompare,
+  diagnoseTestConfigIssue
+} from '../utils/codingEvaluation.js'
 import { normalizeCodingLanguageLabel } from '../practiceParser.js'
 import { getLangMeta, buildDefaultStarterTemplate } from './codingTemplates.js'
 import { readPracticeItemInternal } from './practiceRepository.js'
@@ -234,15 +238,6 @@ async function prepareExecutionCommand(language, solutionAbs, solutionDir) {
   }
 }
 
-function normalizeOutputForCompare(str = '') {
-  return String(str || '')
-    .replace(/\r\n/g, '\n')
-    .split('\n')
-    .map((line) => line.trimEnd())
-    .join('\n')
-    .trim()
-}
-
 export async function ensureSolutionFile(workspacePath, doc, codeOverride = null, languageOverride = null) {
   const activeLang = normalizeCodingLanguageLabel(
     languageOverride || doc.meta.language || doc.spec?.language || 'Python',
@@ -346,6 +341,7 @@ export async function runCodingTests({
   const effectiveCases = includeHidden ? allCases : allCases.filter((tc) => !tc.isHidden)
 
   const results = []
+  const rawCaseOutcomes = []
   let passedCount = 0
   let firstEnvironmentError = null
 
@@ -354,6 +350,12 @@ export async function runCodingTests({
       cwd: solutionDir,
       stdinText: String(tc.input ?? ''),
       timeoutMs: RUN_TIMEOUT_MS
+    })
+
+    rawCaseOutcomes.push({
+      exitCode: execRes.exitCode,
+      timedOut: execRes.timedOut,
+      stdout: execRes.stdout
     })
 
     const actualNorm = normalizeOutputForCompare(execRes.stdout)
@@ -395,15 +397,20 @@ export async function runCodingTests({
     })
   }
 
+  const allPassed = effectiveCases.length > 0 && passedCount === effectiveCases.length
+  const testConfigIssue = allPassed ? null : diagnoseTestConfigIssue(effectiveCases, rawCaseOutcomes)
+
   return {
     ok: true,
     mode: includeHidden ? 'all' : 'visible',
     ranAt: new Date().toISOString(),
     passedCount,
     totalCount: effectiveCases.length,
-    allPassed: effectiveCases.length > 0 && passedCount === effectiveCases.length,
+    allPassed,
     hasEnvironmentError: Boolean(firstEnvironmentError),
     environmentError: firstEnvironmentError,
+    hasTestConfigIssue: Boolean(testConfigIssue),
+    testConfigIssue,
     results
   }
 }

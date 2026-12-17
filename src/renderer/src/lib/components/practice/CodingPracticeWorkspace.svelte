@@ -630,7 +630,7 @@
 </script>
 
 <div
-  class="h-full flex flex-col bg-[var(--bg-primary)] overflow-hidden {isResizingConsole
+  class="h-full w-full min-w-0 flex flex-col bg-[var(--bg-primary)] overflow-hidden {isResizingConsole
     ? 'select-none cursor-row-resize'
     : ''}"
 >

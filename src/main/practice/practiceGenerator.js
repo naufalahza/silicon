@@ -434,7 +434,7 @@ Aturan Penting:
 4. Sertakan penanda bagian yang tidak boleh diubah serta type hint eksplisit pada starterCode:
 ${templateQualityRules}
 5. Sertakan objek bugIdentification untuk Tahap 1 agar pelajar HARUS mengidentifikasi akar penyebab bug sebelum editor terbuka untuk mengedit kode. Tipe bisa "markdown_text", "short_text", atau "multiple_choice" (WAJIB tepat 5 opsi A-E bila pilihan ganda).
-6. Pastikan seluruh test case memiliki input dan expectedOutput 100% akurat sesuai perilaku program yang BENAR setelah bug diperbaiki.
+6. Pastikan seluruh test case memiliki input dan expectedOutput 100% akurat sesuai perilaku program yang BENAR setelah bug diperbaiki (jangan pernah mengosongkan expectedOutput bila program memang mencetak output).
 7. Keluarkan HANYA satu objek JSON valid tanpa teks tambahan di luar JSON.${skillsText}`
     : `Kamu adalah Mentor & Perancang Tantangan Implementasi Kode (Algoritma, Struktur Data, & Rekayasa Perangkat Lunak).
 Gunakan Bahasa Indonesia yang jelas, presisi, dan profesional.
@@ -443,7 +443,7 @@ Aturan Penting:
 2. ${languageDirective}
 3. starterCode WAJIB berupa kerangka kode bersih dalam bahasa ${effectiveLangMeta.label} tanpa membocorkan solusi akhir, serta memenuhi syarat struktur berikut:
 ${templateQualityRules}
-4. Pastikan seluruh test case memiliki "input" dan "expectedOutput" yang 100% akurat dan terverifikasi secara matematis/logis.
+4. Pastikan seluruh test case memiliki "input" dan "expectedOutput" yang 100% akurat dan terverifikasi secara matematis/logis (jangan pernah mengosongkan expectedOutput bila program memang mencetak output).
 5. Keluarkan HANYA satu objek JSON valid tanpa teks tambahan di luar JSON.${skillsText}`
 
   const bugIdSchemaSnippet = isDebugging
@@ -542,9 +542,17 @@ Pastikan minimal ada 4 testCases (2 visible isHidden: false, dan 2 hidden isHidd
     id: `tc_${idx + 1}`,
     description: String(tc.description || `Kasus Uji ${idx + 1}`).trim(),
     input: String(tc.input ?? ''),
-    expectedOutput: String(tc.expectedOutput ?? ''),
-    isHidden: Boolean(tc.isHidden)
+    expectedOutput: String(tc.expectedOutput ?? tc.expected_output ?? tc.expected ?? tc.output ?? ''),
+    isHidden: Boolean(tc.isHidden ?? tc.is_hidden)
   }))
+
+  const hasAnyExpectedOutput = testCases.some((tc) => tc.expectedOutput.trim() !== '')
+  if (!hasAnyExpectedOutput) {
+    throw new AiServiceError(
+      'AI menghasilkan kasus uji tanpa nilai output yang diharapkan. Silakan coba generate ulang.',
+      { code: 'INVALID_AI_OUTPUT', provider: aiRes.provider }
+    )
+  }
 
   const hints = Array.isArray(parsed.hints)
     ? parsed.hints.map((h) => String(h || '').trim()).filter(Boolean)
@@ -697,7 +705,7 @@ export async function createPracticeFromStructuredData({
       id: `tc_${idx + 1}`,
       description: String(tc?.description || `Kasus Uji ${idx + 1}`).trim(),
       input: String(tc?.input ?? ''),
-      expectedOutput: String(tc?.expectedOutput ?? tc?.expected_output ?? ''),
+      expectedOutput: String(tc?.expectedOutput ?? tc?.expected_output ?? tc?.expected ?? tc?.output ?? ''),
       isHidden: Boolean(tc?.isHidden ?? tc?.is_hidden)
     }))
     const normalizedHints = Array.isArray(hints)
