@@ -560,6 +560,20 @@ export function readSourceDomTextAndOffsets(rootEl) {
 
     if (node.nodeType !== Node.ELEMENT_NODE) return
 
+    if (node.hasAttribute('data-raw-text')) {
+      const raw = node.getAttribute('data-raw-text') || ''
+      if (activeRange) {
+        if (node.contains(activeRange.startContainer) && selStart === null) {
+          selStart = text.length
+        }
+        if (node.contains(activeRange.endContainer) && selEnd === null) {
+          selEnd = text.length + raw.length
+        }
+      }
+      text += raw
+      return
+    }
+
     const tag = node.tagName.toLowerCase()
     if (tag === 'br') {
       if (node.hasAttribute('data-trailing-sentinel')) {
@@ -610,12 +624,45 @@ export function setSourceDomSelectionOffsets(rootEl, startOffset = 0, endOffset 
 
   function resolvePoint(targetOffset) {
     const target = Math.max(0, Number(targetOffset) || 0)
-    const walker = document.createTreeWalker(rootEl, NodeFilter.SHOW_TEXT, null)
+    const walker = document.createTreeWalker(
+      rootEl,
+      NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT,
+      {
+        acceptNode(n) {
+          if (n.nodeType === Node.ELEMENT_NODE) {
+            if (n.hasAttribute('data-raw-text')) return NodeFilter.FILTER_ACCEPT
+            return NodeFilter.FILTER_SKIP
+          }
+          let p = n.parentNode
+          while (p && p !== rootEl) {
+            if (p.nodeType === Node.ELEMENT_NODE && p.hasAttribute('data-raw-text')) {
+              return NodeFilter.FILTER_REJECT
+            }
+            p = p.parentNode
+          }
+          return NodeFilter.FILTER_ACCEPT
+        }
+      }
+    )
     let pos = 0
     let node = walker.nextNode()
-    let lastNode = null
+    let lastTextNode = null
 
     while (node) {
+      if (node.nodeType === Node.ELEMENT_NODE) {
+        const raw = node.getAttribute('data-raw-text') || ''
+        if (target <= pos + raw.length) {
+          const parent = node.parentNode
+          const idx = Array.prototype.indexOf.call(parent.childNodes, node)
+          if (idx >= 0) {
+            return { container: parent, offset: target <= pos ? idx : idx + 1 }
+          }
+        }
+        pos += raw.length
+        node = walker.nextNode()
+        continue
+      }
+
       const len = node.nodeValue?.length || 0
       if (target < pos + len) {
         return { container: node, offset: target - pos }
@@ -630,12 +677,17 @@ export function setSourceDomSelectionOffsets(rootEl, startOffset = 0, endOffset 
           }
         }
         if (nextNode && (node.nodeValue || '').endsWith('\n')) {
-          return { container: nextNode, offset: 0 }
+          if (nextNode.nodeType === Node.TEXT_NODE) {
+            return { container: nextNode, offset: 0 }
+          }
+          const parent = nextNode.parentNode
+          const idx = Array.prototype.indexOf.call(parent.childNodes, nextNode)
+          if (idx >= 0) return { container: parent, offset: idx }
         }
         return { container: node, offset: len }
       }
       pos += len
-      lastNode = node
+      lastTextNode = node
       node = walker.nextNode()
     }
 
@@ -646,8 +698,8 @@ export function setSourceDomSelectionOffsets(rootEl, startOffset = 0, endOffset 
         return { container: parent, offset: idx }
       }
     }
-    if (lastNode) {
-      return { container: lastNode, offset: lastNode.nodeValue?.length || 0 }
+    if (lastTextNode) {
+      return { container: lastTextNode, offset: lastTextNode.nodeValue?.length || 0 }
     }
     return { container: rootEl, offset: 0 }
   }

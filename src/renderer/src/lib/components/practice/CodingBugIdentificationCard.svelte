@@ -12,6 +12,7 @@
     Loader2
   } from 'lucide-svelte'
   import { renderPracticeMarkdown, renderInlineMarkdown } from './practiceUtils.js'
+  import LiveMarkdownEditor from '../LiveMarkdownEditor.svelte'
 
   let {
     bugIdentification,
@@ -183,13 +184,16 @@
           {/if}
         </div>
       {:else}
-        <textarea
-          bind:value={bugAnswerText}
-          rows="4"
-          disabled={isEvaluatingBug}
-          placeholder="Jelaskan baris/bagian kode mana yang bermasalah dan mengapa menyebabkan hasil salah (mendukung Markdown & $LaTeX$)..."
-          class="w-full resize-y px-3 py-2 rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-xs leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)]"
-        ></textarea>
+        <div class="rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] overflow-hidden focus-within:border-[var(--accent-blue)] transition-colors">
+          <LiveMarkdownEditor
+            bind:value={bugAnswerText}
+            disabled={isEvaluatingBug}
+            minRows={4}
+            maxRows={10}
+            ariaLabel="Identifikasi bug dalam format Markdown"
+            placeholder="Jelaskan baris/bagian kode mana yang bermasalah dan mengapa menyebabkan hasil salah (mendukung Markdown & $LaTeX$)..."
+          />
+        </div>
       {/if}
     </div>
   {/if}

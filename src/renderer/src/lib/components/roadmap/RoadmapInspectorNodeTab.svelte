@@ -224,7 +224,7 @@
         value={selectedNode.description ?? ''}
         oninput={(e) => onUpdateNode(selectedNode.id, { description: e.currentTarget.value })}
         placeholder="Jelaskan konsep inti, tujuan belajar, atau cakupan topik ini..."
-        class="w-full px-2.5 py-2 rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-xs font-sans text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)] resize-y leading-relaxed select-text"
+        class="w-full px-2.5 py-2 rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-xs font-sans text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)] resize-none leading-relaxed select-text"
       ></textarea>
     </div>
 

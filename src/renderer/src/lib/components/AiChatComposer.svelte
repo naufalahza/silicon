@@ -18,6 +18,7 @@
   } from './chat/composerDomUtils.js'
   import ComposerSuggestionsPopover from './chat/ComposerSuggestionsPopover.svelte'
   import ComposerControlsBar from './chat/ComposerControlsBar.svelte'
+  import { renderLiveMarkdownInline } from '$lib/markdown/liveMarkdown.js'
 
   let {
     workspacePath = '',
@@ -209,7 +210,10 @@
       })
   })
 
-  function renderDomFromText(rawText, targetCursorPos = null) {
+  let isInputFocused = false
+  let lastLiveRenderKey = ''
+
+  function renderDomFromText(rawText, targetCursorPos = null, { restoreSelection = true } = {}) {
     const clean = String(rawText || '')
     inputText = clean
     if (targetCursorPos !== null) {
@@ -220,6 +224,7 @@
     if (!inputEl) return
     if (!clean) {
       inputEl.innerHTML = ''
+      lastLiveRenderKey = ''
       return
     }
 
@@ -230,15 +235,34 @@
     })
 
     const frag = document.createDocumentFragment()
+    let segOffset = 0
     for (const seg of segments) {
       if (seg.kind === 'mention' || seg.kind === 'skill') {
         frag.appendChild(createInlineChipElement(seg))
+        segOffset += String(seg.value || '').length
       } else if (seg.value) {
-        frag.appendChild(document.createTextNode(seg.value))
+        const html = renderLiveMarkdownInline(seg.value, {
+          selStart: isInputFocused ? inputCursorPos : -1,
+          selEnd: isInputFocused ? inputCursorPos : -1,
+          isFocused: isInputFocused,
+          baseOffset: segOffset
+        })
+        const tpl = document.createElement('template')
+        tpl.innerHTML = html
+        frag.appendChild(tpl.content)
+        segOffset += String(seg.value || '').length
       }
     }
+    if (clean.endsWith('\n')) {
+      const sentinel = document.createElement('br')
+      sentinel.setAttribute('data-trailing-sentinel', 'true')
+      frag.appendChild(sentinel)
+    }
     inputEl.replaceChildren(frag)
-    setCursorOffsetInDom(inputEl, inputCursorPos)
+    lastLiveRenderKey = `${clean}::${isInputFocused ? inputCursorPos : -1}`
+    if (restoreSelection && isInputFocused) {
+      setCursorOffsetInDom(inputEl, inputCursorPos)
+    }
   }
 
   let undoStack = [{ text: '', cursor: 0 }]
@@ -348,6 +372,39 @@
     if (slashDismissedAt >= 0 && !before.includes('/')) {
       slashDismissedAt = -1
     }
+    const nextKey = `${text}::${isInputFocused ? inputCursorPos : -1}`
+    if (text && nextKey !== lastLiveRenderKey && !mentionQueryState && !slashQueryState) {
+      renderDomFromText(text, inputCursorPos)
+    }
+  }
+
+  function handleComposerClick(e) {
+    const widget = e?.target?.closest?.('[data-token-start]')
+    if (widget && inputEl?.contains(widget)) {
+      const tokStart = Number(widget.getAttribute('data-token-start'))
+      const tokEnd = Number(widget.getAttribute('data-token-end'))
+      if (Number.isFinite(tokStart) && Number.isFinite(tokEnd)) {
+        const raw = widget.getAttribute('data-raw-text') || ''
+        const innerOffset = raw.startsWith('$$') ? 2 : raw.startsWith('$') ? 1 : 0
+        isInputFocused = true
+        inputEl.focus()
+        renderDomFromText(inputText, Math.min(tokEnd, tokStart + innerOffset))
+        return
+      }
+    }
+    syncInputCursorPos()
+  }
+
+  function handleComposerFocus() {
+    isInputFocused = true
+    syncInputCursorPos()
+  }
+
+  function handleComposerBlur() {
+    isInputFocused = false
+    if (inputText) {
+      renderDomFromText(inputText, inputCursorPos, { restoreSelection: false })
+    }
   }
 
   function handleInput(e) {
@@ -409,7 +466,8 @@
 
     const currentSigs = getDomChipSignatures(inputEl)
     const expectedSigs = expectedTokens.join('|')
-    if (currentSigs !== expectedSigs && !cursorInsideCompletedToken) {
+    const hasLiveSyntax = /[*_`~$[\]]/.test(serialized)
+    if ((currentSigs !== expectedSigs || hasLiveSyntax) && !cursorInsideCompletedToken) {
       renderDomFromText(serialized, cursorPos)
     }
   }
@@ -678,14 +736,16 @@
               spellcheck="false"
               oninput={handleInput}
               onpaste={handlePaste}
-              onclick={syncInputCursorPos}
+              onclick={handleComposerClick}
               onkeyup={syncInputCursorPos}
-              onfocus={syncInputCursorPos}
+              onfocus={handleComposerFocus}
+              onblur={handleComposerBlur}
               onkeydown={handleKeydown}
               onwheel={(e) => e.stopPropagation()}
-              class="composer-ce w-full bg-transparent py-1 text-sm font-sans text-[var(--text-primary)] leading-relaxed focus:outline-none {isEmptyState
+              style="max-height: calc(15 * 1.625em + 8px);"
+              class="composer-ce w-full bg-transparent py-1 text-sm font-sans text-[var(--text-primary)] leading-[1.625] focus:outline-none {isEmptyState
                 ? 'min-h-[60px]'
-                : 'min-h-[30px]'} max-h-[min(460px,52vh)] overflow-y-auto whitespace-pre-wrap break-words cursor-text {isBusy
+                : 'min-h-[30px]'} overflow-y-auto whitespace-pre-wrap break-words cursor-text {isBusy
                 ? 'opacity-60 pointer-events-none'
                 : ''}"
             ></div>

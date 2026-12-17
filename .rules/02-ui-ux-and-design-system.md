@@ -73,8 +73,9 @@ Seluruh komponen Svelte wajib menggunakan CSS Custom Properties dari `app.css` a
 
 ---
 
-## 4. Aksesibilitas & Keyboard Ergonomics
+## 4. Aksesibilitas, Kontrol Input, & Keyboard Ergonomics
 
+- **Standar Default `textarea` (`resize: none;`):** Secara default, **seluruh elemen `<textarea>` wajib memiliki `resize: none;`** (dilarang membiarkan *resize handle* bawaan browser). Jika input membutuhkan perluasan vertikal, gunakan pertumbuhan otomatis berbasis baris teks hingga batas maksimal (`maxRows`, mis. `15` untuk AI prompt, `10` untuk teks soal dan proses berpikir) lalu tampilkan scrollbar (`overflow-y: auto`).
 - Jangan pernah memasang `focus:outline-none` tanpa pengganti `focus-visible:ring-1 focus-visible:ring-[var(--accent-blue)]`.
 - Jangan menaruh elemen interaktif di dalam elemen interaktif (`<button>` di dalam `<button>` atau `role="tab"`).
 - Setiap elemen `role="button"` non-native wajib menangani tombol **`Enter` dan `Space`**.

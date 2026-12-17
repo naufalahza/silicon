@@ -1,6 +1,7 @@
 <script>
   import { ChevronDown, ChevronUp, CornerDownLeft } from 'lucide-svelte'
   import { renderChatMarkdown, renderChatInlineMarkdown } from './chatHelpers.js'
+  import LiveMarkdownEditor from '../LiveMarkdownEditor.svelte'
 
   let {
     pendingQuestion,
@@ -122,14 +123,17 @@
           >
             Proses Berpikir (Opsional)
           </label>
-          <textarea
-            id="probing-working-process"
-            rows="2"
-            bind:value={probingWorkingProcessInput}
-            disabled={isBusy}
-            placeholder="Tuliskan diketahui, ditanya, dan langkah penyelesaianmu sebelum memilih jawaban (opsional)..."
-            class="w-full min-h-[56px] max-h-[160px] resize-none border-0 rounded-lg bg-[var(--bg-primary)] px-3 py-2 text-xs font-sans text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none transition-colors disabled:opacity-50"
-          ></textarea>
+          <div class="rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] overflow-hidden focus-within:border-[var(--accent-blue)] transition-colors">
+            <LiveMarkdownEditor
+              id="probing-working-process"
+              bind:value={probingWorkingProcessInput}
+              disabled={isBusy}
+              minRows={2}
+              maxRows={10}
+              ariaLabel="Proses Berpikir"
+              placeholder="Tuliskan diketahui, ditanya, dan langkah penyelesaianmu sebelum memilih jawaban (mendukung Markdown & $LaTeX$)..."
+            />
+          </div>
         </div>
       {/if}
 

@@ -10,14 +10,10 @@
     Hash,
     Type,
     FileCode2,
-    Bold,
-    Italic,
-    Code,
-    Sigma,
-    List,
     Eye,
     PenLine
   } from 'lucide-svelte'
+  import LiveMarkdownEditor from '../LiveMarkdownEditor.svelte'
   import {
     isValidNumericInput,
     renderPracticeMarkdown,
@@ -39,7 +35,6 @@
 
   // Mode editor untuk markdown_text: 'write' | 'preview'
   let mdTab = $state('write')
-  let mdTextareaEl = $state(null)
 
   const answerType = $derived(answer?.type || 'short_text')
   const isEvaluated = $derived(Boolean(answer?.status && answer.status !== 'unanswered'))
@@ -367,87 +362,16 @@
           class="rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] overflow-hidden focus-within:border-[var(--accent-blue)] transition-colors"
         >
           {#if mdTab === 'write'}
-            <div
-              class="flex flex-wrap items-center gap-1 px-2.5 py-1.5 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/45"
-            >
-              <button
-                type="button"
-                title="Tebal (**teks**)"
-                disabled={isEvaluating}
-                onclick={() => insertMarkdownSnippet('**', '**', 'teks tebal')}
-                class="p-1.5 rounded text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
-              >
-                <Bold class="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                title="Miring (*teks*)"
-                disabled={isEvaluating}
-                onclick={() => insertMarkdownSnippet('*', '*', 'teks miring')}
-                class="p-1.5 rounded text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
-              >
-                <Italic class="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                title="Kode inline (`kode`)"
-                disabled={isEvaluating}
-                onclick={() => insertMarkdownSnippet('`', '`', 'kode')}
-                class="p-1.5 rounded text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
-              >
-                <Code class="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                title="Blok kode"
-                disabled={isEvaluating}
-                onclick={() => insertMarkdownSnippet('\n```\n', '\n```\n', '// kode')}
-                class="px-1.5 py-1 rounded text-[11px] font-mono text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
-              >
-                {'</>'}
-              </button>
-              <span class="w-px h-4 bg-[var(--border-subtle)] mx-0.5"></span>
-              <button
-                type="button"
-                title="Rumus LaTeX inline ($...$)"
-                disabled={isEvaluating}
-                onclick={() => insertMarkdownSnippet('$', '$', '\\Theta(n \\lg n)')}
-                class="inline-flex items-center gap-1 px-1.5 py-1 rounded text-[11px] font-mono text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
-              >
-                <Sigma class="w-3.5 h-3.5" />
-                <span>$..$</span>
-              </button>
-              <button
-                type="button"
-                title="Rumus LaTeX blok ($$...$$)"
-                disabled={isEvaluating}
-                onclick={() => insertMarkdownSnippet('\n$$\n', '\n$$\n', 'T(n) = 2T(n/2) + \\Theta(n)')}
-                class="px-1.5 py-1 rounded text-[11px] font-mono text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
-              >
-                $$
-              </button>
-              <span class="w-px h-4 bg-[var(--border-subtle)] mx-0.5"></span>
-              <button
-                type="button"
-                title="Daftar poin"
-                disabled={isEvaluating}
-                onclick={() => insertMarkdownSnippet('\n- ', '', 'Poin argumen')}
-                class="p-1.5 rounded text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
-              >
-                <List class="w-3.5 h-3.5" />
-              </button>
-            </div>
-
-            <textarea
-              bind:this={mdTextareaEl}
+            <LiveMarkdownEditor
               id={`ans-md-${targetId}`}
-              rows="6"
-              disabled={isEvaluating}
               value={currentValue}
-              oninput={(e) => handleTextChange(e.currentTarget.value)}
+              disabled={isEvaluating}
+              minRows={4}
+              maxRows={10}
+              ariaLabel="Jawaban Markdown"
               placeholder="Tuliskan penjelasan, langkah pembuktian, atau analisis jawabanmu dengan Markdown dan $LaTeX$..."
-              class="w-full min-h-[140px] max-h-[420px] resize-y px-3.5 py-2.5 bg-transparent text-[13.5px] font-mono leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none disabled:opacity-70"
-            ></textarea>
+              onChange={(nextVal) => handleTextChange(nextVal)}
+            />
           {:else}
             <div class="min-h-[140px] px-4 py-3">
               {#if markdownPreviewHtml}
@@ -474,15 +398,18 @@
       >
         Proses Berpikir / Langkah Penyelesaian (Opsional)
       </label>
-      <textarea
-        id={`ans-proc-${targetId}`}
-        rows="3"
-        disabled={isEvaluating}
-        value={currentWorkingProcess}
-        oninput={(e) => handleWorkingProcessChange(e.currentTarget.value)}
-        placeholder="Tuliskan diketahui, ditanya, dan langkah penyelesaianmu agar evaluator AI dapat menilai alur berpikirmu (opsional)..."
-        class="w-full min-h-[76px] max-h-[220px] resize-none border-0 px-3.5 py-2 rounded-lg bg-[var(--bg-primary)] text-[13px] font-sans leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none transition-colors disabled:opacity-70"
-      ></textarea>
+      <div class="rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] overflow-hidden focus-within:border-[var(--accent-blue)] transition-colors">
+        <LiveMarkdownEditor
+          id={`ans-proc-${targetId}`}
+          value={currentWorkingProcess}
+          disabled={isEvaluating}
+          minRows={2}
+          maxRows={10}
+          ariaLabel="Proses Berpikir"
+          placeholder="Tuliskan diketahui, ditanya, dan langkah penyelesaianmu (mendukung Markdown & $LaTeX$)..."
+          onChange={(nextVal) => handleWorkingProcessChange(nextVal)}
+        />
+      </div>
     </div>
   {/if}
 

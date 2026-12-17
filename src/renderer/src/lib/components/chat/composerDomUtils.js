@@ -19,7 +19,10 @@ export function serializeEditorDom(rootEl) {
       } else if (node.nodeType === Node.ELEMENT_NODE) {
         if (node.dataset?.inlineToken) {
           out += node.dataset.raw || node.textContent || ''
+        } else if (node.hasAttribute('data-raw-text')) {
+          out += node.getAttribute('data-raw-text') || ''
         } else if (node.tagName === 'BR') {
+          if (node.hasAttribute('data-trailing-sentinel')) continue
           out += '\n'
         } else if (node.tagName === 'DIV' || node.tagName === 'P') {
           if (out.length > 0 && !out.endsWith('\n')) {
@@ -45,7 +48,10 @@ export function getNodeSerializedLength(node) {
     if (node.dataset?.inlineToken) {
       return String(node.dataset.raw || node.textContent || '').length
     }
-    if (node.tagName === 'BR') return 1
+    if (node.hasAttribute('data-raw-text')) {
+      return String(node.getAttribute('data-raw-text') || '').length
+    }
+    if (node.tagName === 'BR') return node.hasAttribute('data-trailing-sentinel') ? 0 : 1
     let len = 0
     for (const child of Array.from(node.childNodes || [])) {
       len += getNodeSerializedLength(child)
@@ -94,8 +100,18 @@ export function getCursorOffsetFromDom(rootEl) {
         total += String(node.dataset.raw || node.textContent || '').length
         return
       }
+      if (node.hasAttribute('data-raw-text')) {
+        const raw = String(node.getAttribute('data-raw-text') || '')
+        if (node.contains(targetNode)) {
+          total += raw.length
+          found = true
+          return
+        }
+        total += raw.length
+        return
+      }
       if (node.tagName === 'BR') {
-        total += 1
+        total += node.hasAttribute('data-trailing-sentinel') ? 0 : 1
         return
       }
       if ((node.tagName === 'DIV' || node.tagName === 'P') && total > 0) {
@@ -136,33 +152,42 @@ export function setCursorOffsetInDom(rootEl, targetOffset) {
   let placed = false
   const clampedTarget = Math.max(0, Number(targetOffset) || 0)
 
-  const children = Array.from(rootEl.childNodes || [])
-  for (let i = 0; i < children.length; i += 1) {
-    const node = children[i]
-    if (node.nodeType === Node.TEXT_NODE) {
-      const len = String(node.textContent || '').length
-      if (pos + len >= clampedTarget) {
-        range.setStart(node, Math.max(0, Math.min(len, clampedTarget - pos)))
-        range.collapse(true)
-        placed = true
-        break
-      }
-      pos += len
-    } else if (node.nodeType === Node.ELEMENT_NODE) {
-      const len = getNodeSerializedLength(node)
-      if (pos + len >= clampedTarget) {
-        if (clampedTarget <= pos) {
-          range.setStartBefore(node)
-        } else {
-          range.setStartAfter(node)
+  const placeInContainer = (container) => {
+    const children = Array.from(container.childNodes || [])
+    for (let i = 0; i < children.length; i += 1) {
+      if (placed) return
+      const node = children[i]
+      if (node.nodeType === Node.TEXT_NODE) {
+        const len = String(node.textContent || '').length
+        if (pos + len >= clampedTarget) {
+          range.setStart(node, Math.max(0, Math.min(len, clampedTarget - pos)))
+          range.collapse(true)
+          placed = true
+          return
         }
-        range.collapse(true)
-        placed = true
-        break
+        pos += len
+      } else if (node.nodeType === Node.ELEMENT_NODE) {
+        if (node.dataset?.inlineToken || node.hasAttribute('data-raw-text') || node.tagName === 'BR') {
+          const len = getNodeSerializedLength(node)
+          if (pos + len >= clampedTarget) {
+            if (clampedTarget <= pos || node.hasAttribute('data-trailing-sentinel')) {
+              range.setStartBefore(node)
+            } else {
+              range.setStartAfter(node)
+            }
+            range.collapse(true)
+            placed = true
+            return
+          }
+          pos += len
+        } else {
+          placeInContainer(node)
+        }
       }
-      pos += len
     }
   }
+
+  placeInContainer(rootEl)
 
   if (!placed) {
     range.selectNodeContents(rootEl)

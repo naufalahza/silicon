@@ -834,7 +834,7 @@
                 rows="3"
                 bind:value={envEditorText}
                 placeholder="ANTHROPIC_API_KEY=sk-ant-...&#10;OPENAI_API_KEY=sk-..."
-                class="w-full px-2.5 py-2 text-[11px] font-mono rounded-md border border-[var(--border-color)] bg-[var(--bg-secondary)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)] resize-y"
+                class="w-full px-2.5 py-2 text-[11px] font-mono rounded-md border border-[var(--border-color)] bg-[var(--bg-secondary)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)] resize-none"
               ></textarea>
               <div class="flex items-center justify-between gap-2">
                 <span class="text-[10px] text-[var(--text-muted)]">

@@ -5,6 +5,7 @@
     readSourceDomTextAndOffsets,
     setSourceDomSelectionOffsets
   } from '$lib/markdown/sourceHighlight.js'
+  import { renderLiveMarkdownHtml } from '$lib/markdown/liveMarkdown.js'
   import { createSnapshotHistory } from '$lib/editor/undoHistory.js'
   import { computeSourceBlockIndent } from '$lib/editor/wysiwygDomHelpers.js'
 
@@ -19,7 +20,9 @@
 
   let sourceEditorEl = $state(null)
   let isSourceComposing = false
+  let isSourceFocused = false
   let sourceHighlightRafId = null
+  let lastLiveSelKey = ''
 
   const sourceUndo = createSnapshotHistory({
     isSame: (a, b) => a.text === b.text
@@ -41,12 +44,53 @@
       targetStart = current.selStart
       targetEnd = current.selEnd
     }
-    sourceEditorEl.innerHTML = renderStyledMarkdownSourceHtml(String(text ?? ''), {
-      isRawDocument: editorMode === 'raw'
-    })
+    const cleanText = String(text ?? '')
+    if (editorMode === 'source') {
+      const activeStart = isSourceFocused && targetStart !== null ? targetStart : -1
+      const activeEnd = isSourceFocused && targetEnd !== null ? targetEnd : activeStart
+      sourceEditorEl.innerHTML = renderLiveMarkdownHtml(cleanText, {
+        selStart: activeStart,
+        selEnd: activeEnd,
+        isFocused: isSourceFocused
+      })
+      lastLiveSelKey = `${cleanText.length}:${activeStart}:${activeEnd}:${isSourceFocused}`
+    } else {
+      sourceEditorEl.innerHTML = renderStyledMarkdownSourceHtml(cleanText, {
+        isRawDocument: editorMode === 'raw'
+      })
+    }
     if (targetStart !== null && targetEnd !== null) {
       setSourceDomSelectionOffsets(sourceEditorEl, targetStart, targetEnd)
     }
+  }
+
+  function refreshLiveSourceSelection() {
+    if (!sourceEditorEl || editorMode !== 'source' || isSourceComposing) return
+    const { text, selStart, selEnd } = readSourceDomTextAndOffsets(sourceEditorEl)
+    const nextKey = `${text.length}:${selStart}:${selEnd}:${isSourceFocused}`
+    if (nextKey !== lastLiveSelKey) {
+      renderSourceDomFromText(text, { selStart, selEnd })
+    }
+  }
+
+  function handleSourceClick(e) {
+    if (!sourceEditorEl || editorMode !== 'source') return
+    const widget = e?.target?.closest?.('[data-token-start]')
+    if (widget && sourceEditorEl.contains(widget)) {
+      const tokStart = Number(widget.getAttribute('data-token-start'))
+      const tokEnd = Number(widget.getAttribute('data-token-end'))
+      if (Number.isFinite(tokStart) && Number.isFinite(tokEnd)) {
+        const raw = widget.getAttribute('data-raw-text') || ''
+        const innerOffset = raw.startsWith('$$') ? 2 : raw.startsWith('$') ? 1 : 0
+        const { text } = readSourceDomTextAndOffsets(sourceEditorEl)
+        isSourceFocused = true
+        sourceEditorEl.focus()
+        const caret = Math.min(tokEnd, tokStart + innerOffset)
+        renderSourceDomFromText(text, { selStart: caret, selEnd: caret })
+        return
+      }
+    }
+    refreshLiveSourceSelection()
   }
 
   export async function hydrate() {
@@ -211,6 +255,20 @@
   }}
   oncompositionend={handleCompositionEnd}
   onpaste={handlePaste}
+  onclick={handleSourceClick}
+  onkeyup={refreshLiveSourceSelection}
+  onmouseup={refreshLiveSourceSelection}
+  onfocus={() => {
+    isSourceFocused = true
+    refreshLiveSourceSelection()
+  }}
+  onblur={() => {
+    isSourceFocused = false
+    if (sourceEditorEl && editorMode === 'source') {
+      const { text } = readSourceDomTextAndOffsets(sourceEditorEl)
+      renderSourceDomFromText(text)
+    }
+  }}
   onkeydown={handleKeydown}
   class="md-source-editor w-full flex-1 min-h-[280px] pb-12 relative focus:outline-none {isEmpty ? 'is-empty' : ''}"
 ></div>

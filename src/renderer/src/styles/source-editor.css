@@ -179,3 +179,105 @@
   color: var(--text-muted);
   font-style: italic;
 }
+
+/* Obsidian-style Live Preview tokens */
+.md-live-delim {
+  display: inline;
+  user-select: none;
+  pointer-events: none;
+}
+
+.md-live-bold {
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.md-live-italic {
+  font-style: italic;
+}
+
+.md-live-strike {
+  text-decoration: line-through;
+  color: var(--text-muted);
+}
+
+.md-live-code {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  padding: 0.08em 0.32em;
+  border-radius: 4px;
+  background-color: color-mix(in srgb, var(--bg-surface) 82%, transparent);
+  color: var(--accent-cyan);
+}
+
+.md-live-link {
+  color: var(--accent-blue);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.md-live-math {
+  display: inline-flex;
+  align-items: baseline;
+  vertical-align: baseline;
+  padding: 0 2px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.md-live-math:hover {
+  background-color: color-mix(in srgb, var(--accent-blue) 12%, transparent);
+}
+
+.md-live-math-block {
+  display: block;
+  margin: 0.35em 0;
+  padding: 0.35em 0.5em;
+  border-radius: 6px;
+  overflow-x: auto;
+  cursor: pointer;
+}
+
+.md-live-math-block:hover {
+  background-color: color-mix(in srgb, var(--accent-blue) 10%, transparent);
+}
+
+.md-live-h1 {
+  font-size: 1.45em;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.md-live-h2 {
+  font-size: 1.25em;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.md-live-h3 {
+  font-size: 1.12em;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.md-live-h4,
+.md-live-h5,
+.md-live-h6 {
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.md-live-quote {
+  display: inline-block;
+  border-left: 3px solid var(--accent-blue);
+  padding-left: 0.65em;
+  color: var(--text-secondary);
+}
+
+.md-live-hr {
+  display: block;
+  height: 1px;
+  margin: 0.6em 0;
+  background-color: var(--border-color);
+  cursor: pointer;
+}

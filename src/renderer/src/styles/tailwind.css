@@ -8,4 +8,8 @@
   ::after {
     border-color: var(--border-color);
   }
+
+  textarea {
+    resize: none;
+  }
 }
