@@ -28,6 +28,9 @@
   let lastSelStart = -1
   let lastSelEnd = -1
   let lastFocused = false
+  let savedSelStart = -1
+  let savedSelEnd = -1
+  let isPointerDown = false
   let syncRafId = null
 
   const history = createSnapshotHistory({
@@ -54,6 +57,10 @@
     lastSelStart = selStart
     lastSelEnd = selEnd
     lastFocused = focused
+    if (focused && selStart >= 0) {
+      savedSelStart = selStart
+      savedSelEnd = selEnd >= 0 ? selEnd : selStart
+    }
     if (restoreSelection && focused && selStart >= 0) {
       setSourceDomSelectionOffsets(editorEl, selStart, selEnd >= 0 ? selEnd : selStart)
     }
@@ -173,11 +180,37 @@
 
   function handleFocus() {
     isFocused = true
+    const fromPointer = isPointerDown
+    isPointerDown = false
+    if (!fromPointer && savedSelStart >= 0) {
+      const normalized = String(value ?? '').replace(/\r\n/g, '\n')
+      const restoredStart = Math.min(savedSelStart, normalized.length)
+      const restoredEnd = Math.min(savedSelEnd >= 0 ? savedSelEnd : restoredStart, normalized.length)
+      cancelPendingRaf()
+      renderDom(normalized, {
+        selStart: restoredStart,
+        selEnd: restoredEnd,
+        focused: true,
+        restoreSelection: true
+      })
+      return
+    }
     scheduleSelectionRefresh()
   }
 
   function handleBlur() {
     isFocused = false
+    isPointerDown = false
+    if (editorEl) {
+      const sel = typeof window !== 'undefined' ? window.getSelection?.() : null
+      if (sel && sel.rangeCount > 0 && editorEl.contains(sel.anchorNode)) {
+        const { selStart, selEnd } = readSourceDomTextAndOffsets(editorEl)
+        if (selStart >= 0) {
+          savedSelStart = selStart
+          savedSelEnd = selEnd >= 0 ? selEnd : selStart
+        }
+      }
+    }
     cancelPendingRaf()
     renderDom(value, { selStart: -1, selEnd: -1, focused: false, restoreSelection: false })
   }
@@ -272,7 +305,7 @@
   {#if !String(value || '')}
     <span
       aria-hidden="true"
-      class="pointer-events-none absolute inset-x-0 top-0 px-3.5 py-2 text-[13px] leading-[1.6] text-[var(--text-muted)] select-none truncate"
+      class="pointer-events-none absolute inset-x-0 top-0 px-3.5 py-2 font-sans text-[13px] leading-[1.6] text-[var(--text-muted)] select-none truncate"
     >
       {placeholder}
     </span>
@@ -294,13 +327,19 @@
     }}
     oncompositionend={handleCompositionEnd}
     onpaste={handlePaste}
+    onmousedown={() => {
+      if (!disabled) isPointerDown = true
+    }}
     onclick={handleClick}
     onfocus={handleFocus}
     onblur={handleBlur}
     onkeyup={scheduleSelectionRefresh}
-    onmouseup={scheduleSelectionRefresh}
+    onmouseup={() => {
+      isPointerDown = false
+      scheduleSelectionRefresh()
+    }}
     onkeydown={handleKeydown}
-    class="md-source-editor w-full px-3.5 py-2 text-[13px] leading-[1.6] text-[var(--text-primary)] focus:outline-none {disabled
+    class="md-source-editor md-live-editor w-full px-3.5 py-2 text-[13px] leading-[1.6] text-[var(--text-primary)] focus:outline-none {disabled
       ? 'opacity-65 pointer-events-none'
       : ''} {extraClass}"
   ></div>

@@ -65,7 +65,6 @@
 
   let bugSelectedOption = $state(null)
   let bugAnswerText = $state('')
-  let bugPreviewMode = $state('write')
   let isEvaluatingBug = $state(false)
   let bugEvalError = $state(null)
   let bugCardEl = $state(null)
@@ -190,7 +189,6 @@
       const bugId = item?.spec?.bugIdentification || null
       bugSelectedOption = bugId?.selected || null
       bugAnswerText = bugId?.type !== 'multiple_choice' ? bugId?.studentAnswer || '' : ''
-      bugPreviewMode = 'write'
       bugEvalError = null
     } else if (id && langKey !== loadedLangKey) {
       const prevDraft = pendingDraft
@@ -753,7 +751,6 @@
               {bugOptionEntries}
               bind:bugSelectedOption
               bind:bugAnswerText
-              bind:bugPreviewMode
               {isEvaluatingBug}
               bind:bugEvalError
               bind:cardEl={bugCardEl}

@@ -189,7 +189,7 @@
           onmouseleave={() => {
             if (!draggedNodeId && hoveredNodeId === node.id) hoveredNodeId = null
           }}
-          class="cursor-pointer transition-opacity duration-150"
+          class="cursor-pointer transition-opacity duration-150 outline-none focus:outline-none focus-visible:outline-none"
           style="opacity: {isDimmed ? 0.22 : 1}"
         >
           {#if isHovered}
@@ -242,7 +242,7 @@
                   onOpenFieldRoadmap(cluster.name)
                 }
               }}
-              class="select-none cursor-pointer hover:opacity-100"
+              class="select-none cursor-pointer hover:opacity-100 outline-none focus:outline-none focus-visible:outline-none"
             >
               <text
                 x={cluster.cx + 22}

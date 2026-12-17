@@ -19,7 +19,6 @@
     bugOptionEntries = [],
     bugSelectedOption = $bindable(null),
     bugAnswerText = $bindable(''),
-    bugPreviewMode = $bindable('write'),
     isEvaluatingBug = false,
     bugEvalError = $bindable(null),
     cardEl = $bindable(null),
@@ -149,53 +148,26 @@
       class="w-full px-3 py-2 rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)] disabled:opacity-75"
     />
   {:else}
-    <div class="space-y-2">
-      {#if !isBugCorrect}
-        <div class="flex items-center justify-end">
-          <div class="inline-flex items-center rounded-md border border-[var(--border-color)] bg-[var(--bg-primary)] p-0.5 text-[11px]">
-            <button
-              type="button"
-              onclick={() => (bugPreviewMode = 'write')}
-              class="px-2 py-0.5 rounded transition-colors {bugPreviewMode === 'write'
-                ? 'bg-[var(--bg-surface)] text-[var(--text-primary)]'
-                : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'}"
-            >
-              Tulis
-            </button>
-            <button
-              type="button"
-              onclick={() => (bugPreviewMode = 'preview')}
-              class="px-2 py-0.5 rounded transition-colors {bugPreviewMode === 'preview'
-                ? 'bg-[var(--bg-surface)] text-[var(--text-primary)]'
-                : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'}"
-            >
-              Pratinjau
-            </button>
-          </div>
-        </div>
-      {/if}
-
-      {#if isBugCorrect || bugPreviewMode === 'preview'}
-        <div class="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-primary)]/80 p-3 min-h-[72px] note-wysiwyg-prose text-[12.5px] text-[var(--text-primary)]">
-          {#if String(bugAnswerText || bugIdentification.studentAnswer || '').trim()}
-            {@html renderPracticeMarkdown(bugAnswerText || bugIdentification.studentAnswer || '')}
-          {:else}
-            <span class="text-[var(--text-muted)] italic">Belum ada jawaban untuk dipratinjau.</span>
-          {/if}
-        </div>
-      {:else}
-        <div class="rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] overflow-hidden focus-within:border-[var(--accent-blue)] transition-colors">
-          <LiveMarkdownEditor
-            bind:value={bugAnswerText}
-            disabled={isEvaluatingBug}
-            minRows={4}
-            maxRows={10}
-            ariaLabel="Identifikasi bug dalam format Markdown"
-            placeholder="Jelaskan baris/bagian kode mana yang bermasalah dan mengapa menyebabkan hasil salah (mendukung Markdown & $LaTeX$)..."
-          />
-        </div>
-      {/if}
-    </div>
+    {#if isBugCorrect}
+      <div class="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-primary)]/80 p-3 min-h-[72px] note-wysiwyg-prose text-[12.5px] text-[var(--text-primary)]">
+        {#if String(bugAnswerText || bugIdentification.studentAnswer || '').trim()}
+          {@html renderPracticeMarkdown(bugAnswerText || bugIdentification.studentAnswer || '')}
+        {:else}
+          <span class="text-[var(--text-muted)] italic">(Kosong)</span>
+        {/if}
+      </div>
+    {:else}
+      <div class="rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] overflow-hidden focus-within:border-[var(--accent-blue)] transition-colors">
+        <LiveMarkdownEditor
+          bind:value={bugAnswerText}
+          disabled={isEvaluatingBug}
+          minRows={4}
+          maxRows={10}
+          ariaLabel="Identifikasi bug dalam format Markdown"
+          placeholder="Jelaskan baris/bagian kode mana yang bermasalah dan mengapa menyebabkan hasil salah (mendukung Markdown & $LaTeX$)..."
+        />
+      </div>
+    {/if}
   {/if}
 
   {#if bugEvalError}

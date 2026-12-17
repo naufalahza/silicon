@@ -14,6 +14,51 @@ import {
   getEffectiveCollideRadius
 } from './graphSettings.js'
 
+const CLUSTER_CENTER_CLEAR_RADIUS = 86
+
+function createClusterCenterRepelForce(
+  activeGroupCenters,
+  activeNodeGroupMap,
+  minClearRadius = CLUSTER_CENTER_CLEAR_RADIUS
+) {
+  let nodes = []
+
+  function force(alpha) {
+    if (!nodes.length || !activeGroupCenters || !activeNodeGroupMap) return
+    const strength = 2.4 * alpha
+    for (let i = 0; i < nodes.length; i += 1) {
+      const node = nodes[i]
+      if (node.fx != null || node.fy != null) continue
+      const gKey = activeNodeGroupMap.get(node.id)
+      if (!gKey) continue
+      const center = activeGroupCenters.get(gKey)
+      if (!center) continue
+
+      let dx = node.x - center.x
+      let dy = node.y - center.y
+      let dist = Math.hypot(dx, dy)
+      if (dist >= minClearRadius) continue
+
+      if (dist < 0.01) {
+        const angle = (i * 2.399963229728653) % (Math.PI * 2)
+        dx = Math.cos(angle)
+        dy = Math.sin(angle)
+        dist = 1
+      }
+
+      const push = ((minClearRadius - dist) / minClearRadius) * minClearRadius * strength * 0.25
+      node.vx += (dx / dist) * push
+      node.vy += (dy / dist) * push
+    }
+  }
+
+  force.initialize = (initNodes) => {
+    nodes = Array.isArray(initNodes) ? initNodes : []
+  }
+
+  return force
+}
+
 export function createUnderstandingForceSimulation({
   simNodes,
   simLinks,
@@ -41,6 +86,7 @@ export function createUnderstandingForceSimulation({
     )
     .force('charge', forceManyBody().strength(repelStr))
     .force('collide', forceCollide((d) => getEffectiveCollideRadius(d, activeSettings)))
+    .force('clusterRepel', createClusterCenterRepelForce(activeGroupCenters, activeNodeGroupMap))
     .force(
       'x',
       forceX((d) => {

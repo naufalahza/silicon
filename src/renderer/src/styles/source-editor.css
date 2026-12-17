@@ -11,6 +11,10 @@
   font-variant-ligatures: none;
 }
 
+.md-source-editor.md-live-editor {
+  font-family: var(--font-sans);
+}
+
 .md-source-editor:focus,
 .md-source-editor:focus-visible {
   outline: none;

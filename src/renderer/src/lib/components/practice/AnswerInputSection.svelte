@@ -9,9 +9,7 @@
     Settings,
     Hash,
     Type,
-    FileCode2,
-    Eye,
-    PenLine
+    FileCode2
   } from 'lucide-svelte'
   import LiveMarkdownEditor from '../LiveMarkdownEditor.svelte'
   import {
@@ -32,9 +30,6 @@
     onReset = () => {},
     onOpenSettings = () => {}
   } = $props()
-
-  // Mode editor untuk markdown_text: 'write' | 'preview'
-  let mdTab = $state('write')
 
   const answerType = $derived(answer?.type || 'short_text')
   const isEvaluated = $derived(Boolean(answer?.status && answer.status !== 'unanswered'))
@@ -81,7 +76,7 @@
   )
 
   const markdownPreviewHtml = $derived(
-    answerType === 'markdown_text' && (isEvaluated || mdTab === 'preview') && currentValue.trim()
+    answerType === 'markdown_text' && isEvaluated && currentValue.trim()
       ? renderPracticeMarkdown(currentValue)
       : ''
   )
@@ -129,29 +124,6 @@
       type: answerType,
       ...(answerType === 'multiple_choice' ? { selected: currentSelected } : { value: currentValue }),
       working_process: rawVal
-    })
-  }
-
-  function insertMarkdownSnippet(before, after = '', placeholder = '') {
-    if (isEvaluated || isEvaluating) return
-    mdTab = 'write'
-    const current = currentValue
-    const el = mdTextareaEl
-    if (!el) {
-      handleTextChange(`${current}${before}${placeholder}${after}`)
-      return
-    }
-    const start = el.selectionStart ?? current.length
-    const end = el.selectionEnd ?? current.length
-    const selected = current.slice(start, end) || placeholder
-    const next = `${current.slice(0, start)}${before}${selected}${after}${current.slice(end)}`
-    handleTextChange(next)
-    requestAnimationFrame(() => {
-      if (!mdTextareaEl) return
-      mdTextareaEl.focus()
-      const cursorStart = start + before.length
-      const cursorEnd = cursorStart + selected.length
-      mdTextareaEl.setSelectionRange(cursorStart, cursorEnd)
     })
   }
 
@@ -313,32 +285,6 @@
           {/if}
         </label>
 
-        {#if !isEvaluated}
-          <div class="inline-flex items-center rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] p-0.5 text-[11px]">
-            <button
-              type="button"
-              onclick={() => (mdTab = 'write')}
-              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-medium transition-colors
-                {mdTab === 'write'
-                  ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
-                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'}"
-            >
-              <PenLine class="w-3 h-3" />
-              <span>Tulis</span>
-            </button>
-            <button
-              type="button"
-              onclick={() => (mdTab = 'preview')}
-              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-medium transition-colors
-                {mdTab === 'preview'
-                  ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
-                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'}"
-            >
-              <Eye class="w-3 h-3" />
-              <span>Pratinjau</span>
-            </button>
-          </div>
-        {/if}
       </div>
 
       {#if isEvaluated}
@@ -361,30 +307,16 @@
         <div
           class="rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] overflow-hidden focus-within:border-[var(--accent-blue)] transition-colors"
         >
-          {#if mdTab === 'write'}
-            <LiveMarkdownEditor
-              id={`ans-md-${targetId}`}
-              value={currentValue}
-              disabled={isEvaluating}
-              minRows={4}
-              maxRows={10}
-              ariaLabel="Jawaban Markdown"
-              placeholder="Tuliskan penjelasan, langkah pembuktian, atau analisis jawabanmu dengan Markdown dan $LaTeX$..."
-              onChange={(nextVal) => handleTextChange(nextVal)}
-            />
-          {:else}
-            <div class="min-h-[140px] px-4 py-3">
-              {#if markdownPreviewHtml}
-                <div class="note-wysiwyg-prose text-[13.5px] leading-relaxed text-[var(--text-primary)]">
-                  {@html markdownPreviewHtml}
-                </div>
-              {:else}
-                <p class="text-xs italic text-[var(--text-muted)]">
-                  Belum ada teks untuk dipratinjau. Kembali ke tab Tulis untuk menulis jawaban Markdown.
-                </p>
-              {/if}
-            </div>
-          {/if}
+          <LiveMarkdownEditor
+            id={`ans-md-${targetId}`}
+            value={currentValue}
+            disabled={isEvaluating}
+            minRows={4}
+            maxRows={10}
+            ariaLabel="Jawaban Markdown"
+            placeholder="Tuliskan penjelasan, langkah pembuktian, atau analisis jawabanmu dengan Markdown dan $LaTeX$..."
+            onChange={(nextVal) => handleTextChange(nextVal)}
+          />
         </div>
       {/if}
     </div>
@@ -502,7 +434,7 @@
       {:else if answerType === 'numeric'}
         Jawaban bilangan diverifikasi secara komputasional oleh evaluator AI.
       {:else if answerType === 'markdown_text'}
-        Gunakan tab Pratinjau untuk memastikan format Markdown &amp; rumus terbaca rapi.
+        Mendukung format Markdown &amp; rumus $LaTeX$ langsung di editor.
       {:else}
         Isi atau pilih jawaban lalu kirim untuk dievaluasi.
       {/if}
@@ -512,10 +444,7 @@
       {#if isEvaluated}
         <button
           type="button"
-          onclick={() => {
-            mdTab = 'write'
-            onReset(targetId)
-          }}
+          onclick={() => onReset(targetId)}
           disabled={isEvaluating}
           class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors disabled:opacity-50"
         >

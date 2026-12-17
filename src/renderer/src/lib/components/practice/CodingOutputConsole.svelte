@@ -194,12 +194,8 @@
                   </span>
                   {#if resCase.isHidden}
                     <Lock class="w-3 h-3 shrink-0 text-[var(--text-muted)]" />
-                    <span class="text-[var(--text-secondary)] truncate">Kasus #{idx + 1}</span>
-                  {:else}
-                    <span class="text-[var(--text-secondary)] truncate">
-                      Kasus {idx + 1}{resCase.description ? ` — ${resCase.description}` : ''}
-                    </span>
                   {/if}
+                  <span class="text-[var(--text-secondary)] truncate">Kasus #{idx + 1}</span>
                 </div>
                 <span class="text-[var(--text-muted)] shrink-0">{resCase.durationMs ?? 0} ms</span>
               </div>
