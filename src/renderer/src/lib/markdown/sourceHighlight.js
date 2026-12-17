@@ -325,9 +325,9 @@ function highlightCodeLinesSafe(lines, lang) {
     .replace(/&#(?:x27|39);/gi, "'")
     .replace(/&amp;/g, '&')
   if (plainCheck === joined) {
-    return html
+    return `<span class="md-src-code-block">${html}</span>`
   }
-  return escapeHtml(joined)
+  return `<span class="md-src-code-block">${escapeHtml(joined)}</span>`
 }
 
 function highlightSingleMarkdownLine(line) {
