@@ -757,13 +757,12 @@
       {/if}
     </section>
 
-    <div
-      role="separator"
-      aria-orientation="vertical"
-      tabindex="-1"
+    <button
+      type="button"
+      aria-label="Ubah lebar panel kiri"
       onmousedown={() => (activeResizer = leftActivePanel === 'file-tree' ? 'filetree' : 'leftai')}
-      class="w-1 -mx-[2px] h-full cursor-col-resize bg-transparent hover:bg-[var(--accent-blue)]/60 active:bg-[var(--accent-blue)] transition-colors shrink-0 z-20"
-    ></div>
+      class="w-1 -mx-[2px] h-full cursor-col-resize bg-transparent hover:bg-[var(--accent-blue)]/60 active:bg-[var(--accent-blue)] transition-colors shrink-0 z-20 p-0 border-0"
+    ></button>
   {/if}
 
   <div class="flex-1 h-full flex flex-col min-w-0 min-h-0 overflow-hidden bg-[var(--bg-primary)]">
@@ -922,13 +921,12 @@
   </div>
 
   {#if rightActivePanel !== null}
-    <div
-      role="separator"
-      aria-orientation="vertical"
-      tabindex="-1"
+    <button
+      type="button"
+      aria-label="Ubah lebar panel kanan"
       onmousedown={() => (activeResizer = 'rightai')}
-      class="w-1 -mx-[2px] h-full cursor-col-resize bg-transparent hover:bg-[var(--accent-blue)]/60 active:bg-[var(--accent-blue)] transition-colors shrink-0 z-20"
-    ></div>
+      class="w-1 -mx-[2px] h-full cursor-col-resize bg-transparent hover:bg-[var(--accent-blue)]/60 active:bg-[var(--accent-blue)] transition-colors shrink-0 z-20 p-0 border-0"
+    ></button>
 
     <section
       aria-label="Sidebar Semua Thread"
