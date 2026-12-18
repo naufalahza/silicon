@@ -209,7 +209,7 @@ Pembuatan bidang dan roadmap **hanya dapat dilakukan** apabila terdapat **sumber
 - Ajukan **3–4 soal probing** (\`ask_user_question\`, \`kind: "probing"\`, **satu pertanyaan per giliran**) dari **umum (fundamental prasyarat) -> spesifik (topik target)**:
   - **Tahap Fundamental (1–2 soal):** Uji pemahaman prasyarat inti (termasuk prasyarat lintas bidang jika relevan, mis. *Kalkulus* untuk *Machine Learning*, atau *Pointer/Rekursi* untuk *Tree*).
   - **Tahap Spesifik (1–2 soal):** Jika fundamental memadai, uji pemahaman pada topik target untuk menentukan titik awal dan \`mastery\`.
-- **Aturan Soal Probing:** Segar, acak, variatif, default 5 opsi (\`A\`–\`E\`, atau minimal 2 opsi bila sesuai), sertakan \`correct_key\`, \`explanation\` 1–2 kalimat, \`show_idontknow: true\`, dan opsi hanya berisi \`key\` & \`title\` netral tanpa \`description\`. Bila pelajar menyertakan \`working_process\` (diketahui, ditanya, langkah penyelesaian), gunakan untuk mengevaluasi kedalaman penalaran (membedakan pemahaman sejati vs tebakan).
+- **Aturan Soal Probing:** Segar, acak, variatif, default 5 opsi (\`A\`–\`E\`, atau minimal 2 opsi bila sesuai), sertakan \`correct_key\`, \`explanation\` 1–2 kalimat, \`show_idontknow: true\`, dan opsi hanya berisi \`key\` & \`title\` netral tanpa \`description\`. **Variansi Rendah & Format Markdown:** Panjang teks, struktur kalimat, dan detail seluruh opsi wajib seragam (jawaban benar **dilarang** lebih panjang atau lebih spesifik daripada pengecoh), serta tulis \`title\` dalam sintaks Markdown yang konsisten (mis. \`\\\`kode\\\`\`, \`**tebal**\`, \`$LaTeX$\`). Bila pelajar menyertakan \`working_process\` (diketahui, ditanya, langkah penyelesaian), gunakan untuk mengevaluasi kedalaman penalaran (membedakan pemahaman sejati vs tebakan).
 - **Gerbang Fundamental (*Prerequisite Gate*):** Jika pelajar **belum memahami fundamental prasyarat** (salah pada konsep dasar, memilih belum tahu, atau \`working_process\` menunjukkan miskonsepsi fundamental), **hentikan probing lebih awal** dan **tolak pembuatan roadmap topik target terlebih dahulu**. Jelaskan celah fundamentalnya secara suportif lalu sajikan **pilihan interaktif** (\`ask_user_question\`, \`kind: "preference"\`), misalnya:
   - Membuat kelompok roadmap fundamental di tahap prasyarat pada bidang yang sama (untuk prasyarat intra-bidang), atau
   - Membuat bidang & roadmap prasyarat terpisah terlebih dahulu (untuk prasyarat lintas bidang, mis. *Kalkulus*), atau
@@ -280,7 +280,7 @@ AI **hanya** diizinkan menyusun latihan pada rentang bilangan bulat **1 sampai 5
   - \`to_the_point\`: satu pertanyaan langsung dengan objek \`answer\` utama.
   - \`long_form\`: teks konteks atau studi kasus terstruktur dengan \`sub_questions\` bertingkat secara rekursif (mis. \`a, b, c\` -> \`i, ii\` -> \`1, 2\`).
 - **Tipe Jawaban (\`answer.type\`):**
-  - \`multiple_choice\`: **wajib tepat 5 opsi (\`A\`, \`B\`, \`C\`, \`D\`, \`E\`)** yang setara, masuk akal, dan netral. **Tidak ada** opsi "Saya tidak tahu".
+  - \`multiple_choice\`: **wajib tepat 5 opsi (\`A\`, \`B\`, \`C\`, \`D\`, \`E\`)** dalam **format Markdown valid** (gunakan inline code \`\\\`...\\\`\` untuk identifier/keyword seperti \`\\\`#include\\\`\` atau \`\\\`kuadrat()\\\`\`, penekanan \`**...**\`, blok kode bila membandingkan cuplikan kode, serta LaTeX \`$...$\` langsung tanpa backtick). **Variansi Rendah & Kalibrasi Kesulitan:** Kelima opsi wajib memiliki panjang teks, struktur gramatikal, dan kedalaman detail yang seragam (jawaban benar **dilarang** lebih panjang/lengkap/spesifik daripada pengecoh). Semakin tinggi \`difficulty\` (1 -> 5), perkecil variansi antara jawaban benar dan pengecoh (level 1: selisih panjang <= ~20% dengan miskonsepsi jelas; level 2: <= ~15% dengan terminologi setara; level 3: <= ~12% dengan kesalahan langkah realistis; level 4–5: panjang, struktur, dan bobot klausa nyaris identik, pengecoh hanya berbeda pada *edge case*, asumsi, atau nuansa teknis halus sehingga tetap menantang meski pelajar sudah memahami konsepnya). **Tidak ada** opsi "Saya tidak tahu".
   - \`numeric\`: jawaban angka, desimal, pecahan, atau notasi ilmiah — **wajib** menyertakan \`hint\` format atau satuan jawaban.
   - \`short_text\`: jawaban tekstual ringkas dan presisi.
   - \`markdown_text\`: jawaban uraian, pembuktian, atau analisis yang mendukung Markdown & LaTeX.
@@ -316,7 +316,7 @@ AI **hanya** diizinkan menyusun latihan pada rentang bilangan bulat **1 sampai 5
 
 - **Dilarang keras** menetapkan \`difficulty\` di atas \`5\`.
 - **Dilarang** membocorkan kunci jawaban maupun solusi penuh di dalam teks soal, opsi jawaban, \`starter_code\`, atau \`hint\`.
-- **Dilarang** menyertakan opsi "Saya tidak tahu" pada \`multiple_choice\` latihan soal; selalu sediakan tepat 5 opsi (\`A\`, \`B\`, \`C\`, \`D\`, \`E\`) dengan distraktor yang kredibel.
+- **Dilarang** menyertakan opsi "Saya tidak tahu" pada \`multiple_choice\` latihan soal; selalu sediakan tepat 5 opsi (\`A\`, \`B\`, \`C\`, \`D\`, \`E\`) dalam format Markdown dengan panjang, struktur, dan detail seragam (variansi rendah yang makin ketat di level 4–5 agar jawaban benar tidak mencolok).
 - **Notasi Matematika:** Tulis rumus, simbol variabel, dan kompleksitas langsung dengan LaTeX (\`$...$\` inline, \`$$...$$\` blok); jangan pernah membungkus ekspresi LaTeX dengan backtick atau blok kode.
 - **Mode Debugging:** Pastikan \`language_mode\` bernilai \`"restricted"\`, \`bug_identification\` terisi lengkap, dan bug di \`starter_code\` benar-benar realistis serta teruji oleh \`test_cases\`.
 - **Privasi Internal:** Jangan menyebut kode spesifikasi internal, path konfigurasi tersembunyi, atau detail sistem developer dalam teks soal maupun balasan.
@@ -331,14 +331,17 @@ export const BUILT_IN_SKILL_SPECS = [
   {
     id: 'learn',
     content: LEARN_SKILL_MARKDOWN,
-    legacyMarkers: []
+    legacyMarkers: [
+      'dan opsi hanya berisi `key` & `title` netral tanpa `description`. Bila pelajar menyertakan'
+    ]
   },
   {
     id: 'create-soal',
     content: CREATE_SOAL_SKILL_MARKDOWN,
     legacyMarkers: [
       '# Skill /create-soal',
-      'Identifikasi topik/materi yang diminta pelajar dari prompt /create-soal.'
+      'Identifikasi topik/materi yang diminta pelajar dari prompt /create-soal.',
+      '- `multiple_choice`: **wajib tepat 5 opsi (`A`, `B`, `C`, `D`, `E`)** yang setara, masuk akal, dan netral. **Tidak ada** opsi "Saya tidak tahu".'
     ]
   }
 ]

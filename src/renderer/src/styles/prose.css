@@ -606,3 +606,28 @@
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-blue) 45%, transparent);
   border-radius: 6px;
 }
+
+.note-wysiwyg-prose.practice-inline-prose {
+  font-size: inherit;
+  line-height: inherit;
+}
+
+.note-wysiwyg-prose.practice-inline-prose p {
+  margin: 0;
+}
+
+.note-wysiwyg-prose.practice-inline-prose p + p,
+.note-wysiwyg-prose.practice-inline-prose ul,
+.note-wysiwyg-prose.practice-inline-prose ol,
+.note-wysiwyg-prose.practice-inline-prose blockquote {
+  margin-top: 0.35rem;
+  margin-bottom: 0;
+}
+
+.note-wysiwyg-prose.practice-inline-prose .wysiwyg-code-block {
+  margin: 0.4rem 0 0;
+}
+
+.note-wysiwyg-prose.practice-inline-prose > :first-child {
+  margin-top: 0;
+}

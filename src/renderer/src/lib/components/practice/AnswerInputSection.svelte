@@ -185,7 +185,7 @@
             >
               {optKey}
             </span>
-            <div class="flex-1 min-w-0 text-[13.5px] leading-snug pt-0.5 practice-inline-prose">
+            <div class="flex-1 min-w-0 text-[13.5px] leading-snug pt-0.5 note-wysiwyg-prose practice-inline-prose">
               {@html optHtml}
             </div>
           </button>
@@ -470,16 +470,3 @@
     </div>
   </div>
 </div>
-
-<style>
-  .practice-inline-prose :global(code) {
-    font-family: var(--font-mono);
-    font-size: 0.85em;
-    padding: 0.1em 0.35em;
-    border-radius: 4px;
-    background-color: var(--bg-surface);
-  }
-  .practice-inline-prose :global(p) {
-    margin: 0;
-  }
-</style>

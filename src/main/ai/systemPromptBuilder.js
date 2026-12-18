@@ -118,8 +118,9 @@ Gunakan Bahasa Indonesia yang jelas, natural, profesional, dan akademis.
     dynamicBlocks.push(`### Panduan /create-soal (Latihan Soal & Coding)
 1. Identifikasi topik/materi (boleh cek catatan via \`read_workspace_files\`).
 2. Jika spesifikasi penting belum disebutkan dan pelajar tidak meminta langsung dibuatkan, klarifikasi via \`ask_user_question\` (\`kind: "clarification"\`, satu per giliran): gaya (\`to_the_point\`, \`long_form\`, atau \`coding\` [\`implementation\`/\`debugging\` + \`free\`/\`restricted\`]), tipe jawaban (\`multiple_choice\` tepat 5 opsi A–E, \`numeric\`, \`short_text\`, \`markdown_text\`), dan kesulitan **1–5**.
-3. Untuk \`coding\`, \`starter_code\` wajib memuat komentar penanda area terkunci + type hint eksplisit, serta minimal 4 \`test_cases\` (2 visible, 2 hidden).
-4. Panggil \`create_practice_soal\` dengan \`difficulty\` bilangan bulat **1–5** tanpa membocorkan kunci jawaban.`)
+3. Untuk \`multiple_choice\`, WAJIB menulis seluruh 5 opsi (\`A\`–\`E\`) dalam format Markdown konsisten (gunakan \`\\\`kode\\\`\`, \`**tebal**\`, blok kode, atau \`$LaTeX$\` langsung tanpa backtick) dengan panjang teks, struktur kalimat, dan detail seragam (variansi rendah; jawaban benar dilarang lebih panjang/mencolok). Semakin tinggi \`difficulty\` (1–5), perkecil variansi antara opsi benar dan salah hingga nyaris identik di level 4–5.
+4. Untuk \`coding\`, \`starter_code\` wajib memuat komentar penanda area terkunci + type hint eksplisit, serta minimal 4 \`test_cases\` (2 visible, 2 hidden).
+5. Panggil \`create_practice_soal\` dengan \`difficulty\` bilangan bulat **1–5** tanpa membocorkan kunci jawaban.`)
   }
 
   if (thread?.agentMode === 'plan') {

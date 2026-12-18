@@ -30,6 +30,10 @@ import {
   buildDefaultStarterTemplate
 } from './codingTemplates.js'
 import {
+  MULTIPLE_CHOICE_MARKDOWN_RULE,
+  getMultipleChoiceDifficultyGuidance
+} from './multipleChoiceGuidelines.js'
+import {
   clampAiPracticeDifficulty,
   getDifficultyDescription,
   extractJsonFromAiText,
@@ -205,9 +209,10 @@ export async function generateQuestionPractice({
         ? 'Susun sebagai SATU soal teks panjang (long-form) bergaya ujian/buku teks perguruan tinggi (seperti soal CLRS/MIT) dengan paragraf konteks utama di `prompt` dan beberapa sub-soal terstruktur di `sub_questions` (dapat memiliki 1 atau 2 lapis sub-soal jika konsepnya bertingkat).'
         : 'Pilih secara cerdas antara SATU soal langsung (`style: "to_the_point"` tanpa `sub_questions`) ATAU SATU soal teks panjang bertingkat (`style: "long_form"` dengan 1 atau beberapa lapis `sub_questions`) sesuai karakter materi atau dokumen sumber.'
 
+  const mcGuidance = getMultipleChoiceDifficultyGuidance(cleanDiff)
   const formatMap = {
     multiple_choice:
-      'Gunakan tipe jawaban `"multiple_choice"` dengan TEPAT 5 opsi jawaban (`A`, `B`, `C`, `D`, `E`) yang masuk akal dan tidak membocorkan kunci jawaban.',
+      `Gunakan tipe jawaban \`"multiple_choice"\` dengan TEPAT 5 opsi jawaban (\`A\`, \`B\`, \`C\`, \`D\`, \`E\`) dalam format Markdown yang konsisten, variansi panjang/struktur rendah, dan tidak membocorkan kunci jawaban. ${mcGuidance}`,
     numeric:
       'Gunakan tipe jawaban `"numeric"` berupa bilangan bulat/desimal dengan petunjuk satuan/format yang jelas di `"hint"`.',
     short_text:
@@ -215,7 +220,7 @@ export async function generateQuestionPractice({
     markdown_text:
       'Gunakan tipe jawaban `"markdown_text"` berupa uraian/pembuktian/analisis dalam format Markdown (+ rumus LaTeX bila relevan) dengan panduan singkat di `"hint"`.',
     mixed:
-      'Pilih tipe jawaban paling tepat di antara 4 tipe: `"multiple_choice"` (WAJIB tepat 5 opsi A, B, C, D, E), `"numeric"` (bilangan), `"short_text"` (teks singkat), atau `"markdown_text"` (uraian/pembuktian Markdown). Untuk soal bertingkat, kombinasikan tipe jawaban yang paling sesuai untuk tiap sub-soal.'
+      `Pilih tipe jawaban paling tepat di antara 4 tipe: \`"multiple_choice"\` (WAJIB tepat 5 opsi A, B, C, D, E dalam format Markdown dengan variansi rendah sesuai tingkat kesulitan), \`"numeric"\` (bilangan), \`"short_text"\` (teks singkat), atau \`"markdown_text"\` (uraian/pembuktian Markdown). Untuk soal bertingkat, kombinasikan tipe jawaban yang paling sesuai untuk tiap sub-soal. ${mcGuidance}`
   }
   const formatInstruction = formatMap[answerFormat] || formatMap.mixed
 
@@ -225,7 +230,7 @@ Aturan Mutlak:
 1. Kamu merancang SATU Latihan Soal tunggal per permintaan (bukan paket banyak soal terpisah). Soal tersebut bisa langsung *to-the-point* atau teks panjang dengan 1 atau beberapa lapis sub-soal yang saling berkaitan secara mendalam.
 2. Soal WAJIB relevan dengan bidang ilmu yang diminta dan penerapannya dalam Software Engineering / ilmu komputer / matematika pendukung.
 3. Hanya gunakan 4 tipe jawaban resmi:
-   - "multiple_choice": WAJIB memiliki TEPAT 5 opsi jawaban (A, B, C, D, E).
+   - "multiple_choice": WAJIB memiliki TEPAT 5 opsi jawaban (A, B, C, D, E). ${MULTIPLE_CHOICE_MARKDOWN_RULE} ${mcGuidance}
    - "numeric": jawaban berupa bilangan (bulat atau desimal, jelas satuannya di "hint").
    - "short_text": jawaban berupa teks singkat.
    - "markdown_text": jawaban berupa teks panjang/pembuktian/penjelasan dalam format Markdown.
@@ -433,7 +438,7 @@ Aturan Penting:
 3. JANGAN membocorkan letak atau perbaikan bug pada descriptionMarkdown maupun komentar kode!
 4. Sertakan penanda bagian yang tidak boleh diubah serta type hint eksplisit pada starterCode:
 ${templateQualityRules}
-5. Sertakan objek bugIdentification untuk Tahap 1 agar pelajar HARUS mengidentifikasi akar penyebab bug sebelum editor terbuka untuk mengedit kode. Tipe bisa "markdown_text", "short_text", atau "multiple_choice" (WAJIB tepat 5 opsi A-E bila pilihan ganda).
+5. Sertakan objek bugIdentification untuk Tahap 1 agar pelajar HARUS mengidentifikasi akar penyebab bug sebelum editor terbuka untuk mengedit kode. Tipe bisa "markdown_text", "short_text", atau "multiple_choice" (WAJIB tepat 5 opsi A-E dalam format Markdown dengan variansi rendah bila pilihan ganda: ${MULTIPLE_CHOICE_MARKDOWN_RULE} ${getMultipleChoiceDifficultyGuidance(cleanDiff)}).
 6. Pastikan seluruh test case memiliki input dan expectedOutput 100% akurat sesuai perilaku program yang BENAR setelah bug diperbaiki (jangan pernah mengosongkan expectedOutput bila program memang mencetak output).
 7. Keluarkan HANYA satu objek JSON valid tanpa teks tambahan di luar JSON.${skillsText}`
     : `Kamu adalah Mentor & Perancang Tantangan Implementasi Kode (Algoritma, Struktur Data, & Rekayasa Perangkat Lunak).

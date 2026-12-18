@@ -130,7 +130,7 @@
           >
             {optKey}
           </span>
-          <div class="flex-1 min-w-0 leading-relaxed note-wysiwyg-prose text-[12.5px]">
+          <div class="flex-1 min-w-0 leading-relaxed note-wysiwyg-prose practice-inline-prose text-[12.5px]">
             {@html renderInlineMarkdown(optText)}
           </div>
         </button>

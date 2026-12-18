@@ -66,7 +66,7 @@ export const AI_TOOLS = [
               title: {
                 type: 'string',
                 description:
-                  'Judul/isi utama opsi. Mendukung Markdown dan LaTeX ($...$). Gunakan LaTeX langsung tanpa backtick jika opsi memuat ekspresi/variabel matematika, mis. $V - 1$ sisi atau $O(n)$ (BUKAN `$O(n)$`). Untuk soal probing, buat ringkas & netral tanpa menyisipkan alasan atau petunjuk jawaban.'
+                  'Judul/isi utama opsi. Mendukung Markdown dan LaTeX ($...$). Gunakan LaTeX langsung tanpa backtick jika opsi memuat ekspresi/variabel matematika, mis. $V - 1$ sisi atau $O(n)$ (BUKAN `$O(n)$`). Untuk soal probing, buat ringkas, netral, dan seragam panjang/strukturnya antar seluruh opsi (variansi rendah; jawaban benar dilarang lebih panjang atau lebih spesifik daripada pengecoh) tanpa menyisipkan alasan atau petunjuk jawaban.'
               },
               description: {
                 type: 'string',
@@ -296,7 +296,8 @@ export const AI_TOOLS = [
             },
             options: {
               type: 'object',
-              description: 'Wajib untuk multiple_choice: TEPAT 5 opsi jawaban (A, B, C, D, E) tanpa membocorkan kunci.',
+              description:
+                'Wajib untuk multiple_choice: TEPAT 5 opsi jawaban (A, B, C, D, E) dalam format Markdown valid (pakai `kode`, **tebal**, blok kode, atau $LaTeX$ secara konsisten) tanpa membocorkan kunci. Panjang, struktur kalimat, dan detail seluruh opsi wajib seragam (variansi rendah; jawaban benar dilarang lebih panjang). Semakin tinggi difficulty (1-5), perkecil variansi antar opsi benar dan salah.',
               properties: {
                 A: { type: 'string' },
                 B: { type: 'string' },
@@ -327,7 +328,8 @@ export const AI_TOOLS = [
                   type: { type: 'string', enum: ['multiple_choice', 'numeric', 'short_text', 'markdown_text'] },
                   options: {
                     type: 'object',
-                    description: 'Wajib untuk multiple_choice: TEPAT 5 opsi jawaban (A, B, C, D, E).',
+                    description:
+                      'Wajib untuk multiple_choice: TEPAT 5 opsi jawaban (A, B, C, D, E) dalam format Markdown valid dengan panjang, struktur, dan detail seragam (variansi rendah; makin ketat di difficulty 1-5).',
                     properties: {
                       A: { type: 'string' },
                       B: { type: 'string' },
@@ -453,7 +455,8 @@ export const AI_TOOLS = [
             },
             options: {
               type: 'object',
-              description: 'WAJIB tepat 5 opsi A-E jika type="multiple_choice".',
+              description:
+                'WAJIB tepat 5 opsi A-E jika type="multiple_choice", dalam format Markdown valid dengan panjang, struktur, dan detail seragam (variansi rendah; makin ketat di difficulty 1-5).',
               properties: {
                 A: { type: 'string' },
                 B: { type: 'string' },
