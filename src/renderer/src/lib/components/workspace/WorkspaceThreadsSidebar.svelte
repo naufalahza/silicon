@@ -183,10 +183,10 @@
               <button
                 type="button"
                 onclick={() => onOpenThread(thread.id)}
-                class="flex-1 min-w-0 text-left px-3 py-2.5 pr-8 flex flex-col gap-1.5 focus:outline-none rounded-xl"
+                class="flex-1 min-w-0 h-[72px] text-left px-3 py-2.5 pr-8 flex flex-col justify-start gap-1.5 focus:outline-none rounded-xl"
               >
-                <div class="flex items-center justify-between gap-2 min-w-0">
-                  <div class="flex items-center gap-1.5 min-w-0">
+                <div class="flex items-center justify-between gap-2 min-w-0 w-full h-4 shrink-0">
+                  <div class="flex items-center gap-1.5 flex-1 min-w-0">
                     {#if thread.acpAgentId}
                       <AcpAgentIcon
                         agent={acpAgents.find((a) => a.id === thread.acpAgentId) || null}
@@ -198,7 +198,7 @@
                       <Sparkles class="w-3.5 h-3.5 shrink-0 {isCurrent ? 'text-[var(--accent-blue)]' : 'text-[var(--text-secondary)]'}" />
                     {/if}
                     <span
-                      class="text-xs font-sans font-medium truncate {isCurrent
+                      class="flex-1 min-w-0 text-xs font-sans font-medium overflow-hidden whitespace-nowrap thread-title-fade {isCurrent
                         ? 'text-[var(--accent-blue)]'
                         : 'text-[var(--text-primary)]'}"
                       title={thread.title}
@@ -211,11 +211,9 @@
                   </span>
                 </div>
 
-                {#if thread.lastMessagePreview}
-                  <p class="text-[11px] font-sans text-[var(--text-secondary)] line-clamp-2 leading-snug break-words">
-                    {thread.lastMessagePreview}
-                  </p>
-                {/if}
+                <p class="w-full h-[30px] text-[11px] font-sans text-[var(--text-secondary)] line-clamp-2 leading-[15px] break-words">
+                  {thread.lastMessagePreview || ''}
+                </p>
               </button>
 
               <div class="absolute top-2 right-2" data-thread-action-menu>
@@ -299,3 +297,10 @@
     {/if}
   </div>
 </div>
+
+<style>
+  .thread-title-fade {
+    mask-image: linear-gradient(to right, black calc(100% - 24px), transparent 100%);
+    -webkit-mask-image: linear-gradient(to right, black calc(100% - 24px), transparent 100%);
+  }
+</style>

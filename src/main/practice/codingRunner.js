@@ -1,7 +1,6 @@
 import { join, resolve, relative, basename, dirname } from 'path'
 import fs from 'fs/promises'
 import { existsSync } from 'fs'
-import { spawn, execFile } from 'child_process'
 import {
   getPracticeCodingDir,
   assertInsidePracticeDir,
@@ -19,159 +18,15 @@ import {
   normalizeOutputForCompare,
   diagnoseTestConfigIssue
 } from '../utils/codingEvaluation.js'
+import {
+  RUN_TIMEOUT_MS,
+  COMPILE_TIMEOUT_MS,
+  spawnSandboxedCommand,
+  warmupExecutionCommand
+} from '../utils/codingSandbox.js'
 import { normalizeCodingLanguageLabel } from '../practiceParser.js'
 import { getLangMeta, buildDefaultStarterTemplate } from './codingTemplates.js'
 import { readPracticeItemInternal } from './practiceRepository.js'
-
-const MAX_OUTPUT_BYTES = 256 * 1024
-const RUN_TIMEOUT_MS = 8000
-const COMPILE_TIMEOUT_MS = 15000
-
-const SANDBOX_ENV_ALLOWLIST = [
-  'PATH',
-  'Path',
-  'SYSTEMROOT',
-  'SystemRoot',
-  'COMSPEC',
-  'ComSpec',
-  'PATHEXT',
-  'TEMP',
-  'TMP',
-  'HOME',
-  'USERPROFILE',
-  'HOMEDRIVE',
-  'HOMEPATH',
-  'LANG',
-  'LC_ALL',
-  'JAVA_HOME',
-  'GOROOT',
-  'GOPATH',
-  'CARGO_HOME',
-  'RUSTUP_HOME',
-  'DOTNET_ROOT'
-]
-
-function buildSanitizedSandboxEnv() {
-  const safeEnv = {
-    PYTHONUTF8: '1',
-    NODE_ENV: 'production'
-  }
-  for (const key of SANDBOX_ENV_ALLOWLIST) {
-    if (process.env[key] !== undefined) {
-      safeEnv[key] = process.env[key]
-    }
-  }
-  return safeEnv
-}
-
-function killProcessTree(child) {
-  if (!child || !child.pid) return
-  if (process.platform === 'win32') {
-    try {
-      execFile('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true }, () => {})
-    } catch {
-      // Fall through to direct child.kill
-    }
-  } else {
-    try {
-      process.kill(-child.pid, 'SIGKILL')
-    } catch {
-      // Fall through to direct child.kill
-    }
-  }
-  try {
-    child.kill('SIGKILL')
-  } catch {
-    // Process already exited
-  }
-}
-
-function spawnSandboxedCommand(cmd, args, { cwd, stdinText = '', timeoutMs = RUN_TIMEOUT_MS }) {
-  return new Promise((resolvePromise) => {
-    const start = Date.now()
-    let stdout = ''
-    let stderr = ''
-    let timedOut = false
-    let settled = false
-
-    let child
-    try {
-      child = spawn(cmd, args, {
-        cwd,
-        env: buildSanitizedSandboxEnv(),
-        detached: process.platform !== 'win32',
-        windowsHide: true,
-        shell: false
-      })
-    } catch (err) {
-      resolvePromise({
-        spawnError: err,
-        exitCode: -1,
-        stdout: '',
-        stderr: err?.message || String(err),
-        timedOut: false,
-        durationMs: Date.now() - start
-      })
-      return
-    }
-
-    const timer = setTimeout(() => {
-      timedOut = true
-      killProcessTree(child)
-    }, timeoutMs)
-
-    const finish = (payload) => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      resolvePromise({
-        ...payload,
-        durationMs: Date.now() - start
-      })
-    }
-
-    child.stdout?.on('data', (chunk) => {
-      if (stdout.length < MAX_OUTPUT_BYTES) {
-        stdout += chunk.toString('utf-8').slice(0, MAX_OUTPUT_BYTES - stdout.length)
-      }
-    })
-
-    child.stderr?.on('data', (chunk) => {
-      if (stderr.length < MAX_OUTPUT_BYTES) {
-        stderr += chunk.toString('utf-8').slice(0, MAX_OUTPUT_BYTES - stderr.length)
-      }
-    })
-
-    child.on('error', (err) => {
-      finish({
-        spawnError: err,
-        exitCode: -1,
-        stdout,
-        stderr: stderr || err?.message || String(err),
-        timedOut
-      })
-    })
-
-    child.on('close', (code) => {
-      finish({
-        spawnError: null,
-        exitCode: code ?? 0,
-        stdout,
-        stderr,
-        timedOut
-      })
-    })
-
-    if (child.stdin) {
-      // Ignore EPIPE when the child exits before consuming all stdin
-      child.stdin.on('error', () => {})
-      if (stdinText !== undefined && stdinText !== null) {
-        child.stdin.write(String(stdinText))
-      }
-      child.stdin.end()
-    }
-  })
-}
 
 function resolveSiblingJavaBinary(javacPath = '') {
   if (!javacPath) return 'java'
@@ -320,6 +175,7 @@ export async function runCodingTests({
   }
 
   if (customInput !== null && customInput !== undefined) {
+    await warmupExecutionCommand(prepared.runCmd, prepared.runArgs, solutionDir)
     const execRes = await spawnSandboxedCommand(prepared.runCmd, prepared.runArgs, {
       cwd: solutionDir,
       stdinText: String(customInput),
@@ -339,6 +195,10 @@ export async function runCodingTests({
 
   const allCases = Array.isArray(doc.spec?.testCases) ? doc.spec.testCases : []
   const effectiveCases = includeHidden ? allCases : allCases.filter((tc) => !tc.isHidden)
+
+  if (effectiveCases.length > 0) {
+    await warmupExecutionCommand(prepared.runCmd, prepared.runArgs, solutionDir)
+  }
 
   const results = []
   const rawCaseOutcomes = []

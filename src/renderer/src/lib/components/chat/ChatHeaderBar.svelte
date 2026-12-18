@@ -21,7 +21,7 @@
 <div
   class="h-9 px-3 bg-[var(--bg-secondary)] flex items-center justify-between gap-2 shrink-0 select-none"
 >
-  <div class="flex items-center gap-2 min-w-0">
+  <div class="flex items-center gap-2 flex-1 min-w-0">
     {#if activeExternalAgent}
       <AcpAgentIcon
         agent={activeExternalAgent}
@@ -32,7 +32,7 @@
       <Sparkles class="w-3.5 h-3.5 text-[var(--accent-blue)] shrink-0" />
     {/if}
     <span
-      class="text-[13px] font-sans font-medium text-[var(--text-primary)] truncate"
+      class="flex-1 min-w-0 text-[13px] font-sans font-medium text-[var(--text-primary)] overflow-hidden whitespace-nowrap thread-title-fade"
       title={headerTitle}
     >
       {headerTitle}
@@ -90,3 +90,10 @@
     {/if}
   </div>
 </div>
+
+<style>
+  .thread-title-fade {
+    mask-image: linear-gradient(to right, black calc(100% - 24px), transparent 100%);
+    -webkit-mask-image: linear-gradient(to right, black calc(100% - 24px), transparent 100%);
+  }
+</style>

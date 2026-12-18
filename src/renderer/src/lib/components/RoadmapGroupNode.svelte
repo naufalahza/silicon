@@ -126,6 +126,7 @@
   }
 
   .group-title {
+    min-width: 0;
     font-family: var(--font-sans);
     font-size: 11px;
     font-weight: 700;

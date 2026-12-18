@@ -324,16 +324,7 @@ function buildCleanGroupTitleFromLead(rawTitle = '', fallback = 'Kelompok Materi
     .trim()
     .replace(/^\d+[.)\s-]+/, '')
     .trim()
-  if (!stripped) return fallback
-  if (stripped.length <= 30) return stripped
-  const words = stripped.split(/\s+/)
-  let acc = ''
-  for (const w of words) {
-    const next = acc ? `${acc} ${w}` : w
-    if (next.length > 28) break
-    acc = next
-  }
-  return acc || stripped.slice(0, 28).trim()
+  return stripped || fallback
 }
 
 function assignAutoGroups(nodes = [], edges = []) {
