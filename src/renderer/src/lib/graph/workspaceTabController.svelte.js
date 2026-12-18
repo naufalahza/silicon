@@ -129,6 +129,27 @@ export function createWorkspaceTabController({
     activeMainPane = tab.kind
   }
 
+  async function activateTabByIndex(index) {
+    if (!Number.isInteger(index) || index < 0 || index >= workspaceTabs.length) return
+    await activateTab(workspaceTabs[index])
+  }
+
+  async function closeActiveTab() {
+    if (activeMainPane === 'note' && activeNotePath) {
+      await closeNoteTab(activeNotePath)
+    } else if (activeMainPane === 'roadmap' && activeRoadmapField) {
+      closeRoadmapTab(activeRoadmapField)
+    } else if (activeMainPane === 'skill' && activeSkillId) {
+      await closeSkillTab(activeSkillId)
+    } else if (activeMainPane === 'practice-item' && activePracticePath) {
+      await closePracticeItemTab(activePracticePath)
+    } else if (activeMainPane === 'ai-chat') {
+      closeAiChatTab()
+    } else if (activeMainPane === 'practice' || activeMainPane === 'acp-registry') {
+      closeSimpleTab(activeMainPane)
+    }
+  }
+
   function openNoteTabFromPayload(noteObj, { preview = false } = {}) {
     if (!noteObj?.path) return
     workspaceTabs = upsertNoteTabInList(workspaceTabs, noteObj, { preview })
@@ -516,6 +537,8 @@ export function createWorkspaceTabController({
     removeRememberedNoteModesForPath,
     activateFallbackTabAfterClose,
     activateTab,
+    activateTabByIndex,
+    closeActiveTab,
     openNoteTabFromPayload,
     pinNoteTab,
     openNoteByFilePath,

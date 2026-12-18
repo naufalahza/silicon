@@ -1,4 +1,4 @@
-import { shouldTriggerHotkeyOnEvent } from '../hotkeys.js'
+import { shouldTriggerHotkeyOnEvent, resolveEventPrimaryKey } from '../hotkeys.js'
 import {
   RAIL_WIDTH,
   FILE_TREE_MIN_WIDTH,
@@ -37,7 +37,9 @@ export function handleWorkspaceKeydownEvent(e, ctx) {
     startFreshThreadFromSidebar,
     zoomIn,
     zoomOut,
-    resetCameraView
+    resetCameraView,
+    activateTabByIndex,
+    closeActiveTab
   } = ctx
 
   if (e.key === 'Escape' || e.key === 'BrowserBack' || e.key === 'GoBack') {
@@ -88,6 +90,11 @@ export function handleWorkspaceKeydownEvent(e, ctx) {
   if (shouldTriggerHotkeyOnEvent(e, resolvedHotkeys['new-ai-thread'])) {
     e.preventDefault(); startFreshThreadFromSidebar(); return
   }
+  if (shouldTriggerHotkeyOnEvent(e, resolvedHotkeys['close-tab'])) {
+    e.preventDefault()
+    if (!e.repeat) closeActiveTab?.()
+    return
+  }
   if (activeMainPane === 'graph') {
     if (shouldTriggerHotkeyOnEvent(e, resolvedHotkeys['graph-zoom-in'])) {
       e.preventDefault(); zoomIn(); return
@@ -97,6 +104,14 @@ export function handleWorkspaceKeydownEvent(e, ctx) {
     }
     if (shouldTriggerHotkeyOnEvent(e, resolvedHotkeys['graph-reset-view'])) {
       e.preventDefault(); resetCameraView(); return
+    }
+  }
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
+    const primaryKey = resolveEventPrimaryKey(e)
+    if (/^[1-9]$/.test(primaryKey)) {
+      e.preventDefault()
+      if (!e.repeat) activateTabByIndex?.(Number(primaryKey) - 1)
+      return
     }
   }
 }

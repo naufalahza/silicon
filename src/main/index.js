@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain } from 'electron'
+import { app, BrowserWindow, ipcMain, Menu } from 'electron'
 import { handleSquirrelStartupEvent } from './utils/squirrelStartup.js'
 import { disposeAllAcpClients } from './acpService.js'
 import {
@@ -40,6 +40,12 @@ const aiWorkspaceCallbacks = createAiWorkspaceCallbacks()
 
 app.whenReady().then(() => {
   if (isSquirrelStartupEvent) return
+
+  if (process.platform === 'darwin') {
+    Menu.setApplicationMenu(Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }]))
+  } else {
+    Menu.setApplicationMenu(null)
+  }
 
   registerSettingsAndSystemIpc({ ipcMain, windowManager })
   registerWorkspaceIpc({ ipcMain, windowManager })

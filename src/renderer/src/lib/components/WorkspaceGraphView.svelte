@@ -637,7 +637,9 @@
       startFreshThreadFromSidebar: () => { threads.clearTransientMenus(); tabs.openAiChatTab({ mode: 'draft' }) },
       zoomIn: () => { graph.scale = Math.min(2.4, graph.scale * 1.15) },
       zoomOut: () => { graph.scale = Math.max(0.35, graph.scale * 0.85) },
-      resetCameraView: graph.resetCameraView
+      resetCameraView: graph.resetCameraView,
+      activateTabByIndex: tabs.activateTabByIndex,
+      closeActiveTab: tabs.closeActiveTab
     })}
   onclick={(e) => {
     if (graph.activeGraphPopover && !e.target?.closest?.('[data-graph-popover-root]')) graph.activeGraphPopover = null

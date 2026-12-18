@@ -48,6 +48,12 @@ export const HOTKEY_ACTIONS = [
     defaultCombo: ''
   },
   {
+    id: 'close-tab',
+    label: 'Navigasi: Tutup Tab Aktif',
+    category: 'Navigasi',
+    defaultCombo: 'Ctrl + W'
+  },
+  {
     id: 'toggle-ai-chat',
     label: 'AI: Buka/Tutup Chat AI',
     category: 'AI',
