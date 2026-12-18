@@ -30,7 +30,7 @@
 {#if activeError}
   <div
     role="alert"
-    class="rounded-xl bg-[color-mix(in_srgb,var(--accent-red)_10%,transparent)] px-3.5 py-3 flex flex-col gap-2.5 shadow-lg select-text"
+    class="rounded-xl border border-[color-mix(in_srgb,var(--accent-red)_35%,transparent)] bg-[color-mix(in_srgb,var(--accent-red)_12%,var(--bg-secondary))] px-3.5 py-3 flex flex-col gap-2.5 shadow-lg select-text"
   >
     <div class="flex items-start justify-between gap-2.5">
       <div class="flex items-start gap-2 min-w-0">

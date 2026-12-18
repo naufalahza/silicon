@@ -811,7 +811,12 @@ export async function loadAllSettings(workspacePath = null, options = {}) {
   }
 }
 
-export async function saveWorkspaceAiDefaults(workspacePath, { model, thinkingLevel } = {}) {
+const VALID_AGENT_MODES = new Set(['default', 'accept-edit', 'auto', 'plan'])
+
+export async function saveWorkspaceAiDefaults(
+  workspacePath,
+  { model, thinkingLevel, agentMode } = {}
+) {
   if (!workspacePath) {
     throw new Error('Path workspace wajib disertakan.')
   }
@@ -833,12 +838,19 @@ export async function saveWorkspaceAiDefaults(workspacePath, { model, thinkingLe
         : prevDefaults.model || ''
     const cleanThinking = String(thinkingLevel || '').trim()
     const nextThinking = cleanThinking || prevDefaults.thinkingLevel || 'Medium'
+    const cleanMode = String(agentMode || '').trim().toLowerCase()
+    const nextAgentMode = VALID_AGENT_MODES.has(cleanMode)
+      ? cleanMode
+      : VALID_AGENT_MODES.has(String(prevDefaults.agentMode || '').toLowerCase())
+        ? String(prevDefaults.agentMode).toLowerCase()
+        : 'default'
 
     const updated = {
       ...existing,
       aiDefaults: {
         model: nextModel,
-        thinkingLevel: nextThinking
+        thinkingLevel: nextThinking,
+        agentMode: nextAgentMode
       }
     }
 

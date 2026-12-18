@@ -12,6 +12,7 @@ export function createWorkspaceAcpController({ getWorkspacePath }) {
   let selectedExternalAgentId = $state(null)
   let selectedModel = $state('gemini-4-hydrogen')
   let selectedThinking = $state('Medium')
+  let selectedAgentMode = $state('default')
   let externalModelsByAgent = $state({})
   let selectedExternalModelByAgent = $state({})
   let selectedExternalThinkingByAgent = $state({})
@@ -181,6 +182,8 @@ export function createWorkspaceAcpController({ getWorkspacePath }) {
     set selectedModel(v) { selectedModel = v },
     get selectedThinking() { return selectedThinking },
     set selectedThinking(v) { selectedThinking = v },
+    get selectedAgentMode() { return selectedAgentMode },
+    set selectedAgentMode(v) { selectedAgentMode = v },
     get activeExternalModelState() { return activeExternalModelState },
     get activeExternalModelValue() { return activeExternalModelValue },
     get activeExternalThinkingValue() { return activeExternalThinkingValue },

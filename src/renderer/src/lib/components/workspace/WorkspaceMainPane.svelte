@@ -30,6 +30,7 @@
     activeAiThreadId = $bindable(null),
     selectedModel = $bindable('gemini-4-hydrogen'),
     selectedThinking = $bindable('Medium'),
+    selectedAgentMode = $bindable('default'),
     selectedExternalAgentId = $bindable(null),
     availableModels = [],
     acpAgents = [],
@@ -250,6 +251,27 @@
             {selectedModel}
             {selectedThinking}
             {selectedExternalAgentId}
+            {acpAgents}
+            thinkingLevels={THINKING_LEVELS}
+            externalAgentModelsState={activeExternalModelState}
+            selectedExternalModel={activeExternalModelValue}
+            selectedExternalThinking={activeExternalThinkingValue}
+            onChooseExternalAgent={async (agentId) => {
+              const nextId = agentId || null
+              selectedExternalAgentId = nextId
+              try {
+                await window.api?.acp?.setActiveAgent?.(nextId)
+              } catch {
+                // Ignore outside Electron runtime
+              }
+              if (nextId) onFetchExternalAgentModels(nextId, false)
+            }}
+            {onRefreshModels}
+            {onFetchExternalAgentModels}
+            {onSelectExternalModel}
+            {onSelectExternalThinking}
+            {onAiDefaultsChanged}
+            {onOpenAcpRegistry}
             editorSettings={appSettings?.editor || null}
             onBack={onOpenPracticeTab}
             onItemUpdated={onPracticeItemUpdated}
@@ -271,6 +293,27 @@
             {selectedModel}
             {selectedThinking}
             {selectedExternalAgentId}
+            {acpAgents}
+            thinkingLevels={THINKING_LEVELS}
+            externalAgentModelsState={activeExternalModelState}
+            selectedExternalModel={activeExternalModelValue}
+            selectedExternalThinking={activeExternalThinkingValue}
+            onChooseExternalAgent={async (agentId) => {
+              const nextId = agentId || null
+              selectedExternalAgentId = nextId
+              try {
+                await window.api?.acp?.setActiveAgent?.(nextId)
+              } catch {
+                // Ignore outside Electron runtime
+              }
+              if (nextId) onFetchExternalAgentModels(nextId, false)
+            }}
+            {onRefreshModels}
+            {onFetchExternalAgentModels}
+            {onSelectExternalModel}
+            {onSelectExternalThinking}
+            {onAiDefaultsChanged}
+            {onOpenAcpRegistry}
             navigatorPosition={practiceNavigatorPosition}
             onBack={onOpenPracticeTab}
             onItemUpdated={onPracticeItemUpdated}
@@ -300,6 +343,7 @@
         isTabMode={true}
         bind:selectedModel
         bind:selectedThinking
+        bind:selectedAgentMode
         bind:selectedExternalAgentId
         aiModels={availableModels}
         {acpAgents}

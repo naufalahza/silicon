@@ -14,6 +14,26 @@
     lastAiError = null,
     onOpenSettings = () => {}
   } = $props()
+
+  function isEmptyImprovementPlaceholder(text) {
+    const norm = String(text || '')
+      .trim()
+      .toLowerCase()
+      .replace(/[.;,!]+$/g, '')
+    if (!norm || norm === '-' || norm === 'none' || norm === 'n/a') return true
+    return (
+      /^(tidak ada|belum ada|tanpa)\s+(perbaikan|saran|masalah|kekurangan|edge\s*case)/.test(norm) ||
+      /tidak ada\s+(yang\s+perlu\s+)?diperbaiki/.test(norm) ||
+      /no\s+(improvements?|changes?)\s+(needed|required)/.test(norm) ||
+      /nothing\s+to\s+improve/.test(norm)
+    )
+  }
+
+  let visibleImprovements = $derived(
+    Array.isArray(activeReview?.improvements)
+      ? activeReview.improvements.map((s) => String(s || '').trim()).filter((s) => s && !isEmptyImprovementPlaceholder(s))
+      : []
+  )
 </script>
 
 {#if lastAiError}
@@ -104,13 +124,13 @@
       </div>
     {/if}
 
-    {#if activeReview.improvements?.length > 0}
+    {#if visibleImprovements.length > 0}
       <div class="space-y-1.5">
         <h3 class="text-xs font-semibold uppercase tracking-wider text-[var(--accent-yellow)]">
           Saran Perbaikan &amp; Edge Case
         </h3>
         <ul class="space-y-1.5">
-          {#each activeReview.improvements as point, idx (idx)}
+          {#each visibleImprovements as point, idx (idx)}
             <li
               class="text-[13px] text-[var(--text-primary)] flex items-start gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-secondary)]/60 px-3 py-2"
             >

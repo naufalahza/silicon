@@ -259,9 +259,9 @@ export function registerWorkspaceIpc({ ipcMain, windowManager }) {
   })
 
   ipcMain.handle('workspace:save-ai-defaults', async (_event, payload) => {
-    const { workspacePath, model, thinkingLevel } = payload || {}
+    const { workspacePath, model, thinkingLevel, agentMode } = payload || {}
     const wsPath = assertAuthorizedWorkspacePath(workspacePath)
-    return await saveWorkspaceAiDefaults(wsPath, { model, thinkingLevel })
+    return await saveWorkspaceAiDefaults(wsPath, { model, thinkingLevel, agentMode })
   })
 
   ipcMain.handle('workspace:open-external-url', async (_event, rawUrl) => {

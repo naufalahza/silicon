@@ -35,6 +35,7 @@
     isTabMode = false,
     selectedModel = $bindable('gemini-4-hydrogen'),
     selectedThinking = $bindable('Medium'),
+    selectedAgentMode = $bindable('default'),
     selectedExternalAgentId = $bindable(null),
     aiModels = [],
     acpAgents = [],
@@ -71,7 +72,6 @@
   let bottomDockHeight = $state(0)
   let maxBottomSpacerHeight = $state(0)
   let lastSpacerThreadKey = ''
-  let selectedAgentMode = $state('default')
   let composerSkills = $state([])
 
   let allMentionCandidates = $derived.by(() =>
@@ -270,8 +270,8 @@
         onWorkspaceDataUpdated({
           workspaceData: res.workspaceData,
           linkedTopic: res.thread?.topicName || null,
-          notifyTitle: 'Perubahan dibatalkan',
-          notifySubtitle: 'Berkas, bidang, dan latihan dikembalikan ke kondisi semula.'
+          notifyTitle: res?.ok ? 'Perubahan dibatalkan' : 'Perubahan dikembalikan ke kondisi semula',
+          notifySubtitle: 'Seluruh perubahan berkas, bidang, dan latihan pada giliran ini telah dikembalikan.'
         })
       }
       scrollToBottom()

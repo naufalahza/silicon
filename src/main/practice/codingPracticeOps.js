@@ -13,6 +13,20 @@ import {
 import { ensureSolutionFile, runCodingTests } from './codingRunner.js'
 import { resolveCodingSubmissionOutcome } from '../utils/codingEvaluation.js'
 
+function isEmptyImprovementPlaceholder(text) {
+  const norm = String(text || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[.;,!]+$/g, '')
+  if (!norm || norm === '-' || norm === 'none' || norm === 'n/a') return true
+  return (
+    /^(tidak ada|belum ada|tanpa)\s+(perbaikan|saran|masalah|kekurangan|edge\s*case)/.test(norm) ||
+    /tidak ada\s+(yang\s+perlu\s+)?diperbaiki/.test(norm) ||
+    /no\s+(improvements?|changes?)\s+(needed|required)/.test(norm) ||
+    /nothing\s+to\s+improve/.test(norm)
+  )
+}
+
 export async function saveCodingDraft({ workspacePath, filePath, code = '', language = null }) {
   const doc = await readPracticeItemInternal(workspacePath, filePath)
   if (!doc || doc.category !== 'coding') {
@@ -260,7 +274,8 @@ Kembalikan HANYA JSON valid dengan struktur tepat:
     unlocked: nextUnlocked,
     explanation,
     item: updatedItem,
-    list
+    list,
+    usage: aiRes.usage || null
   }
 }
 
@@ -376,12 +391,13 @@ Kembalikan HANYA JSON valid dengan struktur berikut:
   "timeComplexity": "Contoh: O(n log n)",
   "spaceComplexity": "Contoh: O(n)",
   "strengths": ["Kelebihan 1", "Kelebihan 2"],
-  "improvements": ["Saran perbaikan atau edge case yang perlu ditangani"],
+  "improvements": ["Saran perbaikan atau edge case yang perlu ditangani (kosongkan [] jika tidak ada yang perlu diperbaiki)"],
   "guidance": "Panduan teknis atau analisis mendalam (mendukung Markdown & $...$ langsung tanpa dibungkus backtick)"
 }`
 
   let review = null
   let aiError = null
+  let aiUsage = null
 
   try {
     const aiRes = await runStructuredAiCompletion({
@@ -392,6 +408,7 @@ Kembalikan HANYA JSON valid dengan struktur berikut:
       systemPrompt,
       userPrompt
     })
+    aiUsage = aiRes.usage || null
     const parsed = extractJsonFromAiText(aiRes.text)
     if (!parsed || !parsed.summary) {
       throw new AiServiceError(
@@ -399,13 +416,18 @@ Kembalikan HANYA JSON valid dengan struktur berikut:
         { code: 'INVALID_AI_OUTPUT', provider: aiRes.provider }
       )
     }
+    const rawImprovements = Array.isArray(parsed.improvements) ? parsed.improvements.map(String) : []
+    const meaningfulImprovements = rawImprovements
+      .map((s) => s.trim())
+      .filter((s) => s && !isEmptyImprovementPlaceholder(s))
+
     review = {
       verdict: parsed.verdict === 'accepted' ? 'accepted' : 'needs_improvement',
       summary: String(parsed.summary || '').trim(),
       timeComplexity: String(parsed.timeComplexity || '-').trim(),
       spaceComplexity: String(parsed.spaceComplexity || '-').trim(),
       strengths: Array.isArray(parsed.strengths) ? parsed.strengths.map(String) : [],
-      improvements: Array.isArray(parsed.improvements) ? parsed.improvements.map(String) : [],
+      improvements: meaningfulImprovements,
       guidance: String(parsed.guidance || '').trim(),
       reviewedAt: new Date().toISOString()
     }
@@ -451,6 +473,7 @@ Kembalikan HANYA JSON valid dengan struktur berikut:
     list,
     runResult,
     review,
-    aiError
+    aiError,
+    usage: aiUsage
   }
 }

@@ -316,7 +316,7 @@ Kembalikan HANYA JSON valid dengan format berikut:
   const updatedItem = await readPracticeItem(workspacePath, doc.path)
   const list = await listPracticeItems(workspacePath)
 
-  return { item: updatedItem, list }
+  return { item: updatedItem, list, usage: aiRes.usage || null }
 }
 
 export async function resetQuestionAnswer({ workspacePath, filePath, targetId = null }) {

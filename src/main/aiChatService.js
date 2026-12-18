@@ -51,6 +51,7 @@ import {
   resolveActiveAcpAgent,
   detectAvailableModels,
   rollbackCancelledTurn,
+  rollbackFailedTurn,
   runStructuredAiCompletion
 } from './ai/aiTurnRunner.js'
 import {
@@ -251,6 +252,15 @@ async function executeExternalAcpTurn({
       workspaceCallbacks,
       keepUiCount: keepUiCountOnCancel,
       pushCancelMessage
+    })
+  }
+
+  if (acpRes?.stopReason === 'error') {
+    throw new AcpError(`Agen "${acpAgent.name}" gagal menyelesaikan giliran.`, {
+      code: 'ACP_TURN_ERROR',
+      agentId: acpAgent.id,
+      agentName: acpAgent.name,
+      needsSettings: false
     })
   }
 
@@ -567,17 +577,28 @@ export async function sendChatMessage({
         pushCancelMessage: true
       })
     }
-    if (!err?.workspaceUpdated) {
-      thread.llmHistory = thread.llmHistory.slice(0, prevLlmLen)
-      if (thread.uiMessages.length > targetUiLen) {
-        thread.uiMessages = thread.uiMessages.slice(0, targetUiLen)
-      }
-    }
-    await writeThread(workspacePath, thread)
+    const rb = await rollbackFailedTurn({
+      workspacePath,
+      thread,
+      threadSnapshot,
+      turnJournal,
+      workspaceCallbacks,
+      keepUiCount: targetUiLen
+    })
 
     return {
       ok: false,
       thread,
+      rolledBack: rb.didRollbackFiles,
+      ...(rb.didRollbackFiles
+        ? {
+            workspaceUpdated: Boolean(rb.reloadedWorkspaceData),
+            workspaceData: rb.reloadedWorkspaceData,
+            practiceUpdated: true,
+            createdTopics: [],
+            createdPractices: []
+          }
+        : {}),
       error: {
         code: isAcpErr ? err.code : 'ACP_ERROR',
         agentId: isAcpErr ? err.agentId || acpAgent.id : acpAgent.id,
@@ -726,14 +747,28 @@ export async function answerPendingQuestion({
         pushCancelMessage: false
       })
     }
-    thread.pendingQuestion = pendingQ || null
-    thread.llmHistory = thread.llmHistory.slice(0, prevLlmLen)
-    thread.uiMessages = thread.uiMessages.slice(0, prevUiLen)
-    await writeThread(workspacePath, thread)
+    const rb = await rollbackFailedTurn({
+      workspacePath,
+      thread,
+      threadSnapshot,
+      turnJournal,
+      workspaceCallbacks,
+      keepUiCount: prevUiLen
+    })
 
     return {
       ok: false,
       thread,
+      rolledBack: rb.didRollbackFiles,
+      ...(rb.didRollbackFiles
+        ? {
+            workspaceUpdated: Boolean(rb.reloadedWorkspaceData),
+            workspaceData: rb.reloadedWorkspaceData,
+            practiceUpdated: true,
+            createdTopics: [],
+            createdPractices: []
+          }
+        : {}),
       error: {
         code: isAcpErr ? err.code : 'ACP_ERROR',
         agentId: isAcpErr ? err.agentId || acpAgent.id : acpAgent.id,

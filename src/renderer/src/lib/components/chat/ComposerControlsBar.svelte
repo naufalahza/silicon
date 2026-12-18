@@ -424,6 +424,7 @@
               type="button"
               onclick={() => {
                 selectedAgentMode = modeOpt.id
+                onAiDefaultsChanged(selectedModel, selectedThinking, modeOpt.id)
                 openDropdown = null
               }}
               class="w-full px-3 py-1.5 text-left text-xs font-sans flex items-start justify-between gap-2 hover:bg-[var(--bg-hover)] transition-colors {isSel

@@ -269,25 +269,32 @@ export class AcpClientProcess {
       if (msg.error) {
         const errCode = msg.error.code
         const errMsg = msg.error.message || 'Agen mengembalikan galat JSON-RPC.'
+        const isWaitingPermission =
+          /waiting for a permission or question answer|running prompt is waiting/i.test(errMsg)
         const isAuth =
-          errCode === -32000 ||
-          /auth|login|api.?key|credential|unauthorized|token/i.test(errMsg)
+          !isWaitingPermission &&
+          (errCode === -32000 ||
+            /auth|login|api.?key|credential|unauthorized|token/i.test(errMsg))
         const authMethods = Array.isArray(this.initializeResult?.authMethods)
           ? this.initializeResult.authMethods
           : []
+        const friendlyMessage = isWaitingPermission
+          ? `Sesi agen "${this.agent.name}" masih tertahan menunggu respons izin atau jawaban pertanyaan dari permintaan sebelumnya, meskipun dialog permintaan tool atau izin tidak muncul di layar. Klik "Coba Lagi" untuk membatalkan proses yang tertahan dan mengirim ulang pesanmu.`
+          : isAuth
+            ? `Agen "${this.agent.name}" memerlukan autentikasi: ${errMsg}${authMethods.length > 0 ? ` (Metode: ${authMethods.map((m) => m.name || m.id).join(', ')})` : ''}`
+            : `Galat dari agen "${this.agent.name}": ${errMsg}`
         pending.reject(
-          new AcpError(
-            isAuth
-              ? `Agen "${this.agent.name}" memerlukan autentikasi: ${errMsg}${authMethods.length > 0 ? ` (Metode: ${authMethods.map((m) => m.name || m.id).join(', ')})` : ''}`
-              : `Galat dari agen "${this.agent.name}": ${errMsg}`,
-            {
-              code: isAuth ? 'ACP_AUTH_REQUIRED' : 'ACP_RPC_ERROR',
-              agentId: this.agent.id,
-              agentName: this.agent.name,
-              needsSettings: isAuth,
-              authMethods: normalizeAuthMethodsList(authMethods)
-            }
-          )
+          new AcpError(friendlyMessage, {
+            code: isWaitingPermission
+              ? 'ACP_SESSION_WAITING_PERMISSION'
+              : isAuth
+                ? 'ACP_AUTH_REQUIRED'
+                : 'ACP_RPC_ERROR',
+            agentId: this.agent.id,
+            agentName: this.agent.name,
+            needsSettings: isAuth,
+            authMethods: normalizeAuthMethodsList(authMethods)
+          })
         )
       } else {
         pending.resolve(msg.result)

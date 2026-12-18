@@ -279,6 +279,10 @@
           const wsModel = data.settings.aiDefaults.model
           acp.selectedModel = wsModel && !String(wsModel).startsWith('acp:') ? wsModel : 'gemini-4-hydrogen'
           acp.selectedThinking = data.settings.aiDefaults.thinkingLevel || 'Medium'
+          const wsMode = String(data.settings.aiDefaults.agentMode || '').toLowerCase()
+          acp.selectedAgentMode = ['default', 'accept-edit', 'auto', 'plan'].includes(wsMode) ? wsMode : 'default'
+        } else {
+          acp.selectedAgentMode = 'default'
         }
         if (data.session) await restoreWorkspaceSession(data.session, targetWs)
         else {
@@ -814,6 +818,7 @@
       bind:activeAiThreadId={threads.activeAiThreadId}
       bind:selectedModel={acp.selectedModel}
       bind:selectedThinking={acp.selectedThinking}
+      bind:selectedAgentMode={acp.selectedAgentMode}
       bind:selectedExternalAgentId={acp.selectedExternalAgentId}
       availableModels={acp.availableModels}
       acpAgents={acp.acpAgents}
@@ -857,8 +862,8 @@
       onPracticeItemDeleted={(deletedPath) => tabs.closePracticeItemTab(deletedPath)}
       onRefreshWorkspace={refreshWorkspaceRoadmapsAndTree}
       onPracticeNotify={(p, m) => onNotify(typeof p === 'object' && p ? (p.title || (p.type === 'error' ? 'Latihan' : 'Info Latihan')) : p, typeof p === 'object' && p ? (p.message || '') : m)}
-      onAiDefaultsChanged={(m = acp.selectedModel, t = acp.selectedThinking) => {
-        if (workspace?.path) window.api?.workspace?.saveAiDefaults?.({ workspacePath: workspace.path, model: m, thinkingLevel: t })?.catch?.(() => {})
+      onAiDefaultsChanged={(m = acp.selectedModel, t = acp.selectedThinking, mode = acp.selectedAgentMode) => {
+        if (workspace?.path) window.api?.workspace?.saveAiDefaults?.({ workspacePath: workspace.path, model: m, thinkingLevel: t, agentMode: mode })?.catch?.(() => {})
       }}
       onFetchExternalAgentModels={(agentId, force = false) => acp.fetchModels(agentId, { forceRefresh: force })}
       onSelectExternalModel={acp.selectModel}

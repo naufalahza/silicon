@@ -166,14 +166,14 @@ export async function detectAvailableModels() {
   return { acpAgents, activeExternalAgentId }
 }
 
-export async function rollbackCancelledTurn({
+async function executeTurnRollback({
   workspacePath,
   thread,
   threadSnapshot,
   turnJournal,
   workspaceCallbacks,
   keepUiCount = null,
-  pushCancelMessage = true
+  afterRestore = null
 }) {
   let didRollbackFiles = false
   if (turnJournal?.hasWrites()) {
@@ -184,16 +184,8 @@ export async function rollbackCancelledTurn({
   }
 
   restoreThreadMutableState(thread, threadSnapshot, { keepUiCount })
-
-  if (pushCancelMessage) {
-    thread.uiMessages.push({
-      id: generateId('msg'),
-      role: 'assistant',
-      steps: [],
-      text: didRollbackFiles
-        ? 'Respons AI dihentikan oleh pengguna. Seluruh perubahan berkas, bidang, dan latihan pada giliran ini telah dikembalikan ke kondisi semula.'
-        : 'Respons AI dihentikan oleh pengguna.'
-    })
+  if (typeof afterRestore === 'function') {
+    afterRestore({ didRollbackFiles })
   }
 
   await writeThread(workspacePath, thread)
@@ -206,6 +198,38 @@ export async function rollbackCancelledTurn({
       reloadedWorkspaceData = null
     }
   }
+
+  return { didRollbackFiles, reloadedWorkspaceData }
+}
+
+export async function rollbackCancelledTurn({
+  workspacePath,
+  thread,
+  threadSnapshot,
+  turnJournal,
+  workspaceCallbacks,
+  keepUiCount = null,
+  pushCancelMessage = true
+}) {
+  const { didRollbackFiles, reloadedWorkspaceData } = await executeTurnRollback({
+    workspacePath,
+    thread,
+    threadSnapshot,
+    turnJournal,
+    workspaceCallbacks,
+    keepUiCount,
+    afterRestore: ({ didRollbackFiles: rolledBack }) => {
+      if (!pushCancelMessage) return
+      thread.uiMessages.push({
+        id: generateId('msg'),
+        role: 'assistant',
+        steps: [],
+        text: rolledBack
+          ? 'Respons AI dihentikan oleh pengguna. Seluruh perubahan berkas, bidang, dan latihan pada giliran ini telah dikembalikan ke kondisi semula.'
+          : 'Respons AI dihentikan oleh pengguna.'
+      })
+    }
+  })
 
   return {
     ok: true,
@@ -222,6 +246,24 @@ export async function rollbackCancelledTurn({
         }
       : {})
   }
+}
+
+export async function rollbackFailedTurn({
+  workspacePath,
+  thread,
+  threadSnapshot,
+  turnJournal,
+  workspaceCallbacks,
+  keepUiCount = null
+}) {
+  return await executeTurnRollback({
+    workspacePath,
+    thread,
+    threadSnapshot,
+    turnJournal,
+    workspaceCallbacks,
+    keepUiCount
+  })
 }
 
 export async function runStructuredAiCompletion({
@@ -288,7 +330,8 @@ export async function runStructuredAiCompletion({
       text,
       provider: acpAgent.name,
       model: acpEffectiveModel,
-      usedExternalAgent: true
+      usedExternalAgent: true,
+      usage: acpRes?.usage || null
     }
   } catch (err) {
     if (err instanceof AiServiceError) throw err

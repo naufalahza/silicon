@@ -14,6 +14,7 @@
   } from 'lucide-svelte'
   import AnswerInputSection from './AnswerInputSection.svelte'
   import SubQuestionTreeNode from './SubQuestionTreeNode.svelte'
+  import PracticeAiControlsBar from './PracticeAiControlsBar.svelte'
   import { mermaidAction } from '$lib/markdown/mermaidRenderer.js'
   import { embedAction } from '$lib/markdown/embedRenderer.js'
   import { footnoteAction } from '$lib/markdown/footnotePlugin.js'
@@ -39,7 +40,19 @@
     selectedModel = null,
     selectedThinking = 'Medium',
     selectedExternalAgentId = undefined,
+    acpAgents = [],
+    thinkingLevels = ['Low', 'Medium', 'High'],
+    externalAgentModelsState = null,
+    selectedExternalModel = '',
+    selectedExternalThinking = '',
     navigatorPosition = 'left',
+    onChooseExternalAgent = () => {},
+    onRefreshModels = () => {},
+    onFetchExternalAgentModels = () => {},
+    onSelectExternalModel = () => {},
+    onSelectExternalThinking = () => {},
+    onAiDefaultsChanged = () => {},
+    onOpenAcpRegistry = () => {},
     onBack = () => {},
     onItemUpdated = () => {},
     onOpenNoteFile = null,
@@ -55,8 +68,19 @@
   let batchErrorInfo = $state(null)
   let activeOutlineId = $state('')
   let contentScrollEl = $state(null)
+  let totalTokensUsed = $state(0)
   let lastLoadedPath = ''
   let itemRequestSeq = 0
+
+  function recordUsageTokens(usage) {
+    if (!usage) return
+    const nextTokens =
+      Number(usage.totalTokens) ||
+      (Number(usage.inputTokens) || 0) + (Number(usage.outputTokens) || 0)
+    if (nextTokens > 0) {
+      totalTokensUsed += nextTokens
+    }
+  }
 
   const question = $derived(item?.question || null)
   const stats = $derived(
@@ -233,11 +257,12 @@
         workspacePath: targetWs,
         filePath: targetPath,
         submissions: [submission],
-        model: selectedModel,
-        thinkingLevel: selectedThinking,
+        model: selectedExternalModel || selectedModel,
+        thinkingLevel: selectedExternalThinking || selectedThinking,
         externalAgentId: selectedExternalAgentId
       })
       if (reqSeq !== itemRequestSeq || item?.path !== targetPath || workspacePath !== targetWs) return
+      recordUsageTokens(res?.usage)
 
       if (!res?.ok) {
         errorMap = {
@@ -293,11 +318,12 @@
         workspacePath: targetWs,
         filePath: targetPath,
         submissions: subs,
-        model: selectedModel,
-        thinkingLevel: selectedThinking,
+        model: selectedExternalModel || selectedModel,
+        thinkingLevel: selectedExternalThinking || selectedThinking,
         externalAgentId: selectedExternalAgentId
       })
       if (reqSeq !== itemRequestSeq || item?.path !== targetPath || workspacePath !== targetWs) return
+      recordUsageTokens(res?.usage)
 
       if (!res?.ok) {
         batchErrorInfo = res?.error || {
@@ -406,13 +432,20 @@
     if (status === 'partial') return 'bg-[var(--accent-blue)]'
     return 'bg-[var(--text-muted)]/40'
   }
+  function handleSolverKeydown(e) {
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key.toLowerCase() === 'r') {
+      if (anyEvaluating || !(stats.totalParts > 1 && stats.answeredParts > 0)) return
+      e.preventDefault()
+      handleResetAll()
+    }
+  }
 </script>
 
-<div class="h-full w-full flex flex-col bg-[var(--bg-primary)] overflow-hidden">
+<div role="region" aria-label="Latihan Soal" onkeydown={handleSolverKeydown} class="h-full w-full flex flex-col bg-[var(--bg-primary)] overflow-hidden">
   <header
     class="shrink-0 px-6 py-3.5 border-b border-[var(--border-color)] bg-[var(--bg-secondary)]"
   >
-    <div class="flex flex-wrap items-end justify-between gap-4">
+    <div class="flex flex-wrap items-start justify-between gap-4">
       <div class="min-w-0 flex-1">
         <button
           type="button"
@@ -502,62 +535,76 @@
         </div>
       </div>
 
-      <div class="flex items-center gap-3 shrink-0 pb-0.5">
-        {#if stats.totalParts > 1}
-          <div class="text-right">
-            <div class="text-xs font-semibold text-[var(--text-primary)] font-sans">
-              {stats.correctParts}/{stats.totalParts} Benar
-            </div>
-            <div class="text-[11px] text-[var(--text-muted)]">
-              {stats.answeredParts}/{stats.totalParts} dievaluasi
-            </div>
-          </div>
-          <div class="w-24 h-2 rounded-full bg-[var(--bg-surface)] overflow-hidden border border-[var(--border-subtle)]">
-            <div
-              class="h-full rounded-full transition-all duration-300"
-              style={`width: ${progressPct}%; background-color: ${
-                progressPct === 100 ? 'var(--accent-green)' : 'var(--accent-blue)'
-              };`}
-            ></div>
-          </div>
-        {:else if stats.totalParts === 1}
-          {#if stats.correctParts === 1}
-            <span
-              class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium"
-              style="background-color: color-mix(in srgb, var(--accent-green) 14%, transparent); color: var(--accent-green);"
-            >
-              <CheckCircle2 class="w-3.5 h-3.5" />
-              <span>Terjawab Benar</span>
-            </span>
-          {:else if stats.incorrectParts === 1}
-            <span
-              class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium"
-              style="background-color: color-mix(in srgb, var(--accent-red) 14%, transparent); color: var(--accent-red);"
-            >
-              <XCircle class="w-3.5 h-3.5" />
-              <span>Perlu Diperbaiki</span>
-            </span>
-          {:else}
-            <span
-              class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-[var(--bg-surface)] text-[var(--text-secondary)]"
-            >
-              Belum Dijawab
-            </span>
-          {/if}
-        {/if}
+      <div class="flex flex-col items-end justify-between gap-2 shrink-0">
+        <PracticeAiControlsBar
+          {acpAgents}
+          {selectedExternalAgentId}
+          {selectedModel}
+          {selectedThinking}
+          {thinkingLevels}
+          {externalAgentModelsState}
+          {selectedExternalModel}
+          {selectedExternalThinking}
+          {totalTokensUsed}
+          {onChooseExternalAgent}
+          {onRefreshModels}
+          {onFetchExternalAgentModels}
+          {onSelectExternalModel}
+          {onSelectExternalThinking}
+          {onAiDefaultsChanged}
+          onOpenAiSettings={(tab = 'external-agents') => onOpenSettings(tab)}
+          {onOpenAcpRegistry}
+        />
 
-        {#if stats.totalParts > 1 && stats.answeredParts > 0}
-          <button
-            type="button"
-            onclick={handleResetAll}
-            disabled={anyEvaluating}
-            title="Reset semua jawaban pada soal ini"
-            class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors disabled:opacity-45"
-          >
-            <RotateCcw class="w-3.5 h-3.5" />
-            <span>Reset Semua</span>
-          </button>
-        {/if}
+        <div class="flex items-center gap-3 shrink-0">
+          {#if stats.totalParts > 1}
+            <div class="text-right">
+              <div class="text-xs font-semibold text-[var(--text-primary)] font-sans">
+                {stats.correctParts}/{stats.totalParts} Benar
+              </div>
+              <div class="text-[11px] text-[var(--text-muted)]">
+                {stats.answeredParts}/{stats.totalParts} dievaluasi
+              </div>
+            </div>
+            <div class="w-24 h-2 rounded-full bg-[var(--bg-surface)] overflow-hidden border border-[var(--border-subtle)]">
+              <div
+                class="h-full rounded-full transition-all duration-300"
+                style={`width: ${progressPct}%; background-color: ${
+                  progressPct === 100 ? 'var(--accent-green)' : 'var(--accent-blue)'
+                };`}
+              ></div>
+            </div>
+          {:else if stats.totalParts === 1}
+            {#if stats.incorrectParts === 1}
+              <span
+                class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium"
+                style="background-color: color-mix(in srgb, var(--accent-red) 14%, transparent); color: var(--accent-red);"
+              >
+                <XCircle class="w-3.5 h-3.5" />
+                <span>Perlu Diperbaiki</span>
+              </span>
+            {:else if stats.correctParts !== 1}
+              <span
+                class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-[var(--bg-surface)] text-[var(--text-secondary)]"
+              >
+                Belum Dijawab
+              </span>
+            {/if}
+          {/if}
+
+          {#if stats.totalParts > 1 && stats.answeredParts > 0}
+            <button
+              type="button"
+              onclick={handleResetAll}
+              disabled={anyEvaluating}
+              title="Reset (Alt+R)"
+              aria-label="Reset (Alt+R)"
+              class="inline-flex items-center justify-center p-1.5 rounded-lg bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors disabled:opacity-45"
+            >
+              <RotateCcw class="w-4 h-4" />
+            </button>
+          {/if}
+        </div>
       </div>
     </div>
   </header>
@@ -826,34 +873,6 @@
               </button>
             </div>
           {/if}
-        {/if}
-
-        {#if stats.totalParts > 0 && stats.correctParts === stats.totalParts}
-          <div
-            class="rounded-xl border p-4 flex flex-wrap items-center justify-between gap-4"
-            style="background-color: color-mix(in srgb, var(--accent-green) 11%, var(--bg-secondary)); border-color: color-mix(in srgb, var(--accent-green) 34%, transparent);"
-          >
-            <div class="flex items-center gap-3">
-              <CheckCircle2 class="w-5 h-5 text-[var(--accent-green)] shrink-0" />
-              <div>
-                <div class="text-sm font-semibold text-[var(--accent-green)]">
-                  {stats.totalParts > 1
-                    ? 'Seluruh sub-soal telah terjawab dengan benar!'
-                    : 'Soal telah terjawab dengan benar!'}
-                </div>
-                <p class="text-xs text-[var(--text-secondary)]">
-                  Status latihan ini sudah diperbarui menjadi Selesai di katalog latihan.
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onclick={onBack}
-              class="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-[var(--accent-green)] text-[var(--on-accent)] hover:brightness-110 transition-colors shrink-0"
-            >
-              Kembali ke Katalog
-            </button>
-          </div>
         {/if}
       </div>
     </div>

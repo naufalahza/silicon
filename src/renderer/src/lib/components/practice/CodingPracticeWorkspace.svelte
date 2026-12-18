@@ -40,7 +40,19 @@
     selectedModel = null,
     selectedThinking = 'Medium',
     selectedExternalAgentId = undefined,
+    acpAgents = [],
+    thinkingLevels = ['Low', 'Medium', 'High'],
+    externalAgentModelsState = null,
+    selectedExternalModel = '',
+    selectedExternalThinking = '',
     editorSettings = null,
+    onChooseExternalAgent = () => {},
+    onRefreshModels = () => {},
+    onFetchExternalAgentModels = () => {},
+    onSelectExternalModel = () => {},
+    onSelectExternalThinking = () => {},
+    onAiDefaultsChanged = () => {},
+    onOpenAcpRegistry = () => {},
     onBack = () => {},
     onItemUpdated = () => {},
     onOpenNoteFile = null,
@@ -62,6 +74,17 @@
   let activeRunResult = $state(null)
   let activeReview = $state(null)
   let lastAiError = $state(null)
+  let totalTokensUsed = $state(0)
+
+  function recordUsageTokens(usage) {
+    if (!usage) return
+    const nextTokens =
+      Number(usage.totalTokens) ||
+      (Number(usage.inputTokens) || 0) + (Number(usage.outputTokens) || 0)
+    if (nextTokens > 0) {
+      totalTokensUsed += nextTokens
+    }
+  }
 
   let bugSelectedOption = $state(null)
   let bugAnswerText = $state('')
@@ -508,11 +531,12 @@
         workspacePath: targetWs,
         filePath: targetPath,
         code: submittedCode,
-        model: selectedModel,
-        thinkingLevel: selectedThinking,
+        model: selectedExternalModel || selectedModel,
+        thinkingLevel: selectedExternalThinking || selectedThinking,
         externalAgentId: selectedExternalAgentId
       })
       if (reqSeq !== actionSeq || item?.path !== targetPath || workspacePath !== targetWs) return
+      recordUsageTokens(res?.usage)
       if (code === submittedCode && language === targetLang) {
         saveState = 'saved'
       }
@@ -622,12 +646,23 @@
     }
   }
 
+  function handleWorkspaceKeydown(e) {
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key.toLowerCase() === 'r') {
+      if (isRunning || isSubmitting || isBugGateActive) return
+      e.preventDefault()
+      handleResetStarterCode()
+    }
+  }
+
   function toggleHint(idx) {
     revealedHints = { ...revealedHints, [idx]: !revealedHints[idx] }
   }
 </script>
 
 <div
+  role="region"
+  aria-label="Ruang Latihan Coding"
+  onkeydown={handleWorkspaceKeydown}
   class="h-full w-full min-w-0 flex flex-col bg-[var(--bg-primary)] overflow-hidden {isResizingConsole
     ? 'select-none cursor-row-resize'
     : ''}"
@@ -644,6 +679,23 @@
     {isBugGateActive}
     {isRunning}
     {isSubmitting}
+    {acpAgents}
+    {selectedExternalAgentId}
+    {selectedModel}
+    {selectedThinking}
+    {thinkingLevels}
+    {externalAgentModelsState}
+    {selectedExternalModel}
+    {selectedExternalThinking}
+    {totalTokensUsed}
+    {onChooseExternalAgent}
+    {onRefreshModels}
+    {onFetchExternalAgentModels}
+    {onSelectExternalModel}
+    {onSelectExternalThinking}
+    {onAiDefaultsChanged}
+    onOpenAiSettings={(tab = 'external-agents') => onOpenSettings(tab)}
+    {onOpenAcpRegistry}
     {onBack}
     onReset={handleResetStarterCode}
     onRun={handleRunVisibleTests}

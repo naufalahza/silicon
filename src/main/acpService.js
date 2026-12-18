@@ -819,14 +819,22 @@ export async function runAcpPromptTurn({
         ? `${systemPreamble}\n\n---\nPermintaan pelajar:\n${promptText}`
         : promptText
 
-    const promptRes = await client.sendRequest(
-      'session/prompt',
-      {
-        sessionId,
-        prompt: [{ type: 'text', text: composedText }]
-      },
-      240000
-    )
+    let promptRes
+    try {
+      promptRes = await client.sendRequest(
+        'session/prompt',
+        {
+          sessionId,
+          prompt: [{ type: 'text', text: composedText }]
+        },
+        240000
+      )
+    } catch (promptErr) {
+      if (promptErr?.code === 'ACP_SESSION_WAITING_PERMISSION') {
+        await cancelActiveAcpTurn(agentEntry.id, workspacePath, threadId).catch(() => {})
+      }
+      throw promptErr
+    }
 
     finishThinkingStep()
     removeStep(connectStep)
