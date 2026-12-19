@@ -27,9 +27,11 @@
   let lastRenderedText = ''
   let lastSelStart = -1
   let lastSelEnd = -1
+  let lastSelDirection = 'none'
   let lastFocused = false
   let savedSelStart = -1
   let savedSelEnd = -1
+  let savedSelDirection = 'none'
   let isPointerDown = false
   let syncRafId = null
 
@@ -44,7 +46,16 @@
     }
   }
 
-  function renderDom(text, { selStart = lastSelStart, selEnd = lastSelEnd, focused = isFocused, restoreSelection = true } = {}) {
+  function renderDom(
+    text,
+    {
+      selStart = lastSelStart,
+      selEnd = lastSelEnd,
+      selDirection = lastSelDirection,
+      focused = isFocused,
+      restoreSelection = true
+    } = {}
+  ) {
     if (!editorEl) return
     const normalized = String(text ?? '').replace(/\r\n/g, '\n')
     const html = renderLiveMarkdownHtml(normalized, {
@@ -56,13 +67,20 @@
     lastRenderedText = normalized
     lastSelStart = selStart
     lastSelEnd = selEnd
+    lastSelDirection = selDirection
     lastFocused = focused
     if (focused && selStart >= 0) {
       savedSelStart = selStart
       savedSelEnd = selEnd >= 0 ? selEnd : selStart
+      savedSelDirection = selDirection
     }
     if (restoreSelection && focused && selStart >= 0) {
-      setSourceDomSelectionOffsets(editorEl, selStart, selEnd >= 0 ? selEnd : selStart)
+      setSourceDomSelectionOffsets(
+        editorEl,
+        selStart,
+        selEnd >= 0 ? selEnd : selStart,
+        selDirection
+      )
     }
   }
 
@@ -103,15 +121,22 @@
 
   function refreshSelectionLivePreview() {
     if (!editorEl || isComposing || disabled) return
-    const { text, selStart, selEnd } = readSourceDomTextAndOffsets(editorEl)
+    const { text, selStart, selEnd, direction } = readSourceDomTextAndOffsets(editorEl)
     const clean = text.replace(/\r\n/g, '\n')
     if (
       clean !== lastRenderedText ||
       selStart !== lastSelStart ||
       selEnd !== lastSelEnd ||
+      direction !== lastSelDirection ||
       isFocused !== lastFocused
     ) {
-      renderDom(clean, { selStart, selEnd, focused: isFocused, restoreSelection: isFocused })
+      renderDom(clean, {
+        selStart,
+        selEnd,
+        selDirection: direction,
+        focused: isFocused,
+        restoreSelection: isFocused
+      })
     }
   }
 
@@ -190,6 +215,7 @@
       renderDom(normalized, {
         selStart: restoredStart,
         selEnd: restoredEnd,
+        selDirection: savedSelDirection,
         focused: true,
         restoreSelection: true
       })
@@ -204,15 +230,16 @@
     if (editorEl) {
       const sel = typeof window !== 'undefined' ? window.getSelection?.() : null
       if (sel && sel.rangeCount > 0 && editorEl.contains(sel.anchorNode)) {
-        const { selStart, selEnd } = readSourceDomTextAndOffsets(editorEl)
+        const { selStart, selEnd, direction } = readSourceDomTextAndOffsets(editorEl)
         if (selStart >= 0) {
           savedSelStart = selStart
           savedSelEnd = selEnd >= 0 ? selEnd : selStart
+          savedSelDirection = direction
         }
       }
     }
     cancelPendingRaf()
-    renderDom(value, { selStart: -1, selEnd: -1, focused: false, restoreSelection: false })
+    renderDom(value, { selStart: -1, selEnd: -1, selDirection: 'none', focused: false, restoreSelection: false })
   }
 
   function handleKeydown(e) {

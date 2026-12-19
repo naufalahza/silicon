@@ -35,14 +35,19 @@
     }
   }
 
-  function renderSourceDomFromText(text, { preserveSelection = false, selStart = null, selEnd = null } = {}) {
+  function renderSourceDomFromText(
+    text,
+    { preserveSelection = false, selStart = null, selEnd = null, selDirection = 'forward' } = {}
+  ) {
     if (!sourceEditorEl) return
     let targetStart = selStart
     let targetEnd = selEnd
+    let targetDirection = selDirection
     if (preserveSelection && (targetStart === null || targetEnd === null)) {
       const current = readSourceDomTextAndOffsets(sourceEditorEl)
       targetStart = current.selStart
       targetEnd = current.selEnd
+      targetDirection = current.direction
     }
     const cleanText = String(text ?? '')
     if (editorMode === 'source') {
@@ -53,23 +58,23 @@
         selEnd: activeEnd,
         isFocused: isSourceFocused
       })
-      lastLiveSelKey = `${cleanText.length}:${activeStart}:${activeEnd}:${isSourceFocused}`
+      lastLiveSelKey = `${cleanText.length}:${activeStart}:${activeEnd}:${targetDirection}:${isSourceFocused}`
     } else {
       sourceEditorEl.innerHTML = renderStyledMarkdownSourceHtml(cleanText, {
         isRawDocument: editorMode === 'raw'
       })
     }
     if (targetStart !== null && targetEnd !== null) {
-      setSourceDomSelectionOffsets(sourceEditorEl, targetStart, targetEnd)
+      setSourceDomSelectionOffsets(sourceEditorEl, targetStart, targetEnd, targetDirection)
     }
   }
 
   function refreshLiveSourceSelection() {
     if (!sourceEditorEl || editorMode !== 'source' || isSourceComposing) return
-    const { text, selStart, selEnd } = readSourceDomTextAndOffsets(sourceEditorEl)
-    const nextKey = `${text.length}:${selStart}:${selEnd}:${isSourceFocused}`
+    const { text, selStart, selEnd, direction } = readSourceDomTextAndOffsets(sourceEditorEl)
+    const nextKey = `${text.length}:${selStart}:${selEnd}:${direction}:${isSourceFocused}`
     if (nextKey !== lastLiveSelKey) {
-      renderSourceDomFromText(text, { selStart, selEnd })
+      renderSourceDomFromText(text, { selStart, selEnd, selDirection: direction })
     }
   }
 

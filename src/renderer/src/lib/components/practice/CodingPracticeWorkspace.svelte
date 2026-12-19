@@ -1189,12 +1189,20 @@
       {/if}
     </section>
 
-    <button
-      type="button"
-      aria-label="Ubah lebar panel deskripsi dan editor"
-      onmousedown={startSplitResize}
-      class="w-1 shrink-0 cursor-col-resize bg-transparent hover:bg-[var(--accent-blue)]/50 transition-colors p-0 border-0"
-    ></button>
+    <div class="relative w-0 shrink-0 z-20">
+      <button
+        type="button"
+        aria-label="Ubah lebar panel deskripsi dan editor"
+        onmousedown={startSplitResize}
+        class="group absolute inset-y-0 -left-1 w-2 cursor-col-resize bg-transparent p-0 border-0 focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-blue)]"
+      >
+        <span
+          class="pointer-events-none block mx-auto h-full w-[2px] transition-colors {isResizingSplit
+            ? 'bg-[var(--accent-blue)]'
+            : 'bg-transparent group-hover:bg-[var(--accent-blue)]/65'}"
+        ></span>
+      </button>
+    </div>
 
     <section
       bind:this={rightPaneEl}
@@ -1256,21 +1264,22 @@
         />
       </div>
 
-      <button
-        type="button"
-        aria-label="Ubah tinggi panel output"
-        onmousedown={startConsoleResize}
-        ondblclick={resetConsoleHeight}
-        title="Seret ke atas/bawah untuk mengubah tinggi panel output (klik ganda untuk reset)"
-        class="group relative h-2 shrink-0 cursor-row-resize bg-[var(--bg-secondary)] border-0 border-t border-[var(--border-color)] flex items-center justify-center select-none hover:border-[var(--accent-blue)]/60 transition-colors p-0"
-      >
-        <div
-          class="w-10 h-0.5 rounded-full transition-colors
-            {isResizingConsole
+      <div class="relative h-0 shrink-0 z-20">
+        <button
+          type="button"
+          aria-label="Ubah tinggi panel output"
+          onmousedown={startConsoleResize}
+          ondblclick={resetConsoleHeight}
+          title="Seret ke atas/bawah untuk mengubah tinggi panel output (klik ganda untuk reset)"
+          class="group absolute inset-x-0 -top-1 h-2 cursor-row-resize bg-transparent p-0 border-0 flex items-center justify-center select-none focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-blue)]"
+        >
+          <span
+            class="pointer-events-none block w-full h-[2px] transition-colors {isResizingConsole
               ? 'bg-[var(--accent-blue)]'
-              : 'bg-[var(--text-muted)]/35 group-hover:bg-[var(--accent-blue)]/80'}"
-        ></div>
-      </button>
+              : 'bg-transparent group-hover:bg-[var(--accent-blue)]/65'}"
+          ></span>
+        </button>
+      </div>
 
       <CodingOutputConsole
         runResult={activeRunResult}

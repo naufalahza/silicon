@@ -61,15 +61,7 @@ export function getNodeSerializedLength(node) {
   return 0
 }
 
-export function getCursorOffsetFromDom(rootEl) {
-  if (!rootEl) return 0
-  const sel = window.getSelection()
-  if (!sel || sel.rangeCount === 0) return serializeEditorDom(rootEl).length
-  const range = sel.getRangeAt(0)
-  const targetNode = range.endContainer
-  const targetOffset = range.endOffset
-  if (!rootEl.contains(targetNode)) return serializeEditorDom(rootEl).length
-
+function measureDomPointOffset(rootEl, targetNode, targetOffset) {
   let total = 0
   let found = false
 
@@ -142,27 +134,58 @@ export function getCursorOffsetFromDom(rootEl) {
   return total
 }
 
-export function setCursorOffsetInDom(rootEl, targetOffset) {
-  if (!rootEl) return
+export function getCursorOffsetFromDom(rootEl) {
+  if (!rootEl) return 0
   const sel = window.getSelection()
-  if (!sel) return
-  const range = document.createRange()
+  if (!sel || sel.rangeCount === 0) return serializeEditorDom(rootEl).length
+  const range = sel.getRangeAt(0)
+  if (!rootEl.contains(range.endContainer)) return serializeEditorDom(rootEl).length
+  return measureDomPointOffset(rootEl, range.endContainer, range.endOffset)
+}
 
+export function readSelectionOffsetsFromDom(rootEl) {
+  if (!rootEl) return { start: 0, end: 0, direction: 'none' }
+  const sel = window.getSelection()
+  if (!sel || sel.rangeCount === 0) {
+    const end = serializeEditorDom(rootEl).length
+    return { start: end, end, direction: 'none' }
+  }
+  const range = sel.getRangeAt(0)
+  if (!rootEl.contains(range.startContainer) || !rootEl.contains(range.endContainer)) {
+    const end = serializeEditorDom(rootEl).length
+    return { start: end, end, direction: 'none' }
+  }
+  const start = measureDomPointOffset(rootEl, range.startContainer, range.startOffset)
+  const end = range.collapsed
+    ? start
+    : measureDomPointOffset(rootEl, range.endContainer, range.endOffset)
+
+  let direction = 'none'
+  if (!range.collapsed && sel.anchorNode && sel.focusNode) {
+    if (sel.anchorNode === sel.focusNode) {
+      direction = sel.focusOffset < sel.anchorOffset ? 'backward' : 'forward'
+    } else {
+      const pos = sel.anchorNode.compareDocumentPosition(sel.focusNode)
+      direction = pos & Node.DOCUMENT_POSITION_PRECEDING ? 'backward' : 'forward'
+    }
+  }
+  return { start, end, direction }
+}
+
+function resolveDomOffsetPoint(rootEl, targetOffset) {
   let pos = 0
-  let placed = false
+  let result = null
   const clampedTarget = Math.max(0, Number(targetOffset) || 0)
 
-  const placeInContainer = (container) => {
+  const walk = (container) => {
     const children = Array.from(container.childNodes || [])
     for (let i = 0; i < children.length; i += 1) {
-      if (placed) return
+      if (result) return
       const node = children[i]
       if (node.nodeType === Node.TEXT_NODE) {
         const len = String(node.textContent || '').length
         if (pos + len >= clampedTarget) {
-          range.setStart(node, Math.max(0, Math.min(len, clampedTarget - pos)))
-          range.collapse(true)
-          placed = true
+          result = { container: node, offset: Math.max(0, Math.min(len, clampedTarget - pos)) }
           return
         }
         pos += len
@@ -170,32 +193,66 @@ export function setCursorOffsetInDom(rootEl, targetOffset) {
         if (node.dataset?.inlineToken || node.hasAttribute('data-raw-text') || node.tagName === 'BR') {
           const len = getNodeSerializedLength(node)
           if (pos + len >= clampedTarget) {
-            if (clampedTarget <= pos || node.hasAttribute('data-trailing-sentinel')) {
-              range.setStartBefore(node)
-            } else {
-              range.setStartAfter(node)
+            const parent = node.parentNode
+            const idx = Array.prototype.indexOf.call(parent.childNodes, node)
+            if (idx >= 0) {
+              result = {
+                container: parent,
+                offset: clampedTarget <= pos || node.hasAttribute('data-trailing-sentinel') ? idx : idx + 1
+              }
+              return
             }
-            range.collapse(true)
-            placed = true
-            return
           }
           pos += len
         } else {
-          placeInContainer(node)
+          walk(node)
         }
       }
     }
   }
 
-  placeInContainer(rootEl)
+  walk(rootEl)
+  return result
+}
 
-  if (!placed) {
+export function setSelectionOffsetsInDom(rootEl, startOffset, endOffset = startOffset, direction = 'forward') {
+  if (!rootEl) return
+  const sel = window.getSelection()
+  if (!sel) return
+
+  const startPt = resolveDomOffsetPoint(rootEl, startOffset)
+  const endPt = endOffset === startOffset ? startPt : resolveDomOffsetPoint(rootEl, endOffset)
+
+  if (!startPt || !endPt) {
+    const range = document.createRange()
     range.selectNodeContents(rootEl)
     range.collapse(false)
+    sel.removeAllRanges()
+    sel.addRange(range)
+    return
   }
 
-  sel.removeAllRanges()
-  sel.addRange(range)
+  try {
+    if (
+      direction === 'backward' &&
+      startOffset !== endOffset &&
+      typeof sel.setBaseAndExtent === 'function'
+    ) {
+      sel.setBaseAndExtent(endPt.container, endPt.offset, startPt.container, startPt.offset)
+    } else {
+      const range = document.createRange()
+      range.setStart(startPt.container, startPt.offset)
+      range.setEnd(endPt.container, endPt.offset)
+      sel.removeAllRanges()
+      sel.addRange(range)
+    }
+  } catch {
+    // Ignore transient DOM selection mismatches.
+  }
+}
+
+export function setCursorOffsetInDom(rootEl, targetOffset) {
+  setSelectionOffsetsInDom(rootEl, targetOffset, targetOffset, 'none')
 }
 
 export function createSvgIconElement(kind, mentionType = '') {

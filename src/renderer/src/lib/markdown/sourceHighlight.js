@@ -522,12 +522,22 @@ export function renderStyledMarkdownSourceHtml(rawText = '', { isRawDocument = f
  */
 export function readSourceDomTextAndOffsets(rootEl) {
   if (!rootEl) {
-    return { text: '', selStart: 0, selEnd: 0 }
+    return { text: '', selStart: 0, selEnd: 0, direction: 'none' }
   }
 
   const sel = window.getSelection()
   const activeRange =
     sel && sel.rangeCount > 0 && rootEl.contains(sel.anchorNode) ? sel.getRangeAt(0) : null
+
+  let direction = 'none'
+  if (activeRange && !activeRange.collapsed && sel.anchorNode && sel.focusNode) {
+    if (sel.anchorNode === sel.focusNode) {
+      direction = sel.focusOffset < sel.anchorOffset ? 'backward' : 'forward'
+    } else {
+      const pos = sel.anchorNode.compareDocumentPosition(sel.focusNode)
+      direction = pos & Node.DOCUMENT_POSITION_PRECEDING ? 'backward' : 'forward'
+    }
+  }
 
   let text = ''
   let selStart = null
@@ -609,13 +619,15 @@ export function readSourceDomTextAndOffsets(rootEl) {
 
   if (selStart === null) selStart = text.length
   if (selEnd === null) selEnd = selStart
-  return { text, selStart, selEnd }
+  return { text, selStart, selEnd, direction }
 }
 
-/**
- * Memulihkan seleksi/caret pada elemen contenteditable berdasarkan indeks karakter teks mentah.
- */
-export function setSourceDomSelectionOffsets(rootEl, startOffset = 0, endOffset = startOffset) {
+export function setSourceDomSelectionOffsets(
+  rootEl,
+  startOffset = 0,
+  endOffset = startOffset,
+  direction = 'forward'
+) {
   if (!rootEl) return
   const sel = window.getSelection()
   if (!sel) return
@@ -708,11 +720,19 @@ export function setSourceDomSelectionOffsets(rootEl, startOffset = 0, endOffset 
   const endPt = endOffset === startOffset ? startPt : resolvePoint(endOffset)
 
   try {
-    const range = document.createRange()
-    range.setStart(startPt.container, startPt.offset)
-    range.setEnd(endPt.container, endPt.offset)
-    sel.removeAllRanges()
-    sel.addRange(range)
+    if (
+      direction === 'backward' &&
+      startOffset !== endOffset &&
+      typeof sel.setBaseAndExtent === 'function'
+    ) {
+      sel.setBaseAndExtent(endPt.container, endPt.offset, startPt.container, startPt.offset)
+    } else {
+      const range = document.createRange()
+      range.setStart(startPt.container, startPt.offset)
+      range.setEnd(endPt.container, endPt.offset)
+      sel.removeAllRanges()
+      sel.addRange(range)
+    }
   } catch {
     // Abaikan jika DOM sedang berubah
   }

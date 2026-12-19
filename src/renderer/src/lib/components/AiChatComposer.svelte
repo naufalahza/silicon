@@ -12,7 +12,9 @@
   import {
     serializeEditorDom,
     getCursorOffsetFromDom,
+    readSelectionOffsetsFromDom,
     setCursorOffsetInDom,
+    setSelectionOffsetsInDom,
     createInlineChipElement,
     getDomChipSignatures
   } from './chat/composerDomUtils.js'
@@ -211,20 +213,37 @@
   })
 
   let isInputFocused = false
+  let isPointerDown = false
+  let savedSelStart = -1
+  let savedSelEnd = -1
+  let savedSelDirection = 'none'
   let lastLiveRenderKey = ''
 
-  function renderDomFromText(rawText, targetCursorPos = null, { restoreSelection = true } = {}) {
+  function renderDomFromText(
+    rawText,
+    targetCursorPos = null,
+    { restoreSelection = true, selStart = null, selEnd = null, selDirection = 'none' } = {}
+  ) {
     const clean = String(rawText || '')
     inputText = clean
-    if (targetCursorPos !== null) {
-      inputCursorPos = Math.max(0, Math.min(clean.length, targetCursorPos))
-    } else {
-      inputCursorPos = clean.length
-    }
+    const resolvedStart =
+      selStart !== null
+        ? Math.max(0, Math.min(clean.length, selStart))
+        : targetCursorPos !== null
+          ? Math.max(0, Math.min(clean.length, targetCursorPos))
+          : clean.length
+    const resolvedEnd =
+      selEnd !== null
+        ? Math.max(resolvedStart, Math.min(clean.length, selEnd))
+        : resolvedStart
+    inputCursorPos = selDirection === 'backward' ? resolvedStart : resolvedEnd
     if (!inputEl) return
     if (!clean) {
       inputEl.innerHTML = ''
       lastLiveRenderKey = ''
+      savedSelStart = 0
+      savedSelEnd = 0
+      savedSelDirection = 'none'
       return
     }
 
@@ -242,8 +261,8 @@
         segOffset += String(seg.value || '').length
       } else if (seg.value) {
         const html = renderLiveMarkdownInline(seg.value, {
-          selStart: isInputFocused ? inputCursorPos : -1,
-          selEnd: isInputFocused ? inputCursorPos : -1,
+          selStart: isInputFocused ? resolvedStart : -1,
+          selEnd: isInputFocused ? resolvedEnd : -1,
           isFocused: isInputFocused,
           baseOffset: segOffset
         })
@@ -259,9 +278,14 @@
       frag.appendChild(sentinel)
     }
     inputEl.replaceChildren(frag)
-    lastLiveRenderKey = `${clean}::${isInputFocused ? inputCursorPos : -1}`
+    lastLiveRenderKey = `${clean}::${isInputFocused ? resolvedStart : -1}:${isInputFocused ? resolvedEnd : -1}:${selDirection}`
+    if (isInputFocused) {
+      savedSelStart = resolvedStart
+      savedSelEnd = resolvedEnd
+      savedSelDirection = selDirection
+    }
     if (restoreSelection && isInputFocused) {
-      setCursorOffsetInDom(inputEl, inputCursorPos)
+      setSelectionOffsetsInDom(inputEl, resolvedStart, resolvedEnd, selDirection)
     }
   }
 
@@ -340,6 +364,9 @@
     mentionDismissedAt = -1
     slashDismissedAt = -1
     inputCursorPos = 0
+    savedSelStart = -1
+    savedSelEnd = -1
+    savedSelDirection = 'none'
     activeSlashIndex = 0
     activeMentionIndex = 0
     openDropdown = null
@@ -360,7 +387,11 @@
       inputCursorPos = String(inputText || '').length
       return
     }
-    inputCursorPos = getCursorOffsetFromDom(inputEl)
+    const { start, end, direction } = readSelectionOffsetsFromDom(inputEl)
+    savedSelStart = start
+    savedSelEnd = end
+    savedSelDirection = direction
+    inputCursorPos = direction === 'backward' ? start : end
     const text = String(inputText || '')
     const before = text.slice(0, inputCursorPos)
     if (
@@ -372,9 +403,13 @@
     if (slashDismissedAt >= 0 && !before.includes('/')) {
       slashDismissedAt = -1
     }
-    const nextKey = `${text}::${isInputFocused ? inputCursorPos : -1}`
+    const nextKey = `${text}::${isInputFocused ? start : -1}:${isInputFocused ? end : -1}:${direction}`
     if (text && nextKey !== lastLiveRenderKey && !mentionQueryState && !slashQueryState) {
-      renderDomFromText(text, inputCursorPos)
+      renderDomFromText(text, inputCursorPos, {
+        selStart: start,
+        selEnd: end,
+        selDirection: direction
+      })
     }
   }
 
@@ -397,13 +432,46 @@
 
   function handleComposerFocus() {
     isInputFocused = true
+    const fromPointer = isPointerDown
+    isPointerDown = false
+    if (!fromPointer && savedSelStart >= 0) {
+      const clean = String(inputText || '')
+      const restoredStart = Math.min(savedSelStart, clean.length)
+      const restoredEnd = Math.min(
+        savedSelEnd >= 0 ? savedSelEnd : restoredStart,
+        clean.length
+      )
+      renderDomFromText(clean, restoredEnd, {
+        selStart: restoredStart,
+        selEnd: restoredEnd,
+        selDirection: savedSelDirection,
+        restoreSelection: true
+      })
+      return
+    }
     syncInputCursorPos()
   }
 
   function handleComposerBlur() {
     isInputFocused = false
+    isPointerDown = false
+    if (inputEl) {
+      const sel = typeof window !== 'undefined' ? window.getSelection?.() : null
+      if (sel && sel.rangeCount > 0 && inputEl.contains(sel.anchorNode)) {
+        const { start, end, direction } = readSelectionOffsetsFromDom(inputEl)
+        savedSelStart = start
+        savedSelEnd = end
+        savedSelDirection = direction
+        inputCursorPos = direction === 'backward' ? start : end
+      }
+    }
     if (inputText) {
-      renderDomFromText(inputText, inputCursorPos, { restoreSelection: false })
+      renderDomFromText(inputText, inputCursorPos, {
+        selStart: savedSelStart >= 0 ? savedSelStart : inputCursorPos,
+        selEnd: savedSelEnd >= 0 ? savedSelEnd : inputCursorPos,
+        selDirection: savedSelDirection,
+        restoreSelection: false
+      })
     }
   }
 
@@ -696,6 +764,9 @@
       openDropdown = null
     }
   }}
+  onblur={() => {
+    isPointerDown = false
+  }}
 />
 
 <div class="w-full flex flex-col gap-2 cursor-default" onwheel={(e) => e.stopPropagation()}>
@@ -736,6 +807,13 @@
               spellcheck="false"
               oninput={handleInput}
               onpaste={handlePaste}
+              onmousedown={() => {
+                if (!isBusy) isPointerDown = true
+              }}
+              onmouseup={() => {
+                isPointerDown = false
+                syncInputCursorPos()
+              }}
               onclick={handleComposerClick}
               onkeyup={syncInputCursorPos}
               onfocus={handleComposerFocus}

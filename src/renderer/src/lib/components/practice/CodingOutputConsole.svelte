@@ -43,7 +43,7 @@
 </script>
 
 <div
-  class="shrink-0 bg-[var(--bg-secondary)] flex flex-col {isResizing ? '' : 'transition-[height] duration-150'}"
+  class="shrink-0 border-t border-[var(--border-color)] bg-[var(--bg-secondary)] flex flex-col {isResizing ? '' : 'transition-[height] duration-150'}"
   style={expanded ? `height: ${heightPx}px;` : 'height: 38px;'}
 >
   <div
