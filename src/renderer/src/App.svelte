@@ -20,7 +20,7 @@
   import SiliconIcon from '$lib/components/SiliconIcon.svelte'
   import CreateWorkspaceModal from '$lib/components/CreateWorkspaceModal.svelte'
   import WorkspaceGraphView from '$lib/components/WorkspaceGraphView.svelte'
-  import AcpRegistryView from '$lib/components/AcpRegistryView.svelte'
+  import { createLazyViewRegistry } from '$lib/graph/workspaceLazyViews.svelte.js'
   import { setCompactInlineMathHover } from '$lib/stores/mathPreferences.svelte.js'
   import {
     resolveHotkeyMap,
@@ -43,6 +43,13 @@
 
   let appSettings = $state(null)
   let activeNotification = $state(null)
+  const lazyRegistry = createLazyViewRegistry()
+
+  $effect(() => {
+    if (activeView === 'acp-registry') {
+      lazyRegistry.ensureLoaded('acpRegistry')
+    }
+  })
 
   let otherWorkspaces = $derived(
     recentWorkspaces.filter((w) => w.path !== activeWorkspace?.path)
@@ -593,11 +600,29 @@
           </button>
         </div>
       </div>
-      <AcpRegistryView
-        registryUrl={appSettings?.ai?.acp?.registryUrl || 'https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json'}
-        onOpenSettings={(tab = 'external-agents') => openSettingsWindow(tab)}
-        onNotify={showNotification}
-      />
+      {#if lazyRegistry.views.acpRegistry}
+        {@const AcpRegistryView = lazyRegistry.views.acpRegistry}
+        <AcpRegistryView
+          registryUrl={appSettings?.ai?.acp?.registryUrl || 'https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json'}
+          onOpenSettings={(tab = 'external-agents') => openSettingsWindow(tab)}
+          onNotify={showNotification}
+        />
+      {:else if lazyRegistry.errors.acpRegistry}
+        <div class="flex-1 flex flex-col items-center justify-center p-6 text-center gap-3">
+          <p class="text-sm text-[var(--accent-red)]">{lazyRegistry.errors.acpRegistry}</p>
+          <button
+            type="button"
+            onclick={() => lazyRegistry.ensureLoaded('acpRegistry')}
+            class="px-3 py-1.5 text-xs font-medium rounded border border-[var(--border-color)] bg-[var(--bg-secondary)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+          >
+            Coba Lagi
+          </button>
+        </div>
+      {:else}
+        <div class="flex-1 flex items-center justify-center text-xs text-[var(--text-muted)]">
+          Memuat ACP Registry...
+        </div>
+      {/if}
     </main>
   {:else if isStartupResolving && activeView === 'home'}
     <main class="flex-1 overflow-hidden bg-[var(--bg-primary)]"></main>

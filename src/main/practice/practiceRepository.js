@@ -382,6 +382,37 @@ export async function readPracticeItemInternal(workspacePath, filePath) {
         solutionDirPath = join(getPracticeCodingSolutionsDir(workspacePath), slug)
       }
     }
+
+    const codingFiles = []
+    if (Array.isArray(parsed.spec?.files) && parsed.spec.files.length > 0) {
+      for (const fileSpec of parsed.spec.files) {
+        try {
+          const fileAbs = await resolveSafeSubpath(solutionDirPath, fileSpec.name, {
+            allowRoot: false,
+            blockHiddenApp: true
+          })
+          let content = String(fileSpec.content ?? '')
+          if (!fileSpec.readOnly && existsSync(fileAbs)) {
+            content = await fs.readFile(fileAbs, 'utf-8')
+          }
+          codingFiles.push({
+            name: fileSpec.name,
+            path: relative(workspacePath, fileAbs).replace(/\\/g, '/'),
+            content,
+            starterContent: String(fileSpec.content ?? ''),
+            readOnly: Boolean(fileSpec.readOnly),
+            isEntry: Boolean(fileSpec.isEntry)
+          })
+        } catch {
+          // Skip invalid or out-of-bounds file entries
+        }
+      }
+      if (codingFiles.length > 0) {
+        const entryFile = codingFiles.find((f) => f.isEntry) || codingFiles[0]
+        studentCode = entryFile.content
+      }
+    }
+
     const savedLanguages = await listSavedCodingLanguages(solutionDirPath)
 
     return {
@@ -394,6 +425,7 @@ export async function readPracticeItemInternal(workspacePath, filePath) {
       descriptionMarkdown: parsed.descriptionMarkdown,
       spec: parsed.spec,
       studentCode,
+      codingFiles,
       solutionPath: solutionAbsPath,
       savedLanguages
     }

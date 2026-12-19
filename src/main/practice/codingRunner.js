@@ -12,7 +12,9 @@ import { readAppSettings } from '../settingsService.js'
 import { resolveLanguageToolchain } from '../cliToolService.js'
 import {
   buildLanguageExecutionPlan,
-  diagnoseExecutionEnvironmentError
+  diagnoseExecutionEnvironmentError,
+  resolveCompileFilesForLanguage,
+  normalizeFilesOverrideMap
 } from '../utils/codingRunnerConfig.js'
 import {
   normalizeOutputForCompare,
@@ -35,7 +37,7 @@ function resolveSiblingJavaBinary(javacPath = '') {
   return existsSync(sibling) ? sibling : 'java'
 }
 
-async function prepareExecutionCommand(language, solutionAbs, solutionDir) {
+async function prepareExecutionCommand(language, solutionAbs, solutionDir, compileFiles = null) {
   const key = String(language || 'Python').trim().toLowerCase()
   const isWin = process.platform === 'win32'
   const outBin = join(solutionDir, isWin ? 'solution_run.exe' : 'solution_run')
@@ -59,6 +61,7 @@ async function prepareExecutionCommand(language, solutionAbs, solutionDir) {
         ? resolveSiblingJavaBinary(toolchain.resolvedPath || toolchain.command)
         : 'java',
     solutionAbs,
+    compileFiles,
     solutionDir,
     outBin,
     execution: toolchain.execution
@@ -93,7 +96,13 @@ async function prepareExecutionCommand(language, solutionAbs, solutionDir) {
   }
 }
 
-export async function ensureSolutionFile(workspacePath, doc, codeOverride = null, languageOverride = null) {
+export async function ensureSolutionFile(
+  workspacePath,
+  doc,
+  codeOverride = null,
+  languageOverride = null,
+  filesOverride = null
+) {
   const activeLang = normalizeCodingLanguageLabel(
     languageOverride || doc.meta.language || doc.spec?.language || 'Python',
     'Python'
@@ -121,11 +130,51 @@ export async function ensureSolutionFile(workspacePath, doc, codeOverride = null
     }
   }
 
+  await fs.mkdir(solutionDir, { recursive: true })
+
+  const specFiles = Array.isArray(doc.spec?.files) ? doc.spec.files : []
+  if (specFiles.length > 0 && !languageOverride) {
+    const overrideMap = normalizeFilesOverrideMap(filesOverride)
+    const fileRecords = []
+    for (const fileSpec of specFiles) {
+      const fileAbs = await assertInsidePracticeDir(workspacePath, join(solutionDir, fileSpec.name))
+      await fs.mkdir(dirname(fileAbs), { recursive: true })
+
+      if (fileSpec.readOnly) {
+        await writeTextAtomic(fileAbs, String(fileSpec.content ?? ''))
+      } else if (overrideMap && Object.prototype.hasOwnProperty.call(overrideMap, fileSpec.name)) {
+        await writeTextAtomic(fileAbs, String(overrideMap[fileSpec.name] ?? ''))
+      } else if (fileSpec.isEntry && codeOverride !== null && codeOverride !== undefined) {
+        await writeTextAtomic(fileAbs, String(codeOverride))
+      } else if (!existsSync(fileAbs)) {
+        await writeTextAtomic(fileAbs, String(fileSpec.content ?? ''))
+      }
+
+      fileRecords.push({
+        name: fileSpec.name,
+        abs: fileAbs,
+        isEntry: Boolean(fileSpec.isEntry),
+        readOnly: Boolean(fileSpec.readOnly)
+      })
+    }
+
+    const entryRecord =
+      fileRecords.find((rec) => rec.isEntry) ||
+      fileRecords.find((rec) => !rec.readOnly) ||
+      fileRecords[0]
+    return {
+      solutionAbs: entryRecord.abs,
+      solutionDir,
+      solutionRel: relative(workspacePath, entryRecord.abs).replace(/\\/g, '/'),
+      langMeta,
+      compileFiles: resolveCompileFilesForLanguage(activeLang, fileRecords)
+    }
+  }
+
   const solutionAbs = await assertInsidePracticeDir(
     workspacePath,
     join(solutionDir, langMeta.fileName)
   )
-  await fs.mkdir(solutionDir, { recursive: true })
 
   if (codeOverride !== null && codeOverride !== undefined) {
     await writeTextAtomic(solutionAbs, String(codeOverride))
@@ -141,7 +190,8 @@ export async function ensureSolutionFile(workspacePath, doc, codeOverride = null
     solutionAbs,
     solutionDir,
     solutionRel: relative(workspacePath, solutionAbs).replace(/\\/g, '/'),
-    langMeta
+    langMeta,
+    compileFiles: null
   }
 }
 
@@ -149,6 +199,7 @@ export async function runCodingTests({
   workspacePath,
   filePath,
   code,
+  files = null,
   includeHidden = false,
   customInput = null
 }) {
@@ -158,8 +209,14 @@ export async function runCodingTests({
   }
 
   const language = doc.meta.language || doc.spec?.language || 'Python'
-  const { solutionAbs, solutionDir } = await ensureSolutionFile(workspacePath, doc, code)
-  const prepared = await prepareExecutionCommand(language, solutionAbs, solutionDir)
+  const { solutionAbs, solutionDir, compileFiles } = await ensureSolutionFile(
+    workspacePath,
+    doc,
+    code,
+    null,
+    files
+  )
+  const prepared = await prepareExecutionCommand(language, solutionAbs, solutionDir, compileFiles)
 
   if (!prepared.ok) {
     return {

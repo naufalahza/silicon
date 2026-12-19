@@ -1,4 +1,4 @@
-import { join, relative } from 'path'
+import { join, relative, dirname } from 'path'
 import fs from 'fs/promises'
 import {
   getPracticeQuestionsDir,
@@ -6,11 +6,13 @@ import {
   writeTextAtomic,
   writeJsonAtomic,
   resolveUniqueQuestionJsonPath,
-  resolveUniqueCodingDir
+  resolveUniqueCodingDir,
+  assertInsidePracticeDir
 } from '../utils/practiceStorage.js'
 import {
   serializeQuestionPracticeJson,
-  serializeCodingPracticeJson
+  serializeCodingPracticeJson,
+  normalizeCodingFiles
 } from '../utils/practiceJson.js'
 import { runStructuredAiCompletion, AiServiceError } from '../aiChatService.js'
 import {
@@ -374,6 +376,57 @@ Pastikan setiap leaf sub-soal memiliki "answer" yang valid (dan jika "multiple_c
   return { item, list }
 }
 
+async function materializeCodingFiles({
+  workspacePath,
+  solutionDir,
+  langMeta,
+  title,
+  rawStarterCode,
+  rawFiles
+}) {
+  await fs.mkdir(solutionDir, { recursive: true })
+  const normalizedFiles = normalizeCodingFiles(rawFiles)
+  if (normalizedFiles.length > 0) {
+    let entryRelPath = ''
+    let entryStarterCode = ''
+    for (const fileSpec of normalizedFiles) {
+      const targetAbs = await assertInsidePracticeDir(workspacePath, join(solutionDir, fileSpec.name))
+      await fs.mkdir(dirname(targetAbs), { recursive: true })
+      const content = String(fileSpec.content || '')
+      await writeTextAtomic(targetAbs, content && !content.endsWith('\n') ? `${content}\n` : content)
+      if (fileSpec.isEntry) {
+        entryRelPath = relative(workspacePath, targetAbs).replace(/\\/g, '/')
+        entryStarterCode = content
+      }
+    }
+    if (!entryRelPath) {
+      const firstAbs = await assertInsidePracticeDir(
+        workspacePath,
+        join(solutionDir, normalizedFiles[0].name)
+      )
+      entryRelPath = relative(workspacePath, firstAbs).replace(/\\/g, '/')
+      entryStarterCode = String(normalizedFiles[0].content || '')
+    }
+    return {
+      files: normalizedFiles,
+      starterCode: entryStarterCode,
+      solutionRelPath: entryRelPath
+    }
+  }
+
+  const solutionFilePath = join(solutionDir, langMeta.fileName)
+  const fallbackStarter =
+    String(rawStarterCode || '').trim() ||
+    buildDefaultStarterTemplate(langMeta.label, title).trim()
+  const starterCode = ensureCodingSectionMarkers(fallbackStarter, langMeta.label)
+  await writeTextAtomic(solutionFilePath, starterCode ? `${starterCode}\n` : '')
+  return {
+    files: [],
+    starterCode,
+    solutionRelPath: relative(workspacePath, solutionFilePath).replace(/\\/g, '/')
+  }
+}
+
 export async function generateCodingPractice({
   workspacePath,
   field = '',
@@ -489,7 +542,8 @@ Kembalikan HANYA JSON valid dengan struktur tepat berikut:
   "codingMode": "${cleanCodingMode}",
   "languageMode": "${cleanLangMode}",
   "descriptionMarkdown": "Deskripsi lengkap masalah dalam Markdown (Latar Belakang/Spesifikasi Perilaku yang Diharapkan, Format Input, Format Output, Batasan/Constraints, serta 2 Contoh I/O beserta penjelasannya). Boleh memakai $...$ langsung tanpa backtick.",
-  "starterCode": "${isDebugging ? `Kode bermasalah (buggy code) dalam bahasa ${effectiveLangMeta.label} dengan penanda '${commentPrefix} Jangan ubah bagian di atas/bawah baris ini' pada bagian I/O/helper serta type hint eksplisit (mis. nama_variabel: tipe_data di Python)` : `Kode kerangka awal siap jalan dalam bahasa ${effectiveLangMeta.label} dengan penanda '${commentPrefix} Jangan ubah bagian di atas/bawah baris ini' untuk area boilerplate & signature, serta type hint eksplisit pada fungsi, parameter, return type, dan variabel (mis. nama_variabel: tipe_data di Python)`}"${bugIdSchemaSnippet},
+  "starterCode": "${isDebugging ? `Kode bermasalah (buggy code) dalam bahasa ${effectiveLangMeta.label} dengan penanda '${commentPrefix} Jangan ubah bagian di atas/bawah baris ini' pada bagian I/O/helper serta type hint eksplisit (mis. nama_variabel: tipe_data di Python)` : `Kode kerangka awal siap jalan dalam bahasa ${effectiveLangMeta.label} dengan penanda '${commentPrefix} Jangan ubah bagian di atas/bawah baris ini' untuk area boilerplate & signature, serta type hint eksplisit pada fungsi, parameter, return type, dan variabel (mis. nama_variabel: tipe_data di Python)`}",
+  "files": "Opsional — sertakan array [{ \"name\": \"nama_file\", \"content\": \"...\", \"readOnly\": false, \"isEntry\": true }] HANYA jika tantangan memang melibatkan lebih dari satu file (misalnya modul/header terpisah atau file konfigurasi/pembantu readOnly: true)"${bugIdSchemaSnippet},
   "hints": [
     "Petunjuk 1 tanpa membocorkan solusi penuh",
     "Petunjuk 2 terkait edge case atau analisis logika"
@@ -534,14 +588,14 @@ Pastikan minimal ada 4 testCases (2 visible isHidden: false, dan 2 hidden isHidd
     title
   )
 
-  await fs.mkdir(solutionDir, { recursive: true })
-  const solutionFilePath = join(solutionDir, effectiveLangMeta.fileName)
-  const rawStarterCode =
-    String(parsed.starterCode || '').trim() ||
-    buildDefaultStarterTemplate(effectiveLangMeta.label, title).trim()
-  const starterCode = ensureCodingSectionMarkers(rawStarterCode, effectiveLangMeta.label)
-  await writeTextAtomic(solutionFilePath, starterCode ? `${starterCode}\n` : '')
-  const solutionRelPath = relative(workspacePath, solutionFilePath).replace(/\\/g, '/')
+  const { files: normalizedFiles, starterCode, solutionRelPath } = await materializeCodingFiles({
+    workspacePath,
+    solutionDir,
+    langMeta: effectiveLangMeta,
+    title,
+    rawStarterCode: parsed.starterCode,
+    rawFiles: parsed.files
+  })
 
   const testCases = parsed.testCases.map((tc, idx) => ({
     id: `tc_${idx + 1}`,
@@ -610,6 +664,7 @@ Pastikan minimal ada 4 testCases (2 visible isHidden: false, dan 2 hidden isHidd
       language: effectiveLangMeta.label,
       starterCode,
       starterCodeByLanguage,
+      ...(normalizedFiles.length > 0 ? { files: normalizedFiles } : {}),
       bugIdentification,
       testCases,
       hints,
@@ -650,6 +705,7 @@ export async function createPracticeFromStructuredData({
   descriptionMarkdown = '',
   starterCode = '',
   starterCodeByLanguage = null,
+  files = null,
   bugIdentification = null,
   hints = [],
   testCases = []
@@ -697,14 +753,18 @@ export async function createPracticeFromStructuredData({
       resolvedTitle
     )
 
-    await fs.mkdir(solutionDir, { recursive: true })
-    const solutionFilePath = join(solutionDir, langMeta.fileName)
-    const rawCleanStarter =
-      String(starterCode || '').trim() ||
-      buildDefaultStarterTemplate(langMeta.label, resolvedTitle).trim()
-    const cleanStarter = ensureCodingSectionMarkers(rawCleanStarter, langMeta.label)
-    await writeTextAtomic(solutionFilePath, cleanStarter ? `${cleanStarter}\n` : '')
-    const solutionRelPath = relative(workspacePath, solutionFilePath).replace(/\\/g, '/')
+    const {
+      files: normalizedFiles,
+      starterCode: cleanStarter,
+      solutionRelPath
+    } = await materializeCodingFiles({
+      workspacePath,
+      solutionDir,
+      langMeta,
+      title: resolvedTitle,
+      rawStarterCode: starterCode,
+      rawFiles: files
+    })
 
     const normalizedTests = rawTests.map((tc, idx) => ({
       id: `tc_${idx + 1}`,
@@ -763,6 +823,7 @@ export async function createPracticeFromStructuredData({
         language: langMeta.label,
         starterCode: cleanStarter,
         starterCodeByLanguage: normalizedStarterMap,
+        ...(normalizedFiles.length > 0 ? { files: normalizedFiles } : {}),
         bugIdentification: normalizedBugId,
         testCases: normalizedTests,
         hints: normalizedHints,

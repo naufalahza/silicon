@@ -68,6 +68,7 @@
   let batchErrorInfo = $state(null)
   let activeOutlineId = $state('')
   let contentScrollEl = $state(null)
+  let solverEl = $state(null)
   let totalTokensUsed = $state(0)
   let lastLoadedPath = ''
   let itemRequestSeq = 0
@@ -439,9 +440,16 @@
       handleResetAll()
     }
   }
+
+  $effect(() => {
+    const el = solverEl
+    if (!el) return
+    el.addEventListener('keydown', handleSolverKeydown)
+    return () => el.removeEventListener('keydown', handleSolverKeydown)
+  })
 </script>
 
-<div role="region" aria-label="Latihan Soal" onkeydown={handleSolverKeydown} class="h-full w-full flex flex-col bg-[var(--bg-primary)] overflow-hidden">
+<div bind:this={solverEl} role="region" aria-label="Latihan Soal" class="h-full w-full flex flex-col bg-[var(--bg-primary)] overflow-hidden">
   <header
     class="shrink-0 px-6 py-3.5 border-b border-[var(--border-color)] bg-[var(--bg-secondary)]"
   >

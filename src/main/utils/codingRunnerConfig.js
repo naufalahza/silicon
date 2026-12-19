@@ -173,12 +173,44 @@ export function resolveEffectiveLanguageExecution(
   return custom ? { ...defaults, ...custom } : { ...defaults }
 }
 
+export function resolveCompileFilesForLanguage(language, fileRecords = []) {
+  const key = String(language || '').trim().toLowerCase()
+  const isMatch = (name) => {
+    const lower = String(name || '').toLowerCase()
+    if (key === 'c++' || key === 'cpp') return /\.(cpp|cc|cxx)$/.test(lower)
+    if (key === 'c') return lower.endsWith('.c')
+    if (key === 'java') return lower.endsWith('.java')
+    if (key === 'go') return lower.endsWith('.go') && !lower.endsWith('_test.go')
+    return false
+  }
+  const matched = fileRecords.filter((rec) => isMatch(rec.name)).map((rec) => rec.abs)
+  return matched.length > 0 ? matched : null
+}
+
+export function normalizeFilesOverrideMap(filesOverride) {
+  if (!filesOverride) return null
+  if (Array.isArray(filesOverride)) {
+    const map = {}
+    for (const entry of filesOverride) {
+      if (entry && typeof entry === 'object' && entry.name) {
+        map[entry.name] = String(entry.content ?? '')
+      }
+    }
+    return map
+  }
+  if (typeof filesOverride === 'object') {
+    return filesOverride
+  }
+  return null
+}
+
 export function buildLanguageExecutionPlan({
   toolId,
   command,
   prefixArgs = [],
   javaRunCommand = 'java',
   solutionAbs,
+  compileFiles = null,
   solutionDir,
   outBin,
   execution = null,
@@ -189,6 +221,8 @@ export function buildLanguageExecutionPlan({
 
   const extraCompileFlags = sanitizeCliArgTokens(effective.compileFlags || '')
   const extraRunFlags = sanitizeCliArgTokens(effective.runFlags || '')
+  const targetSources =
+    Array.isArray(compileFiles) && compileFiles.length > 0 ? compileFiles : [solutionAbs]
 
   if (toolId === 'python' || toolId === 'javascript' || toolId === 'typescript') {
     return {
@@ -204,7 +238,7 @@ export function buildLanguageExecutionPlan({
     if (effective.staticLink && !extraCompileFlags.includes('-static')) {
       compileArgs.push('-static')
     }
-    compileArgs.push(...extraCompileFlags, solutionAbs, '-o', outBin)
+    compileArgs.push(...extraCompileFlags, ...targetSources, '-o', outBin)
     return {
       compileCmd: command,
       compileArgs,
@@ -218,7 +252,7 @@ export function buildLanguageExecutionPlan({
     if (effective.staticLink && !extraCompileFlags.includes('-static')) {
       compileArgs.push('-static')
     }
-    compileArgs.push(...extraCompileFlags, solutionAbs, '-o', outBin)
+    compileArgs.push(...extraCompileFlags, ...targetSources, '-o', outBin)
     return {
       compileCmd: command,
       compileArgs,
@@ -230,7 +264,7 @@ export function buildLanguageExecutionPlan({
   if (toolId === 'go') {
     return {
       compileCmd: command,
-      compileArgs: ['build', ...extraCompileFlags, '-o', outBin, solutionAbs],
+      compileArgs: ['build', ...extraCompileFlags, '-o', outBin, ...targetSources],
       runCmd: outBin,
       runArgs: extraRunFlags
     }
@@ -241,12 +275,18 @@ export function buildLanguageExecutionPlan({
     if (effective.standard && effective.standard !== 'default') {
       compileArgs.push('--release', effective.standard)
     }
-    compileArgs.push(...extraCompileFlags, solutionAbs)
+    compileArgs.push(...extraCompileFlags, ...targetSources)
+    const entryBase = String(solutionAbs || '')
+      .replace(/\\/g, '/')
+      .split('/')
+      .pop()
+      .replace(/\.java$/i, '')
+    const mainClass = /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(entryBase) ? entryBase : 'Main'
     return {
       compileCmd: command,
       compileArgs,
       runCmd: javaRunCommand,
-      runArgs: [...extraRunFlags, '-cp', solutionDir, 'Main']
+      runArgs: [...extraRunFlags, '-cp', solutionDir, mainClass]
     }
   }
 

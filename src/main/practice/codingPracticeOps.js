@@ -27,12 +27,18 @@ function isEmptyImprovementPlaceholder(text) {
   )
 }
 
-export async function saveCodingDraft({ workspacePath, filePath, code = '', language = null }) {
+export async function saveCodingDraft({
+  workspacePath,
+  filePath,
+  code = '',
+  language = null,
+  files = null
+}) {
   const doc = await readPracticeItemInternal(workspacePath, filePath)
   if (!doc || doc.category !== 'coding') {
     throw new Error('Dokumen latihan coding tidak ditemukan.')
   }
-  const { solutionRel } = await ensureSolutionFile(workspacePath, doc, code, language)
+  const { solutionRel } = await ensureSolutionFile(workspacePath, doc, code, language, files)
 
   if (!doc.meta.solution_file || doc.meta.solution_file !== solutionRel) {
     await withPracticeFileLock(doc.path, async () => {
@@ -283,6 +289,7 @@ export async function submitCodingSolution({
   workspacePath,
   filePath,
   code,
+  files = null,
   model = null,
   thinkingLevel = 'Medium',
   externalAgentId = undefined
@@ -300,11 +307,12 @@ export async function submitCodingSolution({
     )
   }
 
-  const { solutionRel } = await ensureSolutionFile(workspacePath, doc, code)
+  const { solutionRel } = await ensureSolutionFile(workspacePath, doc, code, null, files)
   const runResult = await runCodingTests({
     workspacePath,
     filePath,
     code,
+    files,
     includeHidden: true
   })
 
@@ -365,6 +373,29 @@ ${String(doc.spec?.starterCode || '')}
 Identifikasi Bug Pelajar (Tahap 1): ${bugId?.studentAnswer || '(sudah diverifikasi)'}\n`
     : ''
 
+  const specFiles = Array.isArray(doc.spec?.files) ? doc.spec.files : []
+  const submittedFilesText =
+    specFiles.length > 0
+      ? specFiles
+          .map((fileSpec) => {
+            const overrideContent =
+              files && typeof files === 'object' && !Array.isArray(files)
+                ? files[fileSpec.name]
+                : null
+            const fileContent =
+              fileSpec.readOnly
+                ? fileSpec.content
+                : overrideContent !== null && overrideContent !== undefined
+                  ? overrideContent
+                  : fileSpec.isEntry && code !== undefined && code !== null
+                    ? code
+                    : fileSpec.content
+            const roleLabel = fileSpec.readOnly ? ' [Terkunci / Read-Only]' : ''
+            return `### File: ${fileSpec.name}${roleLabel}\n\`\`\`\n${String(fileContent || '')}\n\`\`\``
+          })
+          .join('\n\n')
+      : `\`\`\`${String(doc.meta.language || '').toLowerCase()}\n${String(code || '')}\n\`\`\``
+
   const userPrompt = `Tinjau solusi kode pelajar untuk latihan berikut:
 
 Judul: ${doc.meta.title}
@@ -377,9 +408,7 @@ Deskripsi Soal:
 ${doc.descriptionMarkdown}${debuggingDiffContext}
 
 Kode Pelajar:
-\`\`\`${String(doc.meta.language || '').toLowerCase()}
-${String(code || '')}
-\`\`\`
+${submittedFilesText}
 
 Hasil Eksekusi Test Case:
 ${testSummaryText}

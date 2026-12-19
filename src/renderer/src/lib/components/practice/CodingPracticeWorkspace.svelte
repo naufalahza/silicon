@@ -1,14 +1,11 @@
 <script>
   import { onMount } from 'svelte'
   import {
-    Code2,
     FileText,
     Lightbulb,
     Sparkles,
-    Loader2,
     Lock,
     Unlock,
-    Globe,
     Eye,
     EyeOff
   } from 'lucide-svelte'
@@ -22,7 +19,7 @@
     renderPracticeMarkdown
   } from './practiceUtils.js'
   import MonacoEditor from '../MonacoEditor.svelte'
-  import ProgrammingLanguageIcon from '../ProgrammingLanguageIcon.svelte'
+  import CodingFileTabs from './CodingFileTabs.svelte'
   import CodingOutputConsole from './CodingOutputConsole.svelte'
   import CodingHeaderBar from './CodingHeaderBar.svelte'
   import CodingBugIdentificationCard from './CodingBugIdentificationCard.svelte'
@@ -61,6 +58,9 @@
   } = $props()
 
   let code = $state('')
+  let fileContents = $state({})
+  let activeFileName = $state('')
+  let dirtyFiles = $state({})
   let loadedFileId = $state('')
   let loadedLangKey = $state('')
   let saveState = $state('saved')
@@ -97,6 +97,7 @@
   let splitContainerEl = $state(null)
 
   let rightPaneEl = $state(null)
+  let workspaceEl = $state(null)
   let consoleHeightPx = $state(325)
   let isResizingConsole = $state(false)
   let hasUserResizedConsole = false
@@ -155,6 +156,97 @@
     return `solution (${language})`
   })
 
+  const codingFiles = $derived.by(() => {
+    const rawFiles = Array.isArray(item?.codingFiles) ? item.codingFiles : []
+    if (rawFiles.length > 0) return rawFiles
+    return [
+      {
+        name: solutionFileName,
+        content: item?.studentCode ?? spec?.starterCode ?? '',
+        starterContent: spec?.starterCodeByLanguage?.[language] ?? spec?.starterCode ?? '',
+        readOnly: false,
+        isEntry: true
+      }
+    ]
+  })
+
+  const activeFile = $derived(
+    codingFiles.find((f) => f.name === activeFileName) ||
+      codingFiles.find((f) => f.isEntry) ||
+      codingFiles[0] ||
+      null
+  )
+
+  const activeEditorCode = $derived.by(() => {
+    if (!activeFile) return code
+    if (Object.prototype.hasOwnProperty.call(fileContents, activeFile.name)) {
+      return fileContents[activeFile.name]
+    }
+    return activeFile.content ?? code
+  })
+
+  const activeEditorReadOnly = $derived(
+    Boolean(activeFile?.readOnly) ||
+      isBugGateActive ||
+      isRunning ||
+      isSubmitting ||
+      isSwitchingLanguage
+  )
+
+  function inferLanguageFromFileName(fileName, fallbackLang) {
+    const lower = String(fileName || '').toLowerCase()
+    if (lower.endsWith('.py')) return 'Python'
+    if (lower.endsWith('.js') || lower.endsWith('.mjs') || lower.endsWith('.cjs')) return 'JavaScript'
+    if (lower.endsWith('.ts')) return 'TypeScript'
+    if (/\.(cpp|cc|cxx|hpp|hh|hxx|h)$/.test(lower)) return fallbackLang === 'C' && lower.endsWith('.h') ? 'C' : 'C++'
+    if (lower.endsWith('.c')) return 'C'
+    if (lower.endsWith('.go')) return 'Go'
+    if (lower.endsWith('.java')) return 'Java'
+    if (lower.endsWith('.rs')) return 'Rust'
+    if (lower.endsWith('.json')) return 'json'
+    if (lower.endsWith('.md')) return 'markdown'
+    return fallbackLang
+  }
+
+  const activeEditorLanguage = $derived(
+    inferLanguageFromFileName(activeFile?.name, language)
+  )
+
+  function buildEditableFilesMap(sourceMap = fileContents) {
+    const map = {}
+    for (const file of codingFiles) {
+      if (file.readOnly) continue
+      map[file.name] = Object.prototype.hasOwnProperty.call(sourceMap, file.name)
+        ? sourceMap[file.name]
+        : String(file.content ?? '')
+    }
+    return map
+  }
+
+  function initMultiFileBuffers(targetItem) {
+    const rawFiles = Array.isArray(targetItem?.codingFiles) ? targetItem.codingFiles : []
+    if (rawFiles.length > 0) {
+      const nextMap = {}
+      for (const file of rawFiles) {
+        nextMap[file.name] = String(file.content ?? '')
+      }
+      const entry = rawFiles.find((f) => f.isEntry) || rawFiles.find((f) => !f.readOnly) || rawFiles[0]
+      fileContents = nextMap
+      activeFileName = entry?.name || ''
+      dirtyFiles = {}
+      code = entry ? nextMap[entry.name] : ''
+      return
+    }
+    const fallbackName = targetItem?.meta?.solution_file
+      ? targetItem.meta.solution_file.split('/').pop()
+      : `solution (${targetItem?.meta?.language || targetItem?.spec?.language || 'Python'})`
+    const initialCode = targetItem?.studentCode ?? targetItem?.spec?.starterCode ?? ''
+    fileContents = { [fallbackName]: initialCode }
+    activeFileName = fallbackName
+    dirtyFiles = {}
+    code = initialCode
+  }
+
   function clearScheduledSave(clearPending = false) {
     if (saveTimer) {
       clearTimeout(saveTimer)
@@ -197,7 +289,7 @@
       actionSeq += 1
       loadedFileId = id
       loadedLangKey = langKey
-      code = item?.studentCode ?? item?.spec?.starterCode ?? ''
+      initMultiFileBuffers(item)
       saveState = 'saved'
       isRunning = false
       isSubmitting = false
@@ -220,20 +312,27 @@
         void persistDraft(prevDraft)
       }
       loadedLangKey = langKey
-      code = item?.studentCode ?? item?.spec?.starterCode ?? ''
+      initMultiFileBuffers(item)
       saveState = 'saved'
     } else if (item?.spec?.lastRun && !activeRunResult) {
       activeRunResult = item.spec.lastRun
     }
   })
 
-  function scheduleSaveDraft(nextCode) {
+  function scheduleSaveDraft(nextCode, targetFileName = activeFile?.name) {
     if (!item?.path) return
+    const nextFilesMap = {
+      ...fileContents,
+      ...(targetFileName ? { [targetFileName]: nextCode } : {})
+    }
+    const entryFile = codingFiles.find((f) => f.isEntry) || codingFiles[0]
+    const entryCode = entryFile ? nextFilesMap[entryFile.name] ?? nextCode : nextCode
     const snapshot = {
       workspacePath,
       filePath: item.path,
       language,
-      code: nextCode
+      code: entryCode,
+      files: codingFiles.length > 1 ? buildEditableFilesMap(nextFilesMap) : null
     }
     pendingDraft = snapshot
     saveState = 'dirty'
@@ -246,6 +345,7 @@
 
   async function persistDraft(draftInput = null) {
     if (!window.api?.practice?.saveCodingDraft) return
+    const entryFile = codingFiles.find((f) => f.isEntry) || codingFiles[0]
     const snapshot =
       draftInput && typeof draftInput === 'object'
         ? draftInput
@@ -253,7 +353,8 @@
             workspacePath,
             filePath: item?.path,
             language,
-            code: typeof draftInput === 'string' ? draftInput : code
+            code: typeof draftInput === 'string' ? draftInput : entryFile ? fileContents[entryFile.name] ?? code : code,
+            files: codingFiles.length > 1 ? buildEditableFilesMap(fileContents) : null
           }
     if (!snapshot.filePath) return
 
@@ -278,10 +379,12 @@
         workspacePath: snapshot.workspacePath,
         filePath: snapshot.filePath,
         code: snapshot.code,
-        language: snapshot.language
+        language: snapshot.language,
+        files: snapshot.files || null
       })
       if (seq === draftSaveSeq && isStillActiveTarget()) {
         saveState = 'saved'
+        dirtyFiles = {}
       }
     } catch {
       if (seq === draftSaveSeq && isStillActiveTarget()) {
@@ -291,20 +394,32 @@
     }
   }
 
+  function handleSelectCodingFile(fileName) {
+    if (!fileName || fileName === activeFileName) return
+    activeFileName = fileName
+  }
+
   function handleCodeChange(nextCode) {
-    if (isBugGateActive) return
-    code = nextCode
-    scheduleSaveDraft(nextCode)
+    if (isBugGateActive || activeFile?.readOnly) return
+    const targetName = activeFile?.name || solutionFileName
+    fileContents = { ...fileContents, [targetName]: nextCode }
+    dirtyFiles = { ...dirtyFiles, [targetName]: true }
+    if (!activeFile || activeFile.isEntry) {
+      code = nextCode
+    }
+    scheduleSaveDraft(nextCode, targetName)
   }
 
   function handleSaveDraftNow() {
     if (isBugGateActive || !item?.path) return
     clearScheduledSave(true)
+    const entryFile = codingFiles.find((f) => f.isEntry) || codingFiles[0]
     persistDraft({
       workspacePath,
       filePath: item.path,
       language,
-      code
+      code: entryFile ? fileContents[entryFile.name] ?? code : code,
+      files: codingFiles.length > 1 ? buildEditableFilesMap(fileContents) : null
     })
   }
 
@@ -315,11 +430,13 @@
     if (draftToFlush) {
       await persistDraft(draftToFlush)
     } else if (saveState === 'dirty' && item?.path) {
+      const entryFile = codingFiles.find((f) => f.isEntry) || codingFiles[0]
       await persistDraft({
         workspacePath,
         filePath: item.path,
         language,
-        code
+        code: entryFile ? fileContents[entryFile.name] ?? code : code,
+        files: codingFiles.length > 1 ? buildEditableFilesMap(fileContents) : null
       })
     }
   }
@@ -458,9 +575,33 @@
 
   function handleResetStarterCode() {
     if (isBugGateActive) return
-    const starter = spec?.starterCodeByLanguage?.[language] ?? spec?.starterCode ?? ''
-    code = starter
-    scheduleSaveDraft(starter)
+    if (codingFiles.length > 1) {
+      if (activeFile?.readOnly) {
+        onNotify({
+          type: 'info',
+          message: `File ${activeFile.name} bersifat read-only dan tidak dapat diubah.`
+        })
+        return
+      }
+      const nextMap = { ...fileContents }
+      for (const file of codingFiles) {
+        if (!file.readOnly) {
+          nextMap[file.name] = String(file.starterContent ?? '')
+        }
+      }
+      const entry = codingFiles.find((f) => f.isEntry) || codingFiles[0]
+      fileContents = nextMap
+      dirtyFiles = {}
+      code = entry ? nextMap[entry.name] ?? '' : ''
+      scheduleSaveDraft(code, entry?.name)
+    } else {
+      const starter = spec?.starterCodeByLanguage?.[language] ?? spec?.starterCode ?? ''
+      const targetName = activeFile?.name || solutionFileName
+      fileContents = { ...fileContents, [targetName]: starter }
+      dirtyFiles = { ...dirtyFiles, [targetName]: true }
+      code = starter
+      scheduleSaveDraft(starter, targetName)
+    }
     onNotify({
       type: 'info',
       message: isDebugging
@@ -474,7 +615,9 @@
     const targetWs = workspacePath
     const targetPath = item.path
     const targetLang = language
-    const submittedCode = code
+    const entryFile = codingFiles.find((f) => f.isEntry) || codingFiles[0]
+    const submittedCode = entryFile ? fileContents[entryFile.name] ?? code : code
+    const submittedFiles = codingFiles.length > 1 ? buildEditableFilesMap(fileContents) : null
     const reqSeq = ++actionSeq
     clearScheduledSave(true)
     isRunning = true
@@ -485,11 +628,13 @@
         workspacePath: targetWs,
         filePath: targetPath,
         code: submittedCode,
+        files: submittedFiles,
         includeHidden: false
       })
       if (reqSeq !== actionSeq || item?.path !== targetPath || workspacePath !== targetWs) return
       if (code === submittedCode && language === targetLang) {
         saveState = 'saved'
+        dirtyFiles = {}
       }
       activeRunResult = res
     } catch (err) {
@@ -519,7 +664,9 @@
     const targetWs = workspacePath
     const targetPath = item.path
     const targetLang = language
-    const submittedCode = code
+    const entryFile = codingFiles.find((f) => f.isEntry) || codingFiles[0]
+    const submittedCode = entryFile ? fileContents[entryFile.name] ?? code : code
+    const submittedFiles = codingFiles.length > 1 ? buildEditableFilesMap(fileContents) : null
     const reqSeq = ++actionSeq
     clearScheduledSave(true)
     isSubmitting = true
@@ -531,6 +678,7 @@
         workspacePath: targetWs,
         filePath: targetPath,
         code: submittedCode,
+        files: submittedFiles,
         model: selectedExternalModel || selectedModel,
         thinkingLevel: selectedExternalThinking || selectedThinking,
         externalAgentId: selectedExternalAgentId
@@ -539,6 +687,7 @@
       recordUsageTokens(res?.usage)
       if (code === submittedCode && language === targetLang) {
         saveState = 'saved'
+        dirtyFiles = {}
       }
 
       if (!res?.ok) {
@@ -651,8 +800,27 @@
       if (isRunning || isSubmitting || isBugGateActive) return
       e.preventDefault()
       handleResetStarterCode()
+      return
+    }
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key === 'Enter') {
+      if (isRunning || isSubmitting) return
+      e.preventDefault()
+      handleSubmitSolution()
+      return
+    }
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key === 'Enter') {
+      if (isRunning || isSubmitting) return
+      e.preventDefault()
+      handleRunVisibleTests()
     }
   }
+
+  $effect(() => {
+    const el = workspaceEl
+    if (!el) return
+    el.addEventListener('keydown', handleWorkspaceKeydown)
+    return () => el.removeEventListener('keydown', handleWorkspaceKeydown)
+  })
 
   function toggleHint(idx) {
     revealedHints = { ...revealedHints, [idx]: !revealedHints[idx] }
@@ -660,9 +828,9 @@
 </script>
 
 <div
+  bind:this={workspaceEl}
   role="region"
   aria-label="Ruang Latihan Coding"
-  onkeydown={handleWorkspaceKeydown}
   class="h-full w-full min-w-0 flex flex-col bg-[var(--bg-primary)] overflow-hidden {isResizingConsole
     ? 'select-none cursor-row-resize'
     : ''}"
@@ -917,67 +1085,23 @@
       bind:this={rightPaneEl}
       class="flex-1 min-w-[320px] h-full flex flex-col bg-[var(--bg-primary)] overflow-hidden"
     >
-      <div
-        class="shrink-0 flex items-center justify-between gap-2 px-3.5 py-2 border-b border-[var(--border-subtle)] bg-[var(--bg-secondary)]/60"
-      >
-        <div class="flex items-center gap-2.5 text-xs min-w-0">
-          {#if canSwitchLanguage}
-            <div class="inline-flex items-center gap-1.5">
-              <Globe class="w-3.5 h-3.5 text-[var(--accent-green)] shrink-0" />
-              <select
-                value={language}
-                disabled={isSwitchingLanguage || isRunning || isSubmitting}
-                onchange={(e) => handleSwitchLanguage(e.currentTarget.value)}
-                title={languageMode === 'free'
-                  ? 'Bahasa bebas — pilih bahasa pemrograman apa pun'
-                  : `Pilih bahasa yang diizinkan (${selectableLanguages.join(', ')})`}
-                class="px-2 py-0.5 rounded-md border border-[var(--border-color)] bg-[var(--bg-surface)] text-xs font-sans font-medium text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-blue)] cursor-pointer disabled:opacity-50"
-              >
-                {#each selectableLanguages as langOpt (langOpt)}
-                  <option value={langOpt}>
-                    {langOpt}{savedLanguages.includes(langOpt) && langOpt !== language ? ' •' : ''}
-                  </option>
-                {/each}
-              </select>
-              {#if isSwitchingLanguage}
-                <Loader2 class="w-3 h-3 animate-spin text-[var(--accent-blue)]" />
-              {/if}
-            </div>
-            <span class="text-[var(--text-muted)] font-sans text-[11px] truncate hidden sm:inline">
-              {solutionFileName}
-            </span>
-          {:else}
-            <div class="inline-flex items-center gap-1.5 font-sans text-[var(--text-primary)] min-w-0">
-              <Code2 class="w-3.5 h-3.5 text-[var(--accent-cyan)] shrink-0" />
-              <span class="truncate">{solutionFileName}</span>
-            </div>
-            <span
-              class="inline-flex items-center gap-1.5 text-[11px] font-sans text-[var(--text-secondary)] shrink-0"
-            >
-              <ProgrammingLanguageIcon {language} sizeClass="w-3.5 h-3.5" />
-              <span>{language}</span>
-            </span>
-          {/if}
-        </div>
-
-        <div class="flex items-center gap-2.5 text-[11px] text-[var(--text-muted)] shrink-0">
-          <span class="hidden xl:inline">Ctrl+Enter: Jalankan</span>
-          {#if isBugGateActive}
-            <span class="inline-flex items-center gap-1 text-[var(--accent-yellow)]">
-              <Lock class="w-3 h-3" />
-              <span>Mode Baca</span>
-            </span>
-          {:else if saveState !== 'saved'}
-            <span
-              class={saveState === 'saving'
-                ? 'text-[var(--accent-blue)]'
-                : 'text-[var(--accent-yellow)]'}
-            >
-              {saveState === 'saving' ? 'Menyimpan...' : 'Belum disimpan'}
-            </span>
-          {/if}
-        </div>
-      </div>
+      <CodingFileTabs
+        files={codingFiles}
+        {activeFileName}
+        {dirtyFiles}
+        {language}
+        {languageMode}
+        {canSwitchLanguage}
+        {selectableLanguages}
+        {savedLanguages}
+        {isSwitchingLanguage}
+        {isRunning}
+        {isSubmitting}
+        {isBugGateActive}
+        {saveState}
+        onSelectFile={handleSelectCodingFile}
+        onSwitchLanguage={handleSwitchLanguage}
+      />
 
       {#if isBugGateActive}
         <div
@@ -1003,13 +1127,16 @@
 
       <div class="flex-1 min-h-[140px] overflow-hidden bg-[var(--bg-primary)] relative">
         <MonacoEditor
-          value={code}
-          {language}
+          value={activeEditorCode}
+          language={activeEditorLanguage}
           {editorSettings}
-          placeholder={`// Tulis solusi ${language} kamu di sini...`}
-          readOnly={isBugGateActive || isRunning || isSubmitting || isSwitchingLanguage}
+          placeholder={activeFile?.readOnly
+            ? ''
+            : `// Tulis solusi ${activeEditorLanguage} kamu di sini...`}
+          readOnly={activeEditorReadOnly}
           onChange={handleCodeChange}
           onRunShortcut={handleRunVisibleTests}
+          onSubmitShortcut={handleSubmitSolution}
           onSaveShortcut={handleSaveDraftNow}
         />
       </div>

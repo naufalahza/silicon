@@ -13,6 +13,64 @@ import {
 } from '../practiceParser.js'
 
 export const PRACTICE_JSON_SCHEMA_VERSION = 1
+const MAX_CODING_FILES = 20
+
+export function sanitizeCodingRelativeFileName(rawName = '') {
+  const normalized = String(rawName || '')
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/^\.\/+/, '')
+    .replace(/\/+/g, '/')
+  if (!normalized || normalized.length > 120) return ''
+  if (normalized.startsWith('/') || /^[a-zA-Z]:/.test(normalized) || normalized.includes(':')) {
+    return ''
+  }
+  const segments = normalized.split('/')
+  if (
+    segments.some(
+      (seg) =>
+        !seg ||
+        seg === '.' ||
+        seg === '..' ||
+        seg.toLowerCase() === '.silicon' ||
+        /[\x00-\x1f<>|"?*]/.test(seg)
+    )
+  ) {
+    return ''
+  }
+  return segments.join('/')
+}
+
+export function normalizeCodingFiles(rawFiles = []) {
+  if (!Array.isArray(rawFiles) || rawFiles.length === 0) return []
+  const seen = new Set()
+  const files = []
+
+  for (const rawFile of rawFiles) {
+    if (!rawFile || typeof rawFile !== 'object') continue
+    const name = sanitizeCodingRelativeFileName(rawFile.name || rawFile.fileName || rawFile.path)
+    if (!name) continue
+    const dedupeKey = name.toLowerCase()
+    if (seen.has(dedupeKey)) continue
+    seen.add(dedupeKey)
+
+    files.push({
+      name,
+      content: String(rawFile.content ?? rawFile.starterCode ?? '').replace(/\r\n/g, '\n'),
+      readOnly: Boolean(rawFile.readOnly ?? rawFile.read_only ?? rawFile.locked),
+      isEntry: Boolean(rawFile.isEntry ?? rawFile.is_entry ?? rawFile.entry)
+    })
+
+    if (files.length >= MAX_CODING_FILES) break
+  }
+
+  if (files.length > 0 && !files.some((file) => file.isEntry)) {
+    const firstEditableIdx = files.findIndex((file) => !file.readOnly)
+    files[firstEditableIdx !== -1 ? firstEditableIdx : 0].isEntry = true
+  }
+
+  return files
+}
 
 function stripBom(text) {
   return String(text || '').replace(/^\uFEFF/, '')
@@ -244,6 +302,8 @@ export function serializeCodingPracticeData({ meta = {}, descriptionMarkdown = '
     codingMode
   )
 
+  const files = normalizeCodingFiles(rawSpec.files)
+
   const cleanSpec = {
     codingMode,
     languageMode,
@@ -251,6 +311,7 @@ export function serializeCodingPracticeData({ meta = {}, descriptionMarkdown = '
     language: resolvedLanguage,
     starterCode: starterCode || starterCodeByLanguage[resolvedLanguage] || '',
     starterCodeByLanguage,
+    ...(files.length > 0 ? { files } : {}),
     bugIdentification,
     testCases: normalizeCodingTestCases(rawSpec.testCases),
     hints: Array.isArray(rawSpec.hints)

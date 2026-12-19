@@ -42,6 +42,7 @@
     editorSettings = null,
     onChange = () => {},
     onRunShortcut = () => {},
+    onSubmitShortcut = () => {},
     onSaveShortcut = () => {},
     onFormatShortcut = () => {}
   } = $props()
@@ -290,6 +291,9 @@
 
         editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
           onRunShortcut()
+        })
+        editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.Enter, () => {
+          onSubmitShortcut()
         })
         editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
           onSaveShortcut()

@@ -48,6 +48,8 @@
     onRun = () => {},
     onSubmit = () => {}
   } = $props()
+
+  let hoveredActionId = $state(null)
 </script>
 
 <header
@@ -150,56 +152,105 @@
       />
 
       <div class="flex items-center gap-2 shrink-0">
-        <button
-          type="button"
-          onclick={onReset}
-          disabled={isRunning || isSubmitting || isBugGateActive}
-          title="Reset (Alt+R)"
-          aria-label="Reset (Alt+R)"
-          class="inline-flex items-center justify-center p-1.5 rounded-lg bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors disabled:opacity-45"
-        >
-          <RotateCcw class="w-4 h-4" />
-        </button>
-
-        <button
-          type="button"
-          onclick={onRun}
-          disabled={isRunning || isSubmitting}
-          title="Jalankan test case contoh (Ctrl+Enter)"
-          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-[var(--accent-green)]/40 bg-[var(--accent-green)]/14 text-[var(--accent-green)] hover:bg-[var(--accent-green)]/22 transition-colors disabled:opacity-45"
-        >
-          {#if isRunning}
-            <Loader2 class="w-3.5 h-3.5 animate-spin" />
-            <span>Menjalankan...</span>
-          {:else}
-            <Play class="w-3.5 h-3.5" />
-            <span>Jalankan</span>
+        <div class="relative inline-flex">
+          <button
+            type="button"
+            onclick={onReset}
+            onmouseenter={() => (hoveredActionId = 'reset')}
+            onmouseleave={() => {
+              if (hoveredActionId === 'reset') hoveredActionId = null
+            }}
+            onfocus={() => (hoveredActionId = 'reset')}
+            onblur={() => {
+              if (hoveredActionId === 'reset') hoveredActionId = null
+            }}
+            disabled={isRunning || isSubmitting || isBugGateActive}
+            aria-label="Reset (Alt+R)"
+            class="inline-flex items-center justify-center p-1.5 rounded-lg bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors disabled:opacity-45"
+          >
+            <RotateCcw class="w-4 h-4" />
+          </button>
+          {#if hoveredActionId === 'reset'}
+            <div
+              role="tooltip"
+              class="pointer-events-none absolute top-full mt-1.5 left-1/2 -translate-x-1/2 px-2.5 py-1 rounded-md bg-[var(--bg-surface)] border border-[var(--border-color)] text-xs font-sans font-medium text-[var(--text-primary)] shadow-lg whitespace-nowrap z-50"
+            >
+              Alt+R
+            </div>
           {/if}
-        </button>
+        </div>
 
-        <button
-          type="button"
-          onclick={onSubmit}
-          disabled={isRunning || isSubmitting}
-          title={isBugGateActive
-            ? 'Selesaikan Tahap 1 (Identifikasi Masalah) terlebih dahulu'
-            : 'Uji seluruh kasus uji dan dapatkan review kode AI'}
-          class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all disabled:opacity-45
-            {isBugGateActive
-              ? 'bg-[var(--bg-surface)] border border-[var(--border-color)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-              : 'bg-[var(--accent-blue)] text-[var(--on-accent)] hover:brightness-110'}"
-        >
-          {#if isSubmitting}
-            <Loader2 class="w-3.5 h-3.5 animate-spin" />
-            <span>Mengevaluasi...</span>
-          {:else if isBugGateActive}
-            <Lock class="w-3.5 h-3.5" />
-            <span>Identifikasi Dulu</span>
-          {:else}
-            <Send class="w-3.5 h-3.5" />
-            <span>Kirim &amp; Review AI</span>
+        <div class="relative inline-flex">
+          <button
+            type="button"
+            onclick={onRun}
+            onmouseenter={() => (hoveredActionId = 'run')}
+            onmouseleave={() => {
+              if (hoveredActionId === 'run') hoveredActionId = null
+            }}
+            onfocus={() => (hoveredActionId = 'run')}
+            onblur={() => {
+              if (hoveredActionId === 'run') hoveredActionId = null
+            }}
+            disabled={isRunning || isSubmitting}
+            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-[var(--accent-green)]/40 bg-[var(--accent-green)]/14 text-[var(--accent-green)] hover:bg-[var(--accent-green)]/22 transition-colors disabled:opacity-45"
+          >
+            {#if isRunning}
+              <Loader2 class="w-3.5 h-3.5 animate-spin" />
+              <span>Menjalankan...</span>
+            {:else}
+              <Play class="w-3.5 h-3.5" />
+              <span>Jalankan</span>
+            {/if}
+          </button>
+          {#if hoveredActionId === 'run'}
+            <div
+              role="tooltip"
+              class="pointer-events-none absolute top-full mt-1.5 left-1/2 -translate-x-1/2 px-2.5 py-1 rounded-md bg-[var(--bg-surface)] border border-[var(--border-color)] text-xs font-sans font-medium text-[var(--text-primary)] shadow-lg whitespace-nowrap z-50"
+            >
+              Ctrl+Enter
+            </div>
           {/if}
-        </button>
+        </div>
+
+        <div class="relative inline-flex">
+          <button
+            type="button"
+            onclick={onSubmit}
+            onmouseenter={() => (hoveredActionId = 'submit')}
+            onmouseleave={() => {
+              if (hoveredActionId === 'submit') hoveredActionId = null
+            }}
+            onfocus={() => (hoveredActionId = 'submit')}
+            onblur={() => {
+              if (hoveredActionId === 'submit') hoveredActionId = null
+            }}
+            disabled={isRunning || isSubmitting}
+            class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all disabled:opacity-45
+              {isBugGateActive
+                ? 'bg-[var(--bg-surface)] border border-[var(--border-color)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                : 'bg-[var(--accent-blue)] text-[var(--on-accent)] hover:brightness-110'}"
+          >
+            {#if isSubmitting}
+              <Loader2 class="w-3.5 h-3.5 animate-spin" />
+              <span>Mengevaluasi...</span>
+            {:else if isBugGateActive}
+              <Lock class="w-3.5 h-3.5" />
+              <span>Identifikasi Dulu</span>
+            {:else}
+              <Send class="w-3.5 h-3.5" />
+              <span>Kirim &amp; Review AI</span>
+            {/if}
+          </button>
+          {#if hoveredActionId === 'submit'}
+            <div
+              role="tooltip"
+              class="pointer-events-none absolute top-full mt-1.5 right-0 px-2.5 py-1 rounded-md bg-[var(--bg-surface)] border border-[var(--border-color)] text-xs font-sans font-medium text-[var(--text-primary)] shadow-lg whitespace-nowrap z-50"
+            >
+              Ctrl+Shift+Enter
+            </div>
+          {/if}
+        </div>
       </div>
     </div>
   </div>
