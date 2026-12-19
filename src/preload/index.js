@@ -28,6 +28,7 @@ const api = {
     saveSkill: (payload) => ipcRenderer.invoke('settings:save-skill', payload),
     toggleSkill: (payload) => ipcRenderer.invoke('settings:toggle-skill', payload),
     deleteSkill: (payload) => ipcRenderer.invoke('settings:delete-skill', payload),
+    resetSkill: (payload) => ipcRenderer.invoke('settings:reset-skill', payload),
     readSkillFile: (payload) => ipcRenderer.invoke('settings:read-skill-file', payload),
     saveSkillFile: (payload) => ipcRenderer.invoke('settings:save-skill-file', payload),
     openSkillTab: (payload) => ipcRenderer.invoke('settings:open-skill-tab', payload),

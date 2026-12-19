@@ -1,5 +1,5 @@
 <script>
-  import { Plus, Pencil, Trash2 } from 'lucide-svelte'
+  import { Plus, Pencil, Trash2, RotateCcw } from 'lucide-svelte'
 
   let {
     settings,
@@ -9,6 +9,7 @@
     showSkills = false,
     onCreateSkill = () => {},
     onEditSkill = () => {},
+    onResetSkill = () => {},
     onDeleteSkill = () => {},
     onToggleSkill = () => {}
   } = $props()
@@ -175,7 +176,17 @@
               >
                 <Pencil class="w-3.5 h-3.5" />
               </button>
-              {#if !skill.isBuiltIn}
+              {#if skill.isBuiltIn}
+                <button
+                  type="button"
+                  onclick={() => onResetSkill(skill)}
+                  title="Reset skill ke setelan default"
+                  aria-label={`Reset skill ${skill.name} ke setelan default`}
+                  class="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--accent-yellow)] hover:bg-[var(--accent-yellow)]/10 transition-colors"
+                >
+                  <RotateCcw class="w-3.5 h-3.5" />
+                </button>
+              {:else}
                 <button
                   type="button"
                   onclick={() => onDeleteSkill(skill)}

@@ -5,7 +5,7 @@ import { existsSync } from 'fs'
 import fontList from 'font-list'
 import { withFileLock, writeFileAtomic, writeJsonAtomic } from './utils/atomicFile.js'
 import { resolveSafeSubpath } from './utils/pathGuard.js'
-import { BUILT_IN_SKILL_IDS } from './ai/builtInSkills.js'
+import { BUILT_IN_SKILL_IDS, BUILT_IN_SKILL_SPECS } from './ai/builtInSkills.js'
 import { unquoteYamlScalarSinglePass as unquoteSkillScalar } from './utils/yamlLite.js'
 import { sanitizeCliToolsSettings } from './utils/cliToolsRegistry.js'
 
@@ -782,6 +782,31 @@ export async function deleteWorkspaceSkill(workspacePath, skillId) {
   if (existsSync(skillDir)) {
     await fs.rm(skillDir, { recursive: true, force: true })
   }
+  return await listWorkspaceSkills(workspacePath, true)
+}
+
+export async function resetWorkspaceSkill(workspacePath, skillId) {
+  if (!workspacePath || !skillId) {
+    throw new Error('Parameter skill tidak valid.')
+  }
+  const slug = sanitizeSkillSlug(skillId)
+  if (!slug) {
+    throw new Error('Identitas skill tidak valid.')
+  }
+  const builtInSpec = BUILT_IN_SKILL_SPECS.find((item) => item.id === slug)
+  if (!builtInSpec) {
+    throw new Error('Hanya skill bawaan yang memiliki setelan default untuk direset.')
+  }
+  const skillsRoot = join(workspacePath, '.silicon', 'ai', 'skills')
+  const skillDir = await resolveSafeSubpath(skillsRoot, slug, {
+    allowRoot: false,
+    blockHiddenApp: true
+  })
+  await fs.mkdir(skillDir, { recursive: true })
+  const skillFile = join(skillDir, 'SKILL.md')
+  await withFileLock(skillFile, async () => {
+    await writeFileAtomic(skillFile, builtInSpec.content, { encoding: 'utf-8' })
+  })
   return await listWorkspaceSkills(workspacePath, true)
 }
 

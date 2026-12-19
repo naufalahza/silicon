@@ -9,6 +9,7 @@ import {
   saveWorkspaceSkill,
   toggleWorkspaceSkill,
   deleteWorkspaceSkill,
+  resetWorkspaceSkill,
   readWorkspaceSkillFile,
   createWorkspaceSkillFile,
   saveWorkspaceSkillMarkdown
@@ -217,6 +218,14 @@ export function registerSettingsAndSystemIpc({ ipcMain, windowManager }) {
     const { workspacePath, skillId } = payload || {}
     const wsPath = assertAuthorizedWorkspacePath(workspacePath)
     const skills = await deleteWorkspaceSkill(wsPath, skillId)
+    broadcastSkillsUpdated(wsPath, skills)
+    return skills
+  })
+
+  ipcMain.handle('settings:reset-skill', async (_event, payload) => {
+    const { workspacePath, skillId } = payload || {}
+    const wsPath = assertAuthorizedWorkspacePath(workspacePath)
+    const skills = await resetWorkspaceSkill(wsPath, skillId)
     broadcastSkillsUpdated(wsPath, skills)
     return skills
   })

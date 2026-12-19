@@ -370,6 +370,22 @@
     }
   }
 
+  async function handleResetSkill(skill) {
+    if (!workspacePath || !skill?.isBuiltIn) return
+    try {
+      const updated = await window.api?.settings?.resetSkill({
+        workspacePath,
+        skillId: skill.id
+      })
+      if (Array.isArray(updated)) {
+        skills = updated
+      }
+      showApplyFeedback('success', `Skill "${skill.name}" direset ke setelan default.`)
+    } catch (err) {
+      showApplyFeedback('error', err?.message || 'Gagal mereset skill.')
+    }
+  }
+
   $effect(() => {
     const isSearching = searchQuery.trim().length > 0
     if ((activeTab === 'appearance' || isSearching) && !hasLoadedFonts) {
@@ -834,6 +850,7 @@
               showSkills={true}
               onCreateSkill={startCreateSkill}
               onEditSkill={startEditSkill}
+              onResetSkill={handleResetSkill}
               onDeleteSkill={handleDeleteSkill}
               onToggleSkill={handleToggleSkill}
             />
