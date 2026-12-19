@@ -255,7 +255,7 @@ export const AI_TOOLS = [
         },
         field: {
           type: 'string',
-          description: 'Nama bidang ilmu terkait (mis. Kalkulus, Algoritma & Struktur Data, Backend Engineering).'
+          description: 'Opsional: nama bidang ilmu terkait (mis. Kalkulus, Algoritma & Struktur Data, Backend Engineering). Kosongkan jika latihan tidak terhubung ke bidang tertentu.'
         },
         subtopic: {
           type: 'string',

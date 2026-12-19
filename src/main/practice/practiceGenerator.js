@@ -110,7 +110,7 @@ function sanitizeNewQuestionAnswers(questionTree) {
   }
 }
 
-function buildQuestionTreeFromAiPayload(rawPayload = {}, { fallbackField = 'Software Engineering', fallbackDifficulty = 3 } = {}) {
+function buildQuestionTreeFromAiPayload(rawPayload = {}, { fallbackField = '', fallbackDifficulty = 3 } = {}) {
   if (!rawPayload || typeof rawPayload !== 'object') return null
 
   let candidate = null
@@ -242,7 +242,7 @@ Aturan Mutlak:
 7. Keluarkan HANYA satu objek JSON valid tanpa teks pengantar atau penutup lain.${skillsText}`
 
   const userPrompt = `Buat SATU Latihan Soal dengan spesifikasi berikut:
-- Bidang/Topik: ${field || 'Software Engineering'}
+- Bidang/Topik: ${field || '(Opsional — kosongkan jika tidak terhubung ke bidang tertentu)'}
 ${subtopic ? `- Subtopik Fokus: ${subtopic}` : ''}
 - Tingkat Kesulitan: ${getDifficultyDescription(cleanDiff)}
 - Gaya Soal: ${styleInstruction}
@@ -253,7 +253,9 @@ ${extraInstructions ? `- Instruksi Tambahan: ${extraInstructions}` : ''}
 ${
   contextText
     ? `Gunakan catatan pelajar berikut sebagai acuan utama penyusunan soal:\n\n${contextText}`
-    : `Catatan acuan belum dipilih, susun soal berkualitas setara kurikulum perguruan tinggi untuk bidang "${field || 'Software Engineering'}"${subtopic ? ` khusus subtopik "${subtopic}"` : ''}.`
+    : field
+      ? `Catatan acuan belum dipilih, susun soal berkualitas setara kurikulum perguruan tinggi untuk bidang "${field}"${subtopic ? ` khusus subtopik "${subtopic}"` : ''}.`
+      : `Catatan acuan belum dipilih, susun soal berkualitas setara kurikulum perguruan tinggi${subtopic ? ` khusus subtopik "${subtopic}"` : ''}.`
 }
 
 Kembalikan HANYA JSON valid dengan struktur tepat berikut:
@@ -261,7 +263,7 @@ Kembalikan HANYA JSON valid dengan struktur tepat berikut:
 Jika soal LANGSUNG (to_the_point, tanpa sub-soal):
 {
   "title": "Judul soal yang ringkas, spesifik, dan jelas",
-  "field": "${field || 'Software Engineering'}",
+  "field": "${field || ''}",
   "language": "Kosongkan \"\" jika agnostik bahasa, atau isi nama bahasa pemrograman jika soal spesifik membahas bahasa tertentu (mis. \"Python\")",
   "style": "to_the_point",
   "difficulty": ${cleanDiff},
@@ -282,7 +284,7 @@ Jika soal LANGSUNG (to_the_point, tanpa sub-soal):
 Jika soal TEKS PANJANG / BERTINGKAT (long_form, dengan 1 atau beberapa lapis sub-soal):
 {
   "title": "Judul soal yang ringkas, spesifik, dan jelas",
-  "field": "${field || 'Software Engineering'}",
+  "field": "${field || ''}",
   "language": "Kosongkan \"\" jika agnostik bahasa, atau isi nama bahasa pemrograman jika soal spesifik membahas bahasa tertentu (mis. \"Python\")",
   "style": "long_form",
   "difficulty": ${cleanDiff},
@@ -333,7 +335,7 @@ Pastikan setiap leaf sub-soal memiliki "answer" yang valid (dan jika "multiple_c
   })
 
   const parsed = extractJsonFromAiText(aiRes.text)
-  const resolvedField = String(parsed?.field || field || 'Software Engineering').trim()
+  const resolvedField = String(parsed?.field || field || '').trim()
   const questionTree = buildQuestionTreeFromAiPayload(parsed, {
     fallbackField: resolvedField,
     fallbackDifficulty: cleanDiff
@@ -346,7 +348,7 @@ Pastikan setiap leaf sub-soal memiliki "answer" yang valid (dan jika "multiple_c
     )
   }
 
-  const title = String(parsed?.title || `Latihan Soal ${subtopic || resolvedField}`).trim()
+  const title = String(parsed?.title || (subtopic || resolvedField ? `Latihan Soal ${subtopic || resolvedField}` : 'Latihan Soal Baru')).trim()
   const targetDir = getPracticeQuestionsDir(workspacePath)
   const filePath = await resolveUniqueQuestionJsonPath(targetDir, title)
 
@@ -522,7 +524,7 @@ ${templateQualityRules}
 
   const userPrompt = `Buat satu soal Latihan Coding dengan spesifikasi berikut:
 - Mode Latihan Coding: ${isDebugging ? 'Debugging (Identifikasi Masalah & Perbaikan Bug)' : 'Implementasi (Melengkapi Kerangka Kode untuk Algoritma / Struktur Data / Desain)'}
-- Bidang/Topik: ${field || 'Struktur Data dan Algoritma'}
+- Bidang/Topik: ${field || '(Opsional — kosongkan jika tidak terhubung ke bidang tertentu)'}
 ${subtopic ? `- Subtopik Fokus: ${subtopic}` : ''}
 - Kebijakan Bahasa: ${cleanLangMode === 'free' ? `Bahasa Bebas (default awal: ${effectiveLangMeta.label})` : `Bahasa Dibatasi (${cleanAllowed.join(', ')})`}
 - Tingkat Kesulitan: ${getDifficultyDescription(cleanDiff)}
@@ -532,13 +534,15 @@ ${extraInstructions ? `- Instruksi Tambahan: ${extraInstructions}` : ''}
 ${
   contextText
     ? `Catatan pelajar yang dijadikan acuan soal:\n\n${contextText}`
-    : `Susun soal coding berkualitas setara kurikulum perguruan tinggi / wawancara teknis untuk bidang "${field || 'Struktur Data dan Algoritma'}".`
+    : field
+      ? `Susun soal coding berkualitas setara kurikulum perguruan tinggi / wawancara teknis untuk bidang "${field}".`
+      : 'Susun soal coding berkualitas setara kurikulum perguruan tinggi / wawancara teknis.'
 }
 
 Kembalikan HANYA JSON valid dengan struktur tepat berikut:
 {
   "title": "Judul tantangan coding yang ringkas dan jelas",
-  "field": "${field || 'Struktur Data dan Algoritma'}",
+  "field": "${field || ''}",
   "codingMode": "${cleanCodingMode}",
   "languageMode": "${cleanLangMode}",
   "descriptionMarkdown": "Deskripsi lengkap masalah dalam Markdown (Latar Belakang/Spesifikasi Perilaku yang Diharapkan, Format Input, Format Output, dan Batasan/Constraints). JANGAN menulis ulang contoh Input/Output (Contoh 1, Contoh 2, dst.) di dalam descriptionMarkdown karena contoh uji (testCases dengan isHidden: false) sudah ditampilkan terpisah oleh antarmuka. Boleh memakai $...$ langsung tanpa backtick.",
@@ -580,8 +584,8 @@ Pastikan minimal ada 4 testCases (2 visible isHidden: false, dan 2 hidden isHidd
     )
   }
 
-  const resolvedField = String(parsed.field || field || 'Struktur Data dan Algoritma').trim()
-  const title = String(parsed.title || `Latihan Coding ${subtopic || resolvedField}`).trim()
+  const resolvedField = String(parsed.field || field || '').trim()
+  const title = String(parsed.title || (subtopic || resolvedField ? `Latihan Coding ${subtopic || resolvedField}` : 'Latihan Coding Baru')).trim()
   const codingDir = getPracticeCodingDir(workspacePath)
   const { problemJsonPath: filePath, solutionsDir: solutionDir } = await resolveUniqueCodingDir(
     codingDir,
@@ -716,7 +720,7 @@ export async function createPracticeFromStructuredData({
 
   const cleanCat = String(category || 'questions').trim().toLowerCase() === 'coding' ? 'coding' : 'questions'
   const cleanDiff = clampAiPracticeDifficulty(difficulty, 3)
-  const resolvedField = String(field || 'Software Engineering').trim() || 'Software Engineering'
+  const resolvedField = String(field || '').trim()
   const cleanSubtopic = String(subtopic || '').trim()
   const cleanGoal = String(goal || '').trim()
   const resolvedSourceNotes = Array.isArray(sourceNotes)
@@ -746,7 +750,7 @@ export async function createPracticeFromStructuredData({
         : initialLangMeta.label
     const langMeta = getLangMeta(effectiveLang)
 
-    const resolvedTitle = String(title || `Latihan Coding ${cleanSubtopic || resolvedField}`).trim()
+    const resolvedTitle = String(title || (cleanSubtopic || resolvedField ? `Latihan Coding ${cleanSubtopic || resolvedField}` : 'Latihan Coding Baru')).trim()
     const codingDir = getPracticeCodingDir(workspacePath)
     const { problemJsonPath: filePath, solutionsDir: solutionDir } = await resolveUniqueCodingDir(
       codingDir,
@@ -864,7 +868,7 @@ export async function createPracticeFromStructuredData({
     )
   }
 
-  const resolvedTitle = String(title || `Latihan Soal ${cleanSubtopic || resolvedField}`).trim()
+  const resolvedTitle = String(title || (cleanSubtopic || resolvedField ? `Latihan Soal ${cleanSubtopic || resolvedField}` : 'Latihan Soal Baru')).trim()
   const targetDir = getPracticeQuestionsDir(workspacePath)
   const filePath = await resolveUniqueQuestionJsonPath(targetDir, resolvedTitle)
 

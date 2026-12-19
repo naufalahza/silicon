@@ -285,6 +285,7 @@ AI **hanya** diizinkan menyusun latihan pada rentang bilangan bulat **1 sampai 5
   - \`short_text\`: jawaban tekstual ringkas dan presisi.
   - \`markdown_text\`: jawaban uraian, pembuktian, atau analisis yang mendukung Markdown & LaTeX.
 - **Bahasa Pemrograman (\`language\`):** Isi hanya bila soal menguji bahasa tertentu; kosongkan \`""\` bila agnostik bahasa.
+- **Bidang Ilmu (\`field\`):** Opsional — isi jika latihan terhubung ke bidang tertentu; kosongkan \`""\` bila tidak ada bidang yang cocok.
 
 ### 3. Kategori Latihan Coding (\`category: "coding"\`)
 

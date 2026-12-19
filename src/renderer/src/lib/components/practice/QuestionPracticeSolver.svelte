@@ -108,7 +108,7 @@
   )
 
   const difficultyMeta = $derived(getDifficultyMeta(item?.meta?.difficulty || question?.difficulty || 2))
-  const fieldStyle = $derived(getFieldBadgeStyle(item?.meta?.field || question?.field || 'Umum', fields, roadmaps))
+  const fieldStyle = $derived(getFieldBadgeStyle(item?.meta?.field || question?.field || '', fields, roadmaps))
   const styleMeta = $derived(getQuestionStyleMeta(question?.style || item?.meta?.style || 'to_the_point'))
   const directAnswerTypeMeta = $derived(
     isDirectSingle && question?.answer ? getAnswerTypeMeta(question.answer.type) : null

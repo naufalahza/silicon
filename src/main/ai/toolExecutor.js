@@ -720,7 +720,9 @@ export async function executeInteractiveToolCall({
           category: args?.category === 'coding' ? 'coding' : 'questions',
           title: args?.title || '',
           field:
-            args?.field || turnState.createdTopicName || thread?.topicName || 'Software Engineering',
+            args?.field !== undefined
+              ? String(args.field || '').trim()
+              : turnState.createdTopicName || thread?.topicName || '',
           subtopic: args?.subtopic || '',
           difficulty: clampedDifficulty,
           goal: args?.goal || '',

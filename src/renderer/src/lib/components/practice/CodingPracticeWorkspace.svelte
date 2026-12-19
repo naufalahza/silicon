@@ -200,7 +200,7 @@
 
   const difficultyMeta = $derived(getDifficultyMeta(item?.meta?.difficulty || 2))
   const statusMeta = $derived(getStatusMeta(item?.meta?.status || 'unanswered'))
-  const fieldStyle = $derived(getFieldBadgeStyle(item?.meta?.field || 'Umum', fields, roadmaps))
+  const fieldStyle = $derived(getFieldBadgeStyle(item?.meta?.field || '', fields, roadmaps))
   const allTestCases = $derived(Array.isArray(spec?.testCases) ? spec.testCases : [])
   const visibleTestCases = $derived(allTestCases.filter((tc) => !tc.isHidden))
   const hiddenCount = $derived(allTestCases.filter((tc) => tc.isHidden).length)

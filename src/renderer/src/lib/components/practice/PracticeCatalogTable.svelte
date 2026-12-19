@@ -77,13 +77,17 @@
 
               {#if showFieldTags}
                 <td class="py-3 px-3 align-middle">
-                  <span
-                    class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium border-0 max-w-[160px] truncate"
-                    style={stripBorderCss(getFieldBadgeStyle(item.field, fields, roadmaps))}
-                    title={item.field}
-                  >
-                    {item.field || 'Umum'}
-                  </span>
+                  {#if item.field}
+                    <span
+                      class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium border-0 max-w-[160px] truncate"
+                      style={stripBorderCss(getFieldBadgeStyle(item.field, fields, roadmaps))}
+                      title={item.field}
+                    >
+                      {item.field}
+                    </span>
+                  {:else}
+                    <span class="text-[var(--text-muted)]">—</span>
+                  {/if}
                 </td>
               {/if}
 

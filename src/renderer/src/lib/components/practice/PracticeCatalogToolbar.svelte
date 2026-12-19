@@ -154,9 +154,6 @@
       onclick={() => {
         showFilterPopover = !showFilterPopover
         showSortPopover = false
-        if (showFilterPopover && filterRules.length === 0) {
-          onAddFilterRule()
-        }
       }}
       class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors
         {showFilterPopover || activeFilterCount > 0
@@ -204,7 +201,12 @@
         </div>
 
         <div class="space-y-2 max-h-56 overflow-y-auto">
-          {#each filterRules as rule (rule.id)}
+          {#if filterRules.length === 0}
+            <p class="py-2 text-xs text-[var(--text-muted)]">
+              Belum ada filter aktif. Klik <span class="font-medium text-[var(--text-secondary)]">Tambah Filter</span> untuk menyaring latihan.
+            </p>
+          {:else}
+            {#each filterRules as rule (rule.id)}
             <div class="flex items-center gap-1.5">
               <select
                 value={rule.field}
@@ -263,7 +265,8 @@
                 <X class="w-3.5 h-3.5" />
               </button>
             </div>
-          {/each}
+            {/each}
+          {/if}
         </div>
 
         <div class="pt-2 border-t border-[var(--border-subtle)] flex items-center justify-between">
