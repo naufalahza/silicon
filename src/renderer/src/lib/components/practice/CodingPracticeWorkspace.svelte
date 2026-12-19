@@ -90,6 +90,18 @@
     if (!item) return null
     const entryFile = codingFiles.find((f) => f.isEntry) || codingFiles[0]
     const currentCode = entryFile ? fileContents[entryFile.name] ?? code : code
+    const files = codingFiles.map((file) => ({
+      name: String(file.name || ''),
+      content: file.readOnly
+        ? String(file.content ?? '')
+        : String(
+            Object.prototype.hasOwnProperty.call(fileContents, file.name)
+              ? fileContents[file.name]
+              : file.content ?? ''
+          ),
+      readOnly: Boolean(file.readOnly),
+      isEntry: Boolean(file.isEntry)
+    }))
     return {
       filePath: String(item.path || ''),
       title: String(item.title || ''),
@@ -110,6 +122,7 @@
           }
         : null,
       currentCode: String(currentCode ?? ''),
+      files,
       lastRun: activeRunResult
         ? {
             passed: Number(activeRunResult.passed) || 0,
@@ -343,7 +356,7 @@
       revealedHints = {}
       leftTab = 'description'
       hasOpenedReviewChat = false
-      reviewThreadId = null
+      reviewThreadId = item?.aiSessionThreadId || null
 
       const bugId = item?.spec?.bugIdentification || null
       bugSelectedOption = bugId?.selected || null

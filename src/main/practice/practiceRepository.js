@@ -26,6 +26,10 @@ import {
   normalizeQuestionLanguageLabel,
   buildDefaultStarterTemplate
 } from './codingTemplates.js'
+import {
+  buildCodingThreadId,
+  getCodingSessionPathForProblem
+} from '../ai/codingSessionStorage.js'
 
 const PRACTICE_SUMMARY_CACHE_MAX = 2000
 const PRACTICE_STAT_CONCURRENCY = 16
@@ -414,6 +418,11 @@ export async function readPracticeItemInternal(workspacePath, filePath) {
     }
 
     const savedLanguages = await listSavedCodingLanguages(solutionDirPath)
+    const aiSessionPath = getCodingSessionPathForProblem(safePath)
+    const aiSessionThreadId =
+      aiSessionPath && existsSync(aiSessionPath)
+        ? buildCodingThreadId(workspacePath, safePath)
+        : null
 
     return {
       id: relPath,
@@ -427,7 +436,8 @@ export async function readPracticeItemInternal(workspacePath, filePath) {
       studentCode,
       codingFiles,
       solutionPath: solutionAbsPath,
-      savedLanguages
+      savedLanguages,
+      aiSessionThreadId
     }
   }
 

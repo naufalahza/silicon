@@ -12,6 +12,7 @@ import {
 import { resolveActiveAcpAgent } from './aiTurnRunner.js'
 import { cleanExtractedFieldHint } from './chatHistoryUtils.js'
 import { sanitizeCodingContext } from './codingTutorHelpers.js'
+import { buildCodingThreadId } from './codingSessionStorage.js'
 
 export async function createTopicCreationThread(
   workspacePath,
@@ -43,8 +44,27 @@ export async function createTopicCreationThread(
       ? [activeSkill]
       : []
 
+  const sanitizedCodingContext = codingContext ? sanitizeCodingContext(codingContext) : null
+  const codingThreadId = sanitizedCodingContext?.filePath
+    ? buildCodingThreadId(workspacePath, sanitizedCodingContext.filePath)
+    : ''
+
+  if (codingThreadId) {
+    const existing = await readThread(workspacePath, codingThreadId)
+    if (existing) {
+      existing.codingContext = sanitizedCodingContext
+      if (cleanModel) existing.model = cleanModel
+      if (thinkingLevel) existing.thinkingLevel = thinkingLevel
+      if (resolvedAgentId && existing.acpAgentId !== resolvedAgentId) {
+        existing.acpAgentId = resolvedAgentId
+        existing.acpSessionId = null
+      }
+      return await writeThread(workspacePath, existing)
+    }
+  }
+
   const thread = {
-    id: generateId('thread'),
+    id: codingThreadId || generateId('thread'),
     topicName: null,
     title: String(initialTitle || '').trim() || defaultTitle,
     mode: 'general',
@@ -65,7 +85,7 @@ export async function createTopicCreationThread(
     roadmapDrafts: {},
     createdTopics: [],
     pendingQuestion: null,
-    ...(codingContext ? { codingContext: sanitizeCodingContext(codingContext) } : {}),
+    ...(sanitizedCodingContext ? { codingContext: sanitizedCodingContext } : {}),
     uiMessages: [],
     llmHistory: []
   }

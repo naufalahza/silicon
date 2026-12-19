@@ -38,6 +38,18 @@ export function sanitizeCodingContext(raw) {
         }
       : null
 
+  const files = Array.isArray(raw.files)
+    ? raw.files
+        .slice(0, 10)
+        .filter((f) => f && typeof f === 'object' && String(f.name || '').trim())
+        .map((f) => ({
+          name: String(f.name).trim(),
+          content: truncateText(f.content, MAX_CODE_CHARS),
+          readOnly: Boolean(f.readOnly),
+          isEntry: Boolean(f.isEntry)
+        }))
+    : []
+
   return {
     filePath: String(raw.filePath || '').trim(),
     title,
@@ -49,6 +61,7 @@ export function sanitizeCodingContext(raw) {
     visibleTestCases,
     bugPrompt,
     currentCode,
+    files,
     lastRunSummary
   }
 }
@@ -101,7 +114,13 @@ export function buildCodingTutorPromptSection(rawContext) {
     )
   }
 
-  if (ctx.currentCode) {
+  if (ctx.files && ctx.files.length > 1) {
+    lines.push('', `**File Kode Terlibat (${ctx.language || 'teks'}):**`)
+    for (const file of ctx.files) {
+      const roleLabel = file.readOnly ? ' [Terkunci / Read-Only]' : ''
+      lines.push(`- **${file.name}**${roleLabel}:`, '```', file.content || '', '```')
+    }
+  } else if (ctx.currentCode) {
     lines.push(
       '',
       `**Kode Pelajar Saat Ini (${ctx.language || 'teks'}):**`,

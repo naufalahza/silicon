@@ -437,7 +437,34 @@ export const AI_TOOLS = [
         starter_code: {
           type: 'string',
           description:
-            'Wajib untuk category="coding": kerangka kode awal (untuk mode implementation, tanpa solusi) ATAU kode bermasalah yang mengandung 1-2 bug tersembunyi (untuk mode debugging). WAJIB menyertakan komentar penanda bagian yang tidak boleh diubah (seperti "# Jangan ubah bagian di atas baris ini" / "# Jangan ubah bagian di bawah baris ini" untuk Python, atau "// ..." untuk bahasa bergaya C) dan type hint eksplisit pada fungsi, parameter, return type, dan variabel kunci (mis. Python nama_variabel: tipe_data, JavaScript JSDoc @param/@returns), terutama untuk bahasa dynamically-typed.'
+            'Wajib untuk category="coding" (jika tidak memakai files[]): kerangka kode awal (untuk mode implementation, tanpa solusi) ATAU kode bermasalah yang mengandung 1-2 bug tersembunyi (untuk mode debugging). WAJIB menyertakan komentar penanda bagian yang tidak boleh diubah (seperti "# Jangan ubah bagian di atas baris ini" / "# Jangan ubah bagian di bawah baris ini" untuk Python, atau "// ..." untuk bahasa bergaya C) dan type hint eksplisit pada fungsi, parameter, return type, dan variabel kunci (mis. Python nama_variabel: tipe_data, JavaScript JSDoc @param/@returns), terutama untuk bahasa dynamically-typed.'
+        },
+        files: {
+          type: 'array',
+          description:
+            'Opsional untuk category="coding" (wajib jika tantangan melibatkan >1 file kode seperti modul/header terpisah atau file pembantu/harness read_only: true): daftar file kode yang terlibat.',
+          items: {
+            type: 'object',
+            properties: {
+              name: {
+                type: 'string',
+                description: 'Nama file relatif, mis. "main.py", "helper.py", "main_test.py".'
+              },
+              content: {
+                type: 'string',
+                description: 'Isi awal file kode.'
+              },
+              read_only: {
+                type: 'boolean',
+                description: 'true jika file terkunci (read-only) dan tidak boleh diedit pelajar.'
+              },
+              is_entry: {
+                type: 'boolean',
+                description: 'true untuk file utama yang dieksekusi.'
+              }
+            },
+            required: ['name', 'content']
+          }
         },
         bug_identification: {
           type: 'object',

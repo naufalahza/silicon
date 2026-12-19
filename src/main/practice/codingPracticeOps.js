@@ -192,6 +192,17 @@ Aturan Evaluasi:
     )
     .join('\n')
 
+  const specFiles = Array.isArray(doc.spec?.files) ? doc.spec.files : []
+  const initialCodeSection =
+    specFiles.length > 0
+      ? specFiles
+          .map((fileSpec) => {
+            const roleLabel = fileSpec.readOnly ? ' [Terkunci / Read-Only]' : ''
+            return `### File: ${fileSpec.name}${roleLabel}\n\`\`\`\n${String(fileSpec.content || '')}\n\`\`\``
+          })
+          .join('\n\n')
+      : `\`\`\`${String(doc.meta.language || '').toLowerCase()}\n${String(doc.spec?.starterCode || '')}\n\`\`\``
+
   const userPrompt = `Evaluasi identifikasi bug tahap 1 untuk tantangan Debugging berikut:
 
 Judul: ${doc.meta.title}
@@ -202,9 +213,7 @@ Deskripsi Masalah:
 ${doc.descriptionMarkdown}
 
 Kode Bermasalah Awal:
-\`\`\`${String(doc.meta.language || '').toLowerCase()}
-${String(doc.spec?.starterCode || '')}
-\`\`\`
+${initialCodeSection}
 
 Test Case Acuan:
 ${visibleTestsText}

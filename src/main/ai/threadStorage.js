@@ -1,8 +1,13 @@
 import { join } from 'path'
 import fs from 'fs/promises'
 import { existsSync } from 'fs'
-import { listEnabledAcpAgents, getInstalledAcpAgentById } from '../acpService.js'
 import { withFileLock, writeJsonAtomic } from '../utils/atomicFile.js'
+import {
+  isCodingThreadId,
+  isCodingThread,
+  buildCodingThreadId,
+  resolveCodingSessionFilePath
+} from './codingSessionStorage.js'
 
 export function generateId(prefix = 'id') {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
@@ -46,6 +51,15 @@ async function writeThreadsIndexUnlocked(workspacePath, indexData) {
 
 export async function readThread(workspacePath, threadId) {
   if (!workspacePath || !threadId) return null
+  if (isCodingThreadId(threadId)) {
+    const sessionPath = await resolveCodingSessionFilePath(workspacePath, threadId)
+    if (!sessionPath || !existsSync(sessionPath)) return null
+    try {
+      return JSON.parse(await fs.readFile(sessionPath, 'utf-8'))
+    } catch {
+      return null
+    }
+  }
   const filePath = getThreadFilePath(workspacePath, threadId)
   if (!existsSync(filePath)) return null
   try {
@@ -78,6 +92,22 @@ export function isDefaultEmptyThreadTitle(title = '') {
 
 export async function writeThread(workspacePath, thread) {
   if (!workspacePath || !thread?.id) return null
+  if (isCodingThread(thread)) {
+    const codingId = thread.codingContext?.filePath
+      ? buildCodingThreadId(workspacePath, thread.codingContext.filePath) || thread.id
+      : thread.id
+    const sessionPath = await resolveCodingSessionFilePath(workspacePath, codingId)
+    if (!sessionPath) return null
+    thread.id = codingId
+    thread.mode = 'general'
+    thread.updatedAt = new Date().toISOString()
+
+    await withFileLock(sessionPath, async () => {
+      await writeJsonAtomic(sessionPath, thread)
+    })
+    return thread
+  }
+
   const threadFilePath = getThreadFilePath(workspacePath, thread.id)
   const indexPath = getThreadsIndexPath(workspacePath)
   thread.mode = 'general'
@@ -164,7 +194,15 @@ export async function listWorkspaceThreads(workspacePath) {
     }
   }
 
-  const acpAgentsList = await listEnabledAcpAgents().catch(() => [])
+  let acpAgentsList = []
+  let getInstalledAcpAgentByIdFn = null
+  try {
+    const acpMod = await import('../acpService.js')
+    acpAgentsList = await acpMod.listEnabledAcpAgents().catch(() => [])
+    getInstalledAcpAgentByIdFn = acpMod.getInstalledAcpAgentById
+  } catch {
+    acpAgentsList = []
+  }
   const acpNameMap = new Map(
     (Array.isArray(acpAgentsList) ? acpAgentsList : []).map((a) => [a.id, a.name || a.id])
   )
@@ -172,10 +210,10 @@ export async function listWorkspaceThreads(workspacePath) {
   const loaded = await Promise.all(
     Array.from(idSet).map(async (id) => {
       const thread = await readThread(workspacePath, id)
-      if (!thread?.id) return null
+      if (!thread?.id || isCodingThread(thread)) return null
       let acpName = thread.acpAgentId ? acpNameMap.get(thread.acpAgentId) || '' : ''
-      if (thread.acpAgentId && !acpName) {
-        const agentEntry = await getInstalledAcpAgentById(thread.acpAgentId).catch(() => null)
+      if (thread.acpAgentId && !acpName && getInstalledAcpAgentByIdFn) {
+        const agentEntry = await getInstalledAcpAgentByIdFn(thread.acpAgentId).catch(() => null)
         acpName = agentEntry?.name || ''
         if (acpName) acpNameMap.set(thread.acpAgentId, acpName)
       }
@@ -210,6 +248,16 @@ export async function listWorkspaceThreads(workspacePath) {
 
 export async function deleteWorkspaceThread(workspacePath, threadId) {
   if (!workspacePath || !threadId) return { ok: false }
+  if (isCodingThreadId(threadId)) {
+    const sessionPath = await resolveCodingSessionFilePath(workspacePath, threadId)
+    if (!sessionPath) return { ok: false }
+    await withFileLock(sessionPath, async () => {
+      if (existsSync(sessionPath)) {
+        await fs.unlink(sessionPath)
+      }
+    })
+    return { ok: true, threadId }
+  }
   const filePath = getThreadFilePath(workspacePath, threadId)
   await withFileLock(filePath, async () => {
     if (existsSync(filePath)) {
@@ -240,7 +288,12 @@ export async function renameWorkspaceThread(workspacePath, threadId, nextTitle) 
   if (!cleanTitle) {
     return { ok: false, error: 'Nama thread tidak boleh kosong.' }
   }
-  const filePath = getThreadFilePath(workspacePath, threadId)
+  const filePath = isCodingThreadId(threadId)
+    ? await resolveCodingSessionFilePath(workspacePath, threadId)
+    : getThreadFilePath(workspacePath, threadId)
+  if (!filePath) {
+    return { ok: false, error: 'Thread tidak ditemukan.' }
+  }
   return await withFileLock(filePath, async () => {
     const thread = await readThread(workspacePath, threadId)
     if (!thread) {

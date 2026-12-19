@@ -747,6 +747,7 @@ export async function executeInteractiveToolCall({
           starterCode: args?.starter_code || args?.starterCode || '',
           starterCodeByLanguage:
             args?.starter_code_by_language || args?.starterCodeByLanguage || null,
+          files: Array.isArray(args?.files) ? args.files : null,
           bugIdentification: args?.bug_identification || args?.bugIdentification || null,
           hints: Array.isArray(args?.hints) ? args.hints : [],
           testCases: Array.isArray(args?.test_cases || args?.testCases)
