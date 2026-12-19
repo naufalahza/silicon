@@ -4,6 +4,8 @@
  * serta memuat panduan skill secara kondisional untuk menghemat token.
  */
 
+import { buildCodingTutorPromptSection } from './codingTutorHelpers.js'
+
 export const SYSTEM_PROMPT_DYNAMIC_MARKER = '\n\n--- KONTEKS SESI AKTIF ---\n'
 
 function hasSkillId(activeSkillIds, targetId) {
@@ -164,6 +166,11 @@ Gunakan Bahasa Indonesia yang jelas, natural, profesional, dan akademis.
       : ''
   if (probingDirective) {
     dynamicBlocks.push(probingDirective.trim())
+  }
+
+  if (thread?.codingContext) {
+    const tutorSection = buildCodingTutorPromptSection(thread.codingContext)
+    if (tutorSection) dynamicBlocks.push(tutorSection)
   }
 
   return `${staticCore}${SYSTEM_PROMPT_DYNAMIC_MARKER}${dynamicBlocks.join('\n\n')}`

@@ -11,6 +11,7 @@ import {
 } from './threadStorage.js'
 import { resolveActiveAcpAgent } from './aiTurnRunner.js'
 import { cleanExtractedFieldHint } from './chatHistoryUtils.js'
+import { sanitizeCodingContext } from './codingTutorHelpers.js'
 
 export async function createTopicCreationThread(
   workspacePath,
@@ -20,7 +21,8 @@ export async function createTopicCreationThread(
     initialTitle = '',
     externalAgentId = null,
     activeSkill = null,
-    activeSkills = null
+    activeSkills = null,
+    codingContext = null
   } = {}
 ) {
   const now = new Date().toISOString()
@@ -63,6 +65,7 @@ export async function createTopicCreationThread(
     roadmapDrafts: {},
     createdTopics: [],
     pendingQuestion: null,
+    ...(codingContext ? { codingContext: sanitizeCodingContext(codingContext) } : {}),
     uiMessages: [],
     llmHistory: []
   }

@@ -12,7 +12,8 @@ import {
   cancelActiveChatTurn,
   answerPendingQuestion,
   confirmAndLinkTopicFromThread,
-  detectAvailableModels
+  detectAvailableModels,
+  appendCodingReviewToThread
 } from '../aiChatService.js'
 import {
   fetchAcpRegistry,
@@ -57,15 +58,23 @@ export function registerAiAndAcpIpc({ ipcMain, windowManager, aiWorkspaceCallbac
   })
 
   ipcMain.handle('ai:create-thread', async (_event, payload) => {
-    const { workspacePath, model, thinkingLevel, initialTitle, externalAgentId, mode } =
-      payload || {}
+    const {
+      workspacePath,
+      model,
+      thinkingLevel,
+      initialTitle,
+      externalAgentId,
+      mode,
+      codingContext
+    } = payload || {}
     const wsPath = assertAuthorizedWorkspacePath(workspacePath)
     return await createTopicCreationThread(wsPath, {
       model,
       thinkingLevel,
       initialTitle,
       externalAgentId,
-      mode
+      mode,
+      codingContext
     })
   })
 
@@ -121,7 +130,8 @@ export function registerAiAndAcpIpc({ ipcMain, windowManager, aiWorkspaceCallbac
       model,
       thinkingLevel,
       agentMode,
-      externalAgentId
+      externalAgentId,
+      codingContext
     } = payload || {}
     const workspacePath = assertAuthorizedWorkspacePath(rawWs)
     return await sendChatMessage({
@@ -134,6 +144,7 @@ export function registerAiAndAcpIpc({ ipcMain, windowManager, aiWorkspaceCallbac
       thinkingLevel,
       agentMode,
       externalAgentId,
+      codingContext,
       workspaceCallbacks: aiWorkspaceCallbacks,
       onProgress: (progressPayload) => {
         if (!event.sender.isDestroyed()) {
@@ -218,6 +229,34 @@ export function registerAiAndAcpIpc({ ipcMain, windowManager, aiWorkspaceCallbac
       thinkingLevel,
       agentMode,
       workspaceCallbacks: aiWorkspaceCallbacks
+    })
+  })
+
+  ipcMain.handle('ai:append-coding-review', async (_event, payload) => {
+    const {
+      workspacePath: rawWs,
+      threadId,
+      codingContext,
+      runResult,
+      review,
+      aiError,
+      model,
+      thinkingLevel,
+      externalAgentId,
+      usage
+    } = payload || {}
+    const workspacePath = assertAuthorizedWorkspacePath(rawWs)
+    return await appendCodingReviewToThread({
+      workspacePath,
+      threadId,
+      codingContext,
+      runResult,
+      review,
+      aiError,
+      model,
+      thinkingLevel,
+      externalAgentId,
+      usage
     })
   })
 

@@ -62,7 +62,8 @@
     onThreadsUpdated = () => {},
     onActiveThreadChanged = () => {},
     onDraftThreadStarted = () => {},
-    onThreadCleared = () => {}
+    onThreadCleared = () => {},
+    codingContext = null
   } = $props()
 
   let chatScrollContainer = $state(null)
@@ -235,6 +236,24 @@
     streamingUsage = null
     pendingPermission = null
     isCancelingTurn = false
+  }
+
+  function resolveCodingContextPayload() {
+    if (!codingContext) return null
+    const raw = typeof codingContext === 'function' ? codingContext() : codingContext
+    if (!raw || typeof raw !== 'object') return null
+    // Strip Svelte 5 reactive proxies before crossing Electron IPC structured clone.
+    return JSON.parse(JSON.stringify(raw))
+  }
+
+  export function applyExternalThread(nextThread) {
+    if (!nextThread?.id) return
+    clearStreamingState()
+    activeError = null
+    activeThread = nextThread
+    lastAppliedInitialThreadId = nextThread.id
+    onActiveThreadChanged(nextThread.id)
+    scrollToBottom(false)
   }
 
   function resetTransientTurnState() {
@@ -414,7 +433,8 @@
         agentMode: selectedAgentMode,
         externalAgentId: selectedExternalAgentId || null,
         initialTitle,
-        mode: 'general'
+        mode: 'general',
+        codingContext: resolveCodingContextPayload()
       })
       if (opSeq !== threadOpSeq || workspacePath !== targetWs) return
       activeThread = created
@@ -565,7 +585,8 @@
         model: effectiveModelForRequest,
         thinkingLevel: effectiveThinkingForRequest,
         agentMode: selectedAgentMode,
-        externalAgentId: selectedExternalAgentId || null
+        externalAgentId: selectedExternalAgentId || null,
+        codingContext: resolveCodingContextPayload()
       })
       if (
         opSeq !== threadOpSeq ||
@@ -634,7 +655,8 @@
         model: effectiveModelForRequest,
         thinkingLevel: effectiveThinkingForRequest,
         agentMode: selectedAgentMode,
-        externalAgentId: selectedExternalAgentId || null
+        externalAgentId: selectedExternalAgentId || null,
+        codingContext: resolveCodingContextPayload()
       })
       if (opSeq !== threadOpSeq || workspacePath !== targetWs || activeThread?.id !== targetThreadId) {
         return
@@ -945,11 +967,13 @@
           {externalAgentModelsState}
           {selectedExternalModel}
           {selectedExternalThinking}
-          placeholder={linkedTopicName
-            ? `Tanya tentang ${linkedTopicName}, ketik / untuk skill, atau @ untuk referensi...`
-            : activeThread?.proposedPlan
-              ? 'Tulis revisi rencana belajar atau konfirmasi...'
-              : 'Tanya AI, ketik / untuk skill, atau @ untuk referensi...'}
+          placeholder={codingContext
+            ? 'Tanya pengajar tentang maksud soal, petunjuk algoritma, atau diskusi kode...'
+            : linkedTopicName
+              ? `Tanya tentang ${linkedTopicName}, ketik / untuk skill, atau @ untuk referensi...`
+              : activeThread?.proposedPlan
+                ? 'Tulis revisi rencana belajar atau konfirmasi...'
+                : 'Tanya AI, ketik / untuk skill, atau @ untuk referensi...'}
           onSubmit={handleComposerSubmit}
           onCancelTurn={handleCancelTurn}
           {onRefreshModels}

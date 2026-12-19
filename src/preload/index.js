@@ -118,6 +118,7 @@ const api = {
     cancelTurn: (payload) => ipcRenderer.invoke('ai:cancel-turn', payload),
     answerQuestion: (payload) => ipcRenderer.invoke('ai:answer-question', payload),
     confirmTopicPlan: (payload) => ipcRenderer.invoke('ai:confirm-topic-plan', payload),
+    appendCodingReview: (payload) => ipcRenderer.invoke('ai:append-coding-review', payload),
     onProgress: (callback) => {
       const listener = (_event, payload) => callback(payload)
       ipcRenderer.on('ai:chat-progress', listener)

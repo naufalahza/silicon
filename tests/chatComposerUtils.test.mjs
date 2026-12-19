@@ -9,6 +9,11 @@ import {
   computeContextWindowInfo
 } from '../src/renderer/src/lib/chat/chatComposerUtils.js'
 import { mergeUsageMetrics } from '../src/main/acp/acpTurnFormatter.js'
+import {
+  sanitizeCodingContext,
+  buildCodingTutorPromptSection,
+  formatCodingReviewMarkdown
+} from '../src/main/ai/codingTutorHelpers.js'
 
 test('chatComposerUtils: getMentionDedupeKey distinguishes multiple roadmap-node mentions in the same field', () => {
   const k1 = getMentionDedupeKey({
@@ -187,4 +192,38 @@ test('acpTurnFormatter: mergeUsageMetrics merges incremental ACP usage updates',
   const second = mergeUsageMetrics(first, { used: 1850, size: 1000000 })
   assert.equal(second.totalTokens, 1850)
   assert.equal(second.maxTokens, 1000000)
+})
+
+test('codingTutorHelpers: buildCodingTutorPromptSection enforces no-direct-answer tutor role and includes problem context', () => {
+  const ctx = sanitizeCodingContext({
+    title: 'Two Sum',
+    field: 'Algoritma',
+    difficulty: 3,
+    codingMode: 'implementation',
+    language: 'Python',
+    descriptionMarkdown: 'Cari dua indeks yang jumlahnya sama dengan target.',
+    visibleTestCases: [{ description: 'Dasar', input: '2 7 11 15\n9', expectedOutput: '0 1' }],
+    currentCode: 'def solve():\n    pass'
+  })
+  const prompt = buildCodingTutorPromptSection(ctx)
+  assert.match(prompt, /Pengajar \/ Mentor Latihan Coding/i)
+  assert.match(prompt, /DILARANG KERAS MEMBERIKAN JAWABAN LANGSUNG/i)
+  assert.match(prompt, /Two Sum/)
+  assert.match(prompt, /def solve\(\):/)
+
+  const md = formatCodingReviewMarkdown({
+    runResult: { passed: 3, total: 4 },
+    review: {
+      verdict: 'needs_improvement',
+      summary: 'Solusi hampir benar tetapi gagal pada kasus duplikat.',
+      timeComplexity: 'O(n^2)',
+      spaceComplexity: 'O(1)',
+      strengths: ['Kode mudah dibaca'],
+      improvements: ['Gunakan hash map untuk lookup O(1)'],
+      guidance: 'Pikirkan struktur data apa yang menyimpan nilai yang sudah dilihat.'
+    }
+  })
+  assert.match(md, /Perlu Perbaikan/)
+  assert.match(md, /3 \/ 4 lulus/)
+  assert.match(md, /Gunakan hash map/)
 })

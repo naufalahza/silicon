@@ -1,5 +1,5 @@
 <script>
-  import { onMount } from 'svelte'
+  import { onMount, tick } from 'svelte'
   import {
     FileText,
     Lightbulb,
@@ -76,6 +76,7 @@
   let leftTab = $state('description')
   let hasOpenedReviewChat = $state(false)
   let reviewThreadId = $state(null)
+  let reviewChatRef = $state(null)
   let consoleExpanded = $state(true)
   let revealedHints = $state({})
 
@@ -84,6 +85,40 @@
   let isSwitchingLanguage = $state(false)
   let activeRunResult = $state(null)
   let totalTokensUsed = $state(0)
+
+  function getCodingContextPayload() {
+    if (!item) return null
+    const entryFile = codingFiles.find((f) => f.isEntry) || codingFiles[0]
+    const currentCode = entryFile ? fileContents[entryFile.name] ?? code : code
+    return {
+      filePath: String(item.path || ''),
+      title: String(item.title || ''),
+      field: String(item.field || ''),
+      difficulty: item.difficulty ?? null,
+      codingMode: String(codingMode || 'implementation'),
+      language: String(language || ''),
+      descriptionMarkdown: String(item.descriptionMarkdown || ''),
+      visibleTestCases: (Array.isArray(visibleTestCases) ? visibleTestCases : []).map((tc) => ({
+        description: String(tc?.description || ''),
+        input: String(tc?.input ?? ''),
+        expectedOutput: String(tc?.expectedOutput ?? '')
+      })),
+      bugIdentification: bugIdentification?.enabled
+        ? {
+            enabled: true,
+            prompt: String(bugIdentification.prompt || '')
+          }
+        : null,
+      currentCode: String(currentCode ?? ''),
+      lastRun: activeRunResult
+        ? {
+            passed: Number(activeRunResult.passed) || 0,
+            total: Number(activeRunResult.total) || 0,
+            allPassed: Boolean(activeRunResult.allPassed)
+          }
+        : null
+    }
+  }
 
   function recordUsageTokens(usage) {
     if (!usage) return
@@ -709,19 +744,35 @@
       if (res.runResult) {
         activeRunResult = res.runResult
       }
-      if (res.aiError) {
+      if (res.item) {
+        onItemUpdated(res.item, res.list || null)
+      }
+
+      const appendRes = await window.api?.ai?.appendCodingReview?.({
+        workspacePath: targetWs,
+        threadId: reviewThreadId,
+        codingContext: getCodingContextPayload(),
+        runResult: res.runResult || null,
+        review: res.review || null,
+        aiError: res.aiError || null,
+        model: selectedExternalModel || selectedModel,
+        thinkingLevel: selectedExternalThinking || selectedThinking,
+        externalAgentId: selectedExternalAgentId || null,
+        usage: res.usage || null
+      })
+
+      if (appendRes?.ok && appendRes.thread) {
+        reviewThreadId = appendRes.thread.id
+        hasOpenedReviewChat = true
+        leftTab = 'review'
+        await tick()
+        reviewChatRef?.applyExternalThread?.(appendRes.thread)
+        onThreadsUpdated()
+      } else if (res.aiError) {
         onNotify({
           type: 'error',
           message: res.aiError?.message || 'Evaluasi AI gagal diselesaikan.'
         })
-      } else if (res.review?.summary) {
-        onNotify({
-          type: res.review.verdict === 'accepted' ? 'success' : 'info',
-          message: res.review.summary
-        })
-      }
-      if (res.item) {
-        onItemUpdated(res.item, res.list || null)
       }
     } catch (err) {
       if (reqSeq !== actionSeq || item?.path !== targetPath) return
@@ -1079,8 +1130,10 @@
       {#if hasOpenedReviewChat}
         <div class={leftTab === 'review' ? 'flex-1 min-h-0 flex flex-col overflow-hidden' : 'hidden'}>
           <AiFieldCreationChat
+            bind:this={reviewChatRef}
             workspacePath={workspacePath || ''}
             initialThreadId={reviewThreadId}
+            codingContext={getCodingContextPayload}
             {fields}
             {allNotes}
             {roadmaps}

@@ -27,6 +27,10 @@ import {
   executeInteractiveToolCall
 } from './ai/toolExecutor.js'
 import {
+  sanitizeCodingContext,
+  formatCodingReviewMarkdown
+} from './ai/codingTutorHelpers.js'
+import {
   resolveModelContextLimit,
   estimateHistoryTokens,
   updateThreadContextUsage,
@@ -362,6 +366,7 @@ export async function sendChatMessage({
   thinkingLevel,
   agentMode = 'default',
   externalAgentId,
+  codingContext = null,
   workspaceCallbacks,
   onProgress,
   onPermissionRequest,
@@ -428,9 +433,14 @@ export async function sendChatMessage({
         initialTitle: getAutoTitle(),
         externalAgentId: externalAgentId || null,
         activeSkill: combinedSkillIds[0] || null,
-        activeSkills: combinedSkillIds
+        activeSkills: combinedSkillIds,
+        codingContext
       })
     }
+  }
+
+  if (codingContext) {
+    thread.codingContext = sanitizeCodingContext(codingContext)
   }
 
   const normalizedAgentMode = ['default', 'accept-edit', 'auto', 'plan'].includes(
@@ -914,4 +924,63 @@ export async function confirmAndLinkTopicFromThread({
     createdField: createdRes.createdField,
     workspaceData: createdRes
   }
+}
+
+export async function appendCodingReviewToThread({
+  workspacePath,
+  threadId = null,
+  codingContext = null,
+  runResult = null,
+  review = null,
+  aiError = null,
+  model = '',
+  thinkingLevel = 'Medium',
+  externalAgentId = null,
+  usage = null
+}) {
+  if (!workspacePath) {
+    throw new Error('Workspace aktif belum dipilih.')
+  }
+
+  const sanitizedContext = sanitizeCodingContext(codingContext)
+  let thread = threadId ? await readThread(workspacePath, threadId) : null
+  if (!thread) {
+    const initialTitle = sanitizedContext?.title
+      ? `Review: ${sanitizedContext.title}`
+      : 'Review Latihan Coding'
+    thread = await createTopicCreationThread(workspacePath, {
+      model,
+      thinkingLevel,
+      initialTitle,
+      externalAgentId: externalAgentId || null,
+      codingContext: sanitizedContext
+    })
+  } else if (sanitizedContext) {
+    thread.codingContext = sanitizedContext
+  }
+
+  const assistantText = formatCodingReviewMarkdown({ review, runResult, aiError })
+  if (!Array.isArray(thread.uiMessages)) thread.uiMessages = []
+  if (!Array.isArray(thread.llmHistory)) thread.llmHistory = []
+
+  thread.uiMessages.push({
+    id: generateId('msg'),
+    role: 'assistant',
+    steps: [],
+    text: assistantText
+  })
+  thread.llmHistory.push({
+    role: 'assistant',
+    content: assistantText
+  })
+
+  if (usage) {
+    updateThreadContextUsage(thread, {
+      lastUsage: usage,
+      maxTokensOverride: usage?.maxTokens || null
+    })
+  }
+
+  await writeThread(workspacePath, thread)
+  return { ok: true, thread }
 }
