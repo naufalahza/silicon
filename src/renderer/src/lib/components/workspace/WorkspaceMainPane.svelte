@@ -247,10 +247,14 @@
             item={pTab.item}
             {workspacePath}
             {fields}
+            allNotes={rawNodes}
             {roadmaps}
-            {selectedModel}
-            {selectedThinking}
-            {selectedExternalAgentId}
+            {fileTree}
+            bind:selectedModel
+            bind:selectedThinking
+            bind:selectedAgentMode
+            bind:selectedExternalAgentId
+            aiModels={availableModels}
             {acpAgents}
             thinkingLevels={THINKING_LEVELS}
             externalAgentModelsState={activeExternalModelState}
@@ -272,6 +276,14 @@
             {onSelectExternalThinking}
             {onAiDefaultsChanged}
             {onOpenAcpRegistry}
+            onWorkspaceDataUpdated={onAiWorkspaceDataUpdated}
+            onOpenRoadmap={(topicName) => onSelectRoadmapField(topicName)}
+            {onOpenPracticeFile}
+            {onThreadsUpdated}
+            onPracticeCreated={() => {
+              onRefreshWorkspace()
+              practiceHubRef?.refreshList?.()
+            }}
             editorSettings={appSettings?.editor || null}
             onBack={onOpenPracticeTab}
             onItemUpdated={onPracticeItemUpdated}
@@ -289,10 +301,14 @@
             item={pTab.item}
             {workspacePath}
             {fields}
+            allNotes={rawNodes}
             {roadmaps}
-            {selectedModel}
-            {selectedThinking}
-            {selectedExternalAgentId}
+            {fileTree}
+            bind:selectedModel
+            bind:selectedThinking
+            bind:selectedAgentMode
+            bind:selectedExternalAgentId
+            aiModels={availableModels}
             {acpAgents}
             thinkingLevels={THINKING_LEVELS}
             externalAgentModelsState={activeExternalModelState}
@@ -314,6 +330,14 @@
             {onSelectExternalThinking}
             {onAiDefaultsChanged}
             {onOpenAcpRegistry}
+            onWorkspaceDataUpdated={onAiWorkspaceDataUpdated}
+            onOpenRoadmap={(topicName) => onSelectRoadmapField(topicName)}
+            {onOpenPracticeFile}
+            {onThreadsUpdated}
+            onPracticeCreated={() => {
+              onRefreshWorkspace()
+              practiceHubRef?.refreshList?.()
+            }}
             navigatorPosition={practiceNavigatorPosition}
             onBack={onOpenPracticeTab}
             onItemUpdated={onPracticeItemUpdated}

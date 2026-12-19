@@ -23,7 +23,7 @@
   import CodingOutputConsole from './CodingOutputConsole.svelte'
   import CodingHeaderBar from './CodingHeaderBar.svelte'
   import CodingBugIdentificationCard from './CodingBugIdentificationCard.svelte'
-  import CodingReviewPanel from './CodingReviewPanel.svelte'
+  import AiFieldCreationChat from '../AiFieldCreationChat.svelte'
   import { mermaidAction } from '$lib/markdown/mermaidRenderer.js'
   import { embedAction } from '$lib/markdown/embedRenderer.js'
   import { footnoteAction } from '$lib/markdown/footnotePlugin.js'
@@ -33,10 +33,14 @@
     item,
     workspacePath = null,
     fields = [],
+    allNotes = [],
     roadmaps = {},
-    selectedModel = null,
-    selectedThinking = 'Medium',
-    selectedExternalAgentId = undefined,
+    fileTree = [],
+    selectedModel = $bindable(null),
+    selectedThinking = $bindable('Medium'),
+    selectedAgentMode = $bindable('default'),
+    selectedExternalAgentId = $bindable(undefined),
+    aiModels = [],
     acpAgents = [],
     thinkingLevels = ['Low', 'Medium', 'High'],
     externalAgentModelsState = null,
@@ -50,6 +54,11 @@
     onSelectExternalThinking = () => {},
     onAiDefaultsChanged = () => {},
     onOpenAcpRegistry = () => {},
+    onWorkspaceDataUpdated = () => {},
+    onOpenRoadmap = () => {},
+    onOpenPracticeFile = () => {},
+    onThreadsUpdated = () => {},
+    onPracticeCreated = () => {},
     onBack = () => {},
     onItemUpdated = () => {},
     onOpenNoteFile = null,
@@ -65,6 +74,8 @@
   let loadedLangKey = $state('')
   let saveState = $state('saved')
   let leftTab = $state('description')
+  let hasOpenedReviewChat = $state(false)
+  let reviewThreadId = $state(null)
   let consoleExpanded = $state(true)
   let revealedHints = $state({})
 
@@ -72,8 +83,6 @@
   let isSubmitting = $state(false)
   let isSwitchingLanguage = $state(false)
   let activeRunResult = $state(null)
-  let activeReview = $state(null)
-  let lastAiError = $state(null)
   let totalTokensUsed = $state(0)
 
   function recordUsageTokens(usage) {
@@ -296,10 +305,10 @@
       isEvaluatingBug = false
       isSwitchingLanguage = false
       activeRunResult = item?.spec?.lastRun || null
-      activeReview = item?.spec?.lastReview || null
-      lastAiError = null
       revealedHints = {}
       leftTab = 'description'
+      hasOpenedReviewChat = false
+      reviewThreadId = null
 
       const bugId = item?.spec?.bugIdentification || null
       bugSelectedOption = bugId?.selected || null
@@ -670,7 +679,6 @@
     const reqSeq = ++actionSeq
     clearScheduledSave(true)
     isSubmitting = true
-    lastAiError = null
     consoleExpanded = true
 
     try {
@@ -691,33 +699,36 @@
       }
 
       if (!res?.ok) {
-        lastAiError = res?.error || {
-          message: 'Gagal mengirim dan mengevaluasi solusi kode.'
-        }
-        leftTab = 'review'
+        onNotify({
+          type: 'error',
+          message: res?.error?.message || 'Gagal mengirim dan mengevaluasi solusi kode.'
+        })
         return
       }
 
       if (res.runResult) {
         activeRunResult = res.runResult
       }
-      if (res.review) {
-        activeReview = res.review
-        leftTab = 'review'
-      }
       if (res.aiError) {
-        lastAiError = res.aiError
-        leftTab = 'review'
+        onNotify({
+          type: 'error',
+          message: res.aiError?.message || 'Evaluasi AI gagal diselesaikan.'
+        })
+      } else if (res.review?.summary) {
+        onNotify({
+          type: res.review.verdict === 'accepted' ? 'success' : 'info',
+          message: res.review.summary
+        })
       }
       if (res.item) {
         onItemUpdated(res.item, res.list || null)
       }
     } catch (err) {
       if (reqSeq !== actionSeq || item?.path !== targetPath) return
-      lastAiError = {
+      onNotify({
+        type: 'error',
         message: err?.message || 'Terjadi kesalahan saat mengevaluasi solusi kode.'
-      }
-      leftTab = 'review'
+      })
     } finally {
       if (reqSeq === actionSeq && item?.path === targetPath) {
         isSubmitting = false
@@ -913,7 +924,10 @@
 
           <button
             type="button"
-            onclick={() => (leftTab = 'review')}
+            onclick={() => {
+              leftTab = 'review'
+              hasOpenedReviewChat = true
+            }}
             class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors
               {leftTab === 'review'
                 ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-color)]'
@@ -921,15 +935,6 @@
           >
             <Sparkles class="w-3.5 h-3.5" />
             <span>Review AI</span>
-            {#if activeReview}
-              <span
-                class={`w-2 h-2 rounded-full ${
-                  activeReview.verdict === 'accepted' ? 'bg-[var(--accent-green)]' : 'bg-[var(--accent-yellow)]'
-                }`}
-              ></span>
-            {:else if lastAiError}
-              <span class="w-2 h-2 rounded-full bg-[var(--accent-red)]"></span>
-            {/if}
           </button>
         </div>
 
@@ -958,7 +963,7 @@
         use:embedAction={{ workspacePath: workspacePath || '', notePath: item?.path || '', onOpenNoteFile }}
         use:footnoteAction
         use:workspaceLinkAction={{ workspacePath: workspacePath || '', notePath: item?.path || '', onOpenNoteFile, onNotify }}
-        class="flex-1 overflow-y-auto p-5 space-y-5"
+        class={leftTab === 'review' ? 'hidden' : 'flex-1 overflow-y-auto p-5 space-y-5'}
       >
         {#if leftTab === 'description'}
           <div class="note-wysiwyg-prose text-[13.5px] leading-relaxed text-[var(--text-primary)]">
@@ -1068,10 +1073,54 @@
               {/each}
             </div>
           {/if}
-        {:else if leftTab === 'review'}
-          <CodingReviewPanel {activeReview} {lastAiError} {onOpenSettings} />
         {/if}
       </div>
+
+      {#if hasOpenedReviewChat}
+        <div class={leftTab === 'review' ? 'flex-1 min-h-0 flex flex-col overflow-hidden' : 'hidden'}>
+          <AiFieldCreationChat
+            workspacePath={workspacePath || ''}
+            initialThreadId={reviewThreadId}
+            {fields}
+            {allNotes}
+            {roadmaps}
+            {fileTree}
+            isSidebarMode={true}
+            isExpanded={false}
+            isTabMode={true}
+            bind:selectedModel
+            bind:selectedThinking
+            bind:selectedAgentMode
+            bind:selectedExternalAgentId
+            {aiModels}
+            {acpAgents}
+            {thinkingLevels}
+            {externalAgentModelsState}
+            {selectedExternalModel}
+            {selectedExternalThinking}
+            {onAiDefaultsChanged}
+            {onFetchExternalAgentModels}
+            {onSelectExternalModel}
+            {onSelectExternalThinking}
+            {onRefreshModels}
+            onOpenAiSettings={(tab = 'ai') => onOpenSettings(tab)}
+            {onOpenAcpRegistry}
+            {onWorkspaceDataUpdated}
+            {onOpenRoadmap}
+            {onOpenNoteFile}
+            {onOpenPracticeFile}
+            {onNotify}
+            {onPracticeCreated}
+            {onThreadsUpdated}
+            onThreadCleared={() => {
+              reviewThreadId = null
+            }}
+            onActiveThreadChanged={(id) => {
+              if (id) reviewThreadId = id
+            }}
+          />
+        </div>
+      {/if}
     </section>
 
     <button

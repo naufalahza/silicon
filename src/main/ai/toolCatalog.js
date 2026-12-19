@@ -432,7 +432,7 @@ export const AI_TOOLS = [
         description_markdown: {
           type: 'string',
           description:
-            'Wajib untuk category="coding": deskripsi masalah lengkap dalam Markdown (Latar Belakang/Spesifikasi, Format Input, Format Output, Batasan, dan 2 Contoh I/O).'
+            'Wajib untuk category="coding": deskripsi masalah lengkap dalam Markdown (Latar Belakang/Spesifikasi, Format Input, Format Output, dan Batasan). Jangan menulis ulang contoh Input/Output di sini karena test_cases yang tidak tersembunyi sudah ditampilkan terpisah oleh antarmuka.'
         },
         starter_code: {
           type: 'string',

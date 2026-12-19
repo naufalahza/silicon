@@ -65,8 +65,8 @@ export function updateThreadContextUsage(
   if (!thread || typeof thread !== 'object') return null
   const maxTokens = resolveModelContextLimit(thread.model, { maxTokens: maxTokensOverride })
   const usageTotal = Number(lastUsage?.totalTokens)
-  const usageIn = Number(lastUsage?.inputTokens)
-  const usageOut = Number(lastUsage?.outputTokens)
+  const usageIn = Number(lastUsage?.inputTokens ?? lastUsage?.promptTokens)
+  const usageOut = Number(lastUsage?.outputTokens ?? lastUsage?.completionTokens)
 
   let usedTokens = 0
   let source = 'estimated'

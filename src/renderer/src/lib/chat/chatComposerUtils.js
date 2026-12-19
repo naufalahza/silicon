@@ -486,3 +486,110 @@ export function tokenizeMessageWithMentions(
   }
   return segments
 }
+
+export function resolveClientModelContextLimit(modelName = '') {
+  const lower = String(modelName || '').trim().toLowerCase()
+  if (!lower) return 128000
+  if (lower.includes('gemini')) return 1000000
+  if (lower.includes('claude')) return 200000
+  if (lower.includes('gpt-4.1')) return 1000000
+  if (/(?:^|[-_\s])(?:o1|o3|o4|gpt-5)(?:$|[-_\s])/i.test(lower)) return 200000
+  if (
+    lower.includes('gpt-4o') ||
+    lower.includes('gpt-4') ||
+    lower.includes('deepseek') ||
+    lower.includes('qwen')
+  ) {
+    return 128000
+  }
+  if (
+    lower.includes('llama') ||
+    lower.includes('mistral') ||
+    lower.includes('gemma') ||
+    lower.includes('ollama') ||
+    lower.includes('phi')
+  ) {
+    return 32768
+  }
+  return 128000
+}
+
+export function formatTokenCompact(tokens = 0) {
+  const n = Math.max(0, Math.round(Number(tokens) || 0))
+  if (n === 0) return '0K'
+  if (n >= 1000000) {
+    const m = n / 1000000
+    return Number.isInteger(m) ? `${m}M` : `${m.toFixed(1).replace(/\.0$/, '')}M`
+  }
+  if (n >= 1000) {
+    return `${Math.round(n / 1000)}K`
+  }
+  return `${n}`
+}
+
+export function computeContextWindowInfo({
+  activeModelName,
+  activeThread,
+  streamingUsage = null,
+  streamingText = '',
+  streamingThinking = '',
+  optimisticUserText = ''
+}) {
+  const cleanModel = String(activeModelName || '').trim()
+  const fallbackMax = resolveClientModelContextLimit(cleanModel)
+  const saved = activeThread?.contextUsage
+  const streamMax = Number(streamingUsage?.maxTokens)
+  const maxTokens =
+    streamMax > 0
+      ? streamMax
+      : Number(saved?.maxTokens) > 0 && (!saved?.model || saved.model === cleanModel)
+        ? Number(saved.maxTokens)
+        : fallbackMax
+
+  const streamTotal = Number(streamingUsage?.totalTokens)
+  const streamPrompt = Number(streamingUsage?.promptTokens ?? streamingUsage?.inputTokens)
+  const streamCompletion = Number(streamingUsage?.completionTokens ?? streamingUsage?.outputTokens)
+
+  let usedTokens = 0
+  if (Number.isFinite(streamTotal) && streamTotal > 0) {
+    usedTokens = Math.round(streamTotal)
+  } else if (
+    (Number.isFinite(streamPrompt) && streamPrompt > 0) ||
+    (Number.isFinite(streamCompletion) && streamCompletion > 0)
+  ) {
+    usedTokens = Math.round(
+      (Number.isFinite(streamPrompt) && streamPrompt > 0 ? streamPrompt : 0) +
+        (Number.isFinite(streamCompletion) && streamCompletion > 0 ? streamCompletion : 0)
+    )
+  } else {
+    usedTokens = Number(saved?.usedTokens) || 0
+    if (usedTokens === 0 && Array.isArray(activeThread?.uiMessages) && activeThread.uiMessages.length > 0) {
+      let chars = 0
+      for (const m of activeThread.uiMessages) {
+        if (m?.text) chars += String(m.text).length
+        if (m?.thinking) chars += String(m.thinking).length
+        if (m?.probingResult?.prompt) chars += String(m.probingResult.prompt).length
+        if (m?.questionResult?.prompt) chars += String(m.questionResult.prompt).length
+      }
+      if (chars > 0) usedTokens = Math.ceil(chars / 3.6)
+    }
+
+    const inFlightChars =
+      String(optimisticUserText || '').length +
+      String(streamingText || '').length +
+      String(streamingThinking || '').length
+    if (inFlightChars > 0) {
+      usedTokens += Math.ceil(inFlightChars / 3.6)
+    }
+  }
+
+  const pctRaw = maxTokens > 0 ? Math.min(100, (usedTokens / maxTokens) * 100) : 0
+  const pctText = pctRaw > 0 && pctRaw < 1 ? pctRaw.toFixed(1) : String(Math.round(pctRaw))
+  return {
+    usedTokens,
+    maxTokens,
+    pctRaw,
+    pctText,
+    summary: `${pctText}% • ${formatTokenCompact(usedTokens)} / ${formatTokenCompact(maxTokens)}`
+  }
+}

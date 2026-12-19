@@ -511,7 +511,8 @@ export async function runAcpPromptTurn({
       threadId,
       steps: [...turnSteps],
       streamingText: textChunks.join(''),
-      streamingThinking: thinkingChunks.join('')
+      streamingThinking: thinkingChunks.join(''),
+      ...(latestUsage ? { usage: { ...latestUsage } } : {})
     })
   }
 
@@ -675,6 +676,7 @@ export async function runAcpPromptTurn({
         if (kind === 'usage_update' || kind === 'usage' || kind === 'token_usage' || update.usage) {
           latestUsage = mergeUsageMetrics(latestUsage, update.usage || update)
           if (kind === 'usage_update' || kind === 'usage' || kind === 'token_usage') {
+            emitProgress()
             return
           }
         }

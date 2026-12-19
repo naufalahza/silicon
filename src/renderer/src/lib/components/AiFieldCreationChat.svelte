@@ -85,6 +85,7 @@
   let inFlightSteps = $state([])
   let streamingThinking = $state('')
   let streamingText = $state('')
+  let streamingUsage = $state(null)
   let expandedThinkingMap = $state({})
   let pendingPermission = $state(null)
   let isRespondingPermission = $state(false)
@@ -124,7 +125,11 @@
   let contextWindowInfo = $derived.by(() =>
     computeContextWindowInfo({
       activeModelName: effectiveModelForRequest || selectedModel,
-      activeThread
+      activeThread,
+      streamingUsage,
+      streamingText,
+      streamingThinking,
+      optimisticUserText: optimisticUserMsg?.text || ''
     })
   )
 
@@ -227,6 +232,7 @@
     inFlightSteps = []
     streamingThinking = ''
     streamingText = ''
+    streamingUsage = null
     pendingPermission = null
     isCancelingTurn = false
   }
@@ -789,6 +795,7 @@
         inFlightSteps = Array.isArray(payload.steps) ? payload.steps : []
         if (typeof payload.streamingThinking === 'string') streamingThinking = payload.streamingThinking
         if (typeof payload.streamingText === 'string') streamingText = payload.streamingText
+        if (payload.usage && typeof payload.usage === 'object') streamingUsage = payload.usage
       },
       onPermissionRequest: (payload) => {
         pendingPermission = payload

@@ -5,8 +5,10 @@ import {
   buildMentionCandidates,
   rankAndFilterMentionSuggestions,
   extractInlineMentions,
-  tokenizeMessageWithMentions
+  tokenizeMessageWithMentions,
+  computeContextWindowInfo
 } from '../src/renderer/src/lib/chat/chatComposerUtils.js'
+import { mergeUsageMetrics } from '../src/main/acp/acpTurnFormatter.js'
 
 test('chatComposerUtils: getMentionDedupeKey distinguishes multiple roadmap-node mentions in the same field', () => {
   const k1 = getMentionDedupeKey({
@@ -145,4 +147,44 @@ test('chatComposerUtils: rankAndFilterMentionSuggestions ranks exact match first
   const queryResults = rankAndFilterMentionSuggestions(candidates, 'sources')
   assert.equal(queryResults[0]?.type, 'folder')
   assert.equal(queryResults[0]?.path, 'sources')
+})
+
+test('chatHelpers: computeContextWindowInfo updates in real-time from streamingUsage and in-flight text', () => {
+  const baseThread = {
+    contextUsage: { usedTokens: 2000, maxTokens: 1000000, model: 'gemini-2.5-pro' },
+    uiMessages: [{ role: 'user', text: 'Halo' }]
+  }
+
+  // 1. Live provider usage_update overrides saved count and maxTokens
+  const withStreamUsage = computeContextWindowInfo({
+    activeModelName: 'gemini-2.5-pro',
+    activeThread: baseThread,
+    streamingUsage: { promptTokens: 4500, completionTokens: 500, totalTokens: 5000, maxTokens: 1000000 },
+    streamingText: 'Sedang mengetik...'
+  })
+  assert.equal(withStreamUsage.usedTokens, 5000)
+  assert.equal(withStreamUsage.summary, '0.5% • 5K / 1M')
+
+  // 2. Without streamingUsage yet, in-flight characters are added to saved tokens
+  const withInFlightChars = computeContextWindowInfo({
+    activeModelName: 'gemini-2.5-pro',
+    activeThread: baseThread,
+    streamingUsage: null,
+    optimisticUserText: 'A'.repeat(360),
+    streamingText: 'B'.repeat(360),
+    streamingThinking: 'C'.repeat(360)
+  })
+  assert.equal(withInFlightChars.usedTokens, 2000 + 300)
+})
+
+test('acpTurnFormatter: mergeUsageMetrics merges incremental ACP usage updates', () => {
+  const first = mergeUsageMetrics(null, { input_tokens: 1000, output_tokens: 200, contextWindow: 1000000 })
+  assert.equal(first.promptTokens, 1000)
+  assert.equal(first.completionTokens, 200)
+  assert.equal(first.totalTokens, 1200)
+  assert.equal(first.maxTokens, 1000000)
+
+  const second = mergeUsageMetrics(first, { used: 1850, size: 1000000 })
+  assert.equal(second.totalTokens, 1850)
+  assert.equal(second.maxTokens, 1000000)
 })

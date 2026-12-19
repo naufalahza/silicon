@@ -541,7 +541,7 @@ Kembalikan HANYA JSON valid dengan struktur tepat berikut:
   "field": "${field || 'Struktur Data dan Algoritma'}",
   "codingMode": "${cleanCodingMode}",
   "languageMode": "${cleanLangMode}",
-  "descriptionMarkdown": "Deskripsi lengkap masalah dalam Markdown (Latar Belakang/Spesifikasi Perilaku yang Diharapkan, Format Input, Format Output, Batasan/Constraints, serta 2 Contoh I/O beserta penjelasannya). Boleh memakai $...$ langsung tanpa backtick.",
+  "descriptionMarkdown": "Deskripsi lengkap masalah dalam Markdown (Latar Belakang/Spesifikasi Perilaku yang Diharapkan, Format Input, Format Output, dan Batasan/Constraints). JANGAN menulis ulang contoh Input/Output (Contoh 1, Contoh 2, dst.) di dalam descriptionMarkdown karena contoh uji (testCases dengan isHidden: false) sudah ditampilkan terpisah oleh antarmuka. Boleh memakai $...$ langsung tanpa backtick.",
   "starterCode": "${isDebugging ? `Kode bermasalah (buggy code) dalam bahasa ${effectiveLangMeta.label} dengan penanda '${commentPrefix} Jangan ubah bagian di atas/bawah baris ini' pada bagian I/O/helper serta type hint eksplisit (mis. nama_variabel: tipe_data di Python)` : `Kode kerangka awal siap jalan dalam bahasa ${effectiveLangMeta.label} dengan penanda '${commentPrefix} Jangan ubah bagian di atas/bawah baris ini' untuk area boilerplate & signature, serta type hint eksplisit pada fungsi, parameter, return type, dan variabel (mis. nama_variabel: tipe_data di Python)`}",
   "files": "Opsional — sertakan array [{ \"name\": \"nama_file\", \"content\": \"...\", \"readOnly\": false, \"isEntry\": true }] HANYA jika tantangan memang melibatkan lebih dari satu file (misalnya modul/header terpisah atau file konfigurasi/pembantu readOnly: true)"${bugIdSchemaSnippet},
   "hints": [
