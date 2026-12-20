@@ -2,6 +2,7 @@ import { join } from 'path'
 import fs from 'fs/promises'
 import { existsSync } from 'fs'
 import { withFileLock, writeJsonAtomic } from './utils/atomicFile.js'
+import { isForbiddenYamlKey } from './utils/yamlLite.js'
 
 /**
  * Menghapus sebuah Bidang (Field) beserta data roadmap dan tautan thread AI-nya.
@@ -157,8 +158,8 @@ export async function renameFieldResources(
   if (!workspacePath || !cleanOld) {
     throw new Error('Workspace dan nama bidang asal wajib diisi.')
   }
-  if (!cleanNew) {
-    throw new Error('Nama bidang baru tidak boleh kosong.')
+  if (!cleanNew || isForbiddenYamlKey(cleanNew)) {
+    throw new Error('Nama bidang baru tidak valid atau tidak boleh kosong.')
   }
   if (cleanOld === cleanNew) {
     return {

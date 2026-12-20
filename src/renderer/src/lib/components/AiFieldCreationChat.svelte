@@ -419,7 +419,6 @@
 
     const initialTitle = deriveInitialThreadTitle(cleanPrompt, composerSkills)
     resetTransientTurnState()
-    composerRef?.resetDraft?.()
     isLinkedFromCreation = false
     const targetWs = workspacePath
     const opSeq = ++threadOpSeq
@@ -436,25 +435,27 @@
         mode: 'general',
         codingContext: resolveCodingContextPayload()
       })
-      if (opSeq !== threadOpSeq || workspacePath !== targetWs) return
+      if (opSeq !== threadOpSeq || workspacePath !== targetWs) return false
       activeThread = created
       if (created?.id) onActiveThreadChanged(created.id)
       onThreadsUpdated()
     } catch (err) {
-      if (opSeq !== threadOpSeq || workspacePath !== targetWs) return
+      if (opSeq !== threadOpSeq || workspacePath !== targetWs) return false
       activeError = {
         code: 'THREAD_CREATE_ERROR',
         provider: '',
         message: err?.message || 'Gagal menginisialisasi sesi percakapan baru.',
         needsSettings: false
       }
-      return
+      return false
     } finally {
       if (opSeq === threadOpSeq) isLoadingThread = false
     }
 
-    if (opSeq !== threadOpSeq || workspacePath !== targetWs) return
+    if (opSeq !== threadOpSeq || workspacePath !== targetWs) return false
+    composerRef?.resetDraft?.()
     await dispatchUserMessage(cleanPrompt, mentions)
+    return true
   }
 
   export async function dispatchPrompt(promptText, mentions = []) {

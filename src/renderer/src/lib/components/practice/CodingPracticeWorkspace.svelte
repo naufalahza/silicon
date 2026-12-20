@@ -567,7 +567,7 @@
       if (res.item) {
         draftSaveSeq += 1
         loadedLangKey = `${res.item.id || res.item.path}::${res.item.meta?.language || nextLang}`
-        code = res.item.studentCode ?? res.item.spec?.starterCode ?? ''
+        initMultiFileBuffers(res.item)
         saveState = 'saved'
         onItemUpdated(res.item, res.list || null)
         onNotify({
@@ -620,8 +620,8 @@
         filePath: targetPath,
         selected: isMc ? bugSelectedOption : null,
         answer: isMc ? '' : bugAnswerText,
-        model: selectedModel,
-        thinkingLevel: selectedThinking,
+        model: selectedExternalModel || selectedModel,
+        thinkingLevel: selectedExternalThinking || selectedThinking,
         externalAgentId: selectedExternalAgentId
       })
       if (reqSeq !== actionSeq || item?.path !== targetPath || workspacePath !== targetWs) return
@@ -803,11 +803,14 @@
         usage: res.usage || null
       })
 
+      if (reqSeq !== actionSeq || item?.path !== targetPath || workspacePath !== targetWs) return
+
       if (appendRes?.ok && appendRes.thread) {
         reviewThreadId = appendRes.thread.id
         hasOpenedAiChat = true
         isAiChatOpen = true
         await tick()
+        if (reqSeq !== actionSeq || item?.path !== targetPath || workspacePath !== targetWs) return
         reviewChatRef?.applyExternalThread?.(appendRes.thread)
         onThreadsUpdated()
       } else if (res.aiError) {
@@ -1110,6 +1113,7 @@
 
       <div class="flex-1 min-h-[140px] overflow-hidden bg-[var(--bg-primary)] relative">
         <MonacoEditor
+          modelKey={`${item?.path || ''}::${activeLanguage || ''}::${activeFile?.name || ''}`}
           value={activeEditorCode}
           language={activeEditorLanguage}
           {editorSettings}

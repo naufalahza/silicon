@@ -298,11 +298,13 @@ export async function readAppSettings(forceRefresh = false) {
 }
 
 export async function writeAppSettings(nextSettings) {
-  const merged = mergeAppSettings(nextSettings)
   const filePath = getAppSettingsPath()
-  await writeJsonAtomic(filePath, merged)
-  cachedAppSettings = merged
-  return merged
+  return await withFileLock(filePath, async () => {
+    const merged = mergeAppSettings(nextSettings)
+    await writeJsonAtomic(filePath, merged, { lock: false })
+    cachedAppSettings = merged
+    return merged
+  })
 }
 
 export async function setActiveAcpAgentId(agentId = null) {
@@ -775,12 +777,27 @@ export async function deleteWorkspaceSkill(workspacePath, skillId) {
     throw new Error('Skill bawaan tidak dapat dihapus.')
   }
   const skillsRoot = join(workspacePath, '.silicon', 'ai', 'skills')
-  const skillDir = await resolveSafeSubpath(skillsRoot, slug, {
-    allowRoot: false,
+  const safeSkillsRoot = await resolveSafeSubpath(skillsRoot, '.', {
+    allowRoot: true,
     blockHiddenApp: true
   })
-  if (existsSync(skillDir)) {
-    await fs.rm(skillDir, { recursive: true, force: true })
+  const directSkillDir = join(safeSkillsRoot, slug)
+  let directStat = null
+  try {
+    directStat = await fs.lstat(directSkillDir)
+  } catch (err) {
+    if (err?.code !== 'ENOENT') throw err
+  }
+  if (directStat) {
+    if (directStat.isSymbolicLink()) {
+      await fs.unlink(directSkillDir)
+    } else {
+      const skillDir = await resolveSafeSubpath(skillsRoot, slug, {
+        allowRoot: false,
+        blockHiddenApp: true
+      })
+      await fs.rm(skillDir, { recursive: true, force: true })
+    }
   }
   return await listWorkspaceSkills(workspacePath, true)
 }
@@ -886,7 +903,26 @@ export async function saveWorkspaceAiDefaults(
 }
 
 export async function saveAllSettings({ workspacePath = null, appSettings, workspaceMeta = null }) {
-  const savedApp = await writeAppSettings(appSettings)
+  const appSettingsPath = getAppSettingsPath()
+  const savedApp = await withFileLock(appSettingsPath, async () => {
+    const current = await readAppSettings(true)
+    const incomingAcp = appSettings?.ai?.acp
+    const hasExplicitActiveAgent =
+      incomingAcp && Object.prototype.hasOwnProperty.call(incomingAcp, 'activeAgentId')
+    const mergedInput = hasExplicitActiveAgent
+      ? appSettings
+      : {
+          ...(appSettings || {}),
+          ai: {
+            ...(appSettings?.ai || {}),
+            acp: {
+              ...(incomingAcp || {}),
+              activeAgentId: current?.ai?.acp?.activeAgentId ?? null
+            }
+          }
+        }
+    return await writeAppSettings(mergedInput)
+  })
   let savedWorkspace = null
 
   if (workspacePath) {

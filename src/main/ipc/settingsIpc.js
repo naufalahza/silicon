@@ -19,15 +19,69 @@ import {
   probeCliCommand,
   invalidateCliToolCache
 } from '../cliToolService.js'
+import { sanitizeCliCommand, sanitizeCliToolsSettings } from '../utils/cliToolsRegistry.js'
 import { withFileLock, writeJsonAtomic } from '../utils/atomicFile.js'
 import {
   assertAuthorizedWorkspacePath,
+  getActiveWorkspaceContext,
   setActiveWorkspaceContext,
   bumpWorkspaceContextEpoch,
   getWorkspaceContextEpoch,
+  normalizeFsKey,
   getRecentWorkspacesFilePath,
   readRecentWorkspaces
 } from './workspaceState.js'
+
+const AUTHORIZED_CLI_EXEC_PATHS = new Set()
+
+function hasPathSeparator(command = '') {
+  return /[\\/:]/.test(String(command || ''))
+}
+
+function collectPersistedCliCommands(cliToolsSettings) {
+  const allowed = new Set()
+  if (!cliToolsSettings || typeof cliToolsSettings !== 'object') return allowed
+  const overrides = cliToolsSettings.overrides
+  if (overrides && typeof overrides === 'object') {
+    for (const entry of Object.values(overrides)) {
+      const cmd = sanitizeCliCommand(entry?.command || '')
+      if (cmd && hasPathSeparator(cmd)) allowed.add(normalizeFsKey(cmd))
+    }
+  }
+  if (Array.isArray(cliToolsSettings.customTools)) {
+    for (const tool of cliToolsSettings.customTools) {
+      const cmd = sanitizeCliCommand(tool?.command || '')
+      if (cmd && hasPathSeparator(cmd)) allowed.add(normalizeFsKey(cmd))
+    }
+  }
+  return allowed
+}
+
+function isAuthorizedCliCommand(rawCommand, persistedPaths) {
+  const clean = sanitizeCliCommand(rawCommand)
+  if (!clean) return false
+  if (!hasPathSeparator(clean)) return true
+  const key = normalizeFsKey(clean)
+  return AUTHORIZED_CLI_EXEC_PATHS.has(key) || persistedPaths.has(key)
+}
+
+function filterAuthorizedCliToolsSettings(rawSettings, persistedCliTools) {
+  const sanitized = sanitizeCliToolsSettings(rawSettings)
+  const persistedPaths = collectPersistedCliCommands(persistedCliTools)
+  const overrides = {}
+  for (const [toolId, entry] of Object.entries(sanitized.overrides || {})) {
+    const cmd = entry?.command || ''
+    if (cmd && !isAuthorizedCliCommand(cmd, persistedPaths)) {
+      overrides[toolId] = { ...entry, command: '' }
+    } else {
+      overrides[toolId] = entry
+    }
+  }
+  const customTools = (sanitized.customTools || []).filter((tool) =>
+    isAuthorizedCliCommand(tool.command, persistedPaths)
+  )
+  return { overrides, customTools }
+}
 
 export function registerSettingsAndSystemIpc({ ipcMain, windowManager }) {
   ipcMain.handle('window:minimize', (event) => {
@@ -64,7 +118,7 @@ export function registerSettingsAndSystemIpc({ ipcMain, windowManager }) {
     const appSettings = await readAppSettings()
     const cliToolsSettings =
       options && typeof options === 'object' && options.cliToolsSettings
-        ? options.cliToolsSettings
+        ? filterAuthorizedCliToolsSettings(options.cliToolsSettings, appSettings.cliTools)
         : appSettings.cliTools
     return await detectAllCliTools({
       forceRefresh: Boolean(options?.forceRefresh),
@@ -73,8 +127,32 @@ export function registerSettingsAndSystemIpc({ ipcMain, windowManager }) {
   })
 
   ipcMain.handle('system:probe-cli-command', async (_event, payload = {}) => {
+    const rawCommand = String(payload?.command || '')
+    const cleanCommand = sanitizeCliCommand(rawCommand)
+    if (!cleanCommand) {
+      return {
+        ok: false,
+        command: '',
+        available: false,
+        version: '',
+        resolvedPath: '',
+        error: 'Masukkan nama perintah atau path executable yang valid (tanpa karakter shell atau interpreter terlarang).'
+      }
+    }
+    const appSettings = await readAppSettings()
+    const persistedPaths = collectPersistedCliCommands(appSettings.cliTools)
+    if (!isAuthorizedCliCommand(cleanCommand, persistedPaths)) {
+      return {
+        ok: false,
+        command: cleanCommand,
+        available: false,
+        version: '',
+        resolvedPath: '',
+        error: 'Pilih path executable melalui tombol Jelajahi untuk alasan keamanan.'
+      }
+    }
     return await probeCliCommand({
-      command: payload?.command || '',
+      command: cleanCommand,
       probeArgs: payload?.probeArgs || null,
       toolId: payload?.toolId || ''
     })
@@ -100,7 +178,9 @@ export function registerSettingsAndSystemIpc({ ipcMain, windowManager }) {
     if (dialogResult.canceled || !dialogResult.filePaths?.length) {
       return null
     }
-    return dialogResult.filePaths[0]
+    const pickedPath = dialogResult.filePaths[0]
+    AUTHORIZED_CLI_EXEC_PATHS.add(normalizeFsKey(pickedPath))
+    return pickedPath
   })
 
   ipcMain.handle('settings:open-window', async (_event, options = {}) => {
@@ -156,10 +236,16 @@ export function registerSettingsAndSystemIpc({ ipcMain, windowManager }) {
       invalidateCliToolCache()
     }
     if (cleanPayload.workspacePath && result.workspaceSettings?.workspaceName) {
-      setActiveWorkspaceContext({
-        path: cleanPayload.workspacePath,
-        name: result.workspaceSettings.workspaceName
-      })
+      const activeCtx = getActiveWorkspaceContext()
+      if (
+        activeCtx?.path &&
+        normalizeFsKey(activeCtx.path) === normalizeFsKey(cleanPayload.workspacePath)
+      ) {
+        setActiveWorkspaceContext({
+          path: activeCtx.path,
+          name: result.workspaceSettings.workspaceName
+        })
+      }
       const recentFilePath = getRecentWorkspacesFilePath()
       const updatedRecent = await withFileLock(recentFilePath, async () => {
         const recent = await readRecentWorkspaces()

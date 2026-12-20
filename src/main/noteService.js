@@ -1,9 +1,9 @@
-import { join, basename, dirname, relative, extname } from 'path'
+import { join, basename, dirname, relative, extname, resolve, isAbsolute } from 'path'
 import fs from 'fs/promises'
 import { existsSync } from 'fs'
 import {
   resolveSafeWorkspacePath,
-  resolveSafeSubpathSync,
+  assertSafeEntryName,
   sanitizeSafeFolderName,
   isHiddenAppEntryName
 } from './utils/pathGuard.js'
@@ -386,17 +386,32 @@ export async function saveNoteFile({
 }
 
 export async function deleteNoteFile({ workspacePath, filePath }) {
-  const safePath = await resolveSafeWorkspacePath(workspacePath, filePath, { allowRoot: false })
-  assertMarkdownNotePath(safePath)
-  if (!existsSync(safePath)) {
-    throw new Error('File catatan tidak ditemukan.')
+  const rawRoot = resolve(workspacePath)
+  const rawCandidate = isAbsolute(filePath) ? resolve(filePath) : resolve(rawRoot, filePath)
+  const safeParent = await resolveSafeWorkspacePath(workspacePath, dirname(rawCandidate), {
+    allowRoot: true
+  })
+  const entryName = assertSafeEntryName(basename(rawCandidate))
+  const directPath = join(safeParent, entryName)
+  assertMarkdownNotePath(directPath)
+
+  let stat = null
+  try {
+    stat = await fs.lstat(directPath)
+  } catch (err) {
+    if (err?.code === 'ENOENT') {
+      throw new Error('File catatan tidak ditemukan.')
+    }
+    throw err
   }
-  const stat = await fs.lstat(safePath)
   if (stat.isDirectory() && !stat.isSymbolicLink()) {
     throw new Error('Target yang dipilih adalah folder, bukan file catatan.')
   }
-  await fs.unlink(safePath)
+  const targetToDelete = stat.isSymbolicLink()
+    ? directPath
+    : await resolveSafeWorkspacePath(workspacePath, directPath, { allowRoot: false })
+  await fs.unlink(targetToDelete)
   return {
-    deletedPath: safePath
+    deletedPath: targetToDelete
   }
 }

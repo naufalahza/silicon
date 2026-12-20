@@ -718,8 +718,10 @@
       ...(m.nodeTitle ? { nodeTitle: m.nodeTitle } : {})
     }))
 
-    resetDraft()
-    await onSubmit({ text: clean, mentions: mentionsSnapshot })
+    const submitResult = await onSubmit({ text: clean, mentions: mentionsSnapshot })
+    if (submitResult !== false) {
+      resetDraft()
+    }
   }
 
   async function chooseExternalAgent(agentId) {

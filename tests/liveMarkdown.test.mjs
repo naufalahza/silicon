@@ -58,3 +58,11 @@ test('renderLiveMarkdownInline respects baseOffset for segments inside AiChatCom
   assert.match(html, /<span class="md-src-code"><span class="md-src-syntax">`<\/span>kode<span class="md-src-syntax">`<\/span><\/span>/)
   assert.match(html, /<strong class="md-live-bold">tebal<\/strong>/)
 })
+
+test('liveMarkdown highlights fenced code blocks without [object Object] corruption', () => {
+  const text = '```js\nconst total = 42\n```'
+  const html = renderLiveMarkdownHtml(text, { selStart: -1, selEnd: -1, isFocused: false })
+  assert.doesNotMatch(html, /\[object Object\]/)
+  assert.match(html, /const/)
+  assert.match(html, /42/)
+})

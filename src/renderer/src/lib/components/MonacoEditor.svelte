@@ -36,6 +36,7 @@
 
   let {
     value = '',
+    modelKey = '',
     language = 'Python',
     placeholder = '// Tulis kode di sini...',
     readOnly = false,
@@ -336,30 +337,38 @@
     }
   })
 
-  // Sinkronisasi perubahan nilai teks eksternal tanpa memutus riwayat Undo Monaco
+  let lastAppliedModelKey = ''
+
+  // Sinkronisasi perubahan nilai teks eksternal; reset undo saat berpindah dokumen/file (modelKey),
+  // dan pertahankan riwayat Undo Monaco untuk pembaruan di dokumen yang sama
   $effect(() => {
     const incoming = String(value ?? '')
+    const nextModelKey = String(modelKey ?? '')
     if (!editorReady || !editor) return
+    const isDocumentSwitch = nextModelKey !== lastAppliedModelKey
     const current = editor.getValue()
-    if (incoming !== current) {
+    if (isDocumentSwitch || incoming !== current) {
+      lastAppliedModelKey = nextModelKey
       const prevSelection = editor.getSelection()
       const model = editor.getModel()
       suppressChangeEvent = true
       try {
-        if (model) {
+        if (isDocumentSwitch || !model) {
+          editor.setValue(incoming)
+          editor.setPosition({ lineNumber: 1, column: 1 })
+          editor.setScrollTop(0)
+        } else {
           editor.pushUndoStop()
           editor.executeEdits('external-sync', [
             { range: model.getFullModelRange(), text: incoming }
           ])
           editor.pushUndoStop()
-        } else {
-          editor.setValue(incoming)
-        }
-        if (prevSelection && model) {
-          const lineCount = model.getLineCount()
-          const clampedLine = Math.min(prevSelection.positionLineNumber, lineCount)
-          const clampedCol = Math.min(prevSelection.positionColumn, model.getLineMaxColumn(clampedLine))
-          editor.setPosition({ lineNumber: clampedLine, column: clampedCol })
+          if (prevSelection) {
+            const lineCount = model.getLineCount()
+            const clampedLine = Math.min(prevSelection.positionLineNumber, lineCount)
+            const clampedCol = Math.min(prevSelection.positionColumn, model.getLineMaxColumn(clampedLine))
+            editor.setPosition({ lineNumber: clampedLine, column: clampedCol })
+          }
         }
       } finally {
         suppressChangeEvent = false

@@ -307,7 +307,16 @@ export function renderLiveMarkdownHtml(
         inCodeFence = false
         codeFenceLang = ''
       } else {
-        outLines.push(`<span class="md-src-code-line">${highlightCodeHtml(line, codeFenceLang)}</span>`)
+        const { html } = highlightCodeHtml(line, codeFenceLang)
+        const plainCheck = html
+          .replace(/<[^>]+>/g, '')
+          .replace(/&lt;/g, '<')
+          .replace(/&gt;/g, '>')
+          .replace(/&quot;/g, '"')
+          .replace(/&#(?:x27|39);/gi, "'")
+          .replace(/&amp;/g, '&')
+        const safeLineHtml = plainCheck === line ? html : escapeHtml(line)
+        outLines.push(`<span class="md-src-code-line">${safeLineHtml}</span>`)
       }
       continue
     }

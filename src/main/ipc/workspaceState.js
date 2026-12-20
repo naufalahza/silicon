@@ -588,6 +588,9 @@ export async function createFieldWithNotesInWorkspace({
     throw new Error('Nama bidang yang ingin dipelajari wajib diisi.')
   }
   const cleanField = sanitizeFileName(fieldName.trim())
+  if (!cleanField || isForbiddenYamlKey(cleanField)) {
+    throw new Error('Nama bidang tidak valid.')
+  }
   const settingsPath = join(workspacePath, '.silicon', 'settings.json')
   let settings = {}
   if (existsSync(settingsPath)) {

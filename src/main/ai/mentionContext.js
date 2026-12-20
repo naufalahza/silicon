@@ -165,7 +165,10 @@ export async function resolveChatMentionsContext(workspacePath, mentions = [], o
     const fieldName = String(raw.fieldName || '').trim()
     const nodeTitle = String(raw.nodeTitle || raw.label || '').trim()
     const label = String(raw.label || nodeTitle || fieldName || cleanPath).trim()
-    const key = `${type}:${cleanPath || fieldName || label}`.toLowerCase()
+    const key =
+      type === 'roadmap-node'
+        ? `${type}:${fieldName}:${nodeTitle || label}`.toLowerCase()
+        : `${type}:${cleanPath || fieldName || label}`.toLowerCase()
     if (!label || seenKeys.has(key)) continue
     seenKeys.add(key)
 

@@ -24,8 +24,7 @@ import {
   getAcpRootDir,
   getAgentInstallDir,
   pickPreferredDistribution,
-  readInstalledStore,
-  writeInstalledStore,
+  updateInstalledStore,
   encryptCustomEnvMap,
   toPublicInstalledAgent,
   readRegistryCache,
@@ -472,7 +471,7 @@ export async function installAcpAgent(agentManifest, { onProgress = () => {} } =
 
   if (preferred.type === 'binary') {
     const { archive, cmd, args = [], sha256 = '', env = {} } = preferred.spec
-    await assertSafeHttpsUrl(archive, { label: 'URL arsip agen ACP' })
+    assertSafeHttpsUrl(archive, 'URL arsip agen ACP')
 
     const urlPath = new URL(archive).pathname
     const archiveName = basename(urlPath) || `${agentManifest.id}.bin`
@@ -603,36 +602,35 @@ export async function installAcpAgent(agentManifest, { onProgress = () => {} } =
     }
   }
 
-  const store = await readInstalledStore()
-  const existing = store[agentManifest.id]
-  store[agentManifest.id] = {
-    id: agentManifest.id,
-    name: agentManifest.name || agentManifest.id,
-    version,
-    description: agentManifest.description || '',
-    icon: agentManifest.icon || '',
-    website: agentManifest.website || '',
-    repository: agentManifest.repository || '',
-    license: agentManifest.license || '',
-    distributionType: preferred.type,
-    launchSpec,
-    enabled: true,
-    ...(existing?.customEnvEncrypted
-      ? { customEnvEncrypted: existing.customEnvEncrypted }
-      : existing?.customEnv && Object.keys(existing.customEnv).length > 0
-        ? { customEnv: sanitizeRegistryEnv(existing.customEnv) }
-        : {}),
-    auth: existing?.auth || {
-      authenticated: false,
-      methodId: null,
-      authenticatedAt: null,
-      authMethods: [],
-      supportsLogout: false
-    },
-    installedAt: new Date().toISOString()
-  }
-
-  await writeInstalledStore(store)
+  const store = await updateInstalledStore((draft) => {
+    const existing = draft[agentManifest.id]
+    draft[agentManifest.id] = {
+      id: agentManifest.id,
+      name: agentManifest.name || agentManifest.id,
+      version,
+      description: agentManifest.description || '',
+      icon: agentManifest.icon || '',
+      website: agentManifest.website || '',
+      repository: agentManifest.repository || '',
+      license: agentManifest.license || '',
+      distributionType: preferred.type,
+      launchSpec,
+      enabled: true,
+      ...(existing?.customEnvEncrypted
+        ? { customEnvEncrypted: existing.customEnvEncrypted }
+        : existing?.customEnv && Object.keys(existing.customEnv).length > 0
+          ? { customEnv: sanitizeRegistryEnv(existing.customEnv) }
+          : {}),
+      auth: existing?.auth || {
+        authenticated: false,
+        methodId: null,
+        authenticatedAt: null,
+        authMethods: [],
+        supportsLogout: false
+      },
+      installedAt: new Date().toISOString()
+    }
+  })
   return {
     ok: true,
     agent: toPublicInstalledAgent(store[agentManifest.id]),
@@ -646,11 +644,16 @@ export async function uninstallAcpAgent(agentId) {
   if (!safeId) throw new Error('ID agen ACP tidak valid.')
   await terminateClientsForAgent(agentId)
 
-  const store = await readInstalledStore()
-  const entry = store[agentId]
+  let removedInstallDir = null
+  const store = await updateInstalledStore((draft) => {
+    const entry = draft[agentId]
+    removedInstallDir = entry?.launchSpec?.installDir || null
+    delete draft[agentId]
+  })
+
   const agentsBaseDir = join(getAcpRootDir(), 'agents')
-  if (entry?.launchSpec?.installDir && existsSync(entry.launchSpec.installDir)) {
-    const safeInstallDir = await resolveSafeSubpath(agentsBaseDir, entry.launchSpec.installDir, {
+  if (removedInstallDir && existsSync(removedInstallDir)) {
+    const safeInstallDir = await resolveSafeSubpath(agentsBaseDir, removedInstallDir, {
       allowRoot: false,
       blockHiddenApp: false
     }).catch(() => null)
@@ -666,8 +669,6 @@ export async function uninstallAcpAgent(agentId) {
     await fs.rm(agentRoot, { recursive: true, force: true }).catch(() => {})
   }
 
-  delete store[agentId]
-  await writeInstalledStore(store)
   return {
     ok: true,
     installed: Object.values(store).map((a) => toPublicInstalledAgent(a))
@@ -675,15 +676,15 @@ export async function uninstallAcpAgent(agentId) {
 }
 
 export async function setAcpAgentEnabled(agentId, enabled) {
-  const store = await readInstalledStore()
-  if (!store[agentId]) {
-    throw new Error('Agen ACP belum terpasang.')
-  }
-  store[agentId].enabled = Boolean(enabled)
+  const store = await updateInstalledStore((draft) => {
+    if (!draft[agentId]) {
+      throw new Error('Agen ACP belum terpasang.')
+    }
+    draft[agentId].enabled = Boolean(enabled)
+  })
   if (!enabled) {
     await terminateClientsForAgent(agentId)
   }
-  await writeInstalledStore(store)
   return {
     ok: true,
     agent: toPublicInstalledAgent(store[agentId]),
@@ -692,19 +693,19 @@ export async function setAcpAgentEnabled(agentId, enabled) {
 }
 
 export async function saveAcpAgentEnv(agentId, customEnv = {}) {
-  const store = await readInstalledStore()
-  if (!store[agentId]) {
-    throw new Error('Agen ACP belum terpasang.')
-  }
   const { customEnvEncrypted } = encryptCustomEnvMap(customEnv)
-  delete store[agentId].customEnv
-  if (customEnvEncrypted) {
-    store[agentId].customEnvEncrypted = customEnvEncrypted
-  } else {
-    delete store[agentId].customEnvEncrypted
-  }
-  delete store[agentId].modelsCatalog
-  await writeInstalledStore(store)
+  const store = await updateInstalledStore((draft) => {
+    if (!draft[agentId]) {
+      throw new Error('Agen ACP belum terpasang.')
+    }
+    delete draft[agentId].customEnv
+    if (customEnvEncrypted) {
+      draft[agentId].customEnvEncrypted = customEnvEncrypted
+    } else {
+      delete draft[agentId].customEnvEncrypted
+    }
+    delete draft[agentId].modelsCatalog
+  })
   await terminateClientsForAgent(agentId)
   return {
     ok: true,

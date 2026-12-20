@@ -211,8 +211,6 @@ export async function saveFieldRoadmapFromPlan(workspacePath, fieldName, plan = 
     throw new Error('Workspace dan nama bidang wajib diisi.')
   }
 
-  const savedMap = await readSavedRoadmaps(workspacePath)
-  const existing = savedMap[fieldName]
   const slug = sanitizeFolder(fieldName).toLowerCase().replace(/[^a-z0-9]+/g, '_') || 'field'
   const modules = Array.isArray(plan?.modules)
     ? plan.modules.filter((m) => m && String(m.title || '').trim())
@@ -224,7 +222,13 @@ export async function saveFieldRoadmapFromPlan(workspacePath, fieldName, plan = 
     )
   }
 
-  let roadmapObj = null
+  const practiceItems = await listPracticeItems(workspacePath)
+  const filePath = getRoadmapsFilePath(workspacePath)
+  return await withFileLock(filePath, async () => {
+    const savedMap = await readSavedRoadmaps(workspacePath)
+    const existing = savedMap[fieldName]
+
+    let roadmapObj = null
 
   if (modules.length > 0) {
     const shouldMergeExisting =
@@ -420,13 +424,9 @@ export async function saveFieldRoadmapFromPlan(workspacePath, fieldName, plan = 
     roadmapObj.graphColor = existingGraphColor
   }
   ensureNodeDescriptionsAndReferences(roadmapObj, fieldName)
-  const practiceItems = await listPracticeItems(workspacePath)
   syncWorkspacePracticeIntoRoadmap(roadmapObj, fieldName, practiceItems)
-  const filePath = getRoadmapsFilePath(workspacePath)
-  await withFileLock(filePath, async () => {
-    const latestMap = await readSavedRoadmaps(workspacePath)
-    latestMap[fieldName] = roadmapObj
-    await writeSavedRoadmapsUnlocked(workspacePath, latestMap)
-  })
+  savedMap[fieldName] = roadmapObj
+  await writeSavedRoadmapsUnlocked(workspacePath, savedMap)
   return roadmapObj
+  })
 }

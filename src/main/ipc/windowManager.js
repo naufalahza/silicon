@@ -342,6 +342,11 @@ export function createWindowManager({
         return { opened: false, reused: false }
       }
       if (epoch !== getWorkspaceContextEpoch()) {
+        if (showImmediately && settingsWinState.status === 'ready') {
+          if (settingsWindow.isMinimized()) settingsWindow.restore()
+          if (!settingsWindow.isVisible()) settingsWindow.show()
+          settingsWindow.focus()
+        }
         return { opened: showImmediately, reused: true }
       }
       const isLight = initialData?.appSettings?.appearance?.theme === 'atom-one-light'

@@ -43,12 +43,18 @@ describe('cliToolsRegistry', () => {
     assert.equal(sanitizeCliCommand('python\nwhoami'), '')
     assert.equal(sanitizeCliCommand('`whoami`'), '')
     assert.equal(sanitizeCliCommand('$(whoami)'), '')
+    assert.equal(sanitizeCliCommand('powershell'), '')
+    assert.equal(sanitizeCliCommand('C:\\Windows\\System32\\cmd.exe'), '')
+    assert.equal(sanitizeCliCommand('pwsh.exe'), '')
+    assert.equal(sanitizeCliCommand('/bin/bash'), '')
   })
 
   it('sanitizes probe arguments safely', () => {
     assert.deepEqual(sanitizeProbeArgs('--version'), ['--version'])
     assert.deepEqual(sanitizeProbeArgs(['-3', '--version']), ['-3', '--version'])
     assert.deepEqual(sanitizeProbeArgs(['--version', '; evil']), ['--version'])
+    assert.deepEqual(sanitizeProbeArgs(['-NoProfile', '-EncodedCommand', 'abc']), ['--version'])
+    assert.deepEqual(sanitizeProbeArgs(['-e', 'process.exit(1)']), ['--version'])
     assert.deepEqual(sanitizeProbeArgs(''), ['--version'])
   })
 

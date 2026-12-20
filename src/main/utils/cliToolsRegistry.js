@@ -2,6 +2,41 @@ import { sanitizeLanguageExecution } from './codingRunnerConfig.js'
 
 const SHELL_METACHAR_RE = /[;&|`$<>()\r\n\0]/
 const CUSTOM_TOOL_ID_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/
+const SAFE_PROBE_ARG_RE =
+  /^(?:--version|-v|-V|-version|--short-version|version|-3|-2|--help|-h|help|--list|--info|info)$/
+const BLOCKED_CLI_INTERPRETERS = new Set([
+  'cmd',
+  'powershell',
+  'pwsh',
+  'mshta',
+  'wscript',
+  'cscript',
+  'rundll32',
+  'regsvr32',
+  'certutil',
+  'bitsadmin',
+  'msiexec',
+  'reg',
+  'sc',
+  'schtasks',
+  'wmic',
+  'sh',
+  'bash',
+  'zsh',
+  'dash',
+  'ksh',
+  'fish',
+  'wsl'
+])
+
+function extractExecutableBaseName(command = '') {
+  return String(command || '')
+    .replace(/\\/g, '/')
+    .split('/')
+    .pop()
+    .toLowerCase()
+    .replace(/\.(?:exe|cmd|bat|com|ps1|vbs|js|msi|scr)$/i, '')
+}
 
 export const BUILT_IN_CLI_TOOLS = Object.freeze([
   {
@@ -187,6 +222,8 @@ export function sanitizeCliCommand(rawCommand = '') {
   const trimmed = rawCommand.trim()
   if (!trimmed || trimmed.length > 512) return ''
   if (SHELL_METACHAR_RE.test(trimmed)) return ''
+  const baseName = extractExecutableBaseName(trimmed)
+  if (!baseName || BLOCKED_CLI_INTERPRETERS.has(baseName)) return ''
   return trimmed
 }
 
@@ -202,8 +239,8 @@ export function sanitizeProbeArgs(rawArgs, fallback = ['--version']) {
       .filter(Boolean)
   }
   const safeTokens = tokens
-    .filter((token) => token.length <= 64 && !SHELL_METACHAR_RE.test(token))
-    .slice(0, 6)
+    .filter((token) => token.length <= 32 && !SHELL_METACHAR_RE.test(token) && SAFE_PROBE_ARG_RE.test(token))
+    .slice(0, 3)
   return safeTokens.length > 0 ? safeTokens : [...fallback]
 }
 
