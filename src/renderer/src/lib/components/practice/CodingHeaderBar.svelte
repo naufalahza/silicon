@@ -9,7 +9,8 @@
     Play,
     Send,
     Lock,
-    Loader2
+    Loader2,
+    Sparkles
   } from 'lucide-svelte'
   import { stripBorderCss } from './practiceUtils.js'
   import PracticeAiControlsBar from './PracticeAiControlsBar.svelte'
@@ -46,7 +47,9 @@
     onBack = () => {},
     onReset = () => {},
     onRun = () => {},
-    onSubmit = () => {}
+    onSubmit = () => {},
+    isAiChatOpen = false,
+    onToggleAiChat = () => {}
   } = $props()
 
   let hoveredActionId = $state(null)
@@ -248,6 +251,37 @@
               class="pointer-events-none absolute top-full mt-1.5 right-0 px-2.5 py-1 rounded-md bg-[var(--bg-surface)] border border-[var(--border-color)] text-xs font-sans font-medium text-[var(--text-primary)] shadow-lg whitespace-nowrap z-50"
             >
               Ctrl+Shift+Enter
+            </div>
+          {/if}
+        </div>
+
+        <div class="relative inline-flex">
+          <button
+            type="button"
+            onclick={onToggleAiChat}
+            onmouseenter={() => (hoveredActionId = 'ai-chat')}
+            onmouseleave={() => {
+              if (hoveredActionId === 'ai-chat') hoveredActionId = null
+            }}
+            onfocus={() => (hoveredActionId = 'ai-chat')}
+            onblur={() => {
+              if (hoveredActionId === 'ai-chat') hoveredActionId = null
+            }}
+            aria-label={isAiChatOpen ? 'Tutup Chat AI' : 'Buka Chat AI'}
+            aria-pressed={isAiChatOpen}
+            class="inline-flex items-center justify-center p-1.5 rounded-lg border transition-colors
+              {isAiChatOpen
+                ? 'bg-[var(--bg-surface)] border-[var(--accent-blue)]/50 text-[var(--accent-blue)]'
+                : 'bg-transparent border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
+          >
+            <Sparkles class="w-4 h-4" />
+          </button>
+          {#if hoveredActionId === 'ai-chat'}
+            <div
+              role="tooltip"
+              class="pointer-events-none absolute top-full mt-1.5 right-0 px-2.5 py-1 rounded-md bg-[var(--bg-surface)] border border-[var(--border-color)] text-xs font-sans font-medium text-[var(--text-primary)] shadow-lg whitespace-nowrap z-50"
+            >
+              {isAiChatOpen ? 'Tutup Chat AI' : 'Buka Chat AI'}
             </div>
           {/if}
         </div>

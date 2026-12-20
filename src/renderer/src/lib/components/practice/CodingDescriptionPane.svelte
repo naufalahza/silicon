@@ -3,7 +3,6 @@
   import {
     Lightbulb,
     Lock,
-    Unlock,
     Eye,
     EyeOff,
     Copy,
@@ -20,7 +19,6 @@
     item,
     workspacePath = null,
     isDebugging = false,
-    isBugGateActive = false,
     bugIdentification = null,
     bugOptionEntries = [],
     bugSelectedOption = $bindable(null),
@@ -94,29 +92,6 @@
 </script>
 
 <div class="h-full min-h-0 flex flex-col bg-[var(--bg-primary)] overflow-hidden">
-  {#if isDebugging && bugIdentification?.enabled}
-    <div
-      class="shrink-0 flex items-center justify-end px-4 py-1.5 border-b border-[var(--border-subtle)] bg-[var(--bg-secondary)]/60"
-    >
-      <button
-        type="button"
-        onclick={scrollToBugIdentification}
-        class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[11px] font-medium border transition-colors"
-        style={isBugGateActive
-          ? 'background-color: color-mix(in srgb, var(--accent-yellow) 12%, transparent); color: var(--accent-yellow); border-color: color-mix(in srgb, var(--accent-yellow) 34%, transparent);'
-          : 'background-color: color-mix(in srgb, var(--accent-green) 12%, transparent); color: var(--accent-green); border-color: color-mix(in srgb, var(--accent-green) 32%, transparent);'}
-      >
-        {#if isBugGateActive}
-          <Lock class="w-3 h-3" />
-          <span>Tahap 1/2: Identifikasi</span>
-        {:else}
-          <Unlock class="w-3 h-3" />
-          <span>Tahap 2/2: Perbaikan</span>
-        {/if}
-      </button>
-    </div>
-  {/if}
-
   <div
     use:mermaidAction
     use:embedAction={{ workspacePath: workspacePath || '', notePath: item?.path || '', onOpenNoteFile }}
@@ -237,14 +212,9 @@
 
     {#if hints.length > 0}
       <div class="space-y-3 pt-2 border-t border-[var(--border-subtle)]">
-        <div class="flex items-center gap-2">
-          <h2 class="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-            Petunjuk
-          </h2>
-          <span class="text-[10px] font-sans px-1.5 rounded bg-[var(--bg-secondary)] border border-[var(--border-subtle)] text-[var(--text-muted)]">
-            {hints.length}
-          </span>
-        </div>
+        <h2 class="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+          Petunjuk
+        </h2>
 
         <p class="text-xs text-[var(--text-secondary)] leading-relaxed">
           Buka petunjuk satu per satu apabila kamu membutuhkan arahan pendekatan tanpa membocorkan solusi penuh.

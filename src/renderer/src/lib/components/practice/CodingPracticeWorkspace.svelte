@@ -128,23 +128,71 @@
     }
   }
 
+  const LAYOUT_STORAGE_KEY = 'silicon.codingPractice.layout.v1'
+  const DEFAULT_DESC_WIDTH_PCT = 28
+  const DEFAULT_AI_CHAT_WIDTH_PCT = 26
+  const DEFAULT_CONSOLE_HEIGHT_PX = 325
+
+  function clampNumber(value, min, max, fallback) {
+    const num = Number(value)
+    if (!Number.isFinite(num)) return fallback
+    return Math.min(max, Math.max(min, num))
+  }
+
+  function loadPersistedLayout() {
+    try {
+      const raw = window.localStorage.getItem(LAYOUT_STORAGE_KEY)
+      if (!raw) return null
+      const parsed = JSON.parse(raw)
+      if (!parsed || typeof parsed !== 'object') return null
+      const hasConsoleHeight = Number.isFinite(Number(parsed.consoleHeightPx))
+      return {
+        descWidthPct: clampNumber(parsed.descWidthPct, 18, 55, DEFAULT_DESC_WIDTH_PCT),
+        aiChatWidthPct: clampNumber(parsed.aiChatWidthPct, 18, 45, DEFAULT_AI_CHAT_WIDTH_PCT),
+        consoleHeightPx: hasConsoleHeight
+          ? Math.round(clampNumber(parsed.consoleHeightPx, 140, 900, DEFAULT_CONSOLE_HEIGHT_PX))
+          : null
+      }
+    } catch {
+      return null
+    }
+  }
+
+  function savePersistedLayout() {
+    try {
+      window.localStorage.setItem(
+        LAYOUT_STORAGE_KEY,
+        JSON.stringify({
+          descWidthPct: Math.round(descWidthPct * 10) / 10,
+          aiChatWidthPct: Math.round(aiChatWidthPct * 10) / 10,
+          consoleHeightPx: Math.round(consoleHeightPx)
+        })
+      )
+    } catch {
+      // Ignore storage quota or restricted context errors
+    }
+  }
+
+  const initialLayout = typeof window !== 'undefined' ? loadPersistedLayout() : null
+
   let bugSelectedOption = $state(null)
   let bugAnswerText = $state('')
   let isEvaluatingBug = $state(false)
   let bugEvalError = $state(null)
 
-  let leftWidthPct = $state(44)
-  let descHeightPct = $state(58)
-  let isResizingSplit = $state(false)
-  let isResizingLeftSplit = $state(false)
+  let isAiChatOpen = $state(false)
+  let hasOpenedAiChat = $state(false)
+  let descWidthPct = $state(initialLayout?.descWidthPct ?? DEFAULT_DESC_WIDTH_PCT)
+  let aiChatWidthPct = $state(initialLayout?.aiChatWidthPct ?? DEFAULT_AI_CHAT_WIDTH_PCT)
+  let isResizingDescSplit = $state(false)
+  let isResizingAiChatSplit = $state(false)
   let splitContainerEl = $state(null)
-  let leftPaneEl = $state(null)
 
-  let rightPaneEl = $state(null)
+  let editorPaneEl = $state(null)
   let workspaceEl = $state(null)
-  let consoleHeightPx = $state(325)
+  let consoleHeightPx = $state(initialLayout?.consoleHeightPx ?? DEFAULT_CONSOLE_HEIGHT_PX)
   let isResizingConsole = $state(false)
-  let hasUserResizedConsole = false
+  let hasUserResizedConsole = initialLayout?.consoleHeightPx != null
 
   let saveTimer = null
   let pendingDraft = null
@@ -302,8 +350,8 @@
   }
 
   onMount(() => {
-    if (rightPaneEl && !hasUserResizedConsole) {
-      const h = rightPaneEl.getBoundingClientRect().height
+    if (editorPaneEl && !hasUserResizedConsole) {
+      const h = editorPaneEl.getBoundingClientRect().height
       if (h > 420) {
         consoleHeightPx = Math.round(Math.min(390, Math.max(280, h * 0.4)))
       }
@@ -340,6 +388,8 @@
       isEvaluatingBug = false
       isSwitchingLanguage = false
       activeRunResult = item?.spec?.lastRun || null
+      isAiChatOpen = false
+      hasOpenedAiChat = false
       reviewThreadId = item?.aiSessionThreadId || null
 
       const bugId = item?.spec?.bugIdentification || null
@@ -757,6 +807,8 @@
 
       if (appendRes?.ok && appendRes.thread) {
         reviewThreadId = appendRes.thread.id
+        hasOpenedAiChat = true
+        isAiChatOpen = true
         await tick()
         reviewChatRef?.applyExternalThread?.(appendRes.thread)
         onThreadsUpdated()
@@ -779,19 +831,28 @@
     }
   }
 
-  function startSplitResize(e) {
+  function toggleAiChat() {
+    if (!isAiChatOpen) {
+      hasOpenedAiChat = true
+    }
+    isAiChatOpen = !isAiChatOpen
+  }
+
+  function startDescSplitResize(e) {
     e.preventDefault()
     activeResizeCleanup?.()
-    isResizingSplit = true
+    isResizingDescSplit = true
     const onMove = (moveEvent) => {
       if (!splitContainerEl) return
       const rect = splitContainerEl.getBoundingClientRect()
       if (rect.width <= 0) return
       const pct = ((moveEvent.clientX - rect.left) / rect.width) * 100
-      leftWidthPct = Math.min(65, Math.max(28, pct))
+      const maxPct = isAiChatOpen ? Math.max(20, 72 - aiChatWidthPct) : 55
+      descWidthPct = Math.min(maxPct, Math.max(18, pct))
     }
     const cleanup = () => {
-      isResizingSplit = false
+      isResizingDescSplit = false
+      savePersistedLayout()
       window.removeEventListener('mousemove', onMove)
       window.removeEventListener('mouseup', cleanup)
       window.removeEventListener('blur', cleanup)
@@ -803,9 +864,45 @@
     window.addEventListener('blur', cleanup)
   }
 
+  function resetDescWidth() {
+    descWidthPct = DEFAULT_DESC_WIDTH_PCT
+    savePersistedLayout()
+  }
+
+  function startAiChatSplitResize(e) {
+    e.preventDefault()
+    activeResizeCleanup?.()
+    isResizingAiChatSplit = true
+    const onMove = (moveEvent) => {
+      if (!splitContainerEl) return
+      const rect = splitContainerEl.getBoundingClientRect()
+      if (rect.width <= 0) return
+      const pct = ((rect.right - moveEvent.clientX) / rect.width) * 100
+      const maxPct = Math.max(20, 72 - descWidthPct)
+      aiChatWidthPct = Math.min(maxPct, Math.max(18, pct))
+    }
+    const cleanup = () => {
+      isResizingAiChatSplit = false
+      savePersistedLayout()
+      window.removeEventListener('mousemove', onMove)
+      window.removeEventListener('mouseup', cleanup)
+      window.removeEventListener('blur', cleanup)
+      if (activeResizeCleanup === cleanup) activeResizeCleanup = null
+    }
+    activeResizeCleanup = cleanup
+    window.addEventListener('mousemove', onMove)
+    window.addEventListener('mouseup', cleanup)
+    window.addEventListener('blur', cleanup)
+  }
+
+  function resetAiChatWidth() {
+    aiChatWidthPct = DEFAULT_AI_CHAT_WIDTH_PCT
+    savePersistedLayout()
+  }
+
   function startConsoleResize(e) {
     e.preventDefault()
-    if (!rightPaneEl) return
+    if (!editorPaneEl) return
     activeResizeCleanup?.()
     if (!consoleExpanded) {
       consoleExpanded = true
@@ -816,8 +913,8 @@
     const startHeight = consoleHeightPx
 
     const onMove = (moveEvent) => {
-      if (!rightPaneEl) return
-      const rect = rightPaneEl.getBoundingClientRect()
+      if (!editorPaneEl) return
+      const rect = editorPaneEl.getBoundingClientRect()
       const maxH = Math.max(220, rect.height - 150)
       const minH = 140
       const deltaY = startY - moveEvent.clientY
@@ -826,6 +923,7 @@
 
     const cleanup = () => {
       isResizingConsole = false
+      savePersistedLayout()
       window.removeEventListener('mousemove', onMove)
       window.removeEventListener('mouseup', cleanup)
       window.removeEventListener('blur', cleanup)
@@ -841,40 +939,14 @@
     if (!consoleExpanded) {
       consoleExpanded = true
     }
-    if (rightPaneEl) {
-      const h = rightPaneEl.getBoundingClientRect().height
+    if (editorPaneEl) {
+      const h = editorPaneEl.getBoundingClientRect().height
       consoleHeightPx = Math.round(Math.min(390, Math.max(280, h * 0.4)))
     } else {
-      consoleHeightPx = 325
+      consoleHeightPx = DEFAULT_CONSOLE_HEIGHT_PX
     }
-  }
-
-  function startLeftSplitResize(e) {
-    e.preventDefault()
-    activeResizeCleanup?.()
-    isResizingLeftSplit = true
-    const onMove = (moveEvent) => {
-      if (!leftPaneEl) return
-      const rect = leftPaneEl.getBoundingClientRect()
-      if (rect.height <= 0) return
-      const pct = ((moveEvent.clientY - rect.top) / rect.height) * 100
-      descHeightPct = Math.min(82, Math.max(20, pct))
-    }
-    const cleanup = () => {
-      isResizingLeftSplit = false
-      window.removeEventListener('mousemove', onMove)
-      window.removeEventListener('mouseup', cleanup)
-      window.removeEventListener('blur', cleanup)
-      if (activeResizeCleanup === cleanup) activeResizeCleanup = null
-    }
-    activeResizeCleanup = cleanup
-    window.addEventListener('mousemove', onMove)
-    window.addEventListener('mouseup', cleanup)
-    window.addEventListener('blur', cleanup)
-  }
-
-  function resetLeftSplitHeight() {
-    descHeightPct = 58
+    hasUserResizedConsole = true
+    savePersistedLayout()
   }
 
   function handleWorkspaceKeydown(e) {
@@ -909,8 +981,7 @@
   bind:this={workspaceEl}
   role="region"
   aria-label="Ruang Latihan Coding"
-  class="h-full w-full min-w-0 flex flex-col bg-[var(--bg-primary)] overflow-hidden {isResizingConsole ||
-  isResizingLeftSplit
+  class="h-full w-full min-w-0 flex flex-col bg-[var(--bg-primary)] overflow-hidden {isResizingConsole
     ? 'select-none cursor-row-resize'
     : ''}"
 >
@@ -947,113 +1018,51 @@
     onReset={handleResetStarterCode}
     onRun={handleRunVisibleTests}
     onSubmit={handleSubmitSolution}
+    {isAiChatOpen}
+    onToggleAiChat={toggleAiChat}
   />
 
   <div
     bind:this={splitContainerEl}
-    class="flex-1 min-h-0 flex overflow-hidden {isResizingSplit ? 'select-none cursor-col-resize' : ''}"
+    class="flex-1 min-h-0 flex overflow-hidden {isResizingDescSplit || isResizingAiChatSplit
+      ? 'select-none cursor-col-resize'
+      : ''}"
   >
     <section
-      bind:this={leftPaneEl}
-      class="h-full flex flex-col border-r border-[var(--border-color)] bg-[var(--bg-primary)] min-w-[260px] overflow-hidden"
-      style={`width: ${leftWidthPct}%;`}
+      class="h-full shrink-0 flex flex-col border-r border-[var(--border-color)] bg-[var(--bg-primary)] min-w-[220px] overflow-hidden"
+      style={`width: ${descWidthPct}%;`}
     >
-      <div class="min-h-[120px] shrink-0 overflow-hidden" style={`height: ${descHeightPct}%;`}>
-        <CodingDescriptionPane
-          bind:this={descPaneRef}
-          {item}
-          {workspacePath}
-          {isDebugging}
-          {isBugGateActive}
-          {bugIdentification}
-          {bugOptionEntries}
-          bind:bugSelectedOption
-          bind:bugAnswerText
-          {isEvaluatingBug}
-          bind:bugEvalError
-          {visibleTestCases}
-          {hiddenCount}
-          {hints}
-          onEvaluateBug={handleEvaluateBugIdentification}
-          {onOpenSettings}
-          {onOpenNoteFile}
-          {onNotify}
-        />
-      </div>
-
-      <div class="relative h-0 shrink-0 z-20">
-        <button
-          type="button"
-          aria-label="Ubah tinggi panel deskripsi dan chat AI"
-          onmousedown={startLeftSplitResize}
-          ondblclick={resetLeftSplitHeight}
-          title="Seret ke atas/bawah untuk mengubah tinggi panel deskripsi dan chat AI (klik ganda untuk reset)"
-          class="group absolute inset-x-0 -top-1 h-2 cursor-row-resize bg-transparent p-0 border-0 flex items-center justify-center select-none focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-blue)]"
-        >
-          <span
-            class="pointer-events-none block w-full h-[2px] transition-colors {isResizingLeftSplit
-              ? 'bg-[var(--accent-blue)]'
-              : 'bg-transparent group-hover:bg-[var(--accent-blue)]/65'}"
-          ></span>
-        </button>
-      </div>
-
-      <div class="flex-1 min-h-[140px] flex flex-col overflow-hidden border-t border-[var(--border-color)]">
-        <AiFieldCreationChat
-          bind:this={reviewChatRef}
-          workspacePath={workspacePath || ''}
-          initialThreadId={reviewThreadId}
-          codingContext={getCodingContextPayload}
-          {fields}
-          {allNotes}
-          {roadmaps}
-          {fileTree}
-          isSidebarMode={true}
-          isExpanded={false}
-          isTabMode={true}
-          bind:selectedModel
-          bind:selectedThinking
-          bind:selectedAgentMode
-          bind:selectedExternalAgentId
-          {aiModels}
-          {acpAgents}
-          {thinkingLevels}
-          {externalAgentModelsState}
-          {selectedExternalModel}
-          {selectedExternalThinking}
-          {onAiDefaultsChanged}
-          {onFetchExternalAgentModels}
-          {onSelectExternalModel}
-          {onSelectExternalThinking}
-          {onRefreshModels}
-          onOpenAiSettings={(tab = 'ai') => onOpenSettings(tab)}
-          {onOpenAcpRegistry}
-          {onWorkspaceDataUpdated}
-          {onOpenRoadmap}
-          {onOpenNoteFile}
-          {onOpenPracticeFile}
-          {onNotify}
-          {onPracticeCreated}
-          {onThreadsUpdated}
-          onThreadCleared={() => {
-            reviewThreadId = null
-          }}
-          onActiveThreadChanged={(id) => {
-            if (id) reviewThreadId = id
-          }}
-        />
-      </div>
+      <CodingDescriptionPane
+        bind:this={descPaneRef}
+        {item}
+        {workspacePath}
+        {isDebugging}
+        {bugIdentification}
+        {bugOptionEntries}
+        bind:bugSelectedOption
+        bind:bugAnswerText
+        {isEvaluatingBug}
+        bind:bugEvalError
+        {visibleTestCases}
+        {hiddenCount}
+        {hints}
+        onEvaluateBug={handleEvaluateBugIdentification}
+        {onOpenSettings}
+        {onOpenNoteFile}
+        {onNotify}
+      />
     </section>
 
     <div class="relative w-0 shrink-0 z-20">
       <button
         type="button"
         aria-label="Ubah lebar panel deskripsi dan editor"
-        onmousedown={startSplitResize}
+        onmousedown={startDescSplitResize}
+        ondblclick={resetDescWidth}
         class="group absolute inset-y-0 -left-1 w-2 cursor-col-resize bg-transparent p-0 border-0 focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-blue)]"
       >
         <span
-          class="pointer-events-none block mx-auto h-full w-[2px] transition-colors {isResizingSplit
+          class="pointer-events-none block mx-auto h-full w-[2px] transition-colors {isResizingDescSplit
             ? 'bg-[var(--accent-blue)]'
             : 'bg-transparent group-hover:bg-[var(--accent-blue)]/65'}"
         ></span>
@@ -1061,7 +1070,7 @@
     </div>
 
     <section
-      bind:this={rightPaneEl}
+      bind:this={editorPaneEl}
       class="flex-1 min-w-[320px] h-full flex flex-col bg-[var(--bg-primary)] overflow-hidden"
     >
       <CodingFileTabs
@@ -1147,5 +1156,76 @@
         {onOpenSettings}
       />
     </section>
+
+    {#if isAiChatOpen}
+      <div class="relative w-0 shrink-0 z-20">
+        <button
+          type="button"
+          aria-label="Ubah lebar panel editor dan chat AI"
+          onmousedown={startAiChatSplitResize}
+          ondblclick={resetAiChatWidth}
+          class="group absolute inset-y-0 -left-1 w-2 cursor-col-resize bg-transparent p-0 border-0 focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-blue)]"
+        >
+          <span
+            class="pointer-events-none block mx-auto h-full w-[2px] transition-colors {isResizingAiChatSplit
+              ? 'bg-[var(--accent-blue)]'
+              : 'bg-transparent group-hover:bg-[var(--accent-blue)]/65'}"
+          ></span>
+        </button>
+      </div>
+    {/if}
+
+    {#if hasOpenedAiChat}
+      <aside
+        class={isAiChatOpen
+          ? 'h-full shrink-0 min-w-[260px] flex flex-col border-l border-[var(--border-color)] bg-[var(--bg-primary)] overflow-hidden'
+          : 'hidden'}
+        style={`width: ${aiChatWidthPct}%;`}
+      >
+        <AiFieldCreationChat
+          bind:this={reviewChatRef}
+          workspacePath={workspacePath || ''}
+          initialThreadId={reviewThreadId}
+          codingContext={getCodingContextPayload}
+          {fields}
+          {allNotes}
+          {roadmaps}
+          {fileTree}
+          isSidebarMode={true}
+          isExpanded={false}
+          isTabMode={true}
+          bind:selectedModel
+          bind:selectedThinking
+          bind:selectedAgentMode
+          bind:selectedExternalAgentId
+          {aiModels}
+          {acpAgents}
+          {thinkingLevels}
+          {externalAgentModelsState}
+          {selectedExternalModel}
+          {selectedExternalThinking}
+          {onAiDefaultsChanged}
+          {onFetchExternalAgentModels}
+          {onSelectExternalModel}
+          {onSelectExternalThinking}
+          {onRefreshModels}
+          onOpenAiSettings={(tab = 'ai') => onOpenSettings(tab)}
+          {onOpenAcpRegistry}
+          {onWorkspaceDataUpdated}
+          {onOpenRoadmap}
+          {onOpenNoteFile}
+          {onOpenPracticeFile}
+          {onNotify}
+          {onPracticeCreated}
+          {onThreadsUpdated}
+          onThreadCleared={() => {
+            reviewThreadId = null
+          }}
+          onActiveThreadChanged={(id) => {
+            if (id) reviewThreadId = id
+          }}
+        />
+      </aside>
+    {/if}
   </div>
 </div>
