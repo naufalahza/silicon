@@ -296,7 +296,7 @@
         Workspace masih kosong
       </p>
       <p class="mt-1 text-xs font-sans text-[var(--text-muted)]">
-        Mulai dengan membuat Bidang di Perpustakaan atau melalui Semua Thread.
+        Mulai dengan membuat Bidang kosong di Perpustakaan atau membuatnya dengan AI.
       </p>
     </div>
   {:else if !isLoading && simNodes.length === 0 && (fields.length > 0 || activeFilterCount > 0)}
