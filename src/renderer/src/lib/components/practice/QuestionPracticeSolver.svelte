@@ -23,6 +23,7 @@
   import {
     getDifficultyMeta,
     getFieldBadgeStyle,
+    getAnswerTypeMeta,
     stripBorderCss,
     isValidNumericInput,
     flattenQuestionAnswerTargets,
