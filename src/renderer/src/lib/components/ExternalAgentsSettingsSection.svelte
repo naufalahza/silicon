@@ -113,11 +113,14 @@
     }
   }
 
+  let installedLoadSeq = 0
+
   async function loadInstalledAgents(showSuccessToast = false) {
-    if (isLoadingInstalled) return
+    const reqSeq = ++installedLoadSeq
     isLoadingInstalled = true
     try {
       const list = await window.api?.acp?.listInstalled?.()
+      if (reqSeq !== installedLoadSeq) return
       if (Array.isArray(list)) {
         installedAgents = list
         onInstalledChange(list)
@@ -126,9 +129,12 @@
         onFeedback('success', `Daftar agen eksternal diperbarui (${installedAgents.length} terinstal).`)
       }
     } catch (err) {
+      if (reqSeq !== installedLoadSeq) return
       onFeedback('error', err?.message || 'Gagal memuat daftar agen eksternal terinstal.')
     } finally {
-      isLoadingInstalled = false
+      if (reqSeq === installedLoadSeq) {
+        isLoadingInstalled = false
+      }
     }
   }
 
@@ -145,7 +151,9 @@
         onInstalledChange(res.installed)
       }
       if (editingEnvAgentId === agent.id) {
+        if (editingEnvAgentId === agent.id) {
         editingEnvAgentId = null
+      }
       }
       const nextTests = { ...testResults }
       delete nextTests[agent.id]
@@ -391,7 +399,9 @@
 
   function openEnvEditor(agent) {
     if (editingEnvAgentId === agent.id) {
-      editingEnvAgentId = null
+      if (editingEnvAgentId === agent.id) {
+        editingEnvAgentId = null
+      }
       return
     }
     editingEnvAgentId = agent.id
@@ -411,7 +421,9 @@
         installedAgents = res.installed
         onInstalledChange(res.installed)
       }
-      editingEnvAgentId = null
+      if (editingEnvAgentId === agent.id) {
+        editingEnvAgentId = null
+      }
       onFeedback('success', `Variabel lingkungan untuk "${agent.name}" disimpan.`)
     } catch (err) {
       onFeedback('error', err?.message || 'Gagal menyimpan variabel lingkungan.')

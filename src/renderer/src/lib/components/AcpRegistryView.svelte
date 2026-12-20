@@ -133,8 +133,10 @@
     window.api?.workspace?.openExternalUrl?.(url)
   }
 
+  let registryLoadSeq = 0
+
   async function loadRegistry(forceRefresh = false) {
-    if (isLoadingRegistry) return
+    const reqSeq = ++registryLoadSeq
     isLoadingRegistry = true
     registryError = ''
     try {
@@ -143,6 +145,7 @@
         registryUrlOverride: effectiveUrl,
         forceRefresh
       })
+      if (reqSeq !== registryLoadSeq) return
       if (Array.isArray(res?.installed)) {
         installedAgents = res.installed
       }
@@ -159,9 +162,12 @@
         registryError = res?.error || 'Tidak dapat memuat katalog ACP Registry.'
       }
     } catch (err) {
+      if (reqSeq !== registryLoadSeq) return
       registryError = err?.message || 'Gagal menjangkau ACP Registry.'
     } finally {
-      isLoadingRegistry = false
+      if (reqSeq === registryLoadSeq) {
+        isLoadingRegistry = false
+      }
     }
   }
 

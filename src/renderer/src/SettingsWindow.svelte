@@ -105,14 +105,20 @@
     }, 3500)
   }
 
+  let settingsLoadSeq = 0
+  let aiMetaLoadSeq = 0
+
   async function loadAiMetadata(force = false) {
-    if (isLoadingAiMetadata || (hasLoadedAiMetadata && !force)) return
+    if (!force && (isLoadingAiMetadata || hasLoadedAiMetadata)) return
+    const reqSeq = ++aiMetaLoadSeq
+    const targetWs = workspacePath || null
     isLoadingAiMetadata = true
     try {
       const [aiDetailsRes, installedRes] = await Promise.allSettled([
-        window.api?.settings?.loadAiDetails(workspacePath || null),
+        window.api?.settings?.loadAiDetails(targetWs),
         window.api?.acp?.listInstalled()
       ])
+      if (reqSeq !== aiMetaLoadSeq || (workspacePath || null) !== targetWs) return
       if (aiDetailsRes.status === 'fulfilled' && aiDetailsRes.value) {
         if (Array.isArray(aiDetailsRes.value.skills)) {
           skills = aiDetailsRes.value.skills
@@ -123,7 +129,9 @@
       }
       hasLoadedAiMetadata = true
     } finally {
-      isLoadingAiMetadata = false
+      if (reqSeq === aiMetaLoadSeq) {
+        isLoadingAiMetadata = false
+      }
     }
   }
 
@@ -148,6 +156,8 @@
   }
 
   async function loadSettingsData(prefetched = null) {
+    const reqSeq = ++settingsLoadSeq
+    const targetWs = workspacePath || null
     if (prefetched) {
       applyLoadedSettingsPayload(prefetched)
       isLoading = false
@@ -158,14 +168,18 @@
       isLoading = true
     }
     try {
-      const res = await window.api?.settings?.load(workspacePath || null, {
+      const res = await window.api?.settings?.load(targetWs, {
         includeAiDetails: false
       })
+      if (reqSeq !== settingsLoadSeq || (workspacePath || null) !== targetWs) return
       applyLoadedSettingsPayload(res)
     } catch (err) {
+      if (reqSeq !== settingsLoadSeq || (workspacePath || null) !== targetWs) return
       showApplyFeedback('error', err?.message || 'Tidak dapat memuat setelan.')
     } finally {
-      isLoading = false
+      if (reqSeq === settingsLoadSeq) {
+        isLoading = false
+      }
     }
   }
 

@@ -3,9 +3,7 @@ import fs from 'fs/promises'
 import { existsSync } from 'fs'
 import {
   resolveSafeWorkspacePath,
-  resolveSafeSubpathSync,
-  assertSafeEntryName,
-  sanitizeSafeFolderName
+  assertSafeEntryName
 } from './utils/pathGuard.js'
 
 function normalizeRel(workspacePath, targetPath) {

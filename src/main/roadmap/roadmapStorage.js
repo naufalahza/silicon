@@ -46,97 +46,17 @@ export async function writeSavedRoadmaps(workspacePath, roadmapsMap) {
   })
 }
 
-function buildDynamicRoadmapForField(fieldName, fieldNodes = []) {
-  const wsNodes = Array.isArray(fieldNodes) ? fieldNodes : []
-  const slug = sanitizeFolder(fieldName).toLowerCase().replace(/[^a-z0-9]+/g, '_')
-
-  const rawItems =
-    wsNodes.length > 0
-      ? wsNodes.map((n, idx) => {
-          const m = String(n.mastery || '').toUpperCase()
-          const isMahir = m === 'MAHIR'
-          const rawExcerpt = String(n.excerpt || '').replace(/\s+/g, ' ').trim()
-          const desc =
-            rawExcerpt && rawExcerpt.length >= 24
-              ? rawExcerpt.slice(0, 180)
-              : buildFallbackNodeDescription({ title: n.title }, fieldName)
-          return {
-            id: `${slug}_node_${idx}`,
-            title: n.title,
-            description: desc,
-            completed: isMahir,
-            references: [],
-            notes: [
-              {
-                id: n.id || `note_${idx}`,
-                title: n.title,
-                relativePath: n.relativePath || null
-              }
-            ],
-            questions: [],
-            coding: []
-          }
-        })
-      : [
-          {
-            id: `${slug}_node_0`,
-            title: `Fondasi ${fieldName}`,
-            description: `Memahami konsep dasar, terminologi inti, serta prinsip kerja utama dalam ${fieldName}.`,
-            completed: false,
-            references: [],
-            notes: [],
-            questions: [],
-            coding: []
-          },
-          {
-            id: `${slug}_node_1`,
-            title: `Arsitektur & Pola`,
-            description: `Mempelajari pola desain, struktur komponen, dan pendekatan arsitektural pada ${fieldName}.`,
-            completed: false,
-            references: [],
-            notes: [],
-            questions: [],
-            coding: []
-          },
-          {
-            id: `${slug}_node_2`,
-            title: `Implementasi Produksi`,
-            description: `Menerapkan konsep ${fieldName} untuk membangun solusi perangkat lunak yang andal dan terukur.`,
-            completed: false,
-            references: [],
-            notes: [],
-            questions: [],
-            coding: []
-          },
-          {
-            id: `${slug}_node_3`,
-            title: `Optimasi & Pengujian`,
-            description: `Mengevaluasi performa, melakukan debugging, serta menulis pengujian menyeluruh pada ${fieldName}.`,
-            completed: false,
-            references: [],
-            notes: [],
-            questions: [],
-            coding: []
-          }
-        ]
-
-  const { groups, nodes, edges } = layoutRoadmapGraph(rawItems, buildLinearEdges(rawItems))
-
+function buildEmptyRoadmapForField(fieldName, graphColor = '') {
   return {
     schemaVersion: ROADMAP_SCHEMA_VERSION,
     fieldName,
-    description: `Peta pembelajaran terstruktur untuk menguasai ${fieldName} beserta penerapannya dalam rekayasa perangkat lunak.`,
-    webSources: [
-      {
-        id: `web_${slug}_1`,
-        title: `${fieldName} - Referensi Dokumentasi Teknis`,
-        url: `https://en.wikipedia.org/wiki/Special:Search?search=${encodeURIComponent(fieldName)}`,
-        domain: 'wikipedia.org/wiki/Special:Search'
-      }
-    ],
-    groups,
-    nodes,
-    edges
+    isManual: true,
+    description: '',
+    ...(graphColor ? { graphColor } : {}),
+    webSources: [],
+    groups: [],
+    nodes: [],
+    edges: []
   }
 }
 
@@ -216,35 +136,6 @@ export function migrateLegacyRoadmapIfNeeded(roadmap, fieldName, fieldNodes = []
     }
   }
 
-  const tpl = FIELD_ROADMAP_TEMPLATES[fieldName]
-  if (tpl) {
-    const fresh = JSON.parse(JSON.stringify({ fieldName, ...tpl }))
-    fresh.nodes = (fresh.nodes || []).map((n) => ({
-      ...n,
-      completed: false,
-      references: (Array.isArray(n.references) ? n.references : []).map((r) => ({
-        ...r,
-        completed: false
-      })),
-      notes: [],
-      questions: [],
-      coding: []
-    }))
-    const { groups, nodes, edges } = layoutRoadmapGraph(fresh.nodes, fresh.edges)
-    fresh.schemaVersion = ROADMAP_SCHEMA_VERSION
-    fresh.groups = groups
-    fresh.nodes = nodes
-    fresh.edges = edges
-    if (Array.isArray(roadmap?.webSources) && roadmap.webSources.length > 0) {
-      fresh.webSources = roadmap.webSources
-    }
-    const preservedColor = normalizeHexColor(roadmap?.graphColor || '')
-    if (preservedColor) {
-      fresh.graphColor = preservedColor
-    }
-    return { roadmap: fresh, migrated: true }
-  }
-
   if (roadmap && Array.isArray(roadmap.stages) && roadmap.stages.length > 0) {
     const flatSubs = []
     for (const st of roadmap.stages) {
@@ -284,8 +175,8 @@ export function migrateLegacyRoadmapIfNeeded(roadmap, fieldName, fieldNodes = []
   }
 
   return {
-    roadmap: buildDynamicRoadmapForField(fieldName, fieldNodes),
-    migrated: true
+    roadmap: buildEmptyRoadmapForField(fieldName, normalizeHexColor(roadmap?.graphColor || '')),
+    migrated: false
   }
 }
 

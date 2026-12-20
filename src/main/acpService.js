@@ -5,6 +5,7 @@ import {
   ensureAcpMcpServer,
   registerMcpTurnHandler,
   unregisterMcpTurnHandler,
+  clearMcpThreadCatalog,
   disposeAcpMcpServer
 } from './acpMcpBridge.js'
 import {
@@ -489,6 +490,7 @@ export async function runAcpPromptTurn({
   agentMode = 'default',
   mcpTools = [],
   allowNoteCreation = true,
+  ephemeralSession = false,
   abortSignal = null,
   onBeforeWorkspaceWrite = null,
   trackWorkspaceWrite = null,
@@ -867,6 +869,10 @@ export async function runAcpPromptTurn({
     }
     if (sessionId && turnContext && client.activeTurns.get(sessionId) === turnContext) {
       client.activeTurns.delete(sessionId)
+    }
+    if (ephemeralSession) {
+      client.disposeSession(threadId)
+      clearMcpThreadCatalog(threadId)
     }
   }
 }

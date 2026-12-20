@@ -32,29 +32,6 @@ function setReadHtmlCache(key, value) {
 
 export { CODE_LANGUAGES, buildMermaidBlockHtml }
 
-export const NOTE_TEMPLATES = [
-  {
-    id: 'blank',
-    name: 'Catatan Kosong',
-    description: 'Lembar kosong bersih untuk langsung menulis catatan.',
-    buildBody: () => ''
-  },
-  {
-    id: 'summary',
-    name: 'Ringkasan Materi',
-    description: 'Struktur ringkas untuk discovery learning: konsep, cara kerja, dan referensi.',
-    buildBody: (title) =>
-      `## Konsep Utama\n\nJelaskan inti dari **${title}** dengan bahasamu sendiri.\n\n## Cara Kerja & Mekanisme\n\n- Poin mekanisme pertama\n- Poin mekanisme kedua\n\n## Contoh & Penerapan di Software Engineering\n\n\`\`\`plaintext\n// Tulis ilustrasi kode atau alur di sini\n\`\`\`\n\n## Daftar Periksa Pemahaman\n\n- [ ] Memahami definisi dan alasan penggunaan\n- [ ] Mampu menjelaskan trade-off utama\n- [ ] Sudah mengerjakan latihan terkait\n\n## Referensi Bacaan\n\n- \n`
-  },
-  {
-    id: 'concept',
-    name: 'Catatan Konsep',
-    description: 'Format terstruktur untuk definisi, rumus/analisis, dan koneksi konsep.',
-    buildBody: (title) =>
-      `## Definisi\n\n**${title}** adalah ...\n\n## Analisis & Trade-off\n\n| Aspek | Kelebihan | Keterbatasan |\n| --- | --- | --- |\n| Performa | | |\n| Kompleksitas | | |\n\n## Koneksi Konsep\n\n> Hubungkan catatan ini dengan topik lain menggunakan \`[[Nama Catatan]]\`.\n`
-  }
-]
-
 function escapeHtml(str) {
   return escapeCodeHtml(str)
 }

@@ -3,6 +3,7 @@ import crypto from 'crypto'
 
 const MAX_BODY_BYTES = 2 * 1024 * 1024
 const MAX_SSE_CLIENTS = 32
+const MAX_THREAD_CATALOG_ENTRIES = 64
 
 let sharedServer = null
 let sharedPort = 0
@@ -487,11 +488,22 @@ export function registerMcpTurnHandler(threadId, handler) {
   const nextTools = Array.isArray(handler?.tools) ? handler.tools : []
   const nextSig = getToolNamesSignature(nextTools)
   TURN_HANDLERS.set(key, handler)
+  THREAD_TOOLS_CATALOG.delete(key)
   THREAD_TOOLS_CATALOG.set(key, nextTools)
+  while (THREAD_TOOLS_CATALOG.size > MAX_THREAD_CATALOG_ENTRIES) {
+    const oldestKey = THREAD_TOOLS_CATALOG.keys().next().value
+    if (oldestKey === undefined) break
+    THREAD_TOOLS_CATALOG.delete(oldestKey)
+  }
   if (prevSig && nextSig !== prevSig) {
     notifyToolsListChanged(key)
   }
   return handler
+}
+
+export function clearMcpThreadCatalog(threadId) {
+  const key = String(threadId || 'default')
+  THREAD_TOOLS_CATALOG.delete(key)
 }
 
 export function unregisterMcpTurnHandler(threadId, expectedHandler = null) {

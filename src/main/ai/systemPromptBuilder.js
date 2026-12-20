@@ -1,5 +1,5 @@
 /**
- * Unified System Prompt Builder untuk Silicon AI Chat (Direct LLM & External ACP Agents).
+ * Unified System Prompt Builder untuk Silicon AI Chat (External ACP Agents + MCP).
  * Memisahkan Static Core Prefix (ramah prompt caching) dari Dynamic Session Suffix
  * serta memuat panduan skill secara kondisional untuk menghemat token.
  */

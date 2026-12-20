@@ -117,7 +117,7 @@ export function createWorkspaceTabController({
       await refs.noteEditorRef?.flushSave?.()
     }
     if (activeMainPane === 'roadmap' && (tab.kind !== 'roadmap' || tab.fieldName !== activeRoadmapField)) {
-      refs.fieldRoadmapRef?.flushPendingPersist?.()
+      await refs.fieldRoadmapRef?.flushPendingPersist?.()
     }
     if (activeMainPane === 'practice-item' && (tab.kind !== 'practice-item' || tab.path !== activePracticePath)) {
       await flushActiveCodingPracticeSave()

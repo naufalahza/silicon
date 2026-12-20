@@ -31,11 +31,11 @@ Berbeda dari kursus konvensional yang sekadar menyuapi materi jadi, **Silicon** 
 
 ## Fitur Utama
 
-- **Dual-Mode AI Architecture:**
-  - **Direct LLM Providers:** Mendukung **Google Gemini**, **Anthropic Claude**, **OpenAI**, serta inferensi lokal via **Ollama** dan **llama.cpp**.
-  - **External ACP Agents & Localhost MCP Bridge:** Terintegrasi dengan agen eksternal dari ACP Registry (`binary`, `npx`, `uvx`) melalui **Agent Client Protocol (ACP)** dan **Streamable HTTP MCP Bridge** lokal (`127.0.0.1`) yang diamankan dengan Bearer token serta validasi `Host`/`Origin`.
-  - **Modular AI Agents & Skills:** Mendukung 4 peran agen (`TEACHING_AGENT`, `RESEARCH_AGENT`, `CODING_AGENT`, `EVALUATION_AGENT`), katalog `SKILL.md` bawaan (`pseudocode`, `interactive-design`, `create-field`, `create-soal`) maupun kustom, serta composer chat dengan `@mention` konteks workspace dan `/skill` inline.
-  - **Zero-Fallback Transparency:** Tidak pernah jatuh diam-diam ke bank soal lokal palsu, template roadmap mini statis, atau respons AI tiruan; setiap kegagalan provider dilaporkan secara jujur dengan aksi pemulihan.
+- **Arsitektur AI Berbasis External ACP Agents & Localhost MCP Bridge:**
+  - **External ACP Agents & Localhost MCP Bridge:** Seluruh inferensi AI dijalankan melalui agen eksternal dari ACP Registry (`binary`, `npx`, `uvx`) via **Agent Client Protocol (ACP)** dan **Streamable HTTP MCP Bridge** lokal (`127.0.0.1`) yang diamankan dengan Bearer token serta validasi `Host`/`Origin`.
+  - **Modular AI Skills & Composer:** Mendukung katalog `SKILL.md` bawaan (`pseudocode`, `learn`, `create-soal`) maupun kustom, serta composer chat dengan `@mention` konteks workspace dan `/skill` inline.
+  - **Deteksi & Manajemen CLI Tools:** Mendukung deteksi otomatis dan kustomisasi path runtime bahasa pemrograman (Python, Node.js, TypeScript, C/C++, Go, Java, Rust) serta tool CLI lokal melalui `cliToolService`.
+  - **Zero-Fallback Transparency:** Tidak pernah jatuh diam-diam ke bank soal lokal palsu, template roadmap mini statis, atau respons AI tiruan; setiap kegagalan agen dilaporkan secara jujur dengan aksi pemulihan.
 - **Desain Desktop Modern:**
   - Tema **Atom One Dark** dan **Atom One Light** dengan tata letak terinspirasi dari **Obsidian**, **Zed**, dan **JetBrains IDE**.
   - Tipografi default **`Segoe UI`** & **`Consolas`** (dengan fallback font lokal variable `.woff2` **`Roboto`** & **`Roboto Mono`**) serta pemilih font sistem via `font-list`.
@@ -68,8 +68,7 @@ Nama_Workspace/
 │   ├── roadmaps.json               # Struktur Roadmap DAG per Field (schemaVersion: 4)
 │   └── ai/
 │       ├── threads/                # index.json + <threadId>.json
-│       ├── agents/                 # TEACHING/RESEARCH/CODING/EVALUATION_AGENT.md
-│       └── skills/<slug>/SKILL.md  # Skill modular bawaan & kustom
+│       └── skills/<slug>/SKILL.md  # Skill modular bawaan (pseudocode, learn, create-soal) & kustom
 ├── Note A.md                       # Catatan Markdown (.md) bebas di root atau sub-folder mana saja
 ├── image1.png                      # Aset gambar, PDF, data JSON, model 3D, slide, dll.
 ├── data.json

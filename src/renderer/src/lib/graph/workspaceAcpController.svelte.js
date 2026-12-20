@@ -96,7 +96,17 @@ export function createWorkspaceAcpController({ getWorkspacePath }) {
           .filter((a) => a.enabled !== false)
           .map((a) => ({ ...a, authenticated: Boolean(a.auth?.authenticated) }))
       }
-      if (!res) return
+      if (!res) {
+        externalModelsByAgent = {
+          ...externalModelsByAgent,
+          [agentId]: {
+            ...(externalModelsByAgent[agentId] || {}),
+            loading: false,
+            error: 'Tidak ada respons saat memuat daftar model agen.'
+          }
+        }
+        return
+      }
       externalModelsByAgent = {
         ...externalModelsByAgent,
         [agentId]: buildFetchedExternalModelEntry(res)

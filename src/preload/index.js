@@ -179,5 +179,5 @@ if (process.contextIsolated) {
     console.error('Failed to expose preload API:', error)
   }
 } else {
-  window.api = api
+  throw new Error('Silicon preload requires contextIsolation: true.')
 }

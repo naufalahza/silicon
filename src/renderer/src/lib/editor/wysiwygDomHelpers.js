@@ -228,6 +228,9 @@ export async function formatCodeBlockInDom(codeBlock, formatBtn, { onSync, onNot
   if (formatBtn) formatBtn.disabled = true
   try {
     const res = await formatCodeSnippet(raw, lang)
+    if (!codeEl.isConnected) return
+    const currentRaw = (codeEl.textContent || '').replace(/\r\n/g, '\n')
+    if (currentRaw !== raw) return
     if (!res.ok) {
       onNotify('Gagal merapikan kode', res.error || 'Periksa kembali sintaks kode pada blok ini.')
       return
@@ -238,14 +241,14 @@ export async function formatCodeBlockInDom(codeBlock, formatBtn, { onSync, onNot
     if (res.changed) {
       onSync()
     }
-    if (formatBtn) {
+    if (formatBtn && formatBtn.isConnected) {
       formatBtn.textContent = res.changed ? 'Dirapikan' : 'Sudah Rapi'
       setTimeout(() => {
         if (formatBtn.isConnected) formatBtn.textContent = 'Rapikan'
       }, 1300)
     }
   } finally {
-    if (formatBtn) formatBtn.disabled = false
+    if (formatBtn && formatBtn.isConnected) formatBtn.disabled = false
   }
 }
 

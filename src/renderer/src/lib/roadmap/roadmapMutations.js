@@ -287,18 +287,26 @@ export function createGroupInRoadmap(roadmap) {
 }
 
 export function updateGroupInRoadmap(roadmap, groupId, patch, liveMeasuredMap) {
-  const next = cloneRoadmap(roadmap)
-  const target = (next.groups || []).find((g) => g.id === groupId)
-  if (!target) return null
+  if (!roadmap || !Array.isArray(roadmap.groups)) return null
+  const groupIdx = roadmap.groups.findIndex((g) => g.id === groupId)
+  if (groupIdx === -1) return null
 
+  const target = {
+    ...roadmap.groups[groupIdx],
+    position: roadmap.groups[groupIdx].position
+      ? { ...roadmap.groups[groupIdx].position }
+      : { x: 0, y: 0 }
+  }
+  const nextGroups = roadmap.groups.slice()
+  nextGroups[groupIdx] = target
+
+  let nextNodes = roadmap.nodes || []
   if ('title' in patch) {
     const nextTitle = String(patch.title ?? '')
     target.title = nextTitle
-    for (const node of next.nodes || []) {
-      if (node.groupId === groupId) {
-        node.group = nextTitle
-      }
-    }
+    nextNodes = nextNodes.map((node) =>
+      node.groupId === groupId ? { ...node, group: nextTitle } : node
+    )
   }
   if ('level' in patch) {
     target.level = String(patch.level ?? '')
@@ -314,7 +322,7 @@ export function updateGroupInRoadmap(roadmap, groupId, patch, liveMeasuredMap) {
     }
   }
 
-  const members = (next.nodes || []).filter((n) => n.groupId === groupId)
+  const members = nextNodes.filter((n) => n.groupId === groupId)
   const memberBounds = computeGroupMemberBounds(target, members, liveMeasuredMap)
 
   if ('width' in patch && Number.isFinite(patch.width)) {
@@ -326,7 +334,11 @@ export function updateGroupInRoadmap(roadmap, groupId, patch, liveMeasuredMap) {
     target.height = Math.max(minH, Math.round(patch.height))
   }
 
-  return next
+  return {
+    ...roadmap,
+    groups: nextGroups,
+    nodes: nextNodes
+  }
 }
 
 export function deleteGroupInRoadmap(roadmap, groupId) {

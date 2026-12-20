@@ -216,7 +216,7 @@ export async function renderMermaidSvg(code = '', optionsOrTheme = {}) {
   }
 }
 
-export const renderPeleSvg = renderMermaidSvg
+
 
 function getBlockSourceCode(blockEl) {
   const codeEl = blockEl.querySelector('.wysiwyg-mermaid-source code')

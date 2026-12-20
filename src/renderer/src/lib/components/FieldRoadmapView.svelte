@@ -629,7 +629,11 @@
 
   function handleAutoLayoutRoadmap() {
     if (!currentRoadmap) return
-    flushPendingPersist()
+    if (persistTimer) {
+      clearTimeout(persistTimer)
+      persistTimer = null
+    }
+    pendingPersistPayload = null
     const next = JSON.parse(JSON.stringify(currentRoadmap))
     commitRoadmapMutation(next, { immediate: true, autoLayout: true })
   }
@@ -745,6 +749,11 @@
 </script>
 
 <svelte:window
+  onblur={() => {
+    liveGroupResize = null
+    liveDragPos = null
+    activeResizeCursor = ''
+  }}
   onkeydown={(e) => {
     if (e.key === 'Escape') {
       if (isEmptyFieldModalOpen && !isCreatingEmptyField) {

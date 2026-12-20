@@ -362,7 +362,7 @@ export function mergeRoadmapPlans(existingPlan, incomingPlan) {
 }
 
 /**
- * Memvalidasi kelengkapan node (>= 50), struktur percabangan DAG, dan pengelompokan tematik.
+ * Memvalidasi kelengkapan node (sesuai batas minNodes) dan pengelompokan tematik rencana roadmap.
  */
 export function validateRoadmapPlan(plan, { minNodes = MIN_ROADMAP_NODES } = {}) {
   const modules = Array.isArray(plan?.modules) ? plan.modules : []

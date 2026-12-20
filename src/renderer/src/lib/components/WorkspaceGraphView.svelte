@@ -210,7 +210,11 @@
     if (sessionSaveTimer) { clearTimeout(sessionSaveTimer); sessionSaveTimer = null }
     const wsPath = workspace?.path
     if (!wsPath || hydratedWorkspacePath !== wsPath) return
-    if (!sync) { try { await tabs.flushAllEditors() } catch {} }
+    if (sync) {
+      tabs.flushAllEditors().catch(() => {})
+    } else {
+      try { await tabs.flushAllEditors() } catch {}
+    }
     try {
       const serialized = JSON.stringify(buildWorkspaceSessionSnapshot())
       const plainSnapshot = JSON.parse(serialized)

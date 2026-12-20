@@ -317,7 +317,8 @@ export async function runStructuredAiCompletion({
       model: acpEffectiveModel,
       thinkingLevel: acpEffectiveThinking,
       mcpTools: [],
-      allowNoteCreation: false
+      allowNoteCreation: false,
+      ephemeralSession: true
     })
     const text = String(acpRes?.text || '').trim()
     if (!text) {

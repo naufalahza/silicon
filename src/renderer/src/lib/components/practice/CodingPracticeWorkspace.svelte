@@ -8,6 +8,18 @@
     getFieldBadgeStyle,
     getStatusMeta
   } from './practiceUtils.js'
+  import {
+    DEFAULT_DESC_WIDTH_PCT,
+    DEFAULT_AI_CHAT_WIDTH_PCT,
+    DEFAULT_CONSOLE_HEIGHT_PX,
+    loadPersistedCodingLayout,
+    savePersistedCodingLayout,
+    createCodingLayoutResizers,
+    buildCodingContextPayload,
+    inferLanguageFromFileName,
+    buildEditableFilesMap as buildEditableFilesMapFromList,
+    computeInitialMultiFileBuffers
+  } from './codingWorkspaceHelpers.js'
   import MonacoEditor from '../MonacoEditor.svelte'
   import CodingFileTabs from './CodingFileTabs.svelte'
   import CodingOutputConsole from './CodingOutputConsole.svelte'
@@ -71,50 +83,17 @@
   let totalTokensUsed = $state(0)
 
   function getCodingContextPayload() {
-    if (!item) return null
-    const entryFile = codingFiles.find((f) => f.isEntry) || codingFiles[0]
-    const currentCode = entryFile ? fileContents[entryFile.name] ?? code : code
-    const files = codingFiles.map((file) => ({
-      name: String(file.name || ''),
-      content: file.readOnly
-        ? String(file.content ?? '')
-        : String(
-            Object.prototype.hasOwnProperty.call(fileContents, file.name)
-              ? fileContents[file.name]
-              : file.content ?? ''
-          ),
-      readOnly: Boolean(file.readOnly),
-      isEntry: Boolean(file.isEntry)
-    }))
-    return {
-      filePath: String(item.path || ''),
-      title: String(item.title || ''),
-      field: String(item.field || ''),
-      difficulty: item.difficulty ?? null,
-      codingMode: String(codingMode || 'implementation'),
-      language: String(language || ''),
-      descriptionMarkdown: String(item.descriptionMarkdown || ''),
-      visibleTestCases: (Array.isArray(visibleTestCases) ? visibleTestCases : []).map((tc) => ({
-        description: String(tc?.description || ''),
-        input: String(tc?.input ?? ''),
-        expectedOutput: String(tc?.expectedOutput ?? '')
-      })),
-      bugIdentification: bugIdentification?.enabled
-        ? {
-            enabled: true,
-            prompt: String(bugIdentification.prompt || '')
-          }
-        : null,
-      currentCode: String(currentCode ?? ''),
-      files,
-      lastRun: activeRunResult
-        ? {
-            passed: Number(activeRunResult.passed) || 0,
-            total: Number(activeRunResult.total) || 0,
-            allPassed: Boolean(activeRunResult.allPassed)
-          }
-        : null
-    }
+    return buildCodingContextPayload({
+      item,
+      codingFiles,
+      fileContents,
+      code,
+      codingMode,
+      language,
+      visibleTestCases,
+      bugIdentification,
+      activeRunResult
+    })
   }
 
   function recordUsageTokens(usage) {
@@ -127,52 +106,11 @@
     }
   }
 
-  const LAYOUT_STORAGE_KEY = 'silicon.codingPractice.layout.v1'
-  const DEFAULT_DESC_WIDTH_PCT = 28
-  const DEFAULT_AI_CHAT_WIDTH_PCT = 26
-  const DEFAULT_CONSOLE_HEIGHT_PX = 325
-
-  function clampNumber(value, min, max, fallback) {
-    const num = Number(value)
-    if (!Number.isFinite(num)) return fallback
-    return Math.min(max, Math.max(min, num))
-  }
-
-  function loadPersistedLayout() {
-    try {
-      const raw = window.localStorage.getItem(LAYOUT_STORAGE_KEY)
-      if (!raw) return null
-      const parsed = JSON.parse(raw)
-      if (!parsed || typeof parsed !== 'object') return null
-      const hasConsoleHeight = Number.isFinite(Number(parsed.consoleHeightPx))
-      return {
-        descWidthPct: clampNumber(parsed.descWidthPct, 18, 55, DEFAULT_DESC_WIDTH_PCT),
-        aiChatWidthPct: clampNumber(parsed.aiChatWidthPct, 18, 45, DEFAULT_AI_CHAT_WIDTH_PCT),
-        consoleHeightPx: hasConsoleHeight
-          ? Math.round(clampNumber(parsed.consoleHeightPx, 140, 900, DEFAULT_CONSOLE_HEIGHT_PX))
-          : null
-      }
-    } catch {
-      return null
-    }
-  }
-
   function savePersistedLayout() {
-    try {
-      window.localStorage.setItem(
-        LAYOUT_STORAGE_KEY,
-        JSON.stringify({
-          descWidthPct: Math.round(descWidthPct * 10) / 10,
-          aiChatWidthPct: Math.round(aiChatWidthPct * 10) / 10,
-          consoleHeightPx: Math.round(consoleHeightPx)
-        })
-      )
-    } catch {
-      // Ignore storage quota or restricted context errors
-    }
+    savePersistedCodingLayout({ descWidthPct, aiChatWidthPct, consoleHeightPx })
   }
 
-  const initialLayout = typeof window !== 'undefined' ? loadPersistedLayout() : null
+  const initialLayout = loadPersistedCodingLayout()
 
   let bugSelectedOption = $state(null)
   let bugAnswerText = $state('')
@@ -283,58 +221,20 @@
       isSwitchingLanguage
   )
 
-  function inferLanguageFromFileName(fileName, fallbackLang) {
-    const lower = String(fileName || '').toLowerCase()
-    if (lower.endsWith('.py')) return 'Python'
-    if (lower.endsWith('.js') || lower.endsWith('.mjs') || lower.endsWith('.cjs')) return 'JavaScript'
-    if (lower.endsWith('.ts')) return 'TypeScript'
-    if (/\.(cpp|cc|cxx|hpp|hh|hxx|h)$/.test(lower)) return fallbackLang === 'C' && lower.endsWith('.h') ? 'C' : 'C++'
-    if (lower.endsWith('.c')) return 'C'
-    if (lower.endsWith('.go')) return 'Go'
-    if (lower.endsWith('.java')) return 'Java'
-    if (lower.endsWith('.rs')) return 'Rust'
-    if (lower.endsWith('.json')) return 'json'
-    if (lower.endsWith('.md')) return 'markdown'
-    return fallbackLang
-  }
-
   const activeEditorLanguage = $derived(
     inferLanguageFromFileName(activeFile?.name, language)
   )
 
   function buildEditableFilesMap(sourceMap = fileContents) {
-    const map = {}
-    for (const file of codingFiles) {
-      if (file.readOnly) continue
-      map[file.name] = Object.prototype.hasOwnProperty.call(sourceMap, file.name)
-        ? sourceMap[file.name]
-        : String(file.content ?? '')
-    }
-    return map
+    return buildEditableFilesMapFromList(codingFiles, sourceMap)
   }
 
   function initMultiFileBuffers(targetItem) {
-    const rawFiles = Array.isArray(targetItem?.codingFiles) ? targetItem.codingFiles : []
-    if (rawFiles.length > 0) {
-      const nextMap = {}
-      for (const file of rawFiles) {
-        nextMap[file.name] = String(file.content ?? '')
-      }
-      const entry = rawFiles.find((f) => f.isEntry) || rawFiles.find((f) => !f.readOnly) || rawFiles[0]
-      fileContents = nextMap
-      activeFileName = entry?.name || ''
-      dirtyFiles = {}
-      code = entry ? nextMap[entry.name] : ''
-      return
-    }
-    const fallbackName = targetItem?.meta?.solution_file
-      ? targetItem.meta.solution_file.split('/').pop()
-      : `solution (${targetItem?.meta?.language || targetItem?.spec?.language || 'Python'})`
-    const initialCode = targetItem?.studentCode ?? targetItem?.spec?.starterCode ?? ''
-    fileContents = { [fallbackName]: initialCode }
-    activeFileName = fallbackName
+    const initial = computeInitialMultiFileBuffers(targetItem)
+    fileContents = initial.fileContents
+    activeFileName = initial.activeFileName
     dirtyFiles = {}
-    code = initialCode
+    code = initial.code
   }
 
   function clearScheduledSave(clearPending = false) {
@@ -839,116 +739,30 @@
     isAiChatOpen = !isAiChatOpen
   }
 
-  function startDescSplitResize(e) {
-    e.preventDefault()
-    activeResizeCleanup?.()
-    isResizingDescSplit = true
-    const onMove = (moveEvent) => {
-      if (!splitContainerEl) return
-      const rect = splitContainerEl.getBoundingClientRect()
-      if (rect.width <= 0) return
-      const pct = ((moveEvent.clientX - rect.left) / rect.width) * 100
-      const maxPct = isAiChatOpen ? Math.max(20, 72 - aiChatWidthPct) : 55
-      descWidthPct = Math.min(maxPct, Math.max(18, pct))
-    }
-    const cleanup = () => {
-      isResizingDescSplit = false
-      savePersistedLayout()
-      window.removeEventListener('mousemove', onMove)
-      window.removeEventListener('mouseup', cleanup)
-      window.removeEventListener('blur', cleanup)
-      if (activeResizeCleanup === cleanup) activeResizeCleanup = null
-    }
-    activeResizeCleanup = cleanup
-    window.addEventListener('mousemove', onMove)
-    window.addEventListener('mouseup', cleanup)
-    window.addEventListener('blur', cleanup)
-  }
+  const layoutResizers = createCodingLayoutResizers({
+    getSplitContainerEl: () => splitContainerEl,
+    getEditorPaneEl: () => editorPaneEl,
+    getState: () => ({ isAiChatOpen, aiChatWidthPct, descWidthPct, consoleExpanded, consoleHeightPx }),
+    setState: (patch) => {
+      if ('isResizingDescSplit' in patch) isResizingDescSplit = patch.isResizingDescSplit
+      if ('isResizingAiChatSplit' in patch) isResizingAiChatSplit = patch.isResizingAiChatSplit
+      if ('isResizingConsole' in patch) isResizingConsole = patch.isResizingConsole
+      if ('descWidthPct' in patch) descWidthPct = patch.descWidthPct
+      if ('aiChatWidthPct' in patch) aiChatWidthPct = patch.aiChatWidthPct
+      if ('consoleExpanded' in patch) consoleExpanded = patch.consoleExpanded
+      if ('consoleHeightPx' in patch) consoleHeightPx = patch.consoleHeightPx
+      if ('hasUserResizedConsole' in patch) hasUserResizedConsole = patch.hasUserResizedConsole
+    },
+    onPersist: savePersistedLayout
+  })
+  activeResizeCleanup = () => layoutResizers.dispose()
 
-  function resetDescWidth() {
-    descWidthPct = DEFAULT_DESC_WIDTH_PCT
-    savePersistedLayout()
-  }
-
-  function startAiChatSplitResize(e) {
-    e.preventDefault()
-    activeResizeCleanup?.()
-    isResizingAiChatSplit = true
-    const onMove = (moveEvent) => {
-      if (!splitContainerEl) return
-      const rect = splitContainerEl.getBoundingClientRect()
-      if (rect.width <= 0) return
-      const pct = ((rect.right - moveEvent.clientX) / rect.width) * 100
-      const maxPct = Math.max(20, 72 - descWidthPct)
-      aiChatWidthPct = Math.min(maxPct, Math.max(18, pct))
-    }
-    const cleanup = () => {
-      isResizingAiChatSplit = false
-      savePersistedLayout()
-      window.removeEventListener('mousemove', onMove)
-      window.removeEventListener('mouseup', cleanup)
-      window.removeEventListener('blur', cleanup)
-      if (activeResizeCleanup === cleanup) activeResizeCleanup = null
-    }
-    activeResizeCleanup = cleanup
-    window.addEventListener('mousemove', onMove)
-    window.addEventListener('mouseup', cleanup)
-    window.addEventListener('blur', cleanup)
-  }
-
-  function resetAiChatWidth() {
-    aiChatWidthPct = DEFAULT_AI_CHAT_WIDTH_PCT
-    savePersistedLayout()
-  }
-
-  function startConsoleResize(e) {
-    e.preventDefault()
-    if (!editorPaneEl) return
-    activeResizeCleanup?.()
-    if (!consoleExpanded) {
-      consoleExpanded = true
-    }
-    isResizingConsole = true
-    hasUserResizedConsole = true
-    const startY = e.clientY
-    const startHeight = consoleHeightPx
-
-    const onMove = (moveEvent) => {
-      if (!editorPaneEl) return
-      const rect = editorPaneEl.getBoundingClientRect()
-      const maxH = Math.max(220, rect.height - 150)
-      const minH = 140
-      const deltaY = startY - moveEvent.clientY
-      consoleHeightPx = Math.round(Math.min(maxH, Math.max(minH, startHeight + deltaY)))
-    }
-
-    const cleanup = () => {
-      isResizingConsole = false
-      savePersistedLayout()
-      window.removeEventListener('mousemove', onMove)
-      window.removeEventListener('mouseup', cleanup)
-      window.removeEventListener('blur', cleanup)
-      if (activeResizeCleanup === cleanup) activeResizeCleanup = null
-    }
-    activeResizeCleanup = cleanup
-    window.addEventListener('mousemove', onMove)
-    window.addEventListener('mouseup', cleanup)
-    window.addEventListener('blur', cleanup)
-  }
-
-  function resetConsoleHeight() {
-    if (!consoleExpanded) {
-      consoleExpanded = true
-    }
-    if (editorPaneEl) {
-      const h = editorPaneEl.getBoundingClientRect().height
-      consoleHeightPx = Math.round(Math.min(390, Math.max(280, h * 0.4)))
-    } else {
-      consoleHeightPx = DEFAULT_CONSOLE_HEIGHT_PX
-    }
-    hasUserResizedConsole = true
-    savePersistedLayout()
-  }
+  const startDescSplitResize = (e) => layoutResizers.startDescSplitResize(e)
+  const resetDescWidth = () => layoutResizers.resetDescWidth()
+  const startAiChatSplitResize = (e) => layoutResizers.startAiChatSplitResize(e)
+  const resetAiChatWidth = () => layoutResizers.resetAiChatWidth()
+  const startConsoleResize = (e) => layoutResizers.startConsoleResize(e)
+  const resetConsoleHeight = () => layoutResizers.resetConsoleHeight()
 
   function handleWorkspaceKeydown(e) {
     if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key.toLowerCase() === 'r') {
