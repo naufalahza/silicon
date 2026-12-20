@@ -1,33 +1,20 @@
 <script>
   import { onMount, tick } from 'svelte'
-  import {
-    FileText,
-    Lightbulb,
-    Sparkles,
-    Lock,
-    Unlock,
-    Eye,
-    EyeOff
-  } from 'lucide-svelte'
+  import { Lock } from 'lucide-svelte'
   import {
     CODING_LANGUAGES,
     getCodingModeMeta,
     getLanguageModeMeta,
     getDifficultyMeta,
     getFieldBadgeStyle,
-    getStatusMeta,
-    renderPracticeMarkdown
+    getStatusMeta
   } from './practiceUtils.js'
   import MonacoEditor from '../MonacoEditor.svelte'
   import CodingFileTabs from './CodingFileTabs.svelte'
   import CodingOutputConsole from './CodingOutputConsole.svelte'
   import CodingHeaderBar from './CodingHeaderBar.svelte'
-  import CodingBugIdentificationCard from './CodingBugIdentificationCard.svelte'
+  import CodingDescriptionPane from './CodingDescriptionPane.svelte'
   import AiFieldCreationChat from '../AiFieldCreationChat.svelte'
-  import { mermaidAction } from '$lib/markdown/mermaidRenderer.js'
-  import { embedAction } from '$lib/markdown/embedRenderer.js'
-  import { footnoteAction } from '$lib/markdown/footnotePlugin.js'
-  import { workspaceLinkAction } from '$lib/markdown/workspaceLinkPlugin.js'
 
   let {
     item,
@@ -73,12 +60,10 @@
   let loadedFileId = $state('')
   let loadedLangKey = $state('')
   let saveState = $state('saved')
-  let leftTab = $state('description')
-  let hasOpenedReviewChat = $state(false)
   let reviewThreadId = $state(null)
   let reviewChatRef = $state(null)
+  let descPaneRef = $state(null)
   let consoleExpanded = $state(true)
-  let revealedHints = $state({})
 
   let isRunning = $state(false)
   let isSubmitting = $state(false)
@@ -147,11 +132,13 @@
   let bugAnswerText = $state('')
   let isEvaluatingBug = $state(false)
   let bugEvalError = $state(null)
-  let bugCardEl = $state(null)
 
   let leftWidthPct = $state(44)
+  let descHeightPct = $state(58)
   let isResizingSplit = $state(false)
+  let isResizingLeftSplit = $state(false)
   let splitContainerEl = $state(null)
+  let leftPaneEl = $state(null)
 
   let rightPaneEl = $state(null)
   let workspaceEl = $state(null)
@@ -353,9 +340,6 @@
       isEvaluatingBug = false
       isSwitchingLanguage = false
       activeRunResult = item?.spec?.lastRun || null
-      revealedHints = {}
-      leftTab = 'description'
-      hasOpenedReviewChat = false
       reviewThreadId = item?.aiSessionThreadId || null
 
       const bugId = item?.spec?.bugIdentification || null
@@ -624,10 +608,7 @@
   }
 
   function scrollToBugIdentification() {
-    leftTab = 'description'
-    requestAnimationFrame(() => {
-      bugCardEl?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-    })
+    descPaneRef?.scrollToBugIdentification?.()
   }
 
   function handleResetStarterCode() {
@@ -776,8 +757,6 @@
 
       if (appendRes?.ok && appendRes.thread) {
         reviewThreadId = appendRes.thread.id
-        hasOpenedReviewChat = true
-        leftTab = 'review'
         await tick()
         reviewChatRef?.applyExternalThread?.(appendRes.thread)
         onThreadsUpdated()
@@ -870,6 +849,34 @@
     }
   }
 
+  function startLeftSplitResize(e) {
+    e.preventDefault()
+    activeResizeCleanup?.()
+    isResizingLeftSplit = true
+    const onMove = (moveEvent) => {
+      if (!leftPaneEl) return
+      const rect = leftPaneEl.getBoundingClientRect()
+      if (rect.height <= 0) return
+      const pct = ((moveEvent.clientY - rect.top) / rect.height) * 100
+      descHeightPct = Math.min(82, Math.max(20, pct))
+    }
+    const cleanup = () => {
+      isResizingLeftSplit = false
+      window.removeEventListener('mousemove', onMove)
+      window.removeEventListener('mouseup', cleanup)
+      window.removeEventListener('blur', cleanup)
+      if (activeResizeCleanup === cleanup) activeResizeCleanup = null
+    }
+    activeResizeCleanup = cleanup
+    window.addEventListener('mousemove', onMove)
+    window.addEventListener('mouseup', cleanup)
+    window.addEventListener('blur', cleanup)
+  }
+
+  function resetLeftSplitHeight() {
+    descHeightPct = 58
+  }
+
   function handleWorkspaceKeydown(e) {
     if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key.toLowerCase() === 'r') {
       if (isRunning || isSubmitting || isBugGateActive) return
@@ -896,17 +903,14 @@
     el.addEventListener('keydown', handleWorkspaceKeydown)
     return () => el.removeEventListener('keydown', handleWorkspaceKeydown)
   })
-
-  function toggleHint(idx) {
-    revealedHints = { ...revealedHints, [idx]: !revealedHints[idx] }
-  }
 </script>
 
 <div
   bind:this={workspaceEl}
   role="region"
   aria-label="Ruang Latihan Coding"
-  class="h-full w-full min-w-0 flex flex-col bg-[var(--bg-primary)] overflow-hidden {isResizingConsole
+  class="h-full w-full min-w-0 flex flex-col bg-[var(--bg-primary)] overflow-hidden {isResizingConsole ||
+  isResizingLeftSplit
     ? 'select-none cursor-row-resize'
     : ''}"
 >
@@ -950,243 +954,95 @@
     class="flex-1 min-h-0 flex overflow-hidden {isResizingSplit ? 'select-none cursor-col-resize' : ''}"
   >
     <section
-      class="h-full flex flex-col border-r border-[var(--border-color)] bg-[var(--bg-primary)] min-w-[260px]"
+      bind:this={leftPaneEl}
+      class="h-full flex flex-col border-r border-[var(--border-color)] bg-[var(--bg-primary)] min-w-[260px] overflow-hidden"
       style={`width: ${leftWidthPct}%;`}
     >
-      <div
-        class="shrink-0 flex items-center justify-between gap-2 px-3 py-2 border-b border-[var(--border-subtle)] bg-[var(--bg-secondary)]/60"
-      >
-        <div class="flex items-center gap-1">
-          <button
-            type="button"
-            onclick={() => (leftTab = 'description')}
-            class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors
-              {leftTab === 'description'
-                ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-color)]'
-                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
-          >
-            <FileText class="w-3.5 h-3.5" />
-            <span>Deskripsi</span>
-          </button>
-
-          <button
-            type="button"
-            onclick={() => (leftTab = 'hints')}
-            class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors
-              {leftTab === 'hints'
-                ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-color)]'
-                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
-          >
-            <Lightbulb class="w-3.5 h-3.5" />
-            <span>Petunjuk</span>
-            {#if hints.length > 0}
-              <span class="text-[10px] font-sans px-1.5 rounded bg-[var(--bg-primary)] text-[var(--text-muted)]">
-                {hints.length}
-              </span>
-            {/if}
-          </button>
-
-          <button
-            type="button"
-            onclick={() => {
-              leftTab = 'review'
-              hasOpenedReviewChat = true
-            }}
-            class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors
-              {leftTab === 'review'
-                ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-color)]'
-                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
-          >
-            <Sparkles class="w-3.5 h-3.5" />
-            <span>Review AI</span>
-          </button>
-        </div>
-
-        {#if isDebugging && bugIdentification?.enabled}
-          <button
-            type="button"
-            onclick={scrollToBugIdentification}
-            class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[11px] font-medium border transition-colors"
-            style={isBugGateActive
-              ? 'background-color: color-mix(in srgb, var(--accent-yellow) 12%, transparent); color: var(--accent-yellow); border-color: color-mix(in srgb, var(--accent-yellow) 34%, transparent);'
-              : 'background-color: color-mix(in srgb, var(--accent-green) 12%, transparent); color: var(--accent-green); border-color: color-mix(in srgb, var(--accent-green) 32%, transparent);'}
-          >
-            {#if isBugGateActive}
-              <Lock class="w-3 h-3" />
-              <span>Tahap 1/2: Identifikasi</span>
-            {:else}
-              <Unlock class="w-3 h-3" />
-              <span>Tahap 2/2: Perbaikan</span>
-            {/if}
-          </button>
-        {/if}
+      <div class="min-h-[120px] shrink-0 overflow-hidden" style={`height: ${descHeightPct}%;`}>
+        <CodingDescriptionPane
+          bind:this={descPaneRef}
+          {item}
+          {workspacePath}
+          {isDebugging}
+          {isBugGateActive}
+          {bugIdentification}
+          {bugOptionEntries}
+          bind:bugSelectedOption
+          bind:bugAnswerText
+          {isEvaluatingBug}
+          bind:bugEvalError
+          {visibleTestCases}
+          {hiddenCount}
+          {hints}
+          onEvaluateBug={handleEvaluateBugIdentification}
+          {onOpenSettings}
+          {onOpenNoteFile}
+          {onNotify}
+        />
       </div>
 
-      <div
-        use:mermaidAction
-        use:embedAction={{ workspacePath: workspacePath || '', notePath: item?.path || '', onOpenNoteFile }}
-        use:footnoteAction
-        use:workspaceLinkAction={{ workspacePath: workspacePath || '', notePath: item?.path || '', onOpenNoteFile, onNotify }}
-        class={leftTab === 'review' ? 'hidden' : 'flex-1 overflow-y-auto p-5 space-y-5'}
-      >
-        {#if leftTab === 'description'}
-          <div class="note-wysiwyg-prose text-[13.5px] leading-relaxed text-[var(--text-primary)]">
-            {@html renderPracticeMarkdown(item?.descriptionMarkdown || '')}
-          </div>
-
-          {#if isDebugging && bugIdentification?.enabled}
-            <CodingBugIdentificationCard
-              {bugIdentification}
-              {bugOptionEntries}
-              bind:bugSelectedOption
-              bind:bugAnswerText
-              {isEvaluatingBug}
-              bind:bugEvalError
-              bind:cardEl={bugCardEl}
-              onEvaluate={handleEvaluateBugIdentification}
-              {onOpenSettings}
-            />
-          {/if}
-
-          {#if visibleTestCases.length > 0}
-            <div class="space-y-3 pt-2 border-t border-[var(--border-subtle)]">
-              <div class="flex items-center justify-between gap-2">
-                <h2 class="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                  Contoh Uji (Stdin / Stdout)
-                </h2>
-                {#if hiddenCount > 0}
-                  <span class="inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
-                    <Lock class="w-3 h-3" />
-                    +{hiddenCount} kasus tersembunyi saat Kirim
-                  </span>
-                {/if}
-              </div>
-
-              {#each visibleTestCases as tc, idx (tc.id || idx)}
-                <div
-                  class="rounded-lg border border-[var(--border-color)] bg-[var(--bg-secondary)]/70 p-3.5 space-y-2.5"
-                >
-                  <div class="text-xs font-medium text-[var(--text-primary)]">
-                    Contoh {idx + 1}{tc.description ? ` — ${tc.description}` : ''}
-                  </div>
-                  <div class="grid grid-cols-1 gap-2">
-                    <div>
-                      <div class="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-1">
-                        Input
-                      </div>
-                      <pre
-                        class="text-xs font-mono p-2.5 rounded-md bg-[var(--bg-primary)] border border-[var(--border-subtle)] text-[var(--text-primary)] overflow-x-auto whitespace-pre-wrap"
-                      >{tc.input || '(kosong)'}</pre>
-                    </div>
-                    <div>
-                      <div class="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-1">
-                        Output yang Diharapkan
-                      </div>
-                      <pre
-                        class="text-xs font-mono p-2.5 rounded-md bg-[var(--bg-primary)] border border-[var(--border-subtle)] text-[var(--accent-green)] overflow-x-auto whitespace-pre-wrap"
-                      >{tc.expectedOutput || '(kosong)'}</pre>
-                    </div>
-                  </div>
-                </div>
-              {/each}
-            </div>
-          {/if}
-        {:else if leftTab === 'hints'}
-          {#if hints.length === 0}
-            <div class="py-10 text-center space-y-2">
-              <Lightbulb class="w-7 h-7 mx-auto text-[var(--text-muted)]/60" />
-              <p class="text-xs text-[var(--text-secondary)]">
-                Belum ada petunjuk tambahan untuk tantangan ini.
-              </p>
-            </div>
-          {:else}
-            <div class="space-y-3">
-              <p class="text-xs text-[var(--text-secondary)] leading-relaxed">
-                Buka petunjuk satu per satu apabila kamu membutuhkan arahan pendekatan tanpa membocorkan solusi penuh.
-              </p>
-              {#each hints as hintText, idx (idx)}
-                {@const isOpen = Boolean(revealedHints[idx])}
-                <div class="rounded-lg border border-[var(--border-color)] bg-[var(--bg-secondary)]/70 overflow-hidden">
-                  <button
-                    type="button"
-                    onclick={() => toggleHint(idx)}
-                    class="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
-                  >
-                    <span class="inline-flex items-center gap-2">
-                      <Lightbulb class="w-3.5 h-3.5 text-[var(--accent-yellow)]" />
-                      <span>Petunjuk {idx + 1}</span>
-                    </span>
-                    <span class="inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
-                      {#if isOpen}
-                        <EyeOff class="w-3.5 h-3.5" />
-                        Sembunyikan
-                      {:else}
-                        <Eye class="w-3.5 h-3.5" />
-                        Tampilkan
-                      {/if}
-                    </span>
-                  </button>
-                  {#if isOpen}
-                    <div
-                      class="px-3.5 pb-3.5 pt-2 border-t border-[var(--border-subtle)] note-wysiwyg-prose text-[13px] text-[var(--text-primary)]"
-                    >
-                      {@html renderPracticeMarkdown(hintText)}
-                    </div>
-                  {/if}
-                </div>
-              {/each}
-            </div>
-          {/if}
-        {/if}
+      <div class="relative h-0 shrink-0 z-20">
+        <button
+          type="button"
+          aria-label="Ubah tinggi panel deskripsi dan chat AI"
+          onmousedown={startLeftSplitResize}
+          ondblclick={resetLeftSplitHeight}
+          title="Seret ke atas/bawah untuk mengubah tinggi panel deskripsi dan chat AI (klik ganda untuk reset)"
+          class="group absolute inset-x-0 -top-1 h-2 cursor-row-resize bg-transparent p-0 border-0 flex items-center justify-center select-none focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-blue)]"
+        >
+          <span
+            class="pointer-events-none block w-full h-[2px] transition-colors {isResizingLeftSplit
+              ? 'bg-[var(--accent-blue)]'
+              : 'bg-transparent group-hover:bg-[var(--accent-blue)]/65'}"
+          ></span>
+        </button>
       </div>
 
-      {#if hasOpenedReviewChat}
-        <div class={leftTab === 'review' ? 'flex-1 min-h-0 flex flex-col overflow-hidden' : 'hidden'}>
-          <AiFieldCreationChat
-            bind:this={reviewChatRef}
-            workspacePath={workspacePath || ''}
-            initialThreadId={reviewThreadId}
-            codingContext={getCodingContextPayload}
-            {fields}
-            {allNotes}
-            {roadmaps}
-            {fileTree}
-            isSidebarMode={true}
-            isExpanded={false}
-            isTabMode={true}
-            bind:selectedModel
-            bind:selectedThinking
-            bind:selectedAgentMode
-            bind:selectedExternalAgentId
-            {aiModels}
-            {acpAgents}
-            {thinkingLevels}
-            {externalAgentModelsState}
-            {selectedExternalModel}
-            {selectedExternalThinking}
-            {onAiDefaultsChanged}
-            {onFetchExternalAgentModels}
-            {onSelectExternalModel}
-            {onSelectExternalThinking}
-            {onRefreshModels}
-            onOpenAiSettings={(tab = 'ai') => onOpenSettings(tab)}
-            {onOpenAcpRegistry}
-            {onWorkspaceDataUpdated}
-            {onOpenRoadmap}
-            {onOpenNoteFile}
-            {onOpenPracticeFile}
-            {onNotify}
-            {onPracticeCreated}
-            {onThreadsUpdated}
-            onThreadCleared={() => {
-              reviewThreadId = null
-            }}
-            onActiveThreadChanged={(id) => {
-              if (id) reviewThreadId = id
-            }}
-          />
-        </div>
-      {/if}
+      <div class="flex-1 min-h-[140px] flex flex-col overflow-hidden border-t border-[var(--border-color)]">
+        <AiFieldCreationChat
+          bind:this={reviewChatRef}
+          workspacePath={workspacePath || ''}
+          initialThreadId={reviewThreadId}
+          codingContext={getCodingContextPayload}
+          {fields}
+          {allNotes}
+          {roadmaps}
+          {fileTree}
+          isSidebarMode={true}
+          isExpanded={false}
+          isTabMode={true}
+          bind:selectedModel
+          bind:selectedThinking
+          bind:selectedAgentMode
+          bind:selectedExternalAgentId
+          {aiModels}
+          {acpAgents}
+          {thinkingLevels}
+          {externalAgentModelsState}
+          {selectedExternalModel}
+          {selectedExternalThinking}
+          {onAiDefaultsChanged}
+          {onFetchExternalAgentModels}
+          {onSelectExternalModel}
+          {onSelectExternalThinking}
+          {onRefreshModels}
+          onOpenAiSettings={(tab = 'ai') => onOpenSettings(tab)}
+          {onOpenAcpRegistry}
+          {onWorkspaceDataUpdated}
+          {onOpenRoadmap}
+          {onOpenNoteFile}
+          {onOpenPracticeFile}
+          {onNotify}
+          {onPracticeCreated}
+          {onThreadsUpdated}
+          onThreadCleared={() => {
+            reviewThreadId = null
+          }}
+          onActiveThreadChanged={(id) => {
+            if (id) reviewThreadId = id
+          }}
+        />
+      </div>
     </section>
 
     <div class="relative w-0 shrink-0 z-20">

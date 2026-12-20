@@ -272,7 +272,7 @@ AI **hanya** diizinkan menyusun latihan pada rentang bilangan bulat **1 sampai 5
 | **4** | Analisis Mendalam | Evaluasi kasus tepi, analisis kompleksitas/trade-off, sintesis multi-langkah |
 | **5** | Persiapan Ujian Sarjana | Masalah komprehensif setara UTS/UAS perguruan tinggi yang menuntut penalaran utuh |
 
-*(Level 6–10 hanya diperuntukkan bagi impor soal buatan manusia atau OCR — AI dilarang keras menetapkan kesulitan di atas 5.)*
+*(Level 6–10 hanya diperuntukkan bagi impor soal buatan manusia entah dari textbook/website/course — AI dilarang keras menetapkan kesulitan di atas 5.)*
 
 ### 2. Kategori Latihan Soal (\`category: "questions"\`)
 
