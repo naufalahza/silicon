@@ -1,8 +1,6 @@
 <script>
   import {
-    Bug,
     Unlock,
-    Lock,
     Check,
     Lightbulb,
     AlertTriangle,
@@ -42,28 +40,14 @@
     : 'background-color: color-mix(in srgb, var(--accent-yellow) 6%, var(--bg-secondary)); border-color: color-mix(in srgb, var(--accent-yellow) 36%, transparent);'}
 >
   <div class="flex items-start justify-between gap-2">
-    <div class="flex items-center gap-2">
-      <span
-        class="w-6 h-6 rounded-lg flex items-center justify-center shrink-0 border"
-        style={isBugCorrect
-          ? 'background-color: color-mix(in srgb, var(--accent-green) 16%, transparent); color: var(--accent-green); border-color: color-mix(in srgb, var(--accent-green) 36%, transparent);'
-          : 'background-color: color-mix(in srgb, var(--accent-yellow) 16%, transparent); color: var(--accent-yellow); border-color: color-mix(in srgb, var(--accent-yellow) 36%, transparent);'}
-      >
-        {#if isBugCorrect}
-          <Unlock class="w-3.5 h-3.5" />
-        {:else}
-          <Bug class="w-3.5 h-3.5" />
-        {/if}
-      </span>
-      <div>
-        <div class="text-xs font-semibold text-[var(--text-primary)]">
-          Tahap 1 · Identifikasi Masalah
-        </div>
-        <div class="text-[11px] text-[var(--text-muted)]">
-          {isBugCorrect
-            ? 'Akar masalah terverifikasi — editor kode kini terbuka untuk Tahap 2.'
-            : 'Identifikasi penyebab bug pada kode di sebelah kanan untuk membuka editor.'}
-        </div>
+    <div>
+      <div class="text-xs font-semibold text-[var(--text-primary)]">
+        Identifikasi Masalah
+      </div>
+      <div class="text-[11px] text-[var(--text-muted)]">
+        {isBugCorrect
+          ? 'Akar masalah terverifikasi — editor kode kini terbuka untuk Tahap 2.'
+          : 'Identifikasi penyebab bug pada kode di sebelah kanan untuk membuka editor.'}
       </div>
     </div>
 
@@ -74,14 +58,6 @@
       >
         <Check class="w-3 h-3" />
         <span>Terbuka</span>
-      </span>
-    {:else}
-      <span
-        class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-medium border shrink-0"
-        style="background-color: color-mix(in srgb, var(--accent-yellow) 14%, transparent); color: var(--accent-yellow); border-color: color-mix(in srgb, var(--accent-yellow) 34%, transparent);"
-      >
-        <Lock class="w-3 h-3" />
-        <span>Wajib</span>
       </span>
     {/if}
   </div>

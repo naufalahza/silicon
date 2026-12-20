@@ -3,7 +3,6 @@
   import { Lock } from 'lucide-svelte'
   import {
     CODING_LANGUAGES,
-    getCodingModeMeta,
     getLanguageModeMeta,
     getDifficultyMeta,
     getFieldBadgeStyle,
@@ -203,7 +202,6 @@
   const spec = $derived(item?.spec || {})
   const codingMode = $derived(spec?.codingMode || item?.meta?.coding_mode || 'implementation')
   const isDebugging = $derived(codingMode === 'debugging')
-  const codingModeMeta = $derived(getCodingModeMeta(codingMode))
 
   const language = $derived(item?.meta?.language || spec?.language || 'Python')
   const languageMode = $derived(spec?.languageMode || item?.meta?.language_mode || 'restricted')
@@ -991,9 +989,7 @@
     {fieldStyle}
     {difficultyMeta}
     {statusMeta}
-    {codingModeMeta}
     {languageModeMeta}
-    {isDebugging}
     {isBugGateActive}
     {isRunning}
     {isSubmitting}
@@ -1099,7 +1095,6 @@
           <div class="flex items-center gap-2 min-w-0 text-[var(--text-primary)]">
             <Lock class="w-3.5 h-3.5 text-[var(--accent-yellow)] shrink-0" />
             <span class="truncate">
-              <strong class="font-medium text-[var(--accent-yellow)]">Tahap 1:</strong>
               Telaah kode &amp; selesaikan identifikasi bug di panel kiri untuk membuka editor. Kamu tetap bisa klik <strong>Jalankan</strong> untuk melihat kegagalan test case.
             </span>
           </div>

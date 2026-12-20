@@ -23,8 +23,6 @@
   import {
     getDifficultyMeta,
     getFieldBadgeStyle,
-    getAnswerTypeMeta,
-    getQuestionStyleMeta,
     stripBorderCss,
     isValidNumericInput,
     flattenQuestionAnswerTargets,
@@ -109,10 +107,6 @@
 
   const difficultyMeta = $derived(getDifficultyMeta(item?.meta?.difficulty || question?.difficulty || 2))
   const fieldStyle = $derived(getFieldBadgeStyle(item?.meta?.field || question?.field || '', fields, roadmaps))
-  const styleMeta = $derived(getQuestionStyleMeta(question?.style || item?.meta?.style || 'to_the_point'))
-  const directAnswerTypeMeta = $derived(
-    isDirectSingle && question?.answer ? getAnswerTypeMeta(question.answer.type) : null
-  )
   const sourceNotes = $derived(Array.isArray(item?.meta?.source_notes) ? item.meta.source_notes : [])
 
   const progressPct = $derived(
@@ -493,22 +487,6 @@
             <span class="font-sans font-semibold">Level {difficultyMeta.level}</span>
             <span class="opacity-85">· {difficultyMeta.shortLabel}</span>
           </span>
-
-          <span
-            class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium"
-            style={stripBorderCss(styleMeta.badgeStyle)}
-          >
-            {styleMeta.label}
-          </span>
-
-          {#if directAnswerTypeMeta}
-            <span
-              class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium"
-              style={stripBorderCss(directAnswerTypeMeta.badgeStyle)}
-            >
-              {directAnswerTypeMeta.label}
-            </span>
-          {/if}
 
           {#if item?.meta?.language}
             <span

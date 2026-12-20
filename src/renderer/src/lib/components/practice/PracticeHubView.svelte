@@ -599,13 +599,6 @@
                     : 'text-[var(--text-muted)]'}"
                 />
                 <span>Latihan Soal</span>
-                <span
-                  class="px-1.5 py-0.2 rounded-full text-[10.5px] font-sans {activeCatalogPage === 'questions'
-                    ? 'bg-[var(--accent-blue)]/15 text-[var(--accent-blue)]'
-                    : 'bg-[var(--bg-secondary)] text-[var(--text-muted)]'}"
-                >
-                  {questionItems.length}
-                </span>
               </button>
 
               <button
@@ -623,13 +616,6 @@
                     : 'text-[var(--text-muted)]'}"
                 />
                 <span>Latihan Coding</span>
-                <span
-                  class="px-1.5 py-0.2 rounded-full text-[10.5px] font-sans {activeCatalogPage === 'coding'
-                    ? 'bg-[var(--accent-cyan)]/15 text-[var(--accent-cyan)]'
-                    : 'bg-[var(--bg-secondary)] text-[var(--text-muted)]'}"
-                >
-                  {codingItems.length}
-                </span>
               </button>
             </div>
           </div>

@@ -2,8 +2,6 @@
   import {
     ArrowLeft,
     CheckCircle2,
-    Bug,
-    Code2,
     Globe,
     RotateCcw,
     Play,
@@ -21,9 +19,7 @@
     fieldStyle = '',
     difficultyMeta,
     statusMeta,
-    codingModeMeta,
     languageModeMeta,
-    isDebugging = false,
     isBugGateActive = false,
     isRunning = false,
     isSubmitting = false,
@@ -97,19 +93,6 @@
         >
           <span class="font-sans font-semibold">Level {difficultyMeta.level}</span>
           <span class="opacity-85">· {difficultyMeta.shortLabel}</span>
-        </span>
-
-        <span
-          class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium"
-          style={stripBorderCss(codingModeMeta.badgeStyle)}
-          title={codingModeMeta.description}
-        >
-          {#if isDebugging}
-            <Bug class="w-3 h-3" />
-          {:else}
-            <Code2 class="w-3 h-3" />
-          {/if}
-          <span>{codingModeMeta.label}</span>
         </span>
 
         {#if languageModeMeta.isFree}

@@ -44,13 +44,8 @@
     <div class="flex items-center gap-2 min-w-0">
       <MessagesSquare class="w-3.5 h-3.5 text-[var(--accent-blue)] shrink-0" />
       <span class="text-[11px] font-sans font-semibold uppercase tracking-wider text-[var(--text-secondary)] truncate">
-        Semua Thread
+        Sesi Percakapan AI
       </span>
-      {#if workspaceThreads.length > 0}
-        <span class="text-[10px] font-sans px-1.5 py-0.2 rounded bg-[var(--bg-surface)] text-[var(--text-muted)] border border-[var(--border-color)]/70">
-          {workspaceThreads.length}
-        </span>
-      {/if}
     </div>
     <div class="flex items-center gap-1 shrink-0">
       <button
