@@ -2,7 +2,7 @@
 
 > [!NOTE]
 > Dokumentasi ini dirancang agar **mudah dibaca oleh pengguna** yang ingin memahami cara kerja setiap fitur Silicon sekaligus **presisi secara rekayasa** bagi pengembang yang menelusuri `src/main/`, `src/preload/`, dan `src/renderer/`.
-> Seluruh diagram, skema data, kontrak IPC, dan invarian keamanan diselaraskan langsung dengan source code aktual serta spesifikasi domain di [`../notebook-app/app-spec.md`](../notebook-app/app-spec.md), [`../notebook-app/syntax.md`](../notebook-app/syntax.md), dan [`../notebook-app/ui.md`](../notebook-app/ui.md).
+> Seluruh diagram, skema data, kontrak IPC, dan invarian keamanan diselaraskan langsung dengan source code aktual dan standar rekayasa di [`.rules/`](../.rules/).
 
 ---
 
@@ -105,7 +105,7 @@ flowchart TB
 - **Practice Hub:** Latihan Soal JSON v1 (`sub_questions` rekursif, 4 tipe jawaban, AST math evaluator) dan Latihan Coding (Implementasi + Debugging 2-tahap, Monaco Editor, runner 8 bahasa terisolasi).
 - **AI Berbasis ACP & MCP:** External ACP Agents dari Registry, Localhost Streamable HTTP MCP Bridge, sistem `SKILL.md` (`pseudocode`, `learn`, `create-soal` + kustom), Jurnal Rollback Transaksional, serta deteksi CLI Tools lokal.
 
-### Dokumen Ekspansi Berikutnya (Mengacu `app-spec.md`)
+### Dokumen Ekspansi Berikutnya (Roadmap Pengembangan)
 Saat fitur pada Roadmap Pengembangan diimplementasikan, dokumentasi akan diperluas secara bernomor mulai dari `07`:
 - `07-document-extraction.md` — Ekstraksi dokumen referensi (PDF/slide/buku) menjadi kumpulan berkas Markdown.
 - `08-unix-cli-and-git-tree.md` — Latihan Unix CLI (lokal / WSL / SSH) dan visualisasi *Git Commit Tree*.

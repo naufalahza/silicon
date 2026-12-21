@@ -1,6 +1,6 @@
 # Rule 04: AI Agents, Skills (`SKILL.md`), ACP/MCP, Tools, & Guardrails
 
-> Mengacu pada [`notebook-app/app-spec.md`](../notebook-app/app-spec.md), [`notebook-app/syntax.md`](../notebook-app/syntax.md), dan implementasi aktual di `src/main/aiChatService.js`, `src/main/acpService.js`, `src/main/acpMcpBridge.js`, `src/main/roadmapService.js`, `src/main/practiceService.js`, serta `src/main/ai/*`.
+> Mengacu pada dokumentasi teknis di [`docs/06-ai-system-and-acp-mcp.md`](../docs/06-ai-system-and-acp-mcp.md) dan implementasi aktual di `src/main/aiChatService.js`, `src/main/acpService.js`, `src/main/acpMcpBridge.js`, `src/main/roadmapService.js`, `src/main/practiceService.js`, serta `src/main/ai/*`.
 
 ## 1. Arsitektur AI Dual-Mode: Direct LLM Providers & External ACP Agents
 
@@ -23,10 +23,10 @@ Aplikasi mendukung **dua jalur eksekusi AI** yang terintegrasi dalam satu antarm
 
 ---
 
-## 2. Batasan AI Pedagogis (`notebook-app/app-spec.md`)
+## 2. Batasan AI Pedagogis
 
 > [!IMPORTANT]
-> Seluruh system prompt (`systemPromptBuilder.js`) dan skill bawaan (`src/main/ai/builtInSkills.js`) **wajib** menegakkan dua batasan keras dari `notebook-app/app-spec.md`:
+> Seluruh system prompt (`systemPromptBuilder.js`) dan skill bawaan (`src/main/ai/builtInSkills.js`) **wajib** menegakkan dua batasan pedagogis keras:
 > 1. **Tidak membuat catatan yang isinya materi kecuali diminta secara eksplisit oleh pelajar.** AI bertugas memandu pelajar mencari referensi (internet, buku, slide PPT, video) dan mereview hasil ringkasan pelajar, bukan menyuapi catatan materi penuh secara otomatis.
 > 2. **Tidak membuat roadmap jika tidak menyimpan materi/sumber relevan yang cukup.** Sebelum membangun roadmap kurikulum (≥ 50 node), pastikan pelajar telah memiliki atau memverifikasi sumber pembelajaran (internet/buku/slide PPT/catatan) yang cukup dan relevan sebagai patokan belajar.
 
@@ -52,7 +52,7 @@ Aplikasi mendukung **dua jalur eksekusi AI** yang terintegrasi dalam satu antarm
 
 ## 4. Spesifikasi AI Tools & Status Implementasi
 
-1. **Lima Kategori AI Tools (`notebook-app/app-spec.md`):**
+1. **Lima Kategori AI Tools:**
    - **Operasi CRUD File** (`read_workspace_files`, `write_topic_note` *(aktif)*; update/delete file terkontrol sesuai kebutuhan) — Wajib memakai path guard terpusat (`resolveSafeWorkspacePath`) agar `./.silicon/` dan symlink luar workspace terblokir, serta mematuhi batasan tidak menulis catatan materi kecuali diminta eksplisit.
    - **Pencarian Web** (`web_search` *(aktif)*) — Menggunakan multi-sumber nyata (Bing/DDG/Wikipedia/OpenAlex/HN/StackExchange) tanpa URL sintetis; gunakan Electron `net.fetch` bila perlu dukungan proxy/CA sistem, dan pastikan parsing hasil aman dari pergeseran indeks.
    - **Eksekusi Shell Script (bergantung shell OS)** *(direncanakan untuk tool chat; runner kode terisolasi multi-bahasa aktif di `practiceService.js`)* — Wajib persetujuan pengguna, sandbox env minimal, pembatasan cwd ke workspace, timeout, dan process-tree kill.
@@ -93,4 +93,4 @@ Aplikasi mendukung **dua jalur eksekusi AI** yang terintegrasi dalam satu antarm
      - Di `answerPendingQuestion`, hanya sisipkan `role: 'tool'` bila pesan terakhir `llmHistory` benar-benar berisi `toolCalls` yang cocok (untuk ACP, simpan sebagai `role: 'user'`).
    - **Rollback Transaksional saat Interupsi Pengguna ("Berhenti"):** Jika pengguna menekan tombol **Berhenti** (membatalkan giliran AI) dan giliran tersebut melibatkan tool penulisan apa pun untuk semua jenis berkas (`fs/write_text_file`, `write_topic_note`, `create_topic_field`, `create_practice_soal`, dll.), sistem **wajib** melakukan rollback penuh via `turnRollbackJournal.js` (memulihkan berkas yang dimodifikasi ke isi semula, menghapus berkas/direktori baru yang sempat dibuat, menginvalidasi cache, serta mengembalikan state `thread`/`llmHistory` ke kondisi sebelum giliran) dan menyegarkan UI workspace agar konsisten dengan disk.
    - Batasi respons AI pada domain pembelajaran dan *Software Engineering*, serta beri peringatan saat mendekati/mencapai limit provider (429).
-   - **Zero Internal-Data Exposure:** Output AI maupun status UI tidak boleh menyebut `FR-XX-XX`, path tersembunyi `.silicon/`, `oauth-personal`, `step.toolName` mentah, `agent.id` mentah, atau `stopReason` mentah.
+   - **Zero Internal-Data Exposure:** Output AI maupun status UI tidak boleh menyebut path tersembunyi `.silicon/`, `oauth-personal`, `step.toolName` mentah, `agent.id` mentah, atau `stopReason` mentah.

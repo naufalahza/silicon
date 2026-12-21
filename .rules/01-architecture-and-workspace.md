@@ -1,6 +1,6 @@
 # Rule 01: Architecture, Workspace Structure, & Electron Security
 
-> Mengacu pada [`notebook-app/app-spec.md`](../notebook-app/app-spec.md), [`notebook-app/software-requirement-specification.md`](../notebook-app/software-requirement-specification.md), [`notebook-app/syntax.md`](../notebook-app/syntax.md), [`notebook-app/ui.md`](../notebook-app/ui.md), dan dokumentasi teknis di [`docs/`](../docs/README.md).
+> Mengacu pada dokumentasi teknis di [`docs/`](../docs/README.md) dan implementasi aktual di `src/`.
 
 ## 1. Tech Stack Aktual & Pemisahan Layer Electron
 
@@ -14,7 +14,7 @@
 - **Markdown, Math, Diagram, & Code Tooling:**
   - **`markdown-it`**, **KaTeX**, **`pele`** (`pele/lazy` untuk diagram Mermaid SVG), **`highlight.js/lib/core`** (tree-shaken), **`prettier`**, **`sql-formatter`**
 - **Ikon & Font:** **`lucide-svelte`**, **`font-list`** (ditambah font lokal variable `.woff2` `Roboto` dan `Roboto Mono`)
-- **Direncanakan di `app-spec.md` (Belum Terpasang di `package.json`):** `plotly.js` (plot data & persamaan interaktif) — jangan mengimpor library ini sebelum benar-benar dipasang.
+- **Direncanakan pada Roadmap (Belum Terpasang di `package.json`):** `plotly.js` (plot data & persamaan interaktif) — jangan mengimpor library ini sebelum benar-benar dipasang.
 
 ### Pemisahan Layer & Multi-Window Architecture
 1. **Main Process (`src/main/`):**
@@ -29,7 +29,7 @@
 3. **Renderer Process (`src/renderer/src/` — Svelte 5 Runes):**
    - 100% menggunakan **Svelte 5 runes** (`$state`, `$state.raw`, `$derived`, `$effect`, `$props`, `{#snippet}`/`{@render}`)—dilarang mencampur sintaks legacy Svelte 4 (`export let`, `$:`, `on:`, `createEventDispatcher`).
    - Tidak boleh mengakses API Node.js secara langsung.
-   - **Isolasi Metadata Internal Sistem:** UI yang dilihat pengguna akhir wajib buta terhadap kode `FR-XX-XX`, nama file wireframe, path `.silicon/`, dan identifier internal agen/protokol.
+   - **Isolasi Metadata Internal Sistem:** UI yang dilihat pengguna akhir wajib menggunakan label ramah pengguna dan tidak boleh mengekspos path `.silicon/`, artefak pengembangan, atau identifier internal agen/protokol.
 
 ---
 
@@ -69,7 +69,7 @@
 - `recent-workspaces.json` & `window-state.json` — Riwayat Workspace dan geometri jendela (gunakan `win.getNormalBounds()` agar dimensi maximize tidak merusak normal bounds).
 - `acp/` — `installed.json`, `registry-cache.json`, dan direktori instalasi agen eksternal `agents/<agentId>/<version>/`.
 
-### B. Struktur Direktori Workspace (`notebook-app/syntax.md` + Realitas Implementasi)
+### B. Struktur Direktori Workspace (Implementasi Aktual)
 ```text
 Nama_Workspace/
 ├── .silicon/                     # TERSEMBUNYI dari File Tree & pencarian user
@@ -100,7 +100,7 @@ Nama_Workspace/
 
 ## 4. Keamanan Eksekusi Kode Latihan, Shell Script, & Fitur Roadmap Eksternal
 
-- **Eksekusi Kode Latihan (`practiceService.js`) & Eksekusi Shell Script (`app-spec.md`):**
+- **Eksekusi Kode Latihan (`practiceService.js`) & Eksekusi Shell Script:**
   - Wajib `shell: false` untuk runner kode latihan (jangan pernah lewat `cmd.exe /c` atau `sh -c` dengan input mentah). Jika fitur tool **Eksekusi Shell Script** (bergantung shell OS) diaktifkan di masa depan, wajib meminta persetujuan eksplisit pengguna sebelum eksekusi, membatasi direktori kerja ke Workspace aktif, serta menerapkan timeout dan batas output ketat.
   - Saring `process.env` ke allowlist minimal (`PATH`, `SYSTEMROOT`, `COMSPEC`, `TEMP`, `TMP`, `PATHEXT`, `HOME`, `LANG`, `PYTHONUTF8=1`, `NODE_ENV=production`) agar token/secret host tidak bocor ke kode pelajar/AI.
   - Terapkan timeout ketat, batas ukuran stdout/stderr (`256 KB`), dan **matikan seluruh process tree** saat timeout/batal (`taskkill /pid <pid> /T /F` di Windows; `detached: true` + `process.kill(-pid, 'SIGKILL')` di Linux/macOS).

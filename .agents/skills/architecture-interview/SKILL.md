@@ -20,7 +20,7 @@ Skill ini memandu agen melakukan **wawancara arsitektur dan desain yang tajam, b
 ## 1. Aturan Main Wawancara
 
 1. **Riset Codebase Dulu, Baru Bertanya:**
-   - Sebelum mengajukan satu pun pertanyaan, baca file terkait di `src/`, `.rules/`, atau `notebook-app/` agar tidak menanyakan fakta yang sudah ada di kode (nama service, struktur IPC, skema JSON, dll.).
+   - Sebelum mengajukan satu pun pertanyaan, baca file terkait di `src/`, `docs/`, atau `.rules/` agar tidak menanyakan fakta yang sudah ada di kode (nama service, struktur IPC, skema JSON, dll.).
 2. **Maksimal 2–4 Pertanyaan Terfokus per Putaran:**
    - Jangan membanjiri pengguna dengan 15 pertanyaan sekaligus. Kelompokkan pertanyaan paling berdampak tinggi terlebih dahulu, lalu dalami berdasarkan jawaban pengguna (biasanya 1–3 putaran sudah cukup).
    - Gunakan tool `ask_question` saat keputusan memiliki 2–4 opsi arsitektur yang jelas — **selalu sertakan rekomendasi `(Recommended)` beserta alasan singkat/trade-off**. Gunakan teks biasa untuk pertanyaan terbuka yang membutuhkan konteks domain.
@@ -66,10 +66,10 @@ Pilih pertanyaan yang relevan dari 6 dimensi berikut sesuai cakupan tugas:
   - Apakah fitur ini melibatkan eksekusi proses, akses filesystem, URL eksternal, atau render HTML (`{@html}`/`innerHTML`)?
 
 ### Dimensi 5 — Kebijakan Kegagalan & Transparansi UX
-*Mencegah: Silent fallback (`.catch(() => {})`, template statis palsu, URL sintetis), kebocoran kode internal (`FR-XX-XX`, ID mentah) di UI.*
+*Mencegah: Silent fallback (`.catch(() => {})`, template statis palsu, URL sintetis), kebocoran identifier teknis mentah di UI.*
 - **Pertanyaan kunci:**
   - Jika ketergantungan utama gagal (koneksi, agen ACP belum login/timeout, file rusak, atau dynamic import gagal), apa perilaku jujur yang diharapkan pengguna dan aksi pemulihan apa yang tersedia (mis. *Coba Lagi*, *Buka Setelan*)?
-  - Untuk kondisi *empty state* atau *loading*, informasi kontekstual apa yang paling membantu pengguna tanpa menggunakan placeholder wireframe (`border-dashed`)?
+  - Untuk kondisi *empty state* atau *loading*, informasi kontekstual apa yang paling membantu pengguna tanpa menggunakan placeholder mentah (`border-dashed`)?
 
 ### Dimensi 6 — Anggaran Performa & Ergonomi
 *Mencegah: `JSON.parse(JSON.stringify)` per keystroke, full-DOM walk ganda, bundle chunk > 1.5 MB, re-render tanpa throttle.*

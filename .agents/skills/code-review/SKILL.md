@@ -1,6 +1,6 @@
 ---
 name: code-review
-description: Melakukan code review iteratif dan transparan khusus untuk proyek Silicon (Electron + electron-vite + Svelte 5 Runes + Tailwind CSS + Monaco + Svelte Flow + d3-force + ACP/MCP + Markdown/KaTeX). Gunakan skill ini saat diminta mereview PR/perubahan kode, mencari hidden state machine/side effect/dead code/komentar basi, mengaudit keamanan/performa/arsitektur, memverifikasi kesesuaian dengan spesifikasi di notebook-app/, atau memeriksa kualitas sebelum rilis.
+description: Melakukan code review iteratif dan transparan khusus untuk proyek Silicon (Electron + electron-vite + Svelte 5 Runes + Tailwind CSS + Monaco + Svelte Flow + d3-force + ACP/MCP + Markdown/KaTeX). Gunakan skill ini saat diminta mereview PR/perubahan kode, mencari hidden state machine/side effect/dead code/komentar basi, mengaudit keamanan/performa/arsitektur, memverifikasi kesesuaian dengan dokumentasi di docs/ dan .rules/, atau memeriksa kualitas sebelum rilis.
 ---
 
 # Silicon Project — Iterative Code Review Skill
@@ -12,7 +12,7 @@ Skill ini memandu proses **code review iteratif berbasis bukti** yang dirancang 
 - Pengguna meminta review kode menyeluruh, audit fitur baru, pencarian *hidden state machine* / *unwanted side effects* / *useless comments & dead code*, atau review diff/PR di repo ini.
 - Sebelum melakukan refactor besar pada file inti (`WorkspaceGraphView.svelte`, `aiChatService.js`, `NoteWysiwygEditor.svelte`, `FieldRoadmapView.svelte`, `SettingsWindow.svelte`, `acpService.js`, `roadmapService.js`, `practiceService.js`, `AiFieldCreationChat.svelte`, `RoadmapEditorInspector.svelte`, `index.js`).
 - Setelah menambahkan IPC channel baru, AI tool baru, integrasi ACP/MCP, parser Markdown/YAML/JSON, atau komponen `{@html}` / `innerHTML`.
-- Saat memverifikasi apakah kode masih sinkron dengan `notebook-app/app-spec.md`, `notebook-app/syntax.md`, `notebook-app/ui.md`, `docs/`, `.rules/`, dan `AGENTS.md`.
+- Saat memverifikasi apakah kode masih sinkron dengan `docs/`, `.rules/`, `README.md`, dan `AGENTS.md`.
 
 ## Prinsip Utama Review
 
@@ -22,7 +22,7 @@ Skill ini memandu proses **code review iteratif berbasis bukti** yang dirancang 
 4. **4 Lensa Lintas-Pass Wajib:** Pada **setiap** pass (1–4), wajib evaluasi keempat dimensi berikut:
    - **Hidden State Machines:** Boolean soup, sentinel temporal (`nextEditorModeOverride`, `isApplyingSessionState`, `suppressChangeEvent` tanpa `try/finally`), multi-variabel lifecycle window/turn, drag/pan tanpa cleanup `window.blur`, state eksklusif terpecah, dan transisi mundur/kontradiktif.
    - **Unwanted Side Effects:** Jalur baca yang diam-diam menulis disk/migrasi/hapus cache (*write-on-read*), cache-before-write poisoning, promise cache yang tidak di-evict pada `.catch`, `$effect` cascade / missing `untrack()`, listener IPC dipasang setelah `await`, mutasi argumen/DOM in-place, kebocoran timer/listener/subprocess.
-   - **Useless / Stale / Misleading Comments & Dead Code:** Komentar literal/noise, komentar basi (`FR-XX-XX`, `NUMERIC VM`, `~~~question`, `notes/<Field>/`, `Sticky Apply Footer`), komentar bertentangan dengan kode (`font monospace` di atas `font-sans`, JSDoc salah tempat), kode/komponen/ekspor mati, cabang identik, dan `$state` write-only.
+   - **Useless / Stale / Misleading Comments & Dead Code:** Komentar literal/noise, komentar basi (`NUMERIC VM`, `~~~question`, `notes/<Field>/`, `Sticky Apply Footer`), komentar bertentangan dengan kode (`font monospace` di atas `font-sans`, JSDoc salah tempat), kode/komponen/ekspor mati, cabang identik, dan `$state` write-only.
    - **Security, Concurrency, Performance, & UI Standards:** Sesuai daftar periksa per pass di bawah.
 
 ---
@@ -73,7 +73,7 @@ Periksa secara ketat:
 - **State Machine, Konkurensi, Read Purity, Batasan AI, & Kebijakan Zero-Fallback:**
   - `AcpClientProcess` wajib memakai `Map<sessionId, TurnContext>` + `initPromise` + `_rejectAllPending` di `kill()` + cleanup session probe ephemeral.
   - `ACTIVE_CHAT_TURNS` dan `cancelActiveChatTurn` wajib mencakup Direct LLM **dan** ACP; cek `llmHistory` tidak menghasilkan dangling `tool_use` atau orphan `role: 'tool'` di `confirmAndLinkTopicFromThread`, `answerPendingQuestion`, maupun `optimizeLlmHistoryForRequest`; cek rollback error tidak mendesinkronkan mutasi disk.
-  - Cek **Batasan AI (`app-spec.md`)**: AI tidak menulis catatan materi kecuali diminta eksplisit, dan tidak membangun roadmap jika materi/sumber relevan belum mencukupi.
+  - Cek **Batasan AI Pedagogis**: AI tidak menulis catatan materi kecuali diminta eksplisit, dan tidak membangun roadmap jika materi/sumber relevan belum mencukupi.
   - Cek read paths (`listPracticeItems`, `loadAllWorkspaceRoadmaps`, `fetchAcpAgentModels`) tidak diam-diam memigrasi/menghapus/menulis ulang file, dan cek `resolveChatMentionsContext` meneruskan `fields` ke loader roadmap.
   - Cek debugging 2-tahap tidak mengunci balik `unlocked: false` jika sudah `unlocked`/`solved`, dan seluruh operasi evaluasi/draft practice memakai atomic read-modify-write di dalam mutex.
   - Cek katalog model (`modelCatalog.js`) konsisten dengan standar proyek (`gemini-4-hydrogen`, `claude-sonnet-5-5`, `gpt-6.2-sol` + model produksi valid; tidak ada ID fiktif/usang di luar `LEGACY_CLOUD_MODEL_ALIASES` dan tidak ada silent substring model rewrite).
@@ -95,7 +95,7 @@ Periksa secara ketat:
   - Audit `mermaidRenderer.js` (eviction `peleModulePromise` saat gagal & cleanup `window` `keydown` listener saat modal zoom diganti/destroy).
 - **Performa, UI Standards, & Zero Internal-Data Exposure:**
   - Gunakan `$state.raw` untuk `d3-force`/`@xyflow/svelte`, hindari `JSON.parse(JSON.stringify(...))` per keystroke, hindari `editorDomToMarkdown()` ganda, hindari kolisi ID `<radialGradient>` SVG (`C++` vs `C--`), dan laporkan error lazy-load secara transparan (jangan `.catch(() => {})`).
-  - Periksa kontras Light & Dark (`var(--on-accent)`, bukan `text-[#21252B]`), larangan `border-dashed` wireframe, larangan URL pencarian sintetis di `roadmapReferences.js`, dan larangan eksposur ID internal (`selectedNode.id`, `selectedGroup.id`, `selectedEdge.id`).
+  - Periksa kontras Light & Dark (`var(--on-accent)`, bukan `text-[#21252B]`), larangan placeholder `border-dashed`, larangan URL pencarian sintetis di `roadmapReferences.js`, dan larangan eksposur ID internal (`selectedNode.id`, `selectedGroup.id`, `selectedEdge.id`).
 
 ### Pass 4 — AI Chat UI, ACP UI, Monaco Editor & Practice Solvers
 **Target:** `AiFieldCreationChat.svelte`, `AiChatComposer.svelte`, `chatComposerUtils.js`, `AcpRegistryView.svelte`, `ExternalAgentsSettingsSection.svelte`, `AcpAgentIcon.svelte`, `MonacoEditor.svelte`, `codeFormatter.js`, `codeHighlight.js`, dan seluruh `lib/components/practice/*`.
@@ -112,10 +112,10 @@ Periksa secara ketat:
   - Throttle streaming Markdown dengan `requestAnimationFrame` + *sticky bottom scroll*; validasi `https:` di `AcpAgentIcon.svelte`; pastikan tombol `data-action="copy-code"` berfungsi; perluas filter kesulitan Practice Hub ke `1–10`; periksa kebocoran `step.toolName`/`oauth-personal`/`agent.id`, `border-dashed`, `text-[#21252B]`, dan dead code (`PracticeQuestionCard.svelte`, `formatMarkdownCodeBlocks`, write-only `$state`).
 
 ### Pass 5 — Sinkronisasi Spesifikasi & Evaluasi Maintainability
-Cocokkan implementasi aktual dengan dokumen terbaru di `notebook-app/` dan `.rules/`:
-- `notebook-app/app-spec.md`: Prasyarat sumber belajar, Roadmap ≥ 50 node topik disimpan di Perpustakaan, Probing awal, Knowledge Graph, Discovery-Based Learning & **Batasan AI** (tidak membuat catatan materi kecuali diminta eksplisit; tidak membuat roadmap jika materi relevan belum cukup), Latihan Soal (4 tipe jawaban + MC default 5 opsi / 2 Benar-Salah + recursive `sub_questions` + proses pengerjaan teks/gambar), Latihan Coding (Implementasi + Debugging 2-tahap + restricted/free language), Kesulitan 1–10 (AI cap 1–5, >5 hanya impor/OCR), Project-Based Learning (keterkaitan Field/roadmap & direktori luar), 5 kategori AI Tools (CRUD file, web search, shell script, visualisasi sederhana, buat soal), dan Roadmap Pengembangan.
-- `notebook-app/syntax.md`: Struktur workspace bebas (`.silicon/` tersembunyi, JSON practice), frontmatter notes.
-- `notebook-app/ui.md`: Default font (`Segoe UI` & `Consolas`, fallback `Roboto` & `Roboto Mono`), tema Atom One Dark/Light, source code sebagai acuan UI terbaru.
+Cocokkan implementasi aktual dengan dokumen arsitektur & aturan terbaru di `docs/` dan `.rules/`:
+- **Domain & Pembelajaran (`docs/02`, `docs/04`, `docs/05`, `docs/06`):** Prasyarat sumber belajar, Roadmap ≥ 50 node topik disimpan di Perpustakaan, Probing awal, Knowledge Graph, Discovery-Based Learning & **Batasan AI** (tidak membuat catatan materi kecuali diminta eksplisit; tidak membuat roadmap jika materi relevan belum cukup), Latihan Soal (4 tipe jawaban + MC default 5 opsi / 2 Benar-Salah + recursive `sub_questions` + proses pengerjaan), Latihan Coding (Implementasi + Debugging 2-tahap + restricted/free language), Kesulitan 1–10 (AI cap 1–5, >5 hanya impor/OCR).
+- **Struktur Workspace & Sintaks (`docs/03`, `.rules/03`):** Struktur workspace bebas (`.silicon/` tersembunyi, JSON practice), frontmatter notes.
+- **UI & Tipografi (`.rules/02`):** Default font (`Segoe UI` & `Consolas`, fallback `Roboto` & `Roboto Mono`), tema Atom One Dark/Light, source code sebagai acuan UI terbaru.
 - Verifikasi konsistensi internal antar `AGENTS.md`, `README.md`, `.rules/*.md`, `docs/*.md`, dan `SKILL.md` sendiri agar tidak ada kontradiksi atau korupsi dokumen.
 
 ---
@@ -127,7 +127,7 @@ Cocokkan implementasi aktual dengan dokumen terbaru di `notebook-app/` dan `.rul
 | **CRITICAL** | RCE, arbitrary file read/write/delete, crash deterministik melumpuhkan fitur inti, XSS ber-IPC, atau sandbox/env/hidden-test leak parah. | Bypass `workspacePath` IPC; dangling symlink & NTFS ADS di `pathGuard`; `saveNote` + `shell.openPath` RCE; `const registryUrl` crash di `fetchAcpRegistry`; `activeTurnContext` tunggal korup; runner kode bocorkan `process.env` & hidden test case. |
 | **HIGH** | Korupsi data diam-diam, race condition menimpa tab/file/thread salah, stuck state machine, write-on-read/cache poisoning, pelanggaran tegas Zero-Fallback, atau bottleneck performa berat. | `persistNote` menimpa tab baru; IPC listener setelah `await` di `onMount`; `listPracticeItems`/`loadAllWorkspaceRoadmaps` write-on-read; `resolveChatMentionsContext` selalu `{}`; placeholder statis KaTeX attribute breakout; `codeFormatter` merusak Rust/C++; `MonacoEditor` `setValue` hapus undo & `suppressChangeEvent` tanpa `try/finally`; `dedupeKey` buang `@roadmap-node` ke-2+; `customEnv` plaintext + SSRF `redirect: 'follow'`. |
 | **MEDIUM** | Kehilangan data saat tutup jendela, kontras Light Mode rusak, kebocoran timer/listener moderat, duplikasi pipeline, dead code signifikan, atau drift spesifikasi sedang. | `beforeunload` lewati flush catatan/roadmap/coding; `mermaidRenderer` bocor `keydown` listener; `text-[#21252B]` di Light Mode; `selectedNode.id`/`step.toolName`/`oauth-personal` di UI; filter kesulitan hanya 1–5; komentar menyesatkan (`font monospace` di atas `font-sans`); dead serializers di `practiceParser.js`. |
-| **LOW** | Kode/file mati kecil, aksesibilitas minor, noise comments, atau edge case non-kritis. | `PracticeQuestionCard.svelte` mati; `isAppQuitting` / `isLinkedFromCreation` write-only; `border-dashed` wireframe; JSDoc salah tempat; tombol `role="button"` tanpa `Space`. |
+| **LOW** | Kode/file mati kecil, aksesibilitas minor, noise comments, atau edge case non-kritis. | `PracticeQuestionCard.svelte` mati; `isAppQuitting` / `isLinkedFromCreation` write-only; placeholder `border-dashed`; JSDoc salah tempat; tombol `role="button"` tanpa `Space`. |
 
 ---
 
@@ -141,7 +141,7 @@ Selalu sajikan hasil review dalam struktur berikut:
    - Bukti kode / mekanisme kegagalan
    - Dampak nyata pada pengguna/sistem
    - Rekomendasi perbaikan konkret
-3. **Matriks Sinkronisasi Spesifikasi & Dokumen Aturan** (`app-spec.md`, `syntax.md`, `ui.md`, `docs/`, `AGENTS.md`, `README.md`, `.rules/`, `SKILL.md`).
+3. **Matriks Sinkronisasi Dokumentasi & Aturan** (`docs/`, `AGENTS.md`, `README.md`, `.rules/`, `SKILL.md`).
 4. **Rencana Prioritas Perbaikan (P0 Security/Crash -> P1 State/Race/Side Effects -> P2 Perf/UI/Hygiene -> Refactoring God-Files)**.
 
 ## Gotchas (Jebakan Umum di Proyek Ini)
@@ -150,5 +150,5 @@ Selalu sajikan hasil review dalam struktur berikut:
 - **Jangan anggap `MarkdownIt({ html: false })` otomatis bebas XSS/attribute breakout:** Periksa `safeLink.js`, substitusi placeholder pasca-render (`applyMathPlaceholders`), dan mutasi `innerHTML` di `NoteWysiwygEditor.svelte`.
 - **Jangan anggap fungsi `load*`/`list*`/`get*` aman tanpa efek samping:** Selalu cek apakah jalur baca diam-diam memanggil `scaffold*`, `migrate*`, `write*`, `invalidate*`, atau memutasi objek argumen in-place.
 - **Jangan anggap flag boolean guard aman tanpa `try/finally`:** Setiap `suppressChangeEvent = true` atau `isApplyingSessionState = true` tanpa `finally` dapat mematikan fitur selamanya saat terjadi error.
-- **Jangan gunakan wireframe lama (`notebook-app/_assets/wireframe/`) sebagai kebenaran mutlak:** Cek `app-spec.md`, `software-requirement-specification.md`, `ui.md`, `modelCatalog.js`, dan source code terbaru.
+- **Jadikan source code terbaru & `.rules/` sebagai sumber kebenaran UI:** Pastikan setiap audit memeriksa implementasi aktual di `src/` beserta dokumentasi di `docs/` daripada asumsi desain lama.
 - **Jangan mengulang perbaikan di satu tempat saja:** Proyek ini masih memiliki beberapa duplikasi historis—selalu audit seluruh salinannya!

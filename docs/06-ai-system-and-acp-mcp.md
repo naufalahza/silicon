@@ -53,7 +53,7 @@ sequenceDiagram
 
 ## 2. Orkestrasi Skills, 7 AI Tools, & Batasan AI
 
-### Batasan Pedagogis AI (`app-spec.md` & `src/main/ai/systemPromptBuilder.js`)
+### Batasan Pedagogis AI (`src/main/ai/systemPromptBuilder.js`)
 1. **Tidak membuat catatan yang isinya materi kecuali diminta secara eksplisit.** AI berperan sebagai pemandu *Discovery-Based Learning* dan reviewer ringkasan pelajar.
 2. **Tidak membuat roadmap apabila sumber/materi relevan belum mencukupi.** AI wajib memeriksa kecukupan sumber belajar sebelum menyusun roadmap ≥ 50 node.
 

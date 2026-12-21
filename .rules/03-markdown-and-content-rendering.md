@@ -1,6 +1,6 @@
 # Rule 03: Markdown Parsing, Practice JSON Schema, & Safe Content Rendering
 
-> Mengacu pada [`notebook-app/syntax.md`](../notebook-app/syntax.md), [`notebook-app/app-spec.md`](../notebook-app/app-spec.md), dan implementasi aktual di `src/renderer/src/lib/markdown/`, `src/main/utils/practiceJson.js`, `src/main/utils/practiceStorage.js`, serta `src/main/practiceParser.js`.
+> Mengacu pada dokumentasi teknis di [`docs/03-notes-and-markdown-pipeline.md`](../docs/03-notes-and-markdown-pipeline.md) dan implementasi aktual di `src/renderer/src/lib/markdown/`, `src/main/utils/practiceJson.js`, `src/main/utils/practiceStorage.js`, serta `src/main/practiceParser.js`.
 
 ## 1. Satu Pipeline Markdown + KaTeX + Mermaid + Extensions Terpusat
 
@@ -45,10 +45,10 @@ aliases:
   - **Anti Prototype Pollution:** Saat membangun objek dari kunci YAML (`yamlLite.js`, `noteProperties.js`), gunakan `Object.create(null)` atau tolak eksplisit kunci `__proto__`, `constructor`, dan `prototype`.
 
 ### 2.2. Skema Kanonis Latihan Soal (`.silicon/practice/questions/<slug>.json`)
-Sesuai `notebook-app/app-spec.md`, `practiceJson.js`, dan `practiceStorage.js`, **Latihan Soal** mendukung:
+Sesuai `practiceJson.js` dan `practiceStorage.js`, **Latihan Soal** mendukung:
 - **Gaya soal:** `to_the_point` (langsung) atau `long_form` (teks panjang / studi skenario).
 - **Multi-lapis `sub_questions` rekursif** (`a -> i -> 1 -> (a) -> ...`) untuk soal beranak.
-- **Proses pengerjaan per soal/sub-soal (`app-spec.md`):** Setiap pertanyaan soal maupun sub-soal dapat menyimpan ruang proses pengerjaan berupa teks atau gambar *(teks aktif; lampiran gambar mengikuti spesifikasi saat diaktifkan—simpan gambar secara aman di dalam direktori `.silicon/practice/` melalui `pathGuard`)*.
+- **Proses pengerjaan per soal/sub-soal:** Setiap pertanyaan soal maupun sub-soal dapat menyimpan ruang proses pengerjaan berupa teks atau gambar *(teks aktif; lampiran gambar mengikuti roadmap fitur saat diaktifkan—simpan gambar secara aman di dalam direktori `.silicon/practice/` melalui `pathGuard`)*.
 - **4 Tipe Jawaban:**
   1. `multiple_choice` — Beberapa opsi jawaban (**Default 5 opsi `A`–`E`**, atau **2 opsi jika Benar/Salah**) yang dirender dalam urutan terurut.
   2. `numeric` — Isian bilangan (mendukung integer, desimal `.`/`,`, negatif, notasi ilmiah, dan pecahan `a/b`) yang dapat diverifikasi secara deterministik oleh evaluator matematika berbasis AST (`mathEvaluator.js`, tanpa `node:vm`!).
@@ -85,4 +85,4 @@ Sesuai `notebook-app/app-spec.md`, `practiceJson.js`, dan `practiceStorage.js`, 
 
 ## 4. Visualisasi Data, Persamaan, & Model 3D (Roadmap Konten)
 - **KaTeX:** Aktif penuh untuk inline (`$...$`, `\(...\)`) dan display (`$$...$$`, `\[...\]`), dengan opsi pecahan inline ringkas (`compactInlineMathHover`).
-- **`plotly.js` (Plot Data & Persamaan)** dan **3D Model Viewer (`*.obj` di workspace)**: Mengikuti spesifikasi `app-spec.md` & `syntax.md` saat fitur diaktifkan—gunakan tema transparan yang selaras dengan Atom One Dark/Light dan tema kustom.
+- **`plotly.js` (Plot Data & Persamaan)** dan **3D Model Viewer (`*.obj` di workspace)**: Saat fitur diaktifkan pada roadmap konten, gunakan tema transparan yang selaras dengan Atom One Dark/Light dan tema kustom.

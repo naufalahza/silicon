@@ -231,7 +231,6 @@ Nama_Workspace/
 │   └── renderer/                   # Aplikasi Svelte 5 + Tailwind CSS (Main & Settings Window)
 ├── tests/                          # Unit tests (node:test) untuk keamanan, parser, evaluator, & graf
 ├── docs/                           # Dokumentasi teknis arsitektur & subsistem
-├── notebook-app/                   # Spesifikasi domain, sintaks, UI, & kanban
 ├── .rules/                         # Aturan arsitektur, desain UI, rendering, AI, dan keamanan
 ├── electron.vite.config.mjs        # Konfigurasi build & manual chunking (output ke dist/)
 └── forge.config.mjs                # Konfigurasi pemaketan ASAR, Electron Fuses, & Makers
@@ -268,7 +267,7 @@ Dokumentasi teknis mendalam yang dapat dibaca baik oleh pengguna maupun pengemba
 
 ## Roadmap Pengembangan
 
-Fitur-fitur berikut telah direncanakan pada spesifikasi domain ([`notebook-app/app-spec.md`](./notebook-app/app-spec.md)) dan akan dikembangkan secara inkremental:
+Fitur-fitur berikut direncanakan untuk dikembangkan secara inkremental pada rilis mendatang:
 
 - **Document Extraction:** Ekstraksi dokumen referensi (PDF, buku, slide) oleh AI menjadi kumpulan catatan Markdown terstruktur.
 - **Unix CLI Practice:** Latihan interaktif perintah Unix CLI (`git`, `vim`, navigasi) menggunakan lingkungan lokal (WSL di Windows) maupun server Linux jarak jauh via SSH.
