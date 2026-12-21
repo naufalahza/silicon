@@ -1,32 +1,61 @@
 <script module>
-  // Lazy singleton loader di level modul agar monaco-editor + 5 web worker tidak masuk bundle awal
   let monacoRuntimePromise = null
+  const languagePromises = new Map()
+  const loadedWorkerFactories = {}
+
+  const LANGUAGE_LOADERS = {
+    python: () => import('monaco-editor/languages/definitions/python/register.js'),
+    javascript: () => import('monaco-editor/languages/definitions/javascript/register.js'),
+    typescript: () => import('monaco-editor/languages/definitions/typescript/register.js'),
+    c: () => import('monaco-editor/languages/definitions/cpp/register.js'),
+    cpp: () => import('monaco-editor/languages/definitions/cpp/register.js'),
+    go: () => import('monaco-editor/languages/definitions/go/register.js'),
+    java: () => import('monaco-editor/languages/definitions/java/register.js'),
+    rust: () => import('monaco-editor/languages/definitions/rust/register.js'),
+    html: () => import('monaco-editor/languages/definitions/html/register.js'),
+    css: () => import('monaco-editor/languages/definitions/css/register.js'),
+    markdown: () => import('monaco-editor/languages/definitions/markdown/register.js'),
+    json: async () => {
+      const [, workerMod] = await Promise.all([
+        import('monaco-editor/languages/features/json/register.js'),
+        import('monaco-editor/languages/features/json/json.worker.js?worker')
+      ])
+      loadedWorkerFactories.json = workerMod.default
+    }
+  }
+
   async function loadMonacoRuntime() {
     if (!monacoRuntimePromise) {
       monacoRuntimePromise = Promise.all([
-        import('monaco-editor'),
-        import('monaco-editor/editor/editor.worker.js?worker'),
-        import('monaco-editor/languages/features/typescript/ts.worker.js?worker'),
-        import('monaco-editor/languages/features/json/json.worker.js?worker'),
-        import('monaco-editor/languages/features/css/css.worker.js?worker'),
-        import('monaco-editor/languages/features/html/html.worker.js?worker')
+        import('monaco-editor/editor/editor.api.js'),
+        import('monaco-editor/editor/editor.worker.js?worker')
       ])
-        .then(([monaco, editorW, tsW, jsonW, cssW, htmlW]) => ({
-          monaco,
-          workers: {
-            editor: editorW.default,
-            ts: tsW.default,
-            json: jsonW.default,
-            css: cssW.default,
-            html: htmlW.default
-          }
-        }))
+        .then(([monaco, editorWorkerMod]) => {
+          loadedWorkerFactories.editor = editorWorkerMod.default
+          return { monaco, editorWorker: editorWorkerMod.default }
+        })
         .catch((err) => {
           monacoRuntimePromise = null
           throw err
         })
     }
     return monacoRuntimePromise
+  }
+
+  function ensureMonacoLanguage(langId) {
+    if (!langId || langId === 'plaintext') return Promise.resolve()
+    const key = langId === 'c' ? 'cpp' : langId
+    if (languagePromises.has(key)) return languagePromises.get(key)
+    const loader = LANGUAGE_LOADERS[key]
+    if (!loader) return Promise.resolve()
+    const p = Promise.resolve()
+      .then(loader)
+      .catch((err) => {
+        languagePromises.delete(key)
+        throw err
+      })
+    languagePromises.set(key, p)
+    return p
   }
 </script>
 
@@ -58,16 +87,16 @@
   let suppressChangeEvent = false
   let hasContent = $derived(String(value || '').length > 0)
 
-  function ensureMonacoConfigured(monaco, workers) {
+  function ensureMonacoConfigured(monaco, editorWorker) {
     if (typeof window === 'undefined') return
     if (!window.__monacoEnvironmentReady) {
       self.MonacoEnvironment = {
         getWorker(_moduleId, label) {
-          if (label === 'json') return new workers.json()
-          if (label === 'css' || label === 'scss' || label === 'less') return new workers.css()
-          if (label === 'html' || label === 'handlebars' || label === 'razor') return new workers.html()
-          if (label === 'typescript' || label === 'javascript') return new workers.ts()
-          return new workers.editor()
+          if (label === 'json' && loadedWorkerFactories.json) {
+            return new loadedWorkerFactories.json()
+          }
+          const EditorWorker = loadedWorkerFactories.editor || editorWorker
+          return new EditorWorker()
         }
       }
       window.__monacoEnvironmentReady = true
@@ -199,6 +228,7 @@
     if (normalized === 'json') return 'json'
     if (normalized === 'html') return 'html'
     if (normalized === 'css') return 'css'
+    if (normalized === 'markdown' || normalized === 'md') return 'markdown'
     return 'plaintext'
   }
 
@@ -268,16 +298,17 @@
     isLoadingEditor = true
     loadError = ''
 
-    loadMonacoRuntime()
-      .then(({ monaco, workers }) => {
+    const initialLang = resolveMonacoLanguage(language)
+
+    Promise.all([loadMonacoRuntime(), ensureMonacoLanguage(initialLang).catch(() => {})])
+      .then(([{ monaco, editorWorker }]) => {
         if (destroyed || !containerEl) return
         monacoApi = monaco
-        ensureMonacoConfigured(monaco, workers)
+        ensureMonacoConfigured(monaco, editorWorker)
         isDarkTheme =
           typeof document !== 'undefined' ? document.documentElement.classList.contains('dark') : true
 
-        const initialLang = resolveMonacoLanguage(language)
-        const model = monaco.editor.createModel(String(value ?? ''), initialLang)
+        const model = monaco.editor.createModel(String(value ?? ''), resolveMonacoLanguage(language))
 
         editor = monaco.editor.create(containerEl, {
           model,
@@ -376,13 +407,23 @@
     }
   })
 
-  // Sinkronisasi perubahan bahasa
   $effect(() => {
     const targetLang = resolveMonacoLanguage(language)
     if (!editorReady || !editor || !monacoApi) return
-    const model = editor.getModel()
-    if (model && model.getLanguageId() !== targetLang) {
-      monacoApi.editor.setModelLanguage(model, targetLang)
+    const activeEditor = editor
+    const activeMonaco = monacoApi
+    let cancelled = false
+    ensureMonacoLanguage(targetLang)
+      .catch(() => {})
+      .finally(() => {
+        if (cancelled || editor !== activeEditor) return
+        const model = activeEditor.getModel()
+        if (model && model.getLanguageId() !== targetLang) {
+          activeMonaco.editor.setModelLanguage(model, targetLang)
+        }
+      })
+    return () => {
+      cancelled = true
     }
   })
 

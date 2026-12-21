@@ -22,6 +22,7 @@
   import {
     formatFriendlyToolName,
     renderChatMarkdown,
+    renderChatInlineMarkdown,
     getVisibleThoughtSteps,
     getToolStepCount,
     getMsgSyllabuses,
@@ -69,13 +70,26 @@
       allMentionCandidates,
       availableSkills: composerSkills
     })}
-    {#each segments as seg, segIdx (segIdx)}{#if seg.kind === 'mention'}<span
-          class="inline-chat-token inline-chat-token-mention text-[12px] font-sans"
-          title={seg.mention.path || seg.mention.fieldName || seg.mention.label}
-        >{#if seg.mention.type === 'field'}<Layers class="w-3 h-3 shrink-0" />{:else if seg.mention.type === 'folder'}<Folder class="w-3 h-3 shrink-0" />{:else if seg.mention.type === 'roadmap-node'}<MapPin class="w-3 h-3 shrink-0" />{:else}<FileText class="w-3 h-3 shrink-0" />{/if}<span>{seg.value}</span></span>{:else if seg.kind === 'skill'}<span
-          class="inline-chat-token inline-chat-token-skill text-[12px]"
-          title={seg.skill?.description || seg.skill?.name || seg.value}
-        ><ScrollText class="w-3 h-3 shrink-0" /><span>{seg.value}</span></span>{:else}{seg.value}{/if}{/each}
+    {#if segments.length > 0 && segments.every((seg) => seg.kind === 'text')}
+      <div
+        use:mermaidAction
+        use:embedAction={{ workspacePath, onOpenNoteFile }}
+        use:footnoteAction
+        use:workspaceLinkAction={{ workspacePath, onOpenNoteFile, onNotify }}
+        class="ai-markdown ai-markdown-compact break-words"
+      >{@html renderChatMarkdown(rawText)}</div>
+    {:else}
+      <div
+        use:workspaceLinkAction={{ workspacePath, onOpenNoteFile, onNotify }}
+        class="ai-markdown-inline whitespace-pre-wrap break-words"
+      >{#each segments as seg, segIdx (segIdx)}{#if seg.kind === 'mention'}<span
+            class="inline-chat-token inline-chat-token-mention text-[12px] font-sans"
+            title={seg.mention.path || seg.mention.fieldName || seg.mention.label}
+          >{#if seg.mention.type === 'field'}<Layers class="w-3 h-3 shrink-0" />{:else if seg.mention.type === 'folder'}<Folder class="w-3 h-3 shrink-0" />{:else if seg.mention.type === 'roadmap-node'}<MapPin class="w-3 h-3 shrink-0" />{:else}<FileText class="w-3 h-3 shrink-0" />{/if}<span>{seg.value}</span></span>{:else if seg.kind === 'skill'}<span
+            class="inline-chat-token inline-chat-token-skill text-[12px]"
+            title={seg.skill?.description || seg.skill?.name || seg.value}
+          ><ScrollText class="w-3 h-3 shrink-0" /><span>{seg.value}</span></span>{:else}{@html renderChatInlineMarkdown(seg.value)}{/if}{/each}</div>
+    {/if}
   {/snippet}
 
   {#each messages as msg (msg.id)}
@@ -91,7 +105,7 @@
           </span>
         {/if}
         <div
-          class="w-fit {isSidebarMode ? 'max-w-[92%]' : 'max-w-[82%]'} rounded-xl bg-[var(--bg-surface)] px-3.5 py-2.5 text-sm font-sans text-[var(--text-primary)] shadow-sm leading-relaxed whitespace-pre-wrap break-words"
+          class="w-fit {isSidebarMode ? 'max-w-[92%]' : 'max-w-[82%]'} rounded-xl bg-[var(--bg-surface)] px-3.5 py-2.5 text-sm font-sans text-[var(--text-primary)] shadow-sm leading-relaxed break-words"
         >{@render inlineUserText(msg.text, msg.mentions)}</div>
       </div>
     {:else}
@@ -268,7 +282,7 @@
         </span>
       {/if}
       <div
-        class="w-fit {isSidebarMode ? 'max-w-[92%]' : 'max-w-[82%]'} rounded-xl bg-[var(--bg-surface)] px-3.5 py-2.5 text-sm font-sans text-[var(--text-primary)] shadow-sm leading-relaxed whitespace-pre-wrap break-words"
+        class="w-fit {isSidebarMode ? 'max-w-[92%]' : 'max-w-[82%]'} rounded-xl bg-[var(--bg-surface)] px-3.5 py-2.5 text-sm font-sans text-[var(--text-primary)] shadow-sm leading-relaxed break-words"
       >{@render inlineUserText(optimisticUserMsg.text, optimisticUserMsg.mentions)}</div>
     </div>
   {/if}
