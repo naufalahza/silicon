@@ -1,6 +1,6 @@
 # Rule 01: Architecture, Workspace Structure, & Electron Security
 
-> Mengacu pada [`notebook-app/app-spec.md`](../notebook-app/app-spec.md), [`notebook-app/software-requirement-specification.md`](../notebook-app/software-requirement-specification.md), [`notebook-app/syntax.md`](../notebook-app/syntax.md), [`notebook-app/ui.md`](../notebook-app/ui.md), dan dokumentasi teknis di [`notebook-app/docs/`](../notebook-app/docs/README.md).
+> Mengacu pada [`notebook-app/app-spec.md`](../notebook-app/app-spec.md), [`notebook-app/software-requirement-specification.md`](../notebook-app/software-requirement-specification.md), [`notebook-app/syntax.md`](../notebook-app/syntax.md), [`notebook-app/ui.md`](../notebook-app/ui.md), dan dokumentasi teknis di [`docs/`](../docs/README.md).
 
 ## 1. Tech Stack Aktual & Pemisahan Layer Electron
 

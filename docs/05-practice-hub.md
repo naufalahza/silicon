@@ -16,7 +16,7 @@ Dokumen ini menjelaskan subsistem **Practice Hub** yang menyediakan dua lingkung
 
 ## 1. Skala Kesulitan `1–10` & Pembatasan AI
 
-Mengacu pada [`../app-spec.md`](../app-spec.md) dan `src/main/practiceService.js`:
+Mengacu pada [`../notebook-app/app-spec.md`](../notebook-app/app-spec.md) dan `src/main/practiceService.js`:
 
 ```mermaid
 flowchart LR

@@ -87,4 +87,4 @@ Setiap PR atau perubahan kode **wajib** memenuhi seluruh invarian berikut sebelu
    - Tambahkan unit test otomatis (`node --test tests/*.test.mjs`) untuk setiap perbaikan logika kritis: `pathGuard` (termasuk dangling symlink & NTFS ADS), `mathEvaluator`, `yamlLite` (termasuk single-quote & prototype pollution), `practiceParser`/`practiceJson`, `noteLinkResolver`, `graphFilter`/`graphLayout`, `codeFormatter`, `chatComposerUtils`, dan `hotkeys`.
 4. **Gerbang Code Review Iteratif:**
    - Gunakan skill khusus proyek ini di [`.agents/skills/code-review/SKILL.md`](../.agents/skills/code-review/SKILL.md) untuk melakukan audit iteratif 5-pass sebelum merge perubahan arsitektur, fitur AI/ACP, parser, atau editor.
-   - Setiap penambahan fitur utama atau perubahan arsitektur besar juga wajib memperbarui dokumentasi teknis terkait di [`notebook-app/docs/`](../notebook-app/docs/README.md).
+   - Setiap penambahan fitur utama atau perubahan arsitektur besar juga wajib memperbarui dokumentasi teknis terkait di [`docs/`](../docs/README.md).

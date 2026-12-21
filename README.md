@@ -230,7 +230,8 @@ Nama_Workspace/
 │   ├── preload/                    # ContextBridge API (window.api) dengan sandbox & contextIsolation
 │   └── renderer/                   # Aplikasi Svelte 5 + Tailwind CSS (Main & Settings Window)
 ├── tests/                          # Unit tests (node:test) untuk keamanan, parser, evaluator, & graf
-├── notebook-app/                   # Spesifikasi domain & dokumentasi teknis (notebook-app/docs/)
+├── docs/                           # Dokumentasi teknis arsitektur & subsistem
+├── notebook-app/                   # Spesifikasi domain, sintaks, UI, & kanban
 ├── .rules/                         # Aturan arsitektur, desain UI, rendering, AI, dan keamanan
 ├── electron.vite.config.mjs        # Konfigurasi build & manual chunking (output ke dist/)
 └── forge.config.mjs                # Konfigurasi pemaketan ASAR, Electron Fuses, & Makers
@@ -251,17 +252,17 @@ Nama_Workspace/
 
 ## Dokumentasi Teknis
 
-Dokumentasi teknis mendalam yang dapat dibaca baik oleh pengguna maupun pengembang tersedia di [**`notebook-app/docs/`**](./notebook-app/docs/README.md):
+Dokumentasi teknis mendalam yang dapat dibaca baik oleh pengguna maupun pengembang tersedia di [**`docs/`**](./docs/README.md):
 
 | Dokumen | Fokus Utama |
 | :--- | :--- |
-| [**Indeks Dokumentasi**](./notebook-app/docs/README.md) | Peta arsitektur menyeluruh, panduan baca per peran, dan status cakupan fitur |
-| [**01 — Arsitektur Electron, IPC, & Keamanan**](./notebook-app/docs/01-architecture-and-shell.md) | Multi-window state machine, 7 namespace `window.api`, `pathGuard`, `atomicFile`, & Fuses |
-| [**02 — Workspace & Graf Pemahaman**](./notebook-app/docs/02-workspace-and-knowledge-graph.md) | File Tree, Unified Tabs, mesin fisika `d3-force`, pertumbuhan progres, & filter rekursif |
-| [**03 — Catatan Markdown & Pipeline Rendering**](./notebook-app/docs/03-notes-and-markdown-pipeline.md) | Editor 4-mode, Properti Frontmatter, Wikilinks 6-tingkat, KaTeX, Mermaid (`pele`), & Embeds |
-| [**04 — Field, Perpustakaan, & Roadmap DAG**](./notebook-app/docs/04-fields-and-roadmap.md) | Probing awal, skema DAG v4, validasi ≥ 50 node, Sugiyama layout, & Svelte Flow |
-| [**05 — Practice Hub (Soal & Coding)**](./notebook-app/docs/05-practice-hub.md) | Skema JSON v1, skala 1–10 (AI cap 1–5), AST math evaluator, Monaco Editor, & sandbox runner |
-| [**06 — Sistem AI: External ACP, MCP, & Skills**](./notebook-app/docs/06-ai-system-and-acp-mcp.md) | ACP Registry & stdio pool, Localhost MCP Bridge, `SKILL.md`, CLI Tools, & Rollback Journal |
+| [**Indeks Dokumentasi**](./docs/README.md) | Peta arsitektur menyeluruh, panduan baca per peran, dan status cakupan fitur |
+| [**01 — Arsitektur Electron, IPC, & Keamanan**](./docs/01-architecture-and-shell.md) | Multi-window state machine, 7 namespace `window.api`, `pathGuard`, `atomicFile`, & Fuses |
+| [**02 — Workspace & Graf Pemahaman**](./docs/02-workspace-and-knowledge-graph.md) | File Tree, Unified Tabs, mesin fisika `d3-force`, pertumbuhan progres, & filter rekursif |
+| [**03 — Catatan Markdown & Pipeline Rendering**](./docs/03-notes-and-markdown-pipeline.md) | Editor 4-mode, Properti Frontmatter, Wikilinks 6-tingkat, KaTeX, Mermaid (`pele`), & Embeds |
+| [**04 — Field, Perpustakaan, & Roadmap DAG**](./docs/04-fields-and-roadmap.md) | Probing awal, skema DAG v4, validasi ≥ 50 node, Sugiyama layout, & Svelte Flow |
+| [**05 — Practice Hub (Soal & Coding)**](./docs/05-practice-hub.md) | Skema JSON v1, skala 1–10 (AI cap 1–5), AST math evaluator, Monaco Editor, & sandbox runner |
+| [**06 — Sistem AI: External ACP, MCP, & Skills**](./docs/06-ai-system-and-acp-mcp.md) | ACP Registry & stdio pool, Localhost MCP Bridge, `SKILL.md`, CLI Tools, & Rollback Journal |
 
 ---
 

@@ -2,7 +2,7 @@
 
 > [!NOTE]
 > Dokumentasi ini dirancang agar **mudah dibaca oleh pengguna** yang ingin memahami cara kerja setiap fitur Silicon sekaligus **presisi secara rekayasa** bagi pengembang yang menelusuri `src/main/`, `src/preload/`, dan `src/renderer/`.
-> Seluruh diagram, skema data, kontrak IPC, dan invarian keamanan diselaraskan langsung dengan source code aktual serta spesifikasi domain di [`../app-spec.md`](../app-spec.md), [`../syntax.md`](../syntax.md), dan [`../ui.md`](../ui.md).
+> Seluruh diagram, skema data, kontrak IPC, dan invarian keamanan diselaraskan langsung dengan source code aktual serta spesifikasi domain di [`../notebook-app/app-spec.md`](../notebook-app/app-spec.md), [`../notebook-app/syntax.md`](../notebook-app/syntax.md), dan [`../notebook-app/ui.md`](../notebook-app/ui.md).
 
 ---
 
@@ -12,11 +12,11 @@ Mengadopsi pendekatan dokumentasi teknis modern ala **JetBrains**, **Zed**, **VS
 
 | Tujuan Anda | Mulai dari Dokumen Ini |
 | :--- | :--- |
-| **Ingin memahami cara kerja aplikasi & mulai belajar** | [`../../README.md`](../../README.md) → [`02-workspace-and-knowledge-graph.md`](./02-workspace-and-knowledge-graph.md) → [`04-fields-and-roadmap.md`](./04-fields-and-roadmap.md) |
+| **Ingin memahami cara kerja aplikasi & mulai belajar** | [`../README.md`](../README.md) → [`02-workspace-and-knowledge-graph.md`](./02-workspace-and-knowledge-graph.md) → [`04-fields-and-roadmap.md`](./04-fields-and-roadmap.md) |
 | **Ingin menguasai editor catatan & sintaks Markdown/LaTeX** | [`03-notes-and-markdown-pipeline.md`](./03-notes-and-markdown-pipeline.md) |
 | **Ingin menggunakan Latihan Soal, Latihan Coding, & Compiler Lokal** | [`05-practice-hub.md`](./05-practice-hub.md) |
 | **Ingin memasang Agen AI Eksternal (ACP) & membuat Custom Skills** | [`06-ai-system-and-acp-mcp.md`](./06-ai-system-and-acp-mcp.md) |
-| **Ingin berkontribusi pada arsitektur Electron, IPC, & Keamanan** | [`01-architecture-and-shell.md`](./01-architecture-and-shell.md) → [`../../AGENTS.md`](../../AGENTS.md) |
+| **Ingin berkontribusi pada arsitektur Electron, IPC, & Keamanan** | [`01-architecture-and-shell.md`](./01-architecture-and-shell.md) → [`../AGENTS.md`](../AGENTS.md) |
 
 ---
 
@@ -120,4 +120,4 @@ Saat fitur pada Roadmap Pengembangan diimplementasikan, dokumentasi akan diperlu
 
 1. **Docs-as-Code:** Setiap perubahan besar pada skema JSON, channel IPC, alur keamanan, atau arsitektur modul wajib disertai pembaruan pada dokumen terkait di folder ini.
 2. **Dapat Diverifikasi:** Cantumkan path file sumber aktual, versi skema, kontrak IPC, dan diagram alur yang mencerminkan perilaku kode saat ini.
-3. **Ramah Pengguna & Transparan:** Jelaskan *apa manfaatnya bagi pengguna* terlebih dahulu sebelum masuk ke detail implementasi, serta jaga konsistensi dengan [`../../AGENTS.md`](../../AGENTS.md) dan [`.rules/`](../../.rules/).
+3. **Ramah Pengguna & Transparan:** Jelaskan *apa manfaatnya bagi pengguna* terlebih dahulu sebelum masuk ke detail implementasi, serta jaga konsistensi dengan [`../AGENTS.md`](../AGENTS.md) dan [`.rules/`](../.rules/).

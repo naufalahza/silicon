@@ -12,7 +12,7 @@ Skill ini memandu proses **code review iteratif berbasis bukti** yang dirancang 
 - Pengguna meminta review kode menyeluruh, audit fitur baru, pencarian *hidden state machine* / *unwanted side effects* / *useless comments & dead code*, atau review diff/PR di repo ini.
 - Sebelum melakukan refactor besar pada file inti (`WorkspaceGraphView.svelte`, `aiChatService.js`, `NoteWysiwygEditor.svelte`, `FieldRoadmapView.svelte`, `SettingsWindow.svelte`, `acpService.js`, `roadmapService.js`, `practiceService.js`, `AiFieldCreationChat.svelte`, `RoadmapEditorInspector.svelte`, `index.js`).
 - Setelah menambahkan IPC channel baru, AI tool baru, integrasi ACP/MCP, parser Markdown/YAML/JSON, atau komponen `{@html}` / `innerHTML`.
-- Saat memverifikasi apakah kode masih sinkron dengan `notebook-app/app-spec.md`, `notebook-app/syntax.md`, `notebook-app/ui.md`, `notebook-app/docs/`, `.rules/`, dan `AGENTS.md`.
+- Saat memverifikasi apakah kode masih sinkron dengan `notebook-app/app-spec.md`, `notebook-app/syntax.md`, `notebook-app/ui.md`, `docs/`, `.rules/`, dan `AGENTS.md`.
 
 ## Prinsip Utama Review
 
@@ -116,7 +116,7 @@ Cocokkan implementasi aktual dengan dokumen terbaru di `notebook-app/` dan `.rul
 - `notebook-app/app-spec.md`: Prasyarat sumber belajar, Roadmap ≥ 50 node topik disimpan di Perpustakaan, Probing awal, Knowledge Graph, Discovery-Based Learning & **Batasan AI** (tidak membuat catatan materi kecuali diminta eksplisit; tidak membuat roadmap jika materi relevan belum cukup), Latihan Soal (4 tipe jawaban + MC default 5 opsi / 2 Benar-Salah + recursive `sub_questions` + proses pengerjaan teks/gambar), Latihan Coding (Implementasi + Debugging 2-tahap + restricted/free language), Kesulitan 1–10 (AI cap 1–5, >5 hanya impor/OCR), Project-Based Learning (keterkaitan Field/roadmap & direktori luar), 5 kategori AI Tools (CRUD file, web search, shell script, visualisasi sederhana, buat soal), dan Roadmap Pengembangan.
 - `notebook-app/syntax.md`: Struktur workspace bebas (`.silicon/` tersembunyi, JSON practice), frontmatter notes.
 - `notebook-app/ui.md`: Default font (`Segoe UI` & `Consolas`, fallback `Roboto` & `Roboto Mono`), tema Atom One Dark/Light, source code sebagai acuan UI terbaru.
-- Verifikasi konsistensi internal antar `AGENTS.md`, `README.md`, `.rules/*.md`, `notebook-app/docs/*.md`, dan `SKILL.md` sendiri agar tidak ada kontradiksi atau korupsi dokumen.
+- Verifikasi konsistensi internal antar `AGENTS.md`, `README.md`, `.rules/*.md`, `docs/*.md`, dan `SKILL.md` sendiri agar tidak ada kontradiksi atau korupsi dokumen.
 
 ---
 
@@ -141,7 +141,7 @@ Selalu sajikan hasil review dalam struktur berikut:
    - Bukti kode / mekanisme kegagalan
    - Dampak nyata pada pengguna/sistem
    - Rekomendasi perbaikan konkret
-3. **Matriks Sinkronisasi Spesifikasi & Dokumen Aturan** (`app-spec.md`, `syntax.md`, `ui.md`, `notebook-app/docs/`, `AGENTS.md`, `README.md`, `.rules/`, `SKILL.md`).
+3. **Matriks Sinkronisasi Spesifikasi & Dokumen Aturan** (`app-spec.md`, `syntax.md`, `ui.md`, `docs/`, `AGENTS.md`, `README.md`, `.rules/`, `SKILL.md`).
 4. **Rencana Prioritas Perbaikan (P0 Security/Crash -> P1 State/Race/Side Effects -> P2 Perf/UI/Hygiene -> Refactoring God-Files)**.
 
 ## Gotchas (Jebakan Umum di Proyek Ini)
