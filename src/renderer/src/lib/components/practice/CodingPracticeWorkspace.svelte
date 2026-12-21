@@ -927,7 +927,7 @@
 
       <div class="flex-1 min-h-[140px] overflow-hidden bg-[var(--bg-primary)] relative">
         <MonacoEditor
-          modelKey={`${item?.path || ''}::${activeLanguage || ''}::${activeFile?.name || ''}`}
+          modelKey={`${item?.path || ''}::${language || ''}::${activeFile?.name || ''}`}
           value={activeEditorCode}
           language={activeEditorLanguage}
           {editorSettings}
