@@ -3,7 +3,7 @@
 > [!IMPORTANT]
 > **Sumber Kebenaran Proyek:**
 > - Identitas aplikasi: **Silicon** — ikon resmi di [`resources/silicon.svg`](./resources/silicon.svg) (sumber asli: [`notebook-app/silicon.svg`](./notebook-app/silicon.svg); aset window icon di `resources/icon.ico` & `resources/icon.png`; komponen UI di [`SiliconIcon.svelte`](./src/renderer/src/lib/components/SiliconIcon.svelte)).
-> - Spesifikasi fungsional & domain: [`notebook-app/app-spec.md`](./notebook-app/app-spec.md), [`notebook-app/software-requirement-specification.md`](./notebook-app/software-requirement-specification.md), [`notebook-app/syntax.md`](./notebook-app/syntax.md), dan [`notebook-app/ui.md`](./notebook-app/ui.md).
+> - Spesifikasi fungsional, domain, & status pengerjaan: [`notebook-app/app-spec.md`](./notebook-app/app-spec.md), [`notebook-app/software-requirement-specification.md`](./notebook-app/software-requirement-specification.md), [`notebook-app/kanban.md`](./notebook-app/kanban.md), [`notebook-app/syntax.md`](./notebook-app/syntax.md), dan [`notebook-app/ui.md`](./notebook-app/ui.md).
 > - Dokumentasi teknis arsitektur & fitur utama: [`notebook-app/docs/README.md`](./notebook-app/docs/README.md) (diperbarui secara inkremental mengikuti fitur utama).
 > - **Catatan Status Aset Visual:** Gambar di `notebook-app/_assets/wireframe/` sudah **tua** — gunakan **source code terbaru** di `src/` beserta aturan di [`.rules/`](./.rules/) sebagai acuan desain UI terkini.
 > - **Skill Code Review Proyek:** Untuk setiap audit kode, PR review, atau refactoring besar, ikuti panduan iteratif di [`.agents/skills/code-review/SKILL.md`](./.agents/skills/code-review/SKILL.md).
@@ -19,6 +19,16 @@
 >
 > **3. KEBIJAKAN TRANSPARANSI AI & ZERO-FALLBACK!**
 > - **DILARANG KERAS** berpindah diam-diam ke bank soal lokal, respons AI tiruan, template roadmap statis mini (4–9 node) saat `plan.modules` kosong, URL pencarian sintetis, atau model default lain saat AI gagal (koneksi, API key kosong, 429, server lokal offline, atau output invalid). Seluruh kegagalan (termasuk kegagalan lazy-load UI) wajib dilaporkan secara jujur dan ramah pengguna dengan aksi pemulihan (Coba Lagi / Buka Setelan AI).
+
+> [!IMPORTANT]
+> **4. KEWAJIBAN SINKRONISASI PERUBAHAN PENTING PROYEK KE FILE TERKAIT!**
+> Setiap kali AI mengimplementasikan fitur baru, mengubah arsitektur/kontrak, memperbaiki bug berulang, atau menyelesaikan tugas yang membawa perubahan penting pada proyek, **WAJIB** memperbarui file yang sesuai dalam sesi yang sama:
+> - **Kebutuhan sistem (fungsional / non-fungsional):** perbarui [`notebook-app/software-requirement-specification.md`](./notebook-app/software-requirement-specification.md).
+> - **Informasi penting bagi pengguna (fitur utama, alur pakai, prasyarat, perintah run/build):** perbarui [`README.md`](./README.md).
+> - **Kesalahan atau pola bug yang sering terulang (keamanan, state, UI, AI/ACP, konstruksi kode):** catat aturan pencegahannya di file yang relevan pada [`.rules/`](./.rules/).
+> - **Dokumentasi teknis (arsitektur, diagram, IPC, skema JSON, modul inti):** perbarui dokumen terkait di [`notebook-app/docs/`](./notebook-app/docs/README.md).
+> - **Perubahan status fitur / progres pengerjaan:** perbarui papan status di [`notebook-app/kanban.md`](./notebook-app/kanban.md).
+> - **Perubahan spesifikasi proyek:** perbarui [`notebook-app/app-spec.md`](./notebook-app/app-spec.md) **apabila** prompt pengguna secara eksplisit mengubah spesifikasi domain atau perilaku produk.
 
 ---
 
