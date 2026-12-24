@@ -70,8 +70,8 @@
             if (e.button === 1) onCloseNoteTab(tab.path, e)
           }}
           class="group inline-flex items-center gap-2 pl-3 pr-2 border-r border-[var(--border-color)] text-xs font-sans cursor-pointer transition-colors shrink-0 max-w-[220px] {isTabActive
-            ? 'bg-[var(--bg-primary)] text-[var(--text-primary)] font-medium border-t-2 border-t-[var(--accent-blue)]'
-            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/60 border-t-2 border-t-transparent'}"
+            ? 'bg-[var(--bg-primary)] text-[var(--text-primary)] font-medium'
+            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/60'}"
         >
           <FileText
             class="w-3.5 h-3.5 shrink-0 {isTabActive ? 'text-[var(--accent-blue)]' : 'text-[var(--text-muted)]'}"
@@ -112,8 +112,8 @@
             if (e.button === 1) onCloseRoadmapTab(tab.fieldName, e)
           }}
           class="group inline-flex items-center gap-2 pl-3 pr-2 border-r border-[var(--border-color)] text-xs font-sans cursor-pointer transition-colors shrink-0 max-w-[260px] {isRoadmapActive
-            ? 'bg-[var(--bg-primary)] text-[var(--text-primary)] font-medium border-t-2 border-t-[var(--accent-blue)]'
-            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/60 border-t-2 border-t-transparent'}"
+            ? 'bg-[var(--bg-primary)] text-[var(--text-primary)] font-medium'
+            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/60'}"
         >
           <MapIcon
             class="w-3.5 h-3.5 shrink-0 {isRoadmapActive ? 'text-[var(--accent-blue)]' : 'text-[var(--text-muted)]'}"
@@ -141,8 +141,8 @@
             if (e.button === 1) onCloseSkillTab(tab.skillId, e)
           }}
           class="group inline-flex items-center gap-2 pl-3 pr-2 border-r border-[var(--border-color)] text-xs font-sans cursor-pointer transition-colors shrink-0 max-w-[240px] {isSkillActive
-            ? 'bg-[var(--bg-primary)] text-[var(--text-primary)] font-medium border-t-2 border-t-[var(--accent-blue)]'
-            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/60 border-t-2 border-t-transparent'}"
+            ? 'bg-[var(--bg-primary)] text-[var(--text-primary)] font-medium'
+            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/60'}"
         >
           <Layers
             class="w-3.5 h-3.5 shrink-0 {isSkillActive ? 'text-[var(--accent-blue)]' : 'text-[var(--text-muted)]'}"
@@ -176,8 +176,8 @@
             if (e.button === 1) onClosePracticeTab(e)
           }}
           class="group inline-flex items-center gap-2 pl-3 pr-2 border-r border-[var(--border-color)] text-xs font-sans cursor-pointer transition-colors shrink-0 max-w-[260px] {isPracticeActive
-            ? 'bg-[var(--bg-primary)] text-[var(--text-primary)] font-medium border-t-2 border-t-[var(--accent-blue)]'
-            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/60 border-t-2 border-t-transparent'}"
+            ? 'bg-[var(--bg-primary)] text-[var(--text-primary)] font-medium'
+            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/60'}"
         >
           <ListChecks
             class="w-3.5 h-3.5 shrink-0 {isPracticeActive ? 'text-[var(--accent-blue)]' : 'text-[var(--text-muted)]'}"
@@ -205,8 +205,8 @@
             if (e.button === 1) onClosePracticeItemTab(tab.path, e)
           }}
           class="group inline-flex items-center gap-2 pl-3 pr-2 border-r border-[var(--border-color)] text-xs font-sans cursor-pointer transition-colors shrink-0 max-w-[260px] {isPracticeItemActive
-            ? 'bg-[var(--bg-primary)] text-[var(--text-primary)] font-medium border-t-2 border-t-[var(--accent-blue)]'
-            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/60 border-t-2 border-t-transparent'}"
+            ? 'bg-[var(--bg-primary)] text-[var(--text-primary)] font-medium'
+            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/60'}"
         >
           {#if tab.category === 'coding'}
             <Code2
@@ -240,8 +240,8 @@
             if (e.button === 1) onCloseAcpRegistryTab(e)
           }}
           class="group inline-flex items-center gap-2 pl-3 pr-2 border-r border-[var(--border-color)] text-xs font-sans cursor-pointer transition-colors shrink-0 max-w-[200px] {isRegistryActive
-            ? 'bg-[var(--bg-primary)] text-[var(--text-primary)] font-medium border-t-2 border-t-[var(--accent-blue)]'
-            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/60 border-t-2 border-t-transparent'}"
+            ? 'bg-[var(--bg-primary)] text-[var(--text-primary)] font-medium'
+            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/60'}"
         >
           <Plug
             class="w-3.5 h-3.5 shrink-0 {isRegistryActive ? 'text-[var(--accent-blue)]' : 'text-[var(--text-muted)]'}"
@@ -269,8 +269,8 @@
             if (e.button === 1) onCloseAiChatTab(e)
           }}
           class="group inline-flex items-center gap-2 pl-3 pr-2 border-r border-[var(--border-color)] text-xs font-sans cursor-pointer transition-colors shrink-0 max-w-[240px] {isAiChatActive
-            ? 'bg-[var(--bg-primary)] text-[var(--text-primary)] font-medium border-t-2 border-t-[var(--accent-blue)]'
-            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/60 border-t-2 border-t-transparent'}"
+            ? 'bg-[var(--bg-primary)] text-[var(--text-primary)] font-medium'
+            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/60'}"
         >
           <Sparkles
             class="w-3.5 h-3.5 shrink-0 {isAiChatActive ? 'text-[var(--accent-blue)]' : 'text-[var(--text-muted)]'}"

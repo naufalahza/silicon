@@ -22,7 +22,7 @@
 </script>
 
 <div
-  class="shrink-0 flex items-stretch justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-secondary)]/70 min-h-[36px]"
+  class="shrink-0 flex items-stretch justify-between gap-2 border-b border-[var(--border-color)] bg-[var(--bg-secondary)] min-h-[36px]"
 >
   <div class="flex items-stretch min-w-0 overflow-x-auto">
     {#each files as file (file.name)}
@@ -31,17 +31,11 @@
       <button
         type="button"
         onclick={() => onSelectFile(file.name)}
-        class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-mono border-r border-[var(--border-subtle)] transition-colors shrink-0 relative cursor-pointer
+        class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-sans border-r border-[var(--border-color)] transition-colors shrink-0 relative cursor-pointer
           {isActive
             ? 'bg-[var(--bg-primary)] text-[var(--text-primary)] font-medium'
-            : 'bg-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/60'}"
+            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/60'}"
       >
-        {#if isActive}
-          <span
-            class="absolute top-0 left-0 right-0 h-[2px] bg-[var(--accent-blue)]"
-            aria-hidden="true"
-          ></span>
-        {/if}
         {#if file.readOnly}
           <Lock class="w-3 h-3 text-[var(--text-muted)] shrink-0" />
         {/if}
