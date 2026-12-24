@@ -109,6 +109,18 @@
     sourceUndo.reset({ text: String(initialText ?? ''), selStart: 0, selEnd: 0 })
   }
 
+  export function getEditorEl() {
+    return sourceEditorEl
+  }
+
+  export function applyReplacedText(nextText, selStart = 0, selEnd = selStart) {
+    const clean = String(nextText ?? '').replace(/\r\n/g, '\n')
+    onApplyText(clean)
+    renderSourceDomFromText(clean, { selStart, selEnd })
+    recordUndo(clean, selStart, selEnd, 'replace', true)
+    onMarkDirty()
+  }
+
   function recordUndo(text, selStart = 0, selEnd = 0, kind = 'replace', forceNew = false) {
     sourceUndo.record(
       { text: String(text || ''), selStart, selEnd },

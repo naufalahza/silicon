@@ -118,6 +118,8 @@
         allNotes={rawNodes}
         fileSaveMode={appSettings?.general?.fileSaveMode || 'onChange'}
         saveNoteHotkey={resolvedHotkeys['save-note']}
+        findInNoteHotkey={resolvedHotkeys['find-in-note']}
+        replaceInNoteHotkey={resolvedHotkeys['replace-in-note']}
         onSaved={onNoteSaved}
         initialMode={getRememberedNoteMode(activeNoteTab.path)}
         onModeChange={onNoteModeChange}
@@ -148,6 +150,8 @@
         allNotes={rawNodes}
         fileSaveMode={appSettings?.general?.fileSaveMode || 'onChange'}
         saveNoteHotkey={resolvedHotkeys['save-note']}
+        findInNoteHotkey={resolvedHotkeys['find-in-note']}
+        replaceInNoteHotkey={resolvedHotkeys['replace-in-note']}
         initialMode={getRememberedNoteMode(activeSkillTab.path, { fallbackToLast: false })}
         onModeChange={onSkillModeChange}
         onSaved={onSkillSaved}

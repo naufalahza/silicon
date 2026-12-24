@@ -631,3 +631,13 @@
 .note-wysiwyg-prose.practice-inline-prose > :first-child {
   margin-top: 0;
 }
+
+::highlight(note-find-match) {
+  background-color: color-mix(in srgb, var(--accent-yellow) 32%, transparent);
+  color: inherit;
+}
+
+::highlight(note-find-active) {
+  background-color: color-mix(in srgb, var(--accent-orange) 72%, transparent);
+  color: var(--on-accent);
+}

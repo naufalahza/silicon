@@ -57,8 +57,9 @@
           type="button"
           role="menuitem"
           onclick={() => {
+            const target = ctxItem
             onClose()
-            onOpenFile(ctxItem)
+            onOpenFile(target)
           }}
           class="w-full px-3 py-1.5 text-left text-xs font-sans flex items-center gap-2 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
         >
@@ -132,8 +133,10 @@
           type="button"
           role="menuitem"
           onclick={() => {
+            const targetField = ctxField
+            const targetDir = ctxDir
             onClose()
-            onStartCreateNote(ctxField, ctxDir)
+            onStartCreateNote(targetField, targetDir)
           }}
           class="w-full px-3 py-1.5 text-left text-xs font-sans flex items-center gap-2 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
         >

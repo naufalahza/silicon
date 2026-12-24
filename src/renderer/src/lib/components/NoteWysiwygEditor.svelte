@@ -14,6 +14,7 @@
   import EditorContextMenu from './editor/EditorContextMenu.svelte'
   import EditorSourceSurface from './editor/EditorSourceSurface.svelte'
   import EditorStatusBar from './editor/EditorStatusBar.svelte'
+  import EditorFindBar from './editor/EditorFindBar.svelte'
   import { createSnapshotHistory } from '$lib/editor/undoHistory.js'
   import {
     SLASH_COMMANDS, buildSerializedDocumentMarkdown, isDefaultUntitledDocument,
@@ -72,6 +73,8 @@
     allNotes = [],
     fileSaveMode = 'onChange',
     saveNoteHotkey = 'Ctrl + S',
+    findInNoteHotkey = 'Ctrl + F',
+    replaceInNoteHotkey = 'Ctrl + H',
     onSaved = () => {},
     onDirtyChange = () => {},
     onDraftChange = () => {},
@@ -105,8 +108,11 @@
 
   let containerEl = $state(null)
   let editorEl = $state(null)
+  let readEl = $state(null)
   let editorScrollEl = $state(null)
   let sourceSurfaceRef = $state(null)
+  let findBarRef = $state(null)
+  let isFindOpen = $state(false)
   let titleInputEl = $state(null)
 
   let isMoreMenuOpen = $state(false)
@@ -586,6 +592,10 @@
 
   function handleWindowKeydown(e) {
     if (matchesHotkeyEvent(e, saveNoteHotkey)) { e.preventDefault(); persistNote(false); return }
+    if (matchesHotkeyEvent(e, findInNoteHotkey)) { e.preventDefault(); findBarRef?.openFind({ expandReplace: false }); return }
+    if (matchesHotkeyEvent(e, replaceInNoteHotkey)) { e.preventDefault(); findBarRef?.openFind({ expandReplace: true }); return }
+    if (e.key === 'F3' && isFindOpen) { e.preventDefault(); findBarRef?.stepMatch(e.shiftKey ? -1 : 1); return }
+    if (e.key === 'Escape' && isFindOpen) { e.preventDefault(); findBarRef?.closeFind(); return }
     if (e.key === 'Escape' && isViewMenuOpen) { e.preventDefault(); isViewMenuOpen = false; return }
     if (e.key === 'Escape' && editorContextMenu.visible) {
       e.preventDefault()
@@ -841,6 +851,20 @@
     onDeleteNote={handleDeleteNote}
   />
 
+  <EditorFindBar
+    bind:this={findBarRef}
+    bind:isOpen={isFindOpen}
+    {editorMode}
+    notePath={note?.path || ''}
+    scrollContainerEl={editorScrollEl}
+    getSearchRoot={() => (editorMode === 'visual' ? editorEl : editorMode === 'read' ? readEl : sourceSurfaceRef?.getEditorEl?.() || null)}
+    getSourceText={() => getActiveSourceText()}
+    applySourceText={(nextText, selStart, selEnd) => sourceSurfaceRef?.applyReplacedText?.(nextText, selStart, selEnd)}
+    onVisualReplaced={() => syncMarkdownFromDom({ forceNewSnapshot: true })}
+    onRestoreFocus={() => (editorMode === 'visual' ? editorEl : sourceSurfaceRef?.getEditorEl?.())?.focus?.()}
+    {onNotify}
+  />
+
   <div
     bind:this={editorScrollEl}
     onscroll={() => { if (editorContextMenu.visible) closeEditorContextMenu() }}
@@ -907,6 +931,7 @@
         <!-- svelte-ignore a11y_click_events_have_key_events -->
         <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
         <div
+          bind:this={readEl}
           use:mermaidAction
           use:embedAction={{ workspacePath, notePath: note?.path || '', onOpenNoteFile }}
           role="document"

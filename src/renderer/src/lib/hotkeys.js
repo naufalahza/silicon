@@ -18,6 +18,18 @@ export const HOTKEY_ACTIONS = [
     defaultCombo: 'Ctrl + S'
   },
   {
+    id: 'find-in-note',
+    label: 'Catatan: Cari dalam Catatan',
+    category: 'Catatan',
+    defaultCombo: 'Ctrl + F'
+  },
+  {
+    id: 'replace-in-note',
+    label: 'Catatan: Cari dan Ganti dalam Catatan',
+    category: 'Catatan',
+    defaultCombo: 'Ctrl + H'
+  },
+  {
     id: 'new-folder',
     label: 'File: Buat Folder Baru',
     category: 'File',
