@@ -393,13 +393,6 @@
     activeCatalogPage === 'coding' ? codingItems : questionItems
   )
 
-  const solvedSummary = $derived.by(() => {
-    const solved = currentPageAllItems.filter((i) => i.status === 'solved').length
-    const total = currentPageAllItems.length
-    const pct = total > 0 ? Math.round((solved / total) * 100) : 0
-    return { solved, total, pct }
-  })
-
   function addFilterRule() {
     filterRules = [
       ...filterRules,
@@ -558,23 +551,6 @@
                   ? 'Selesaikan tantangan implementasi dan debugging kode berbasis catatan belajarmu.'
                   : 'Uji pemahaman konsep, analisis, dan pembuktian berbasis catatan belajarmu.'}
               </p>
-            </div>
-
-            <div class="flex flex-wrap items-center gap-4 shrink-0">
-              <div class="flex items-center gap-3">
-                <div class="text-xs font-medium text-[var(--text-secondary)]">
-                  <span class="font-sans font-semibold text-[var(--text-primary)]">
-                    {solvedSummary.solved}/{solvedSummary.total}
-                  </span>
-                  <span> Terselesaikan</span>
-                </div>
-                <div class="w-24 h-2 rounded-full bg-[var(--bg-primary)] border border-[var(--border-subtle)] overflow-hidden">
-                  <div
-                    class="h-full rounded-full transition-all duration-300"
-                    style={`width: ${solvedSummary.pct}%; background-color: var(--accent-green);`}
-                  ></div>
-                </div>
-              </div>
             </div>
           </div>
 
