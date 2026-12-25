@@ -24,6 +24,7 @@ import {
   getAcpRootDir,
   getAgentInstallDir,
   pickPreferredDistribution,
+  readInstalledStore,
   updateInstalledStore,
   encryptCustomEnvMap,
   toPublicInstalledAgent,
