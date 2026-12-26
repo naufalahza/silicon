@@ -286,6 +286,50 @@
   </div>
 {/if}
 
+{#if !searchQuery.trim() || searchMatches?.appearanceCodeBlock}
+  <div class="space-y-3">
+    <div>
+      <h2 class="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+        Blok Kode Markdown
+      </h2>
+      <p class="text-xs text-[var(--text-muted)] mt-0.5">
+        Pengaturan tampilan default blok kode pada catatan, obrolan AI, latihan, dan roadmap.
+      </p>
+    </div>
+
+    <div class="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] divide-y divide-[var(--border-color)]/60">
+      <div class="p-4 flex items-center justify-between gap-4">
+        <div>
+          <div class="text-xs font-medium text-[var(--text-primary)]">
+            Tampilkan Nomor Baris
+          </div>
+          <div class="text-[11px] text-[var(--text-muted)] mt-0.5 leading-relaxed">
+            Menampilkan kolom nomor baris di sisi kiri blok kode secara default. Nomor baris tidak ikut tersalin saat menyalin kode.
+          </div>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={settings.appearance.showCodeBlockLineNumbers === true}
+          aria-label="Tampilkan Nomor Baris Blok Kode"
+          onclick={() =>
+            (settings.appearance.showCodeBlockLineNumbers =
+              settings.appearance.showCodeBlockLineNumbers !== true)}
+          class="w-9 h-5 rounded-full transition-colors p-0.5 shrink-0 {settings.appearance.showCodeBlockLineNumbers === true
+            ? 'bg-[var(--accent-blue)]'
+            : 'bg-[var(--border-color)]'}"
+        >
+          <span
+            class="block w-4 h-4 rounded-full bg-white shadow transition-transform {settings.appearance.showCodeBlockLineNumbers === true
+              ? 'translate-x-4'
+              : 'translate-x-0'}"
+          ></span>
+        </button>
+      </div>
+    </div>
+  </div>
+{/if}
+
 {#if !searchQuery.trim() || searchMatches?.appearanceRoadmap}
   {@const activeEdgeMode = ROADMAP_EDGE_MODE_OPTIONS.find((o) => o.id === (settings.appearance.roadmapHoverEdgeMode || 'both')) || ROADMAP_EDGE_MODE_OPTIONS[2]}
   <div class="space-y-3">

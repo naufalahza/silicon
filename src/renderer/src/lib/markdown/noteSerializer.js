@@ -503,10 +503,13 @@ function serializeBlockNode(node) {
   if (el.classList.contains('wysiwyg-code-block')) {
     const select = el.querySelector('.wysiwyg-code-lang-select')
     const lang = select ? select.value : el.getAttribute('data-lang') || 'plaintext'
+    const rawMeta = (el.getAttribute('data-meta') || '').trim()
     const codeEl = el.querySelector('pre code') || el.querySelector('pre')
     const rawCode = (codeEl?.textContent || '').replace(/\r\n/g, '\n').replace(/\n$/, '')
     const fence = rawCode.includes('```') ? '~~~~' : '```'
-    return `${fence}${lang === 'plaintext' ? '' : lang}\n${rawCode}\n${fence}`
+    const headerLang = lang === 'plaintext' ? '' : lang
+    const headerMeta = rawMeta ? ` ${rawMeta}` : ''
+    return `${fence}${headerLang}${headerMeta}\n${rawCode}\n${fence}`
   }
 
   if (/^h[1-6]$/.test(tag)) {

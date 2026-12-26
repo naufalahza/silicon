@@ -16,6 +16,14 @@ import css from 'highlight.js/lib/languages/css'
 import markdown from 'highlight.js/lib/languages/markdown'
 import diff from 'highlight.js/lib/languages/diff'
 import plaintext from 'highlight.js/lib/languages/plaintext'
+import {
+  getCodeLanguageIconSvg,
+  COPY_ACTION_ICON_SVG,
+  CHECK_ACTION_ICON_SVG,
+  LINE_NUMBERS_ACTION_ICON_SVG,
+  FORMAT_ACTION_ICON_SVG,
+  DELETE_ACTION_ICON_SVG
+} from './codeLanguageIcons.js'
 
 hljs.registerLanguage('python', python)
 hljs.registerLanguage('javascript', javascript)
@@ -420,12 +428,67 @@ export function highlightCodeHtml(code = '', lang = 'plaintext') {
   }
 }
 
-export function buildHighlightedCodeBlockHtml(lang = 'plaintext', code = '', editable = false) {
+function wrapHighlightedLines(highlightedHtml, rawCode, { lang = 'plaintext', highlightLines = [] } = {}) {
+  const htmlLines = String(highlightedHtml ?? '').split('\n')
+  const rawLines = String(rawCode ?? '').replace(/\r\n/g, '\n').split('\n')
+  const highlightSet = new Set(Array.isArray(highlightLines) ? highlightLines : [])
+  const isDiff = lang === 'diff'
+  const openSpanTags = []
+
+  const wrapped = htmlLines.map((lineHtml, index) => {
+    const prefix = openSpanTags.join('')
+    const tagRegex = /<\/?span(?:\s[^>]*)?>/g
+    let match
+    while ((match = tagRegex.exec(lineHtml)) !== null) {
+      const tag = match[0]
+      if (tag.startsWith('</')) {
+        openSpanTags.pop()
+      } else {
+        openSpanTags.push(tag)
+      }
+    }
+    const suffix = openSpanTags.length > 0 ? '</span>'.repeat(openSpanTags.length) : ''
+
+    const classes = ['wysiwyg-code-line']
+    if (highlightSet.has(index + 1)) classes.push('is-highlighted')
+    if (isDiff) {
+      const rawLine = rawLines[index] || ''
+      if (rawLine.startsWith('@@')) classes.push('is-diff-hunk')
+      else if (rawLine.startsWith('+') && !rawLine.startsWith('+++')) classes.push('is-diff-add')
+      else if (rawLine.startsWith('-') && !rawLine.startsWith('---')) classes.push('is-diff-del')
+    }
+
+    return `<span class="${classes.join(' ')}">${prefix}${lineHtml}${suffix}</span>`
+  })
+
+  return wrapped.join('\n')
+}
+
+export function buildHighlightedCodeBlockHtml(lang = 'plaintext', code = '', editable = false, meta = {}) {
   const cleanLang = normalizeDisplayLanguage(lang)
   const { html: highlightedHtml, language: hljsLang } = highlightCodeHtml(code, cleanLang)
+  const iconSvg = getCodeLanguageIconSvg(cleanLang)
+  const title = typeof meta?.title === 'string' ? meta.title.trim() : ''
+  const highlightLines = Array.isArray(meta?.highlightLines) ? meta.highlightLines : []
+  const showLineNumbers =
+    meta?.showLineNumbers === true ? true : meta?.showLineNumbers === false ? false : null
+  const rawMeta = typeof meta?.rawMeta === 'string' ? meta.rawMeta.trim() : ''
+
+  const lineNumberAttr = showLineNumbers === null ? '' : ` data-line-numbers="${showLineNumbers}"`
+  const metaAttr = rawMeta ? ` data-meta="${escapeHtml(rawMeta)}"` : ''
+  const titleAttr = title ? ` data-title="${escapeHtml(title)}"` : ''
+  const copyButtonHtml = `<button type="button" class="wysiwyg-code-icon-btn wysiwyg-code-copy" data-action="copy-code" aria-label="Salin kode" title="Salin kode">${COPY_ACTION_ICON_SVG}${CHECK_ACTION_ICON_SVG}</button>`
+  const lineNumberToggleHtml = `<button type="button" class="wysiwyg-code-icon-btn wysiwyg-code-lines-toggle" data-action="toggle-code-line-numbers" aria-label="Tampilkan atau sembunyikan nomor baris" title="${showLineNumbers === true ? 'Sembunyikan nomor baris' : 'Tampilkan nomor baris'}" aria-pressed="${showLineNumbers === true ? 'true' : 'false'}">${LINE_NUMBERS_ACTION_ICON_SVG}</button>`
 
   if (!editable) {
-    return `<div class="wysiwyg-code-block" data-lang="${escapeHtml(cleanLang)}"><div class="wysiwyg-code-header"><span class="wysiwyg-code-lang-label">${escapeHtml(cleanLang)}</span><div class="wysiwyg-code-actions"><button type="button" class="wysiwyg-code-copy" data-action="copy-code" title="Salin kode">Salin</button></div></div><pre><code class="hljs language-${escapeHtml(hljsLang)}">${highlightedHtml}</code></pre></div>`
+    const labelHtml = title
+      ? `<span class="wysiwyg-code-title">${escapeHtml(title)}</span><span class="wysiwyg-code-lang-pill">${escapeHtml(cleanLang)}</span>`
+      : `<span class="wysiwyg-code-lang-label">${escapeHtml(cleanLang)}</span>`
+    const bodyHtml = wrapHighlightedLines(highlightedHtml, code, {
+      lang: hljsLang,
+      highlightLines
+    })
+    return `<div class="wysiwyg-code-block" data-lang="${escapeHtml(cleanLang)}"${lineNumberAttr}${metaAttr}${titleAttr}><div class="wysiwyg-code-header"><div class="wysiwyg-code-heading">${iconSvg}${labelHtml}</div><div class="wysiwyg-code-actions">${lineNumberToggleHtml}${copyButtonHtml}</div></div><pre><code dir="ltr" class="hljs language-${escapeHtml(hljsLang)}">${bodyHtml}</code></pre></div>`
   }
 
   const optionsHtml = CODE_LANGUAGES.map(
@@ -434,6 +497,8 @@ export function buildHighlightedCodeBlockHtml(lang = 'plaintext', code = '', edi
   const extraOption = CODE_LANGUAGES.includes(cleanLang)
     ? ''
     : `<option value="${escapeHtml(cleanLang)}" selected>${escapeHtml(cleanLang)}</option>`
+  const formatButtonHtml = `<button type="button" class="wysiwyg-code-icon-btn wysiwyg-code-format" data-action="format-code" aria-label="Rapikan kode" title="Rapikan / format kode">${FORMAT_ACTION_ICON_SVG}</button>`
+  const deleteButtonHtml = `<button type="button" class="wysiwyg-code-icon-btn wysiwyg-code-delete" data-action="delete-code" aria-label="Hapus blok kode" title="Hapus blok kode">${DELETE_ACTION_ICON_SVG}</button>`
 
-  return `<div class="wysiwyg-code-block" data-lang="${escapeHtml(cleanLang)}"><div class="wysiwyg-code-header" contenteditable="false"><select class="wysiwyg-code-lang-select" aria-label="Bahasa kode">${extraOption}${optionsHtml}</select><div class="wysiwyg-code-actions"><button type="button" class="wysiwyg-code-format" data-action="format-code" title="Rapikan / format kode">Rapikan</button><button type="button" class="wysiwyg-code-copy" data-action="copy-code" title="Salin kode">Salin</button><button type="button" class="wysiwyg-code-delete" data-action="delete-code" title="Hapus blok kode">×</button></div></div><pre><code contenteditable="true" spellcheck="false" class="hljs language-${escapeHtml(hljsLang)}">${highlightedHtml}</code></pre></div>`
+  return `<div class="wysiwyg-code-block" data-lang="${escapeHtml(cleanLang)}"${lineNumberAttr}${metaAttr}${titleAttr}><div class="wysiwyg-code-header" contenteditable="false"><div class="wysiwyg-code-heading"><span class="wysiwyg-code-icon-slot">${iconSvg}</span><select class="wysiwyg-code-lang-select" aria-label="Bahasa kode">${extraOption}${optionsHtml}</select></div><div class="wysiwyg-code-actions">${formatButtonHtml}${lineNumberToggleHtml}${copyButtonHtml}${deleteButtonHtml}</div></div><pre><code dir="ltr" contenteditable="true" spellcheck="false" class="hljs language-${escapeHtml(hljsLang)}">${highlightedHtml}</code></pre></div>`
 }

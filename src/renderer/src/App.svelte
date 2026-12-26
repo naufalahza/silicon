@@ -22,6 +22,8 @@
   import WorkspaceGraphView from '$lib/components/WorkspaceGraphView.svelte'
   import { createLazyViewRegistry } from '$lib/graph/workspaceLazyViews.svelte.js'
   import { setCompactInlineMathHover } from '$lib/stores/mathPreferences.svelte.js'
+  import { setShowCodeBlockLineNumbers } from '$lib/stores/codeBlockPreferences.svelte.js'
+  import { handleCopyCodeButton, toggleCodeBlockLineNumbers } from '$lib/code/codeLanguageIcons.js'
   import {
     resolveHotkeyMap,
     shouldTriggerHotkeyOnEvent,
@@ -108,6 +110,7 @@
     const mathEnhance = appearance.compactInlineMathHover !== false
     setCompactInlineMathHover(mathEnhance)
     document.documentElement.dataset.mathCompactHover = mathEnhance ? 'true' : 'false'
+    setShowCodeBlockLineNumbers(appearance.showCodeBlockLineNumbers === true)
   }
 
   async function openSettingsWindow(tab = 'general') {
@@ -155,13 +158,12 @@
     if (!(target instanceof HTMLElement)) return
     const copyBtn = target.closest('[data-action="copy-code"]')
     if (copyBtn) {
-      const codeBlock = copyBtn.closest('.wysiwyg-code-block')
-      const codeText = codeBlock?.querySelector('pre code')?.textContent || ''
-      navigator.clipboard?.writeText(codeText)
-      copyBtn.textContent = 'Tersalin'
-      setTimeout(() => {
-        if (copyBtn.isConnected) copyBtn.textContent = 'Salin'
-      }, 1300)
+      handleCopyCodeButton(copyBtn)
+      return
+    }
+    const lineNumBtn = target.closest('[data-action="toggle-code-line-numbers"]')
+    if (lineNumBtn) {
+      toggleCodeBlockLineNumbers(lineNumBtn)
     }
   }
 

@@ -141,6 +141,7 @@ export const DEFAULT_APP_SETTINGS = {
     fontMono: 'Consolas',
     fontSize: 14,
     compactInlineMathHover: true,
+    showCodeBlockLineNumbers: false,
     roadmapHoverEdgeMode: 'both',
     practiceNavigatorPosition: 'left',
     mentionColor: '',
@@ -949,6 +950,7 @@ export async function saveAllSettings({ workspacePath = null, appSettings, works
           fontMono: savedApp.appearance.fontMono,
           fontSize: savedApp.appearance.fontSize,
           compactInlineMathHover: savedApp.appearance.compactInlineMathHover !== false,
+          showCodeBlockLineNumbers: savedApp.appearance.showCodeBlockLineNumbers === true,
           roadmapHoverEdgeMode: sanitizeRoadmapHoverEdgeMode(savedApp.appearance.roadmapHoverEdgeMode),
           mentionColor: sanitizeOptionalHexColor(savedApp.appearance.mentionColor),
           skillColor: sanitizeOptionalHexColor(savedApp.appearance.skillColor)

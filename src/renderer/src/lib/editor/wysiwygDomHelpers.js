@@ -242,9 +242,15 @@ export async function formatCodeBlockInDom(codeBlock, formatBtn, { onSync, onNot
       onSync()
     }
     if (formatBtn && formatBtn.isConnected) {
-      formatBtn.textContent = res.changed ? 'Dirapikan' : 'Sudah Rapi'
+      const nextLabel = res.changed ? 'Dirapikan' : 'Sudah rapi'
+      formatBtn.setAttribute('data-formatted', 'true')
+      formatBtn.setAttribute('title', nextLabel)
+      formatBtn.setAttribute('aria-label', nextLabel)
       setTimeout(() => {
-        if (formatBtn.isConnected) formatBtn.textContent = 'Rapikan'
+        if (!formatBtn.isConnected) return
+        formatBtn.removeAttribute('data-formatted')
+        formatBtn.setAttribute('title', 'Rapikan / format kode')
+        formatBtn.setAttribute('aria-label', 'Rapikan kode')
       }, 1300)
     }
   } finally {

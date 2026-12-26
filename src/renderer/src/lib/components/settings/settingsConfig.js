@@ -112,6 +112,7 @@ export function createDefaultSettings() {
       fontMono: 'Consolas',
       fontSize: 14,
       compactInlineMathHover: true,
+      showCodeBlockLineNumbers: false,
       roadmapHoverEdgeMode: 'both',
       practiceNavigatorPosition: 'left',
       mentionColor: '',
@@ -186,6 +187,8 @@ export function applyVisualSettings(nextAppearance) {
     '--ui-font-size',
     `${nextAppearance.fontSize || 14}px`
   )
+  document.documentElement.dataset.codeLineNumbers =
+    nextAppearance.showCodeBlockLineNumbers === true ? 'on' : 'off'
 }
 
 export function normalizeLoadedAppSettings(appSettings) {
@@ -262,6 +265,10 @@ export function computeSettingsSearchMatches({
     appearanceMath: match(
       'tampilan', 'appearance', 'matematika', 'math', 'pecahan',
       'frac', 'garis miring', 'slash', 'latex', 'rumus'
+    ),
+    appearanceCodeBlock: match(
+      'tampilan', 'appearance', 'blok kode', 'code block', 'markdown',
+      'nomor baris', 'line numbers', 'sintaks', 'salin'
     ),
     appearanceRoadmap: match(
       'tampilan', 'appearance', 'roadmap', 'edge', 'panah',

@@ -6,6 +6,7 @@ import {
   applyMathPlaceholders
 } from './mathUtils.js'
 import { buildHighlightedCodeBlockHtml, escapeHtml } from '../code/codeHighlight.js'
+import { parseCodeFenceInfo } from '../code/codeLanguageIcons.js'
 import { isMermaidLanguage, buildMermaidBlockHtml } from './mermaidRenderer.js'
 import { createFootnotePlugin } from './footnotePlugin.js'
 import { createEmbedPlugin } from './embedPlugin.js'
@@ -37,16 +38,16 @@ export function createSafeMarkdownIt({
   const codeBlockFn =
     typeof renderCodeBlock === 'function'
       ? renderCodeBlock
-      : (lang, code) => buildHighlightedCodeBlockHtml(lang || 'plaintext', code, editable)
+      : (lang, code, meta) => buildHighlightedCodeBlockHtml(lang || 'plaintext', code, editable, meta)
 
   md.renderer.rules.fence = (tokens, idx) => {
     const token = tokens[idx]
-    const info = token.info ? token.info.trim().split(/\s+/)[0] : 'plaintext'
+    const parsedInfo = parseCodeFenceInfo(token.info)
     const code = token.content.replace(/\n$/, '')
-    if (isMermaidLanguage(info)) {
+    if (isMermaidLanguage(parsedInfo.lang)) {
       return buildMermaidBlockHtml(code, editable) + '\n'
     }
-    return codeBlockFn(info || 'plaintext', code) + '\n'
+    return codeBlockFn(parsedInfo.lang || 'plaintext', code, parsedInfo) + '\n'
   }
 
   md.renderer.rules.code_block = (tokens, idx) => {

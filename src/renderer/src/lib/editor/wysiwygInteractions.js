@@ -8,6 +8,11 @@ import { scrollToFootnoteTarget } from '$lib/markdown/footnotePlugin.js'
 import { openWorkspaceRelativeTarget } from '$lib/markdown/workspaceLinkPlugin.js'
 import { isSafeMarkdownLink, isSafeWorkspaceRelativeTarget } from '$lib/markdown/safeLink.js'
 import {
+  getCodeLanguageIconSvg,
+  handleCopyCodeButton,
+  toggleCodeBlockLineNumbers
+} from '$lib/code/codeLanguageIcons.js'
+import {
   getActiveBlockElement,
   placeCaretAtEnd,
   placeCaretAfterNode,
@@ -237,13 +242,14 @@ export function handleVisualEditorClickEvent(e, ctx) {
   const copyBtn = target.closest('[data-action="copy-code"]')
   if (copyBtn) {
     e.stopPropagation()
-    const codeBlock = copyBtn.closest('.wysiwyg-code-block')
-    const codeText = codeBlock?.querySelector('pre code')?.textContent || ''
-    navigator.clipboard?.writeText(codeText)
-    copyBtn.textContent = 'Tersalin'
-    setTimeout(() => {
-      if (copyBtn.isConnected) copyBtn.textContent = 'Salin'
-    }, 1300)
+    handleCopyCodeButton(copyBtn)
+    return
+  }
+
+  const lineNumBtn = target.closest('[data-action="toggle-code-line-numbers"]')
+  if (lineNumBtn) {
+    e.stopPropagation()
+    toggleCodeBlockLineNumbers(lineNumBtn)
     return
   }
 
@@ -358,6 +364,10 @@ export function handleVisualEditorChangeEvent(e, onSync) {
         return
       }
       codeBlock.setAttribute('data-lang', target.value)
+      const iconSlot = codeBlock.querySelector('.wysiwyg-code-icon-slot')
+      if (iconSlot) {
+        iconSlot.innerHTML = getCodeLanguageIconSvg(target.value)
+      }
       refreshCodeBlockHighlighting(codeBlock, target.value)
       onSync()
     }
@@ -395,13 +405,14 @@ export function handleReadModeClickEvent(e, ctx) {
   const copyBtn = target.closest('[data-action="copy-code"]')
   if (copyBtn) {
     e.stopPropagation()
-    const codeBlock = copyBtn.closest('.wysiwyg-code-block')
-    const codeText = codeBlock?.querySelector('pre code')?.textContent || ''
-    navigator.clipboard?.writeText(codeText)
-    copyBtn.textContent = 'Tersalin'
-    setTimeout(() => {
-      if (copyBtn.isConnected) copyBtn.textContent = 'Salin'
-    }, 1300)
+    handleCopyCodeButton(copyBtn)
+    return
+  }
+
+  const lineNumBtn = target.closest('[data-action="toggle-code-line-numbers"]')
+  if (lineNumBtn) {
+    e.stopPropagation()
+    toggleCodeBlockLineNumbers(lineNumBtn)
     return
   }
 
