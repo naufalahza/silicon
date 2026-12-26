@@ -28,9 +28,10 @@
     if (!monacoRuntimePromise) {
       monacoRuntimePromise = Promise.all([
         import('monaco-editor/editor/editor.api.js'),
+        import('monaco-editor/editor/contrib/wordOperations/browser/wordOperations.js'),
         import('monaco-editor/editor/editor.worker.js?worker')
       ])
-        .then(([monaco, editorWorkerMod]) => {
+        .then(([monaco, , editorWorkerMod]) => {
           loadedWorkerFactories.editor = editorWorkerMod.default
           return { monaco, editorWorker: editorWorkerMod.default }
         })
