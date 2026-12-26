@@ -1,9 +1,14 @@
-import { extname } from 'path'
+import { extname, join } from 'path'
 import fs from 'fs/promises'
 import { existsSync } from 'fs'
 import { readWorkspaceSettingsCached } from '../settingsService.js'
 import { loadAllWorkspaceRoadmaps } from '../roadmapService.js'
+import { readPracticeItem } from '../practice/practiceRepository.js'
 import { resolveSafeWorkspacePath, isHiddenAppEntryName } from '../utils/pathGuard.js'
+import {
+  buildPracticeMentionSection,
+  buildPracticeReferenceTutorRules
+} from './codingTutorHelpers.js'
 
 export function resolveModelContextLimit(modelName = '', extra = {}) {
   const override = Number(extra?.maxTokens)
@@ -128,12 +133,13 @@ const BINARY_MENTION_EXTENSIONS = new Set([
 
 export async function resolveChatMentionsContext(workspacePath, mentions = [], options = {}) {
   if (!workspacePath || !Array.isArray(mentions) || mentions.length === 0) {
-    return { cleanMentions: [], contextBlock: '' }
+    return { cleanMentions: [], contextBlock: '', hasPracticeMention: false, practiceCategories: [] }
   }
 
   const seenKeys = new Set()
   const cleanMentions = []
   const sections = []
+  const practiceCategories = new Set()
   let remainingBudget = 12000
   let roadmapsCache = null
   const existingHistory = Array.isArray(options?.existingHistory) ? options.existingHistory : []
@@ -291,11 +297,50 @@ export async function resolveChatMentionsContext(workspacePath, mentions = [], o
           `### Node Roadmap Referensi: ${nodeTitle || label} (Bidang: ${fieldName || '-'})`
         )
       }
+    } else if (type === 'practice') {
+      if (!cleanPath) continue
+      let item
+      try {
+        item = await readPracticeItem(workspacePath, join(workspacePath, cleanPath))
+      } catch {
+        continue
+      }
+      if (!item) continue
+      const category = item.category === 'coding' ? 'coding' : 'question'
+      practiceCategories.add(category)
+      cleanMentions.push({
+        type: 'practice',
+        category,
+        label: String(raw.label || item.meta?.title || item.title || label).trim(),
+        path: cleanPath,
+        ...(fieldName || item.meta?.field ? { fieldName: fieldName || item.meta?.field } : {})
+      })
+      if (remainingBudget <= 200) continue
+      const block = buildPracticeMentionSection(item)
+      if (!block) continue
+      if (block.length > 180 && priorMentionTextBlob.includes(block)) {
+        sections.push(
+          `### ${category === 'coding' ? 'Latihan Coding' : 'Latihan Soal'} Referensi (identik dengan giliran sebelumnya): ${label}`
+        )
+      } else {
+        remainingBudget -= Math.min(remainingBudget, block.length)
+        sections.push(block)
+      }
     }
+  }
+
+  const practiceCats = [...practiceCategories]
+  if (practiceCats.length > 0) {
+    sections.push(buildPracticeReferenceTutorRules(practiceCats))
   }
 
   const contextBlock =
     sections.length > 0 ? `\n\n[KONTEKS REFERENSI PENGGUNA (@)]\n${sections.join('\n\n')}` : ''
 
-  return { cleanMentions, contextBlock }
+  return {
+    cleanMentions,
+    contextBlock,
+    hasPracticeMention: practiceCats.length > 0,
+    practiceCategories: practiceCats
+  }
 }

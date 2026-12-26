@@ -12,7 +12,8 @@
     FileText,
     Folder,
     MapPin,
-    ScrollText
+    ScrollText,
+    Code2
   } from 'lucide-svelte'
   import { mermaidAction } from '$lib/markdown/mermaidRenderer.js'
   import { embedAction } from '$lib/markdown/embedRenderer.js'
@@ -85,7 +86,7 @@
       >{#each segments as seg, segIdx (segIdx)}{#if seg.kind === 'mention'}<span
             class="inline-chat-token inline-chat-token-mention text-[12px] font-sans"
             title={seg.mention.path || seg.mention.fieldName || seg.mention.label}
-          >{#if seg.mention.type === 'field'}<Layers class="w-3 h-3 shrink-0" />{:else if seg.mention.type === 'folder'}<Folder class="w-3 h-3 shrink-0" />{:else if seg.mention.type === 'roadmap-node'}<MapPin class="w-3 h-3 shrink-0" />{:else}<FileText class="w-3 h-3 shrink-0" />{/if}<span>{seg.value}</span></span>{:else if seg.kind === 'skill'}<span
+          >{#if seg.mention.type === 'field'}<Layers class="w-3 h-3 shrink-0" />{:else if seg.mention.type === 'folder'}<Folder class="w-3 h-3 shrink-0" />{:else if seg.mention.type === 'roadmap-node'}<MapPin class="w-3 h-3 shrink-0" />{:else if seg.mention.type === 'practice' && seg.mention.category === 'coding'}<Code2 class="w-3 h-3 shrink-0" />{:else if seg.mention.type === 'practice'}<ClipboardCheck class="w-3 h-3 shrink-0" />{:else}<FileText class="w-3 h-3 shrink-0" />{/if}<span>{seg.value}</span></span>{:else if seg.kind === 'skill'}<span
             class="inline-chat-token inline-chat-token-skill text-[12px]"
             title={seg.skill?.description || seg.skill?.name || seg.value}
           ><ScrollText class="w-3 h-3 shrink-0" /><span>{seg.value}</span></span>{:else}{@html renderChatInlineMarkdown(seg.value)}{/if}{/each}</div>

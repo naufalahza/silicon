@@ -74,9 +74,38 @@
   let maxBottomSpacerHeight = $state(0)
   let lastSpacerThreadKey = ''
   let composerSkills = $state([])
+  let workspacePracticeItems = $state([])
+  let practiceLoadSeq = 0
+
+  async function refreshWorkspacePracticeItems(targetWs = workspacePath) {
+    const reqSeq = ++practiceLoadSeq
+    if (!targetWs || !window.api?.practice?.list) {
+      workspacePracticeItems = []
+      return
+    }
+    try {
+      const items = await window.api.practice.list(targetWs)
+      if (reqSeq !== practiceLoadSeq || workspacePath !== targetWs) return
+      workspacePracticeItems = Array.isArray(items) ? items : []
+    } catch {
+      if (reqSeq === practiceLoadSeq && workspacePath === targetWs) {
+        workspacePracticeItems = []
+      }
+    }
+  }
+
+  $effect(() => {
+    refreshWorkspacePracticeItems(workspacePath)
+  })
 
   let allMentionCandidates = $derived.by(() =>
-    buildMentionCandidates({ fields, allNotes, roadmaps, fileTree })
+    buildMentionCandidates({
+      fields,
+      allNotes,
+      roadmaps,
+      fileTree,
+      practiceItems: workspacePracticeItems
+    })
   )
 
   let activeThread = $state(null)
@@ -305,6 +334,7 @@
 
     if (res?.practiceUpdated && createdPracticesList.length > 0) {
       for (const item of createdPracticesList) onPracticeCreated(item)
+      refreshWorkspacePracticeItems(workspacePath)
     }
 
     if (res?.workspaceUpdated && res?.workspaceData) {
@@ -385,6 +415,53 @@
     onDraftThreadStarted()
     await tick()
     composerRef?.focusInput?.()
+  }
+
+  async function handleClearSession() {
+    if (isBusy) return
+    const targetWs = workspacePath
+    const targetThreadId = activeThread?.id || null
+    if (!targetThreadId) {
+      clearActiveThread()
+      return
+    }
+    const opSeq = ++threadOpSeq
+    isLoadingThread = true
+    try {
+      const res = await window.api?.ai?.deleteThread({
+        workspacePath: targetWs,
+        threadId: targetThreadId
+      })
+      if (opSeq !== threadOpSeq || workspacePath !== targetWs) return
+      if (res?.ok === false) {
+        activeError = {
+          code: 'THREAD_CLEAR_ERROR',
+          provider: '',
+          message: 'Gagal membersihkan sesi percakapan.',
+          needsSettings: false
+        }
+        return
+      }
+      activeThread = null
+      resetTransientTurnState()
+      composerRef?.resetDraft?.()
+      isLinkedFromCreation = false
+      onThreadCleared()
+      onThreadsUpdated()
+      onNotify({ type: 'info', message: 'Sesi chat latihan coding dibersihkan.' })
+    } catch (err) {
+      if (opSeq !== threadOpSeq || workspacePath !== targetWs) return
+      activeError = {
+        code: 'THREAD_CLEAR_ERROR',
+        provider: '',
+        message: err?.message || 'Gagal membersihkan sesi percakapan.',
+        needsSettings: false
+      }
+    } finally {
+      if (opSeq === threadOpSeq && workspacePath === targetWs) {
+        isLoadingThread = false
+      }
+    }
   }
 
   export function handleFieldDeleted(fieldName) {
@@ -843,8 +920,11 @@
     {isConfirmingPlan}
     {isTabMode}
     {isExpanded}
+    showClearSession={Boolean(codingContext)}
+    canClearSession={Boolean(activeThread?.id) || !isEmptyChat}
     onConfirmPlan={handleConfirmTopicPlan}
     onNewThread={startFreshIdleThread}
+    onClearSession={handleClearSession}
     {onToggleExpand}
     {onClose}
   />
@@ -950,6 +1030,7 @@
           {allNotes}
           {roadmaps}
           {fileTree}
+          practiceItems={workspacePracticeItems}
           {isSidebarMode}
           isEmptyState={isEmptyChat}
           showInputBox={!pendingQuestion}

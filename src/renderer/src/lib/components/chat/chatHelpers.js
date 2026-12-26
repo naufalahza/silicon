@@ -244,7 +244,8 @@ export function sanitizeMentionsPayload(mentions) {
     label: m.label,
     ...(m.path ? { path: m.path } : {}),
     ...(m.fieldName ? { fieldName: m.fieldName } : {}),
-    ...(m.nodeTitle ? { nodeTitle: m.nodeTitle } : {})
+    ...(m.nodeTitle ? { nodeTitle: m.nodeTitle } : {}),
+    ...(m.category ? { category: m.category } : {})
   }))
 }
 

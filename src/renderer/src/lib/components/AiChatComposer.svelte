@@ -28,6 +28,7 @@
     allNotes = [],
     roadmaps = {},
     fileTree = [],
+    practiceItems = [],
     placeholder = 'Tanya AI, ketik / untuk skill, atau @ untuk referensi...',
     isSidebarMode = false,
     isEmptyState = false,
@@ -138,7 +139,8 @@
       fields,
       allNotes,
       roadmaps,
-      fileTree
+      fileTree,
+      practiceItems
     })
   )
 

@@ -137,7 +137,8 @@ export function buildMentionCandidates({
   fields = [],
   allNotes = [],
   roadmaps = {},
-  fileTree = []
+  fileTree = [],
+  practiceItems = []
 } = {}) {
   const items = []
   const seenKeys = new Set()
@@ -253,6 +254,44 @@ export function buildMentionCandidates({
     }
   }
 
+  const practiceTitleCounts = new Map()
+  const practiceEntries = []
+  for (const p of Array.isArray(practiceItems) ? practiceItems : []) {
+    const rel = String(p?.relativePath || p?.id || '').replace(/\\/g, '/').trim()
+    const title = String(p?.title || '').trim()
+    if (!rel || !title) continue
+    const keyTitle = title.toLowerCase()
+    practiceTitleCounts.set(keyTitle, (practiceTitleCounts.get(keyTitle) || 0) + 1)
+    practiceEntries.push({ p, rel, title })
+  }
+
+  for (const { p, rel, title } of practiceEntries) {
+    const isCoding = p?.category === 'coding'
+    const category = isCoding ? 'coding' : 'question'
+    const fieldName = String(p?.field || '').trim()
+    const label =
+      (practiceTitleCounts.get(title.toLowerCase()) || 0) > 1 && fieldName
+        ? `${title} (${fieldName})`
+        : title
+    const metaParts = [
+      isCoding ? 'Latihan Coding' : 'Latihan Soal',
+      fieldName,
+      isCoding ? String(p?.language || '').trim() : ''
+    ].filter(Boolean)
+    addItem({
+      key: `practice:${rel.toLowerCase()}`,
+      type: 'practice',
+      category,
+      typeLabel: isCoding ? 'Coding' : 'Soal',
+      label,
+      path: rel,
+      fieldName,
+      depth: 1,
+      subtitle: metaParts.join(' · '),
+      searchText: `${title} ${fieldName} ${isCoding ? 'coding' : 'soal'} ${p?.language || ''} ${rel}`.toLowerCase()
+    })
+  }
+
   return items
 }
 
@@ -261,7 +300,8 @@ const MENTION_TYPE_PRIORITY = {
   folder: 1,
   note: 2,
   file: 3,
-  'roadmap-node': 4
+  practice: 4,
+  'roadmap-node': 5
 }
 
 export function rankAndFilterMentionSuggestions(
@@ -278,12 +318,12 @@ export function rankAndFilterMentionSuggestions(
 
   if (!q) {
     // Saat belum mengetik filter, tampilkan campuran seimbang antar kategori agar file/catatan/bidang tetap terlihat walau folder sangat banyak
-    const groups = ['field', 'folder', 'note', 'file', 'roadmap-node'].map((t) =>
+    const groups = ['field', 'folder', 'note', 'file', 'practice', 'roadmap-node'].map((t) =>
       pool.filter((item) => item.type === t)
     )
     const picked = []
     const seen = new Set()
-    const quotas = [4, 5, 5, 4, 4]
+    const quotas = [3, 4, 4, 3, 4, 3]
     groups.forEach((list, idx) => {
       for (const item of list.slice(0, quotas[idx])) {
         if (picked.length >= emptyLimit || seen.has(item.key)) continue

@@ -19,7 +19,11 @@ import {
 } from '../src/main/ai/threadStorage.js'
 import {
   sanitizeCodingContext,
-  buildCodingTutorPromptSection
+  buildCodingTutorPromptSection,
+  getNextCodingSubmissionNumber,
+  buildCodingSubmissionMention,
+  buildPracticeReferenceTutorRules,
+  buildPracticeMentionSection
 } from '../src/main/ai/codingTutorHelpers.js'
 
 async function makeTempWorkspace() {
@@ -126,4 +130,95 @@ test('codingTutorHelpers: includes all involved files in prompt when multi-file'
   assert.match(prompt, /File Kode Terlibat/)
   assert.match(prompt, /\*\*main\.py\*\*/)
   assert.match(prompt, /\*\*main_test\.py\*\* \[Terkunci \/ Read-Only\]/)
+})
+
+test('codingTutorHelpers: computes sequential Pengajuan numbers for fresh, tagged, and legacy sessions', () => {
+  assert.equal(getNextCodingSubmissionNumber(null), 1)
+  assert.equal(getNextCodingSubmissionNumber({ uiMessages: [] }), 1)
+  assert.equal(getNextCodingSubmissionNumber({ codingSubmissionCount: 2, uiMessages: [] }), 3)
+  assert.equal(
+    getNextCodingSubmissionNumber({
+      uiMessages: [
+        { role: 'user', text: 'Pengajuan #1', meta: { kind: 'coding_submission', submissionNumber: 1 } },
+        { role: 'assistant', text: '### Perlu Perbaikan\n\nCoba lagi.' },
+        { role: 'user', text: 'Kenapa error?' },
+        { role: 'assistant', text: 'Periksa indeks loop.' }
+      ]
+    }),
+    2
+  )
+  assert.equal(
+    getNextCodingSubmissionNumber({
+      uiMessages: [
+        { role: 'assistant', text: '### Perlu Perbaikan\n\nPertama.' },
+        { role: 'user', text: 'Maksudnya?' },
+        { role: 'assistant', text: 'Penjelasan tambahan.' },
+        { role: 'assistant', text: '### Solusi Diterima\n\nBagus!' }
+      ]
+    }),
+    3
+  )
+})
+
+test('codingTutorHelpers: builds coding submission mention and practice tutor rules', () => {
+  const mention = buildCodingSubmissionMention('/ws', {
+    filePath: '/ws/.silicon/practice/coding/two-sum/problem.json',
+    title: 'Two Sum',
+    field: 'Algoritma'
+  })
+  assert.deepEqual(mention, {
+    type: 'practice',
+    category: 'coding',
+    label: 'Two Sum',
+    path: '.silicon/practice/coding/two-sum/problem.json',
+    fieldName: 'Algoritma'
+  })
+
+  assert.equal(
+    buildCodingSubmissionMention('/ws', {
+      filePath: '/outside/problem.json',
+      title: 'Evil'
+    }),
+    null
+  )
+
+  const rules = buildPracticeReferenceTutorRules(['question', 'coding'])
+  assert.match(rules, /latihan soal & latihan coding/i)
+  assert.match(rules, /DILARANG KERAS MEMBERIKAN JAWABAN LANGSUNG/i)
+})
+
+test('codingTutorHelpers: builds safe practice mention sections without leaking answers or hidden tests', () => {
+  const qSection = buildPracticeMentionSection({
+    category: 'question',
+    meta: { title: 'Analisis Big-O', field: 'Algoritma', difficulty: 3 },
+    spec: {
+      style: 'to_the_point',
+      question: {
+        prompt: 'Berapa kompleksitas waktu binary search?',
+        answerType: 'multiple_choice',
+        options: { A: 'O(1)', B: 'O(log n)', C: 'O(n)' },
+        correctAnswer: 'B'
+      }
+    }
+  })
+  assert.match(qSection, /Latihan Soal Referensi: Analisis Big-O/)
+  assert.match(qSection, /Berapa kompleksitas waktu binary search\?/)
+  assert.match(qSection, /A\. O\(1\)/)
+  assert.doesNotMatch(qSection, /correctAnswer/)
+
+  const cSection = buildPracticeMentionSection({
+    category: 'coding',
+    meta: { title: 'Two Sum', field: 'Algoritma', language: 'Python', difficulty: 3 },
+    descriptionMarkdown: 'Temukan dua indeks.',
+    spec: {
+      codingMode: 'implementation',
+      testCases: [
+        { input: '1 2', expectedOutput: '3', isHidden: false },
+        { input: 'SECRET', expectedOutput: 'HIDDEN', isHidden: true }
+      ]
+    }
+  })
+  assert.match(cSection, /Latihan Coding Referensi: Two Sum/)
+  assert.match(cSection, /Input `1 2`/)
+  assert.doesNotMatch(cSection, /SECRET|HIDDEN/)
 })

@@ -1,5 +1,5 @@
 <script>
-  import { Sparkles, ArrowUpRight, Plus, Maximize2, Minimize2, X } from 'lucide-svelte'
+  import { Sparkles, ArrowUpRight, Plus, Trash2, Maximize2, Minimize2, X } from 'lucide-svelte'
   import AcpAgentIcon from '../AcpAgentIcon.svelte'
 
   let {
@@ -11,8 +11,11 @@
     isConfirmingPlan = false,
     isTabMode = false,
     isExpanded = false,
+    showClearSession = false,
+    canClearSession = false,
     onConfirmPlan = () => {},
     onNewThread = () => {},
+    onClearSession = () => {},
     onToggleExpand = () => {},
     onClose = () => {}
   } = $props()
@@ -52,16 +55,29 @@
       </button>
     {/if}
 
-    <button
-      type="button"
-      onclick={onNewThread}
-      disabled={isBusy}
-      title="Thread Baru"
-      aria-label="Thread Baru"
-      class="p-1 rounded text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-40 transition-colors"
-    >
-      <Plus class="w-3.5 h-3.5" />
-    </button>
+    {#if showClearSession}
+      <button
+        type="button"
+        onclick={onClearSession}
+        disabled={isBusy || !canClearSession}
+        title="Bersihkan Sesi"
+        aria-label="Bersihkan Sesi"
+        class="p-1 rounded bg-transparent text-[var(--text-secondary)] hover:text-[var(--accent-red)] hover:bg-[var(--bg-hover)] disabled:opacity-40 disabled:pointer-events-none transition-colors"
+      >
+        <Trash2 class="w-3.5 h-3.5" />
+      </button>
+    {:else}
+      <button
+        type="button"
+        onclick={onNewThread}
+        disabled={isBusy}
+        title="Thread Baru"
+        aria-label="Thread Baru"
+        class="p-1 rounded text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-40 transition-colors"
+      >
+        <Plus class="w-3.5 h-3.5" />
+      </button>
+    {/if}
 
     {#if !isTabMode}
       <button

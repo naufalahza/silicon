@@ -28,7 +28,9 @@ import {
 } from './ai/toolExecutor.js'
 import {
   sanitizeCodingContext,
-  formatCodingReviewMarkdown
+  formatCodingReviewMarkdown,
+  getNextCodingSubmissionNumber,
+  buildCodingSubmissionMention
 } from './ai/codingTutorHelpers.js'
 import {
   resolveModelContextLimit,
@@ -495,9 +497,18 @@ export async function sendChatMessage({
     })
   }
 
-  const { cleanMentions, contextBlock } = await resolveChatMentionsContext(workspacePath, mentions, {
-    existingHistory: thread.llmHistory
-  })
+  const { cleanMentions, contextBlock, hasPracticeMention, practiceCategories } =
+    await resolveChatMentionsContext(workspacePath, mentions, {
+      existingHistory: thread.llmHistory
+    })
+  if (hasPracticeMention) {
+    thread.hasPracticeReference = true
+    const mergedCategories = new Set([
+      ...(Array.isArray(thread.practiceReferenceCategories) ? thread.practiceReferenceCategories : []),
+      ...(Array.isArray(practiceCategories) ? practiceCategories : [])
+    ])
+    thread.practiceReferenceCategories = [...mergedCategories]
+  }
   const llmUserContent = contextBlock ? `${cleanText}${contextBlock}` : cleanText
 
   const prevUiLen = thread.uiMessages.length
@@ -962,6 +973,26 @@ export async function appendCodingReviewToThread({
   const assistantText = formatCodingReviewMarkdown({ review, runResult, aiError })
   if (!Array.isArray(thread.uiMessages)) thread.uiMessages = []
   if (!Array.isArray(thread.llmHistory)) thread.llmHistory = []
+
+  const submissionNumber = getNextCodingSubmissionNumber(thread)
+  const submissionLabel = `Pengajuan #${submissionNumber}`
+  const submissionMention = buildCodingSubmissionMention(workspacePath, sanitizedContext || thread.codingContext)
+  const submissionText = submissionMention
+    ? `${submissionLabel} @${submissionMention.label}`
+    : submissionLabel
+  thread.codingSubmissionCount = submissionNumber
+
+  thread.uiMessages.push({
+    id: generateId('msg'),
+    role: 'user',
+    text: submissionText,
+    ...(submissionMention ? { mentions: [submissionMention] } : {}),
+    meta: { kind: 'coding_submission', submissionNumber }
+  })
+  thread.llmHistory.push({
+    role: 'user',
+    content: submissionText
+  })
 
   thread.uiMessages.push({
     id: generateId('msg'),

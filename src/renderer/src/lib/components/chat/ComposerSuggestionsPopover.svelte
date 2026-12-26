@@ -1,5 +1,14 @@
 <script>
-  import { Layers, Folder, MapPin, FileText, ScrollText, AtSign } from 'lucide-svelte'
+  import {
+    Layers,
+    Folder,
+    MapPin,
+    FileText,
+    ScrollText,
+    AtSign,
+    Code2,
+    ClipboardCheck
+  } from 'lucide-svelte'
 
   let {
     mentionSuggestions = [],
@@ -25,7 +34,7 @@
     >
       <span class="inline-flex items-center gap-1.5">
         <AtSign class="w-3 h-3 text-[var(--inline-mention-color)]" />
-        <span>Referensi Bidang, Folder, Catatan &amp; File</span>
+        <span>Referensi Bidang, Folder, Catatan, File &amp; Latihan</span>
       </span>
       <span class="font-sans font-normal normal-case">{mentionSuggestions.length} hasil</span>
     </div>
@@ -49,6 +58,10 @@
             <Folder class="w-3.5 h-3.5 text-[var(--accent-yellow)] shrink-0" />
           {:else if item.type === 'roadmap-node'}
             <MapPin class="w-3.5 h-3.5 text-[var(--accent-cyan)] shrink-0" />
+          {:else if item.type === 'practice' && item.category === 'coding'}
+            <Code2 class="w-3.5 h-3.5 text-[var(--accent-green)] shrink-0" />
+          {:else if item.type === 'practice'}
+            <ClipboardCheck class="w-3.5 h-3.5 text-[var(--accent-blue)] shrink-0" />
           {:else}
             <FileText class="w-3.5 h-3.5 text-[var(--inline-mention-color)] shrink-0" />
           {/if}
@@ -73,8 +86,8 @@
     class="absolute left-0 right-0 bottom-full mb-2 rounded-xl bg-[var(--bg-surface)] px-3 py-2.5 shadow-2xl z-40 text-xs font-sans text-[var(--text-secondary)] cursor-default"
   >
     {allMentionCandidatesCount === 0
-      ? 'Belum ada bidang, folder, catatan, atau file yang bisa direferensikan.'
-      : 'Tidak ada bidang, folder, catatan, atau file yang cocok.'}
+      ? 'Belum ada bidang, folder, catatan, file, atau latihan yang bisa direferensikan.'
+      : 'Tidak ada bidang, folder, catatan, file, atau latihan yang cocok.'}
   </div>
 {:else if slashSuggestions.length > 0}
   <div

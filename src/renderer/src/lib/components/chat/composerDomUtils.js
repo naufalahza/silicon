@@ -255,7 +255,7 @@ export function setCursorOffsetInDom(rootEl, targetOffset) {
   setSelectionOffsetsInDom(rootEl, targetOffset, targetOffset, 'none')
 }
 
-export function createSvgIconElement(kind, mentionType = '') {
+export function createSvgIconElement(kind, mentionType = '', mentionCategory = '') {
   const svgNS = 'http://www.w3.org/2000/svg'
   const svg = document.createElementNS(svgNS, 'svg')
   svg.setAttribute('viewBox', '0 0 24 24')
@@ -300,6 +300,14 @@ export function createSvgIconElement(kind, mentionType = '') {
   } else if (mentionType === 'roadmap-node') {
     addPath('M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z')
     addCircle(12, 10, 3)
+  } else if (mentionType === 'practice' && mentionCategory === 'coding') {
+    addPath('m18 16 4-4-4-4')
+    addPath('m6 8-4 4 4 4')
+    addPath('m14.5 4-5 16')
+  } else if (mentionType === 'practice') {
+    addPath('M9 2h6a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1Z')
+    addPath('M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2')
+    addPath('m9 14 2 2 4-4')
   } else {
     addPath('M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z')
     addPath('M14 2v4a2 2 0 0 0 2 2h4')
@@ -324,7 +332,9 @@ export function createInlineChipElement(seg) {
   } else if (seg.kind === 'skill' && seg.skill) {
     span.title = seg.skill.description || seg.skill.name || seg.value
   }
-  span.appendChild(createSvgIconElement(seg.kind, seg.mention?.type || ''))
+  span.appendChild(
+    createSvgIconElement(seg.kind, seg.mention?.type || '', seg.mention?.category || '')
+  )
   const txt = document.createElement('span')
   txt.textContent = seg.value
   span.appendChild(txt)

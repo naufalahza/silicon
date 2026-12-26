@@ -1,5 +1,148 @@
+import { relative, resolve } from 'path'
+
 const MAX_DESC_CHARS = 4000
 const MAX_CODE_CHARS = 8000
+const REVIEW_HEADING_RE =
+  /^### (Solusi Diterima|Perlu Perbaikan|Review AI Tidak Tersedia|Hasil Pengiriman Solusi)\b/
+
+export function buildCodingSubmissionMention(workspacePath, codingContext) {
+  const label = String(codingContext?.title || '').trim()
+  const rawPath = String(codingContext?.filePath || '').trim()
+  if (!label || !rawPath || !workspacePath) return null
+  const relPath = relative(resolve(workspacePath), resolve(rawPath)).replace(/\\/g, '/')
+  if (!relPath || relPath.startsWith('..')) return null
+  return {
+    type: 'practice',
+    category: 'coding',
+    label,
+    path: relPath,
+    ...(codingContext?.field ? { fieldName: String(codingContext.field).trim() } : {})
+  }
+}
+
+export function buildPracticeReferenceTutorRules(categories = []) {
+  const normalized = new Set(
+    (Array.isArray(categories) ? categories : [])
+      .map((c) => String(c || '').trim().toLowerCase())
+      .filter((c) => c === 'coding' || c === 'question')
+  )
+  const hasCoding = normalized.has('coding')
+  const hasQuestion = normalized.has('question')
+  const scope =
+    hasCoding && hasQuestion
+      ? 'latihan soal & latihan coding'
+      : hasCoding
+        ? 'latihan coding'
+        : 'latihan soal'
+
+  return [
+    `### Aturan Pengajar untuk Referensi ${scope} (WAJIB DIPATUHI)`,
+    `Percakapan ini mereferensikan item **${scope}**. Seluruh aturan bimbingan belajar berikut berlaku ketat:`,
+    '1. **DILARANG KERAS MEMBERIKAN JAWABAN LANGSUNG (ATURAN MUTLAK):**',
+    '   - **JANGAN PERNAH** menyebutkan kunci jawaban, opsi benar, angka hasil akhir, atau menulis kode solusi/perbaikan lengkap siap salin-tempel.',
+    '   - Tetap tolak dengan sopan apabila pengguna meminta jawaban langsung secara eksplisit, lalu arahkan dengan petunjuk konseptual atau pertanyaan pemantik.',
+    '2. **Pandu Bertahap (Socratic Guidance):** Jelaskan maksud soal, konsep dasar terkait, cara memecah masalah, atau cara menelusuri kesalahan agar pelajar menemukan jawabannya sendiri.',
+    '3. **Jangan Membocorkan Evaluasi Internal:** Jangan menebak atau membocorkan hidden test case, kunci jawaban, maupun rubrik penilaian internal.'
+  ].join('\n')
+}
+
+function formatQuestionPromptSafe(q, depth = 0) {
+  if (!q || typeof q !== 'object' || depth > 5) return []
+  const indent = '  '.repeat(depth)
+  const lines = []
+  const prompt = String(q.prompt || q.question || q.title || '').trim()
+  if (prompt) lines.push(`${indent}- ${prompt}`)
+  const opts = q.options && typeof q.options === 'object' ? Object.entries(q.options) : []
+  if (opts.length > 0) {
+    lines.push(
+      `${indent}  Opsi: ${opts
+        .map(([k, v]) => `${k}. ${typeof v === 'object' ? v?.text || v?.label || '' : String(v ?? '')}`)
+        .join(' | ')}`
+    )
+  }
+  const subs = Array.isArray(q.subQuestions)
+    ? q.subQuestions
+    : Array.isArray(q.sub_questions)
+      ? q.sub_questions
+      : []
+  for (const sub of subs) {
+    lines.push(...formatQuestionPromptSafe(sub, depth + 1))
+  }
+  return lines
+}
+
+export function buildPracticeMentionSection(item) {
+  if (!item || typeof item !== 'object') return ''
+  const meta = item.meta || {}
+  const spec = item.spec || {}
+  const isCoding = item.category === 'coding'
+  const title = String(meta.title || item.title || item.fileName || 'Latihan').trim()
+  const field = String(meta.field || item.field || '').trim()
+  const difficulty = meta.difficulty ?? item.difficulty ?? null
+  const lines = [
+    `### ${isCoding ? 'Latihan Coding' : 'Latihan Soal'} Referensi: ${title}`,
+    [
+      field ? `Bidang: ${field}` : '',
+      difficulty ? `Kesulitan: ${difficulty}/10` : '',
+      isCoding
+        ? `Mode: ${spec.codingMode === 'debugging' ? 'Debugging' : 'Implementasi'} | Bahasa: ${meta.language || spec.language || 'Python'}`
+        : `Gaya: ${spec.style === 'long_form' ? 'Teks Panjang' : 'Langsung'}`
+    ]
+      .filter(Boolean)
+      .join(' | ')
+  ]
+
+  if (isCoding) {
+    const desc = String(item.descriptionMarkdown || '').trim().slice(0, 2600)
+    if (desc) lines.push('', desc)
+    const bugPrompt = spec.bugIdentification?.enabled
+      ? String(spec.bugIdentification.prompt || '').trim().slice(0, 600)
+      : ''
+    if (bugPrompt) lines.push('', `Identifikasi Bug (Tahap 1): ${bugPrompt}`)
+    const visibleCases = (Array.isArray(spec.testCases) ? spec.testCases : []).filter(
+      (tc) => tc && !tc.isHidden
+    )
+    if (visibleCases.length > 0) {
+      lines.push('', 'Contoh Uji Terbuka:')
+      for (const tc of visibleCases.slice(0, 4)) {
+        lines.push(
+          `- Input \`${String(tc.input ?? '').replace(/\n/g, '\\n').slice(0, 200)}\` -> Output \`${String(tc.expectedOutput ?? '').replace(/\n/g, '\\n').slice(0, 200)}\``
+        )
+      }
+    }
+    const studentCode = String(item.studentCode ?? '').trim().slice(0, 2400)
+    if (studentCode) {
+      lines.push('', 'Kode Pelajar Saat Ini:', '```', studentCode, '```')
+    }
+    return lines.join('\n')
+  }
+
+  const contextMd = String(spec.contextMarkdown || item.contextMarkdown || '').trim().slice(0, 1600)
+  if (contextMd) lines.push('', contextMd)
+  const promptLines = formatQuestionPromptSafe(spec.question || spec)
+  if (promptLines.length > 0) {
+    lines.push('', 'Pertanyaan:', ...promptLines)
+  } else if (item.descriptionMarkdown) {
+    lines.push('', String(item.descriptionMarkdown).trim().slice(0, 2600))
+  }
+  return lines.join('\n')
+}
+
+export function getNextCodingSubmissionNumber(thread) {
+  const existingCount = Number(thread?.codingSubmissionCount)
+  if (Number.isInteger(existingCount) && existingCount >= 0) {
+    return existingCount + 1
+  }
+  const messages = Array.isArray(thread?.uiMessages) ? thread.uiMessages : []
+  const taggedCount = messages.filter(
+    (msg) => msg?.role === 'user' && msg?.meta?.kind === 'coding_submission'
+  ).length
+  if (taggedCount > 0) return taggedCount + 1
+  const legacyReviewCount = messages.filter(
+    (msg) => msg?.role === 'assistant' && REVIEW_HEADING_RE.test(String(msg?.text || '').trim())
+  ).length
+  return legacyReviewCount + 1
+}
 
 function truncateText(value, maxChars) {
   const text = String(value || '').trim()
